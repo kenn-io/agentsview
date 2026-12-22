@@ -1157,22 +1157,6 @@ func TestIncrementalMaintainerIgnoresToolResultFinalRole(t *testing.T) {
 	assert.Equal(t, "assistant", delta.Update.EndedWithRole)
 }
 
-func TestIncrementalMaintainerRecomputesLocalCommand(t *testing.T) {
-	t.Parallel()
-	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), []db.Message{
-		{SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "Done."},
-		{SessionID: "s1", Ordinal: 1, Role: "user", SourceSubtype: parser.SourceSubtypeLocalCommand},
-	})
-	q := &fakeSignalQuery{
-		sess:     &db.Session{QualitySignalVersion: db.CurrentQualitySignalVersion},
-		state:    db.SessionSignalState{State: currentStateBlob(t), TranscriptRevision: "rev", SignalVersion: db.CurrentQualitySignalVersion},
-		hasState: true, revision: "rev",
-	}
-	delta, err := m.MaintainTx(t.Context(), q)
-	require.NoError(t, err)
-	require.Nil(t, delta)
-}
-
 func TestIncrementalMaintainerSequenceMetadataAndUnknown(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"Read", "Grep", "Glob"} {

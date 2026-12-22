@@ -3688,11 +3688,15 @@ func preprocessClaudeUserText(content string) (string, bool) {
 
 func isClaudeLocalCommand(content string) bool {
 	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
+	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
+		text = remainder
+	}
+	text = strings.TrimSpace(text)
 	// Skill prompts put command-message first and expect a reply.
 	return strings.HasPrefix(text, "<command-name>") && isCommandEnvelope(text) ||
-		strings.HasPrefix(text, "<bash-input>") ||
-		strings.HasPrefix(text, "<bash-stdout>") ||
-		strings.HasPrefix(text, "<bash-stderr>")
+		strings.HasPrefix(text, "<bash-input>") && strings.HasSuffix(text, "</bash-input>") ||
+		strings.HasPrefix(text, "<bash-stdout>") && strings.HasSuffix(text, "</bash-stdout>") ||
+		strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>")
 }
 
 // isCommandEnvelope returns true if the content is a pure

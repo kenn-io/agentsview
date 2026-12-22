@@ -273,10 +273,6 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 		lastTokensOrdinal = usage.Ordinal
 	}
 	for _, msg := range m.appended {
-		if msg.SourceSubtype == parser.SourceSubtypeLocalCommand {
-			// Recompute the outcome with the command excluded from the count.
-			return nil, nil
-		}
 		msgIndex++
 		if msg.IsSystem || msg.SourceSubtype == string(parser.SourceSubtypeToolResult) {
 			continue

@@ -228,14 +228,8 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 		lastActivity, _ = time.Parse(time.RFC3339Nano, *session.EndedAt)
 	}
 	lastRole, lastContent := ExtractLastMessageRole(messages)
-	messageCount := session.MessageCount
-	for _, message := range messages {
-		if message.SourceSubtype == parser.SourceSubtypeLocalCommand {
-			messageCount--
-		}
-	}
 	outcome := signals.ClassifyOutcomeAt(signals.OutcomeInput{
-		IsAutomated: session.IsAutomated, MessageCount: messageCount,
+		IsAutomated: session.IsAutomated, MessageCount: session.MessageCount,
 		EndedWithRole: lastRole, FinalFailureStreak: update.FinalFailureStreak,
 		LastAssistantText: lastContent, LastActivity: lastActivity,
 	}, now)

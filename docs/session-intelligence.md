@@ -112,8 +112,7 @@ The 0.23.0 classifier follows these rules:
 - Sessions that end on a user turn skew toward `abandoned`.
 - Sessions with a final failure streak of 3 or more skew toward `errored`.
 - Sessions that end on an assistant turn skew toward `completed`.
-- Claude Code local commands, such as `/exit`, `/cost`, and `!git status`, don't
-  count. A session that ends on one is judged by the message before it.
+- Claude Code local commands, such as `/exit`, `/cost`, and `!git status`, count toward session length but don’t determine who spoke last.
 
 The analytics dashboard aggregates these classifications into outcome
 distributions and completion rates by agent and by project.

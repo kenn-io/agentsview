@@ -5460,10 +5460,7 @@ func loadAutomatedSignalRefreshesTx(
 		phs[j] = "?"
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT s.id, s.is_automated,
-		        s.message_count - (SELECT COUNT(*) FROM messages m
-		                           WHERE m.session_id = s.id AND m.source_subtype = 'local_command'),
-		        s.ended_at,
+		`SELECT s.id, s.is_automated, s.message_count, s.ended_at,
 		        s.ended_with_role, s.final_failure_streak,
 		        s.signals_pending_since, s.has_tool_calls,
 		        s.tool_failure_signal_count, s.tool_retry_count,

@@ -12998,8 +12998,8 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 		{"bash", "<bash-input>git status</bash-input>", "assistant", "completed", false, false},
 		{"unanswered", command("exit"), "user", "abandoned", false, false},
 		{"skill", "<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", "user", "abandoned", false, false},
-		{"recent", command("exit"), "assistant", "completed", true, false},
-		{"append", command("exit"), "assistant", "completed", true, true},
+		{"recent", command("exit"), "assistant", "unknown", true, false},
+		{"append", command("exit"), "assistant", "unknown", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newEngineFixture(t)

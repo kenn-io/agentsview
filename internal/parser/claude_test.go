@@ -880,6 +880,9 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 		{"<bash-input>git status</bash-input>", SourceSubtypeLocalCommand},
 		{"<bash-stdout>clean</bash-stdout>", SourceSubtypeLocalCommand},
 		{"<bash-stderr>failed</bash-stderr>", SourceSubtypeLocalCommand},
+		{"<ide_opened_file>main.go</ide_opened_file>" + exit, SourceSubtypeLocalCommand},
+		{"<bash-stdout>clean</bash-stdout> explain this", ""},
+		{"<bash-input>git status", ""},
 		{"Explain " + exit, ""},
 		{exit + " explain this", ""},
 	} {
@@ -890,8 +893,8 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 			appended, _, _, err := extractMessagesFrom(t.Context(), entries, 1)
 			require.NoError(t, err)
 			for _, messages := range [][]ParsedMessage{full, appended} {
-				require.Len(t, messages, 1)
-				assert.Equal(t, tc.want, messages[0].SourceSubtype)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, tc.want, messages[len(messages)-1].SourceSubtype)
 			}
 		})
 	}

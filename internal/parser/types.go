@@ -1578,7 +1578,7 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
-// SourceSubtypeLocalCommand marks Claude Code commands that need no assistant reply.
+// SourceSubtypeLocalCommand marks Claude Code local slash commands, shell input, and shell output.
 const SourceSubtypeLocalCommand = "local_command"
 
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
