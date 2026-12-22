@@ -694,6 +694,10 @@ function findUnknownXmlCandidate(
   return undefined;
 }
 
+function renderSourceBlock(source: string): string {
+  return `<pre class="unknown-xml-block"><code>${escapeHTML(source)}</code></pre>`;
+}
+
 function unknownXmlBlockExtension(): TokenizerAndRendererExtension {
   return {
     name: "unknownXmlBlock",
@@ -729,8 +733,7 @@ function unknownXmlBlockExtension(): TokenizerAndRendererExtension {
     },
     renderer(token) {
       // The tokenizer sets text to raw; raw is the typed field.
-      const text = escapeHTML(token.raw.replace(/\n$/, "") + "\n");
-      return `<pre class="unknown-xml-block"><code>${text}</code></pre>\n`;
+      return renderSourceBlock(token.raw.replace(/\n$/, "") + "\n") + "\n";
     },
   };
 }
@@ -916,15 +919,7 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
-const FORMATTING_TAGS = new Set(["details", "summary", "p", "img"]);
-
-function isLiteralHtml(raw: string): boolean {
-  for (const match of raw.matchAll(XML_TAG_ESCAPE_RE)) {
-    const name = match[1]!.toLowerCase();
-    if (!FORMATTING_TAGS.has(name)) return true;
-  }
-  return /<[!?]/.test(raw.replace(XML_TAG_ESCAPE_RE, ""));
-}
+const LITERAL_TAG = /<(?!\/?(?:img|details|summary|p|br)(?=[\s/>]))[^<>]*/gi;
 
 function toEscapedTextToken(raw: string): MarkdownToken {
   return {
@@ -961,13 +956,15 @@ function escapeTokenValue(value: unknown): unknown {
 }
 
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
-  if (token.type === "html" && isLiteralHtml(token.raw)) {
+  if (token.type === "html") {
+    const shown = token.raw.replace(LITERAL_TAG, escapeHTML);
+    if (shown === token.raw) return token;
     if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
       return toEscapedTextToken(token.raw);
     }
     return {
       ...token,
-      text: `<pre class="unknown-xml-block"><code>${escapeHTML(token.raw.trimEnd())}</code></pre>`,
+      text: shown.trimStart().startsWith("&lt;") ? renderSourceBlock(token.raw.trimEnd()) : shown,
     };
   }
 

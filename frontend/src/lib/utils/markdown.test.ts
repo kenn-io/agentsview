@@ -148,6 +148,35 @@ describe("renderMarkdown", () => {
       expect(dom.textContent?.trim()).toBe(source);
     });
 
+    it("keeps disclosures interactive around literal HTML", () => {
+      const source = "<b>Example</b><script>alert(1)</script>";
+      const dom = parseHTML(
+        renderMarkdown("<details><summary>More</summary>" + source + "</details>"),
+      );
+      expect(dom.querySelector("details summary")?.textContent).toBe("More");
+      expect(dom.querySelector("details")?.textContent).toBe("More" + source);
+      expect(dom.querySelector("b, script")).toBeNull();
+    });
+
+    it("shows entities as typed in tags inside a paragraph", () => {
+      const source = '<span title="A &amp; B">Text</span>';
+      const dom = parseHTML(renderMarkdown("<p>" + source + "</p>"));
+      expect(dom.querySelector("p")?.textContent).toBe(source);
+    });
+
+    it("keeps line breaks in Markdown table cells", () => {
+      const dom = parseHTML(renderMarkdown("| Items |\n| --- |\n| one<br>two |"));
+      expect(dom.querySelector("td")?.innerHTML).toBe("one<br>two");
+    });
+
+    it("keeps an image in a centered paragraph and shows its link as text", () => {
+      const dom = parseHTML(
+        renderMarkdown('<p align="center"><a href="x"><img src="y.png"></a></p>'),
+      );
+      expect(dom.querySelector("p img")?.getAttribute("src")).toBe("y.png");
+      expect(dom.querySelector("p")?.textContent).toBe('<a href="x"></a>');
+    });
+
     it("renders formatting blocks even with tag names in attributes", () => {
       const details = '<details title="Use <span>"><summary>More</summary>Text</details>';
       const dom = parseHTML(renderMarkdown(details));
