@@ -181,7 +181,7 @@ carry no header and count as typed.
   counts and first messages. The command stays a prompt, and so does a message
   that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
   parser, but their transcripts were not checked for this record. Data version
-  244 reparses their sources in place. `TestTypedPrompt` covers full and
+  245 reparses their sources in place. `TestTypedPrompt` covers full and
   incremental parsing.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
@@ -909,6 +909,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
 - **Shell commands and review results (checked 2026-12-22):** Codex writes both
   as `user` messages, as reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335). A `!` command
@@ -928,7 +929,7 @@ fixtures retain this field; missing identities remain source-local.
   outside prompt counts and first messages. A message that only quotes an
   opening tag stays a prompt. Shapes come from the producer source and
   synthetic fixtures; no local rollout with either record was found. TraeX,
-  Augure Code, and Open Interpreter share the parser. Data version 244
+  Augure Code, and Open Interpreter share the parser. Data version 245
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
@@ -2433,6 +2434,11 @@ fixtures retain this field; missing identities remain source-local.
   records a thoughts-only or empty reply as a `gemini` message with empty
   `content`, and the queued tokens attach to it. Agentsview stores it as a
   hidden usage-only row.
+- **Tool failures:** In [tool-executor.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/tool-executor.ts#L471-L662),
+  `createErrorResponse` writes `functionResponse.response.error`.
+  `createCancelledResult` writes the same field and keeps `output` alongside
+  it when the tool produced output before cancellation.
+  `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -2482,7 +2488,7 @@ fixtures retain this field; missing identities remain source-local.
   without `displayContent` keep their full `content` as the prompt. Reported
   in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 244 reparses Gemini
+  sessions; no real recording was checked. Data version 245 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
@@ -3051,7 +3057,7 @@ and the file text goes to the attached row. Other v2 attachments keep their
 the hidden and attached rows. Reported in
 [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
 [#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
-ICodeMate share this decoder. Data version 244 reparses all four in place.
+ICodeMate share this decoder. Data version 245 reparses all four in place.
 `TestTypedPrompt` covers both layouts with the synthetic corpus input
 `opencode-typed.db`.
 
@@ -4153,7 +4159,7 @@ schemas keep their existing ordering behavior.
   row, outside prompt counts and first messages. The reply and its usage stay.
   Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
   a synthetic session; no real artifact was checked. Positron and Windsurf
-  share this decoding, but neither was checked for the flag. Data version 244
+  share this decoding, but neither was checked for the flag. Data version 245
   reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
@@ -4418,6 +4424,17 @@ schemas keep their existing ordering behavior.
   reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
   version 237 also records the expansion name on the user row so each
   invocation counts once, independently of the system row.
+- **User shell commands (2026-12-22):** Checked against Pi's
+  [message types](https://github.com/earendil-works/pi/blob/fae3cd3f980d74370c01f2e8569d2dd4bc48bad7/packages/coding-agent/src/core/messages.ts)
+  at `fae3cd3f980d74370c01f2e8569d2dd4bc48bad7` (`BashExecutionMessage`,
+  `bashExecutionToText`, `bashTruncationNote`). A `!` command is a `message`
+  entry with role `bashExecution` and the fields `command`, `output`,
+  `exitCode`, `cancelled`, `truncated`, `fullOutputPath`, `fullOutputError`,
+  and `excludeFromContext`. Pi sets `excludeFromContext` for `!!` commands and
+  keeps them from the model, so Agentsview omits them and links their children
+  to the nearest visible ancestor. Data version 241 reparses OMP, OMO,
+  StepCode, Direct API, and Prime Agent archives, and Pi sessions whose
+  transcripts may contain `bashExecution`.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the
@@ -4680,6 +4697,9 @@ schemas keep their existing ordering behavior.
   [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/chatRecordingService.ts)
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
+- **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
+  writes failures and cancellations to `functionResponse.response.error`.
+  Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
   cached-content, thoughts, and total tokens. Streaming records may repeat
   cumulative values, so Agentsview aggregates carefully. Price is
@@ -4726,7 +4746,7 @@ schemas keep their existing ordering behavior.
   messages skip the hidden and attached rows. Reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 244 reparses Qwen
+  sessions; no real recording was checked. Data version 245 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
@@ -5620,7 +5640,13 @@ schemas keep their existing ordering behavior.
   `https://github.com/aws/amazon-q-developer-cli.git` at
   `15cc8f3cd18c4272925ce1c7053268eedff1ea0a`, but its pinned
   [conversation migration](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/database/sqlite_migrations/007_conversations_table.sql)
-  does not establish either Kiro generation. Useful independent format
+  does not establish either Kiro generation. For SQLite user turns, the
+  parser follows Amazon Q Developer CLI’s [message types](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/message.rs)
+  for `ToolUseResults`, `CancelledToolUses`, and the `Success` and `Error`
+  statuses. Its [shell tool](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/tools/execute/mod.rs#L150-L164)
+  returns `exit_status`, `stdout`, and `stderr` in a `Json` block.
+  No output from a current Kiro release was checked for these SQLite fields.
+  Useful independent format
   evidence can be cloned from `https://github.com/ingo-eichhorst/Irrlicht.git`
   at `12375a273a289c131a45b4fd3eb1ad6483b4e9d4`; see its pinned
   [Kiro JSONL parser](https://github.com/ingo-eichhorst/Irrlicht/blob/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/core/adapters/inbound/agents/kirocli/parser.go),
@@ -6919,6 +6945,18 @@ schemas keep their existing ordering behavior.
   that gptme removes before sending the model to the API. Agentsview strips
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
+- **Tool output:** gptme writes tool output as `system` messages; its only
+  roles are `system`, `user`, and `assistant`. Injected `system` messages can
+  carry `pinned`, `hide`, or `ui_only`, each written only when true. Agentsview
+  skips `system` messages with any of these flags and stores the rest as tool
+  output, including notices gptme leaves unmarked. Verified 2026-12-22 against
+  gptme commit `e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5`:
+  [roles](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L563),
+  [flags](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L658-L679),
+  and
+  [tool results](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/tools/base.py#L1043).
+  Parser data version 242 reparses unchanged gptme sources in place to import
+  this output without changing source or session identities.
 - **Agentsview:** `internal/parser/gptme.go` and
   `internal/parser/gptme_provider.go`.
 
