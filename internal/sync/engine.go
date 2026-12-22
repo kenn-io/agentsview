@@ -1975,6 +1975,11 @@ func (e *Engine) SyncPathsContext(ctx context.Context, paths []string) error {
 	return e.syncPathsContext(ctx, paths, false)
 }
 
+// TrySyncPathsContext syncs changed paths without waiting for another sync.
+func (e *Engine) TrySyncPathsContext(ctx context.Context, paths []string) error {
+	return e.syncPathsWithLockContext(ctx, paths, false, true, e.lockLiveSync)
+}
+
 // ReparsePathsContext fully parses only the selected sources, retaining the
 // normal publication rules and bounded-memory staging for large Codex files.
 func (e *Engine) ReparsePathsContext(ctx context.Context, paths []string) error {
@@ -14959,6 +14964,11 @@ func (e *Engine) SyncSingleSessionContext(
 	ctx context.Context, sessionID string,
 ) (err error) {
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
+}
+
+// TrySyncSingleSessionContext reparses one session without waiting for another sync.
+func (e *Engine) TrySyncSingleSessionContext(ctx context.Context, sessionID string) error {
+	return e.syncSingleSessionContext(ctx, sessionID, true, false, true)
 }
 
 // ErrSourceFileNotFound indicates that a session's source could not be found.

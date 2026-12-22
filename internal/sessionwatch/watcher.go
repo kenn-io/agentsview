@@ -5,6 +5,7 @@ package sessionwatch
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"slices"
@@ -238,20 +239,20 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 				if mtime == 0 || mtime == checkedMtime {
 					continue
 				}
-				checkedMtime = mtime
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
-				if err := w.engine.SyncPathsContext(ctx, []string{sourcePath}); err != nil {
-					log.Printf("watch sync error: %v", err)
+				if err := w.engine.TrySyncPathsContext(ctx, []string{sourcePath}); err != nil {
+					if !errors.Is(err, sync.ErrSyncInProgress) {
+						log.Printf("watch sync error: %v", err)
+					}
+					continue
 				}
+				checkedMtime = mtime
 			case <-ticker.C:
 			}
 
-			path := sourcePath
 			changed := w.checkDBForChanges(ctx, sessionID, &lastCount, &lastDBVersion,
 				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree)
-			if path != sourcePath {
-				checkedMtime = 0
-			} else if changed && syncMtime != 0 {
+			if changed && syncMtime != 0 {
 				// Don't schedule a fallback for the write we just synced.
 				lastFileMtime = syncMtime
 			}
@@ -382,13 +383,15 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	// sync.
 	if !fileMtimeChangedAt.IsZero() &&
 		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
-		*fileMtimeChangedAt = time.Time{}
-		if err := w.engine.SyncSingleSessionContext(
+		if err := w.engine.TrySyncSingleSessionContext(
 			ctx, sessionID,
 		); err != nil {
-			log.Printf("watch sync error: %v", err)
+			if !errors.Is(err, sync.ErrSyncInProgress) {
+				log.Printf("watch sync error: %v", err)
+			}
 			return changed
 		}
+		*fileMtimeChangedAt = time.Time{}
 		// Re-check the DB after syncing.
 		if tree {
 			after, _ := checkTree()
