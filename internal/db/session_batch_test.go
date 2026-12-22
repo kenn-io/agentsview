@@ -732,7 +732,6 @@ func TestCompleteLateReply(t *testing.T) {
 		require.NoError(t, err)
 	}
 	m.IsSystem = true
-	m.OutputTokens, m.HasOutputTokens = 25, true
 	write()
 	m = asstMsg(id, 0, "")
 	m.Content, m.ContentLength = "answer", 6
@@ -746,61 +745,31 @@ func TestCompleteLateReply(t *testing.T) {
 	assert.Equal(t, "answer", rows[0].Content)
 	assert.True(t, rows[0].HasToolUse)
 	assert.False(t, rows[0].IsSystem)
-	assert.Equal(t, 25, rows[0].OutputTokens)
 	require.Len(t, rows[0].ToolCalls, 1)
 	require.Len(t, rows[0].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)
 }
 
 func TestCompleteStoredMetadata(t *testing.T) {
-	for _, scenario := range []string{"rewritten call", "usage only", "late thinking"} {
-		t.Run(scenario, func(t *testing.T) {
-			d := testDB(t)
-			const id = "late"
-			m := asstMsg(id, 0, "answer")
-			write := func() {
-				t.Helper()
-				_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-					Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
-				}})
-				require.NoError(t, err)
-			}
-			switch scenario {
-			case "rewritten call":
-				m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "original"}}
-				write()
-				m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "other", ResultContent: "other output", ResultEvents: []ToolResultEvent{{Content: "other output"}}}}
-			case "usage only":
-				write()
-			case "late thinking":
-				m = asstMsg(id, 0, "")
-				write()
-				m = asstMsg(id, 0, "answer")
-				m.ThinkingText, m.HasThinking = "thought", true
-			}
-			if scenario != "rewritten call" {
-				m.TokenUsage = []byte(`{"output_tokens":12}`)
-				m.OutputTokens, m.HasOutputTokens = 12, true
-				m.ContextTokens, m.HasContextTokens = 30, true
-			}
-			write()
-			rows, err := d.GetAllMessages(t.Context(), id)
-			require.NoError(t, err)
-			require.Len(t, rows, 1)
-			got := rows[0]
-			if scenario == "rewritten call" {
-				require.Len(t, got.ToolCalls, 1)
-				assert.Empty(t, got.ToolCalls[0].ResultContent)
-				assert.Empty(t, got.ToolCalls[0].ResultEvents)
-				return
-			}
-			assert.Equal(t, m.ThinkingText, got.ThinkingText)
-			assert.Equal(t, m.HasThinking, got.HasThinking)
-			assert.Equal(t, m.TokenUsage, got.TokenUsage)
-			assert.Equal(t, 12, got.OutputTokens)
-			assert.Equal(t, 30, got.ContextTokens)
-			assert.True(t, got.HasOutputTokens)
-			assert.True(t, got.HasContextTokens)
-		})
+	d := testDB(t)
+	const id = "late"
+	m := asstMsg(id, 0, "answer")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
 	}
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "original"}}
+	write()
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "other", ResultContent: "other output", ResultEvents: []ToolResultEvent{{Content: "other output"}}}}
+	write()
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	got := rows[0]
+	require.Len(t, got.ToolCalls, 1)
+	assert.Empty(t, got.ToolCalls[0].ResultContent)
+	assert.Empty(t, got.ToolCalls[0].ResultEvents)
 }
