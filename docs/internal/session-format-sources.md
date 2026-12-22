@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # Session Format Source Inventory
@@ -5316,7 +5316,10 @@ schemas keep their existing ordering behavior.
   does not provide authoritative token, cache, reasoning, credit, or cost
   data.
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
-  display and the importer does not claim billing completeness.
+  display and the importer does not claim billing completeness. Imports are
+  untrusted input, so a parent chain that revisits a node stops at the repeat
+  and keeps the nodes reached before it
+  (`TestParseChatGPTConversation_ParentCycle`).
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
   `internal/importer/browser_requests/chatgpt.txt` and
   `frontend/chrome-extension/chatgpt_fetch.js`. The contributor reports live

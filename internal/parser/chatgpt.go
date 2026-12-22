@@ -234,7 +234,9 @@ func convertChatGPTConversation(
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
-// then reverses to get chronological order.
+// then reverses to get chronological order. Imports are untrusted
+// input, so a parent chain that revisits a node stops there and keeps
+// the nodes reached so far instead of looping forever.
 func linearizeDAG(
 	mapping map[string]chatGPTNode,
 	currentNode string,
@@ -244,12 +246,14 @@ func linearizeDAG(
 	}
 
 	chain := make([]chatGPTNode, 0)
+	seen := make(map[string]bool)
 	nodeID := currentNode
 	for {
 		node, ok := mapping[nodeID]
-		if !ok {
+		if !ok || seen[nodeID] {
 			break
 		}
+		seen[nodeID] = true
 		chain = append(chain, node)
 		if node.Parent == nil || *node.Parent == "" {
 			break
