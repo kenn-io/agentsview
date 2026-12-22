@@ -67,6 +67,12 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
+      # Match the flags of the Linux test job that saves this Go cache.
+      - name: Prepare SQLite header
+        run: |
+          make sqlite-vec-header
+          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include -DSQLITE_NO_SYNC" >> "$GITHUB_ENV"
+
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 

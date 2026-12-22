@@ -71,7 +71,7 @@ func TestEnsureSchemaUpgradesOldPricingLayout(t *testing.T) {
 	columns, err := readColumns(ctx, conn)
 	require.NoError(t, err)
 	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
-		assert.Equal(t, tNullTime, columns[table]["updated_at"], table)
+		assert.Equal(t, tNullTime, columns[table]["updated_at"].typ, table)
 		assert.NotContains(t, columns[table], "updated_at_text", table)
 	}
 }

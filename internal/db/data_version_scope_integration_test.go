@@ -4000,7 +4000,7 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(243))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(244))
 	ctx := t.Context()
 	root := t.TempDir()
 	const id = "c0000000-0000-4000-8000-000000000242"
@@ -4015,7 +4015,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	var session string
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions").Scan(&session))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=''; UPDATE sessions SET data_version=242; PRAGMA user_version=242`)
+		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=''; UPDATE sessions SET data_version=243; PRAGMA user_version=243`)
 		return err
 	}))
 	path := database.Path()
