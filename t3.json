@@ -2,12 +2,6 @@
   "$schema": "https://t3.codes/schema/t3.json",
   "scripts": [
     {
-      "name": "roborev init",
-      "command": "roborev init",
-      "icon": "configure",
-      "runOnWorktreeCreate": true
-    },
-    {
       "name": "Clean",
       "command": "make clean-worktree",
       "icon": "build",

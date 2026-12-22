@@ -700,7 +700,7 @@ clean-worktree: ensure-embed-dir
 	rm -f custom-gcl
 	rm -rf dist $(SQLITE_INCLUDE_DIR) .golangci-cache frontend/dist desktop/src-tauri/target
 	rm -rf frontend/node_modules desktop/node_modules docs/screenshots/node_modules docs/.venv
-	git clean -fdX -- internal/web/dist
+	find internal/web/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
 
 docs-install:
 	cd docs && uv sync --frozen --no-dev
