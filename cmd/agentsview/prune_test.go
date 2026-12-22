@@ -101,7 +101,7 @@ func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Equal(t, "claude", session.Agent)
 	assert.Equal(t, new(claude), session.FilePath)
-	assert.Contains(t, out.String(), "Deleted 1 sessions, removed 0 files (0 B reclaimed), left 1 source file in place")
+	assert.Contains(t, out.String(), "Deleted 1 session, removed 0 files (0 B reclaimed), left 1 source file in place")
 }
 
 func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
@@ -352,7 +352,7 @@ func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
 	require.NoError(t, pruner.Prune(t.Context(), cfg), "Prune")
 
 	out := buf.String()
-	assert.Contains(t, out, "Found 1 sessions",
+	assert.Contains(t, out, "Found 1 session (",
 		"expected 1 match (oneshot only)")
 }
 
@@ -367,7 +367,7 @@ func TestPruner_PruneScenarios(t *testing.T) {
 		{
 			name:       "dry run",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: true},
-			wantOutput: []string{"Dry run", "Found 1 sessions"},
+			wantOutput: []string{"Dry run", "Found 1 session ("},
 			wantKept:   true,
 		},
 		{
@@ -387,13 +387,13 @@ func TestPruner_PruneScenarios(t *testing.T) {
 			name:       "confirm delete",
 			input:      "y\n",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}},
-			wantOutput: []string{"Deleted 1 sessions"},
+			wantOutput: []string{"Deleted 1 session,"},
 			wantKept:   false,
 		},
 		{
 			name:       "yes flag skips prompt",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true},
-			wantOutput: []string{"Deleted 1 sessions"},
+			wantOutput: []string{"Deleted 1 session,"},
 			wantKept:   false,
 		},
 	}

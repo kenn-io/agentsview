@@ -108,9 +108,9 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	filesRemoved, bytesReclaimed := deleteFiles(removable)
 
 	fmt.Fprintf(p.Out,
-		"\nDeleted %d sessions, removed %d files"+
+		"\nDeleted %d session%s, removed %d files"+
 			" (%s reclaimed)",
-		deleted, filesRemoved, formatBytes(bytesReclaimed),
+		deleted, pluralSuffix(deleted), filesRemoved, formatBytes(bytesReclaimed),
 	)
 	if filesKept > 0 {
 		writeKeptFiles(p.Out, "left", filesKept)
@@ -154,8 +154,8 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) in
 	sort.Strings(projects)
 
 	fmt.Fprintf(w,
-		"Found %d sessions (%s on disk)",
-		len(sessions), formatBytes(totalSize),
+		"Found %d session%s (%s on disk)",
+		len(sessions), pluralSuffix(len(sessions)), formatBytes(totalSize),
 	)
 	if trashed > 0 {
 		fmt.Fprintf(w, ", %d in trash", trashed)
