@@ -23,7 +23,7 @@ import (
 // writes). The format is Markdown-derived, so roles are reconstructed
 // from line prefixes (lower fidelity than the JSONL agents):
 //
-//   - "#### <text>"           -> a user prompt (Markdown h4).
+//   - "#### <text>  "         -> a user prompt with a Markdown hard break.
 //   - plain text after a turn -> assistant response.
 //   - "> <text>"              -> aider tool/edit output (every aider
 //     tool/warning/error line is blockquoted).
@@ -248,7 +248,7 @@ func pushUniqueAider(v []string, s string) []string {
 // parseAiderTurns reconstructs turns from a single run body. It is an
 // anchored state machine, not per-line role guessing:
 //
-//   - "#### " (or a bare "####")    -> user channel.
+//   - "#### <text>  "               -> user channel.
 //   - "> " (or a bare ">")          -> tool channel.
 //   - blank lines                   -> continue the current channel.
 //   - everything else               -> assistant channel (the default).
@@ -263,6 +263,7 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 	const (
 		chanNone = iota
 		chanUser
+		chanBlank
 		chanAssistant
 		chanTool
 	)
@@ -282,13 +283,13 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 		}
 		text := strings.TrimSpace(strings.Join(buf, "\n"))
 		buf = buf[:0]
-		// Keep empty user turns (aider writes "#### " for empty input);
+		// Keep empty user turns (Aider writes "<blank>" for empty input);
 		// drop empty assistant/tool noise.
-		if text == "" && curChan != chanUser {
+		if text == "" && curChan != chanUser && curChan != chanBlank {
 			return
 		}
 		role := RoleAssistant
-		if curChan == chanUser {
+		if curChan == chanUser || curChan == chanBlank {
 			role = RoleUser
 		}
 		// Tool output stays visible as assistant text because aider has no
@@ -314,11 +315,13 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 		var lineChan int
 		var content string
 		switch {
-		case strings.HasPrefix(line, "#### "):
+		case strings.HasPrefix(line, "#### ") && strings.HasSuffix(line, "  "):
 			lineChan = chanUser
 			content = strings.TrimRight(line[len("#### "):], " \t")
-		case line == "####":
-			lineChan = chanUser
+			if content == "<blank>" {
+				lineChan = chanBlank
+				content = ""
+			}
 		case strings.HasPrefix(line, "> "):
 			lineChan = chanTool
 			content = line[len("> "):]
@@ -340,7 +343,7 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 			content = line
 		}
 
-		if lineChan != curChan {
+		if lineChan != curChan || lineChan == chanBlank {
 			flush()
 			curChan = lineChan
 		}

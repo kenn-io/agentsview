@@ -30,7 +30,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 				require.NoError(t, os.MkdirAll(dir, 0o755))
 				require.NoError(t, os.WriteFile(
 					filepath.Join(dir, aiderHistoryFile),
-					[]byte("# aider chat started at 2026-07-14 12:00:00\n#### hello\nworld\n"),
+					[]byte("# aider chat started at 2026-07-14 12:00:00\n#### hello  \nworld\n"),
 					0o600,
 				))
 			}

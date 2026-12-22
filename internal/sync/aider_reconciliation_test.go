@@ -22,7 +22,7 @@ func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testi
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	require.NoError(t, os.WriteFile(
 		historyPath,
-		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt\nanswer\n"),
+		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"),
 		0o644,
 	))
 	expectedRawID, ok := parser.AiderRawIDAt(historyPath, 0)
@@ -69,7 +69,7 @@ func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
 		history.WriteString("# aider chat started at 2026-06-09 14:01:00\n")
 		history.WriteString("#### prompt ")
 		history.WriteString(strings.Repeat("x", i%17+1))
-		history.WriteString("\nanswer\n")
+		history.WriteString("  \nanswer\n")
 	}
 	require.NoError(t, os.WriteFile(
 		filepath.Join(repo, parser.AiderHistoryFileName()),
@@ -98,9 +98,9 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	firstRun := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### keep this run\nkept answer\n"
+		"#### keep this run  \nkept answer\n"
 	secondRun := "# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### delete this run\ndeleted answer\n"
+		"#### delete this run  \ndeleted answer\n"
 	require.NoError(t, os.WriteFile(historyPath, []byte(firstRun+secondRun), 0o644))
 	survivingRawID, ok := parser.AiderRawIDAt(historyPath, 0)
 	require.True(t, ok)
@@ -138,9 +138,9 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	runs := []string{
-		"# aider chat started at 2026-06-09 14:01:00\n#### first run\nfirst answer\n",
-		"# aider chat started at 2026-06-09 15:30:00\n#### deleted run\ndeleted answer\n",
-		"# aider chat started at 2026-06-09 16:45:00\n#### shifted run\nshifted answer\n",
+		"# aider chat started at 2026-06-09 14:01:00\n#### first run  \nfirst answer\n",
+		"# aider chat started at 2026-06-09 15:30:00\n#### deleted run  \ndeleted answer\n",
+		"# aider chat started at 2026-06-09 16:45:00\n#### shifted run  \nshifted answer\n",
 	}
 	require.NoError(t, os.WriteFile(historyPath, []byte(strings.Join(runs, "")), 0o644))
 	deletedRawID, ok := parser.AiderRawIDAt(historyPath, 1)
