@@ -164,3 +164,39 @@ func TestParseKiroSQLiteSessionRejectsMalformedPayload(t *testing.T) {
 	)
 	require.Error(t, err, "expected malformed payload error")
 }
+
+func TestParseKiroSQLiteToolResults(t *testing.T) {
+	path, db := newKiroSQLiteTestDB(t)
+	seedKiroSQLiteSession(t, db, "/workspace/project", "tools", `{"history":[
+		{"user":{"content":{"Prompt":{"prompt":"Run it"}}},
+		 "assistant":{"ToolUse":{"tool_uses":[{"id":"a","name":"execute_bash"}]}}},
+		{"user":{"content":{"ToolUseResults":{"tool_use_results":[
+			{"tool_use_id":"a","status":"Success","content":[{"Text":"output"},{"Json":{"exit":0}}]}
+		]}}},"assistant":{"ToolUse":{"tool_uses":[{"id":"b","name":"execute_bash"}]}}},
+		{"user":{"content":{"CancelledToolUses":{"prompt":"Stop here","tool_use_results":[
+			{"tool_use_id":"b","status":"Error","content":[{"Text":"Cancelled"}]}
+		]}}}}
+	]}`, 1000, 2000)
+
+	sess, msgs, err := parseKiroSQLiteSession(t.Context(), path, "tools", "test")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "kiro:tools", sess.ID)
+	assert.Equal(t, KiroSQLiteVirtualPath(path, "tools"), sess.File.Path)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	require.Len(t, msgs, 5)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "Bash", msgs[1].ToolCalls[0].Category)
+	assert.Empty(t, msgs[2].Content)
+	require.Len(t, msgs[2].ToolResults, 1)
+	result := msgs[2].ToolResults[0]
+	assert.Equal(t, "a", result.ToolUseID)
+	assert.Equal(t, "completed", result.Status)
+	assert.Equal(t, "output\n"+`{"exit":0}`, result.DecodedContent())
+	assert.Equal(t, "Stop here", msgs[4].Content)
+	require.Len(t, msgs[4].ToolResults, 1)
+	cancelled := msgs[4].ToolResults[0]
+	assert.Equal(t, "b", cancelled.ToolUseID)
+	assert.Equal(t, "errored", cancelled.Status)
+	assert.Equal(t, "Cancelled", cancelled.DecodedContent())
+}
