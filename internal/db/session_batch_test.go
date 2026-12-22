@@ -773,3 +773,24 @@ func TestCompleteStoredMetadata(t *testing.T) {
 	assert.Empty(t, got.ToolCalls[0].ResultContent)
 	assert.Empty(t, got.ToolCalls[0].ResultEvents)
 }
+
+func TestCompleteStoredRowsRejectsEditedReply(t *testing.T) {
+	d := testDB(t)
+	const id = "amp-edited"
+	original := asstMsg(id, 0, "I will delete nothing.")
+	edited := asstMsg(id, 0, "Removing the build directory.")
+	edited.HasToolUse = true
+	edited.ToolCalls = []ToolCall{{ToolName: "Bash", ToolUseID: "delete", ResultEvents: []ToolResultEvent{{Content: "done"}}}}
+	for _, m := range []Message{original, edited} {
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, original.Content, rows[0].Content)
+	assert.False(t, rows[0].HasToolUse)
+	assert.Empty(t, rows[0].ToolCalls)
+}

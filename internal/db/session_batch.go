@@ -983,33 +983,34 @@ func completeStoredMessagesTx(
 			continue
 		}
 		var id int64
-		var stored, thinking, model, sourceUUID, sourceParentUUID string
+		var role, stored, thinking, model, sourceUUID, sourceParentUUID string
 		var dialogue *string
 		var dialogueIsContent, isSystem, hasToolUse bool
 		var contentLength int
 		err := tx.QueryRow(
-			`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
+			`SELECT id, role, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
 			        dialogue_text, dialogue_is_content, is_system, has_tool_use
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
-		).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
+		).Scan(&id, &role, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
 			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return 0, fmt.Errorf(
-				"completing message for %s ordinal %d: %w",
-				sessionID, m.Ordinal, err,
-			)
+			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
+		}
+		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
+		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
+		if role != m.Role || !(sameSource || stored == "" || stored == m.Content || replaceText) {
+			m.ToolCalls, m.HasToolUse = nil, false
 		}
 		added, err := completeStoredCallsTx(tx, id, m)
 		if err != nil {
 			return 0, fmt.Errorf("completing calls for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
-		replaceText := CompletesStoredText(stored, m) || stored == "" && m.Content != ""
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
 		if !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
@@ -1032,10 +1033,7 @@ func completeStoredMessagesTx(
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
 			dialogue, dialogueIsContent, isSystem, toolUse, id,
 		); err != nil {
-			return 0, fmt.Errorf(
-				"completing message for %s ordinal %d: %w",
-				sessionID, m.Ordinal, err,
-			)
+			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		completed++
 	}
