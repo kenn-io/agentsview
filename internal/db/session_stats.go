@@ -4,6 +4,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -443,7 +444,7 @@ func windowBounds(
 			to = to.AddDate(0, 0, 1)
 			if to.Year() > 9999 {
 				return time.Time{}, time.Time{}, 0,
-					fmt.Errorf("until date must be before 9999-12-31")
+					errors.New("until date must be before 9999-12-31")
 			}
 		}
 	}
