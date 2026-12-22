@@ -661,7 +661,7 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 				require.NoError(t, err)
 				assert.False(t, d.HasCJKFTS(t.Context()))
 				_, err = d.SearchContent(t.Context(), filter)
-				require.ErrorIs(t, err, errFTSUnavailable)
+				require.ErrorIs(t, err, ErrSearchRebuilding)
 				substring := filter
 				substring.Mode = "substring"
 				content, err := d.SearchContent(t.Context(), substring)

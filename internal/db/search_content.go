@@ -1673,11 +1673,12 @@ const SearchRebuildReason = "AgentsView is rebuilding its search index after an 
 // rebuild finishes.
 var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes.")
 
-func (db *DB) ftsUnavailableError() error {
-	if db.BlockingSearchRepairPending() {
+// FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
+func (db *DB) FTSUnavailableError(fallback error) error {
+	if db != nil && db.BlockingSearchRepairPending() {
 		return ErrSearchRebuilding
 	}
-	return errFTSUnavailable
+	return fallback
 }
 
 // searchContentFTS uses messages_fts for fast tokenized matching over
@@ -1694,7 +1695,7 @@ func (db *DB) searchContentFTS(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, db.ftsUnavailableError()
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
@@ -2368,7 +2369,7 @@ func (db *DB) searchContentHybrid(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, db.ftsUnavailableError()
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)

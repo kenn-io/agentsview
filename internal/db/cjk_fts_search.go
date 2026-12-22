@@ -31,7 +31,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 		plain: StripFTSQuotes(prepared),
 	}
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
-		return messageFTSQuery{}, errFTSUnavailable
+		return messageFTSQuery{}, ErrSearchRebuilding
 	}
 	if prepared == "" || !cjk {
 		return query, nil
