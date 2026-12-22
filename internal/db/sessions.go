@@ -832,29 +832,50 @@ func (db *DB) ListSessions(
 		}
 	}
 
-	// Paginated results
-	cursorArgs := append([]any{}, args...)
-	pageBuilder := NewQueryBuilder(dialect, len(args))
-	cursorWhere := where
+	var vals []any
 	if f.Cursor != "" {
-		vals, err := CursorPredicateValues(cur, rs)
+		var err error
+		vals, err = CursorPredicateValues(cur, rs)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		cursorWhere += " AND " + pageBuilder.CursorPredicate(
-			rs, f, vals, cur.ID,
-		)
 	}
 
 	columns := sessionBaseCols
 	if f.IncludeSource {
 		columns += ", file_path, file_size, local_modified_at"
 	}
-	query := "SELECT " + columns +
-		" FROM sessions WHERE " + cursorWhere + " " +
-		pageBuilder.OrderByClause(rs, f) + " " +
-		pageBuilder.Limit(f.Limit+1)
-	cursorArgs = append(cursorArgs, pageBuilder.Args()...)
+	var cursorArgs []any
+	pageSQL := func(cols, predicate string, terms []ResolvedSort) string {
+		cursorArgs = append(cursorArgs, args...)
+		b := NewQueryBuilder(dialect, len(cursorArgs))
+		if f.Cursor != "" {
+			predicate += " AND " + b.CursorPredicate(terms, f, vals, cur.ID)
+		}
+		sql := "SELECT " + cols + " FROM sessions WHERE " + predicate + " " +
+			b.OrderByClause(terms, f) + " " + b.Limit(f.Limit+1)
+		cursorArgs = append(cursorArgs, b.Args()...)
+		return sql
+	}
+
+	var query string
+	if rs[0].Sort.key == "recent" {
+		// Only sessions without an end time need a message lookup. Take a
+		// page from each group so the larger group can walk the time index.
+		ended := append([]ResolvedSort(nil), rs...)
+		ended[0].Sort.expr = func(*QueryBuilder, SessionFilter) string {
+			return sqliteInstant(activityCoalesceSQLite)
+		}
+		withEnd := pageSQL("id", where+" AND ended_at IS NOT NULL AND ended_at != ''", ended)
+		withoutEnd := pageSQL("id", where+" AND (ended_at IS NULL OR ended_at = '')", rs)
+		b := NewQueryBuilder(dialect, len(cursorArgs))
+		query = "SELECT " + columns + " FROM sessions WHERE id IN (" +
+			"SELECT id FROM (" + withEnd + ") UNION ALL SELECT id FROM (" + withoutEnd + ")) " +
+			b.OrderByClause(rs, f) + " " + b.Limit(f.Limit+1)
+		cursorArgs = append(cursorArgs, b.Args()...)
+	} else {
+		query = pageSQL(columns, where, rs)
+	}
 
 	rows, err := db.getReader().QueryContext(ctx, query, cursorArgs...)
 	if err != nil {

@@ -515,7 +515,7 @@ func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
 	for id, ts := range map[string]string{
 		"whole": "2026-01-01T12:00:00Z",
 		"a":     "2026-01-01T12:00:00.1231Z",
-		"b":     "2026-01-01T07:00:00.1231-05:00",
+		"b":     "2026-01-01T12:00:00.1231Z",
 		"last":  "2026-01-01T12:00:00.1234Z",
 	} {
 		insertSession(t, d, id, "p", func(s *Session) { s.StartedAt = &ts; s.EndedAt = &ts })

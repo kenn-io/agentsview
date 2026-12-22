@@ -24,7 +24,7 @@ func TestOrderByClause_MultiKey(t *testing.T) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	assert.Equal(t,
 		"ORDER BY message_count ASC, "+
-			"agentsview_timestamp_unix_micro(COALESCE(NULLIF(started_at, ''), created_at)) DESC, id DESC",
+			"rtrim(COALESCE(NULLIF(started_at, ''), created_at), 'Z') DESC, id DESC",
 		b.OrderByClause(rs, SessionFilter{}))
 
 	bpg := NewQueryBuilder(PostgresQueryDialect(), 0)
@@ -52,9 +52,9 @@ func TestCursorPredicate_MultiKey(t *testing.T) {
 	gotSQLite := b.CursorPredicate(rs, SessionFilter{}, values, "sid")
 	assert.Equal(t, "((message_count > ?) OR "+
 		"(message_count = ? AND "+
-		"agentsview_timestamp_unix_micro(COALESCE(NULLIF(started_at, ''), created_at)) < agentsview_timestamp_unix_micro(?)) OR "+
+		"rtrim(COALESCE(NULLIF(started_at, ''), created_at), 'Z') < rtrim(?, 'Z')) OR "+
 		"(message_count = ? AND "+
-		"agentsview_timestamp_unix_micro(COALESCE(NULLIF(started_at, ''), created_at)) = agentsview_timestamp_unix_micro(?) AND id < ?))",
+		"rtrim(COALESCE(NULLIF(started_at, ''), created_at), 'Z') = rtrim(?, 'Z') AND id < ?))",
 		gotSQLite)
 	// Six bound params: one comparison at level 0, two at level 1, three at
 	// level 2 (the id tie-break being the last).
@@ -79,6 +79,6 @@ func TestCursorPredicate_SingleKeyRecent(t *testing.T) {
 	got := b.CursorPredicate(rs, SessionFilter{}, []any{"2024-05-01T00:00:00Z"}, "sid")
 	activity := recentExpr(b, SessionFilter{})
 	assert.Equal(t,
-		"(("+activity+" < agentsview_timestamp_unix_micro(?)) OR ("+activity+" = agentsview_timestamp_unix_micro(?) AND id < ?))",
+		"(("+activity+" < rtrim(?, 'Z')) OR ("+activity+" = rtrim(?, 'Z') AND id < ?))",
 		got)
 }
