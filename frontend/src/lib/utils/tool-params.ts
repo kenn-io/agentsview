@@ -84,7 +84,7 @@ export function bashCommandText(params: Params): string | null {
   return paramText(cmd);
 }
 
-function capLines(text: string, limit = MAX_DIFF_LINES): string {
+function capLines(text: string, limit: number): string {
   const lines = text.split("\n");
   if (lines.length <= limit) return text;
   return lines.slice(0, limit).join("\n") + `\n... (${lines.length} lines total)`;

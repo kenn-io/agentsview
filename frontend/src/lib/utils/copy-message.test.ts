@@ -3,6 +3,22 @@ import { formatMessageForCopy } from "./copy-message.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 
 describe("formatMessageForCopy", () => {
+  it.each(["Task", "Agent"])("copies the prompt for a %s call", (tool) => {
+    const message = {
+      content: "[Task: Inspect the project]",
+      tool_calls: [
+        {
+          tool_name: tool,
+          category: tool,
+          input_json: JSON.stringify({
+            description: "Inspect the project",
+            prompt: "Read every file.\nReport the result.",
+          }),
+        },
+      ],
+    } as Message;
+    expect(formatMessageForCopy(message)).toContain("Read every file.\nReport the result.");
+  });
   it.each(["Write", "Edit"])("copies all lines of a long %s input", (tool) => {
     const content = [
       ...Array.from({ length: 249 }, (_, i) => `option_${i} = true`),
