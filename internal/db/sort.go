@@ -340,8 +340,8 @@ func typedCursorValue(value string, kind valueKind) (any, error) {
 }
 
 func tsValue(s *Session, _ SessionFilter) (string, bool) {
-	if s.ActivityAt != "" {
-		return s.ActivityAt, true
+	if s.activityAt != "" {
+		return s.activityAt, true
 	}
 	v := s.CreatedAt
 	if s.StartedAt != nil && *s.StartedAt != "" {

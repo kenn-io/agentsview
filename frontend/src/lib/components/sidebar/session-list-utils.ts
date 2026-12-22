@@ -243,7 +243,8 @@ function emitGroupItems(
 
   // Sort each child group most-recent-first so the sidebar
   // matches the main session list ordering convention.
-  const byRecencyDesc = (a: SessionGroupInput, b: SessionGroupInput) => recencyKey(b) - recencyKey(a);
+  const byRecencyDesc = (a: SessionGroupInput, b: SessionGroupInput) =>
+    recencyKey(b) - recencyKey(a);
   continuations.sort(byRecencyDesc);
   subagents.sort(byRecencyDesc);
   teammates.sort(byRecencyDesc);

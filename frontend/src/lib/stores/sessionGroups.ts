@@ -261,7 +261,9 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
   for (const group of groupMap.values()) {
     if (group.sessions.length > 1) {
       group.sessions.sort((a, b) => {
-        return (Date.parse(a.started_at ?? "") || 0) - (Date.parse(b.started_at ?? "") || 0);
+        const ta = a.started_at ?? "";
+        const tb = b.started_at ?? "";
+        return ta < tb ? -1 : ta > tb ? 1 : 0;
       });
     }
 

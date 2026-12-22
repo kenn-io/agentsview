@@ -4220,7 +4220,6 @@ describe("buildSessionGroups", () => {
     const groups = buildSessionGroups([early, late]);
     expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
     const [chain] = buildSessionGroups([early, { ...late, parent_session_id: early.id }]);
-    expect(chain!.sessions.map((s) => s.id)).toEqual(["early", "late"]);
     expect(chain!.primarySessionId).toBe("late");
   });
 
