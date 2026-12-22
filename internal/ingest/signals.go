@@ -262,26 +262,7 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
-	rows := make([]signals.ToolCallRow, 0)
-	for _, message := range messages {
-		for callIndex, call := range message.ToolCalls {
-			db.RestoreToolCallResultContent(&call)
-			status := ""
-			if count := len(call.ResultEvents); count > 0 {
-				status = call.ResultEvents[count-1].Status
-			}
-			rows = append(rows, signals.ToolCallRow{
-				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
-				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
-				FilePath:       call.FilePath,
-				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),
-				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
-				EventStatus:          status,
-				ResultContentUnknown: ToolResultContentUnknown(call),
-			})
-		}
-	}
-	return rows
+	return db.ExtractToolCallRows(messages)
 }
 
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.

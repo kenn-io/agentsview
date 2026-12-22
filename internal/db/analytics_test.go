@@ -5687,3 +5687,34 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s", "project")
+	var msgs []Message
+	add := func(name, input, status string) {
+		ord := len(msgs)
+		call := ToolCall{SessionID: "s", ToolName: name, Category: name, InputJSON: input, ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: status}}}
+		msgs = append(msgs, Message{SessionID: "s", Ordinal: ord, Role: "assistant", HasToolUse: true, Content: fmt.Sprintf("%s %d", name, ord), ToolCalls: []ToolCall{call}})
+	}
+	add("Read", "{}", "ok")
+	for range 3 {
+		add("Edit", `{"file_path":"a"}`, "ok")
+	}
+	for range 8 {
+		add("Bash", `{"command":"pytest"}`, "error")
+	}
+	add("Bash", `{"command":"pytest"}`, "ok")
+	require.NoError(t, d.InsertMessages(t.Context(), msgs))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s", SessionSignalUpdate{
+		ToolFailureSignalCount: 8, ToolRetryCount: 10, EditChurnCount: 1,
+		QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion, RunawayToolLoopCount: 1},
+	}))
+	for signal, ord := range map[string]int{"tool_failure_signals": 4, "tool_retries": 3, "edit_churn": 3, "runaway_tool_loop_count": 11} {
+		resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, signal, 1)
+		require.NoError(t, err)
+		require.Len(t, resp.Sessions, 1, signal)
+		assert.Equal(t, new(ord), resp.Sessions[0].MessageOrdinal, signal)
+		assert.Equal(t, msgs[ord].Content, resp.Sessions[0].Excerpt, signal)
+	}
+}

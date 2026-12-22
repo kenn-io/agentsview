@@ -4295,7 +4295,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 		}
 	}
 	candidates := SignalCandidates(rows, signal, limit)
-	messages, err := db.signalMessages(ctx, candidates, f)
+	messages, err := LoadSignalMessages(ctx, candidates, f, signal, db.signalMessages, db.GetAllMessages)
 	if err != nil {
 		return SignalSessionsResponse{}, err
 	}
@@ -5863,4 +5863,86 @@ func rankTopSessions(sessions []TopSession, needsGoSort bool) []TopSession {
 		sessions[i].ActiveDurationMin = Round1(sessions[i].ActiveDurationMin)
 	}
 	return sessions
+}
+
+// LoadSignalMessages loads complete tool results only for the selected tool examples.
+func LoadSignalMessages(
+	ctx context.Context, rows []SignalRow, f AnalyticsFilter, signal string,
+	load func(context.Context, []SignalRow, AnalyticsFilter) (map[string][]SignalMessage, error),
+	all func(context.Context, string) ([]Message, error),
+) (map[string][]SignalMessage, error) {
+	switch signal {
+	case "tool_failure_signals", "tool_retries", "edit_churn", "runaway_tool_loop_count":
+	default:
+		return load(ctx, rows, f)
+	}
+	var scope map[string][]SignalMessage
+	if strings.TrimSpace(f.Model) != "" {
+		var err error
+		scope, err = load(ctx, rows, f)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make(map[string][]SignalMessage, len(rows))
+	for _, row := range rows {
+		msgs, err := all(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		if scope != nil {
+			allowed := make(map[int]bool, len(scope[row.ID]))
+			for _, m := range scope[row.ID] {
+				allowed[m.Ordinal] = true
+			}
+			msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !allowed[m.Ordinal] })
+		}
+		calls := ExtractToolCallRows(msgs)
+		ord, ok := toolSignalOrdinal(signal, calls)
+		for _, m := range msgs {
+			// Older archives can retain tool turns without individual calls.
+			if len(calls) == 0 || (ok && m.Ordinal == ord) {
+				out[row.ID] = append(out[row.ID], SignalMessage{
+					SessionID: row.ID, Ordinal: m.Ordinal, Content: m.Content,
+					IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func toolSignalOrdinal(signal string, calls []signals.ToolCallRow) (int, bool) {
+	switch signal {
+	case "tool_failure_signals":
+		for _, c := range signals.ProviderCalls(calls) {
+			if signals.IsFailure(c) {
+				return c.MessageOrdinal, true
+			}
+		}
+	case "tool_retries":
+		if runs := signals.RetryRuns(calls); len(runs) > 0 {
+			return runs[0].Last.MessageOrdinal, true
+		}
+	case "edit_churn":
+		if files := signals.EditChurnFiles(calls); len(files) > 0 {
+			return files[0].Last.MessageOrdinal, true
+		}
+	case "runaway_tool_loop_count":
+		calls = signals.ProviderCalls(calls)
+		_, last, _, ok := signals.RunawayToolLoopSpan(calls)
+		if !ok {
+			return 0, false
+		}
+		// A qualifying run can end with a successful recovery.
+		for _, c := range slices.Backward(calls) {
+			if c.MessageOrdinal > last.MessageOrdinal || (c.MessageOrdinal == last.MessageOrdinal && c.CallIndex > last.CallIndex) {
+				continue
+			}
+			if signals.IsFailure(c) {
+				return c.MessageOrdinal, true
+			}
+		}
+	}
+	return 0, false
 }

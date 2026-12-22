@@ -17,6 +17,7 @@ const topSessionsLimit = 10
 
 // AnalyticsBackend supplies every SQL operation and backend-specific typed loader.
 type AnalyticsBackend interface {
+	GetAllMessages(context.Context, string) ([]db.Message, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	Sessions(ctx context.Context, f db.AnalyticsFilter, includeDate, includeTime bool, extraPred string, extraArgs []any) ([]AnalyticsSession, error)
 	SummarySQL(f db.AnalyticsFilter) (string, []any)
@@ -529,7 +530,7 @@ func (s *Analytics) GetAnalyticsSignalSessions(
 		return db.SignalSessionsResponse{}, err
 	}
 	candidates := db.SignalCandidates(rows, signal, limit)
-	messages, err := s.signalMessages(ctx, candidates, f)
+	messages, err := db.LoadSignalMessages(ctx, candidates, f, signal, s.signalMessages, s.backend.GetAllMessages)
 	if err != nil {
 		return db.SignalSessionsResponse{}, err
 	}

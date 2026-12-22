@@ -20,6 +20,10 @@ func (s *Store) analytics() *readbase.Analytics {
 	return readbase.NewAnalytics(analyticsSQL{s}, "clickhouse")
 }
 
+func (s analyticsSQL) GetAllMessages(ctx context.Context, id string) ([]db.Message, error) {
+	return s.store.GetAllMessages(ctx, id)
+}
+
 func (s analyticsSQL) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	return s.store.queryContext(ctx, query, args...)
 }
