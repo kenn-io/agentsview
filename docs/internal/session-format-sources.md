@@ -4316,6 +4316,17 @@ schemas keep their existing ordering behavior.
   reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
   version 237 also records the expansion name on the user row so each
   invocation counts once, independently of the system row.
+- **User shell commands (2026-12-22):** Checked against Pi's
+  [message types](https://github.com/earendil-works/pi/blob/fae3cd3f980d74370c01f2e8569d2dd4bc48bad7/packages/coding-agent/src/core/messages.ts)
+  at `fae3cd3f980d74370c01f2e8569d2dd4bc48bad7` (`BashExecutionMessage`,
+  `bashExecutionToText`, `bashTruncationNote`). A `!` command is a `message`
+  entry with role `bashExecution` and the fields `command`, `output`,
+  `exitCode`, `cancelled`, `truncated`, `fullOutputPath`, `fullOutputError`,
+  and `excludeFromContext`. Pi sets `excludeFromContext` for `!!` commands and
+  keeps them from the model, so Agentsview omits them and links their children
+  to the nearest visible ancestor. Data version 241 reparses OMP, OMO,
+  StepCode, Direct API, and Prime Agent archives, and Pi sessions whose
+  transcripts may contain `bashExecution`.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the

@@ -3824,80 +3824,102 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
 }
 
-func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
-	ctx := t.Context()
+func writePlainPiSession(t *testing.T, root string) {
+	t.Helper()
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
+		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
+			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
+			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+}
+
+func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
+	const plainID = "pi:pi-plain-session"
 	assert.ElementsMatch(t, []parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode,
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, db.ScopedDataVersionProviders(229, 230))
 
-	root := t.TempDir()
-	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-cache-warm.jsonl"))
-	require.NoError(t, err)
-	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_warm.jsonl"), corpus)
-	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
-		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
-			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
-			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+	for _, tc := range []struct {
+		name, fixture, id, sourcePattern string
+		from                             int
+		rows                             int64
+	}{
+		{"usage", "session-cache-warm.jsonl", "pi:pi-cache-warm-session", "cw-4@%", 229, 1},
+		{"shell", "session-bash.jsonl", "pi:pi-release", "check%", 243, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", tc.fixture))
+			require.NoError(t, err)
+			dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_changed.jsonl"), corpus)
+			writePlainPiSession(t, root)
 
-	database := dbtest.OpenTestDB(t)
-	cfg := sync.EngineConfig{
-		Machine:                           "local",
-		AgentDirs:                         map[parser.AgentType][]string{parser.AgentPi: {root}},
-		DisableFilesystemProjectDiscovery: true,
+			database := dbtest.OpenTestDB(t)
+			cfg := sync.EngineConfig{
+				Machine:                           "local",
+				AgentDirs:                         map[parser.AgentType][]string{parser.AgentPi: {root}},
+				DisableFilesystemProjectDiscovery: true,
+			}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Remove the rows the previous parser omitted.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid LIKE ?`, tc.id, tc.sourcePattern)
+				if err != nil {
+					return err
+				}
+				if n, err := res.RowsAffected(); err != nil || n != tc.rows {
+					return fmt.Errorf("deleted %d message rows: %w", n, err)
+				}
+				_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE sessions SET data_version = %[1]d; PRAGMA user_version = %[1]d`, tc.from))
+				return err
+			}))
+			dbPath := database.Path()
+			require.NoError(t, database.Close())
+
+			// Isolate this upgrade from later changes to Pi sessions.
+			t.Cleanup(db.EmptyDataVersionScopesAfterForTest(tc.from + 1))
+			reopened, err := db.OpenIsolated(ctx, dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+			assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
+			assert.Equal(t, tc.from, reopened.GetSessionDataVersion(ctx, tc.id))
+
+			reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+			t.Cleanup(reopenedEngine.Close)
+			stats := reopenedEngine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, 1, stats.Skipped)
+
+			fresh := dbtest.OpenTestDB(t)
+			freshEngine := sync.NewEngine(ctx, fresh, cfg)
+			require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
+			freshEngine.Close()
+			for _, id := range []string{tc.id, plainID} {
+				assertParsedSessionEqual(t, reopened, fresh, id)
+			}
+
+			switch tc.name {
+			case "usage":
+				var cacheRead, output int
+				require.NoError(t, reopened.Reader().QueryRow(ctx, `
+					SELECT COALESCE(SUM(json_extract(token_usage, '$.cache_read_input_tokens')), 0),
+					       COALESCE(SUM(output_tokens), 0)
+					FROM messages WHERE session_id = ? AND token_usage != ''`, tc.id).Scan(&cacheRead, &output))
+				assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
+				assert.Equal(t, 30+1+8, output)
+			case "shell":
+				page, err := reopened.Search(ctx, db.SearchFilter{Query: "blockedviolet", Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, page.Results, 1)
+				assert.Equal(t, tc.id, page.Results[0].SessionID)
+			}
+		})
 	}
-	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
-	engine.Close()
-
-	const warmID, plainID = "pi:pi-cache-warm-session", "pi:pi-plain-session"
-	// Put the archive back in the state the version 229 parser left: no row
-	// for the usage entry.
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid LIKE 'cw-4@%'`, warmID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return fmt.Errorf("deleted %d usage rows: %w", n, err)
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 229; PRAGMA user_version = 229`)
-		return err
-	}))
-	dbPath := database.Path()
-	require.NoError(t, database.Close())
-
-	// Later versions may reparse every Pi session; empty them so this test
-	// sees only version 230's narrowing to transcripts with a usage entry.
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(230))
-	reopened, err := db.OpenIsolated(ctx, dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
-	assert.Equal(t, 229, reopened.GetSessionDataVersion(ctx, warmID))
-
-	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
-	t.Cleanup(reopenedEngine.Close)
-	stats := reopenedEngine.SyncAll(ctx, nil)
-	require.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Synced)
-	assert.Equal(t, 1, stats.Skipped)
-
-	fresh := dbtest.OpenTestDB(t)
-	freshEngine := sync.NewEngine(ctx, fresh, cfg)
-	require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
-	freshEngine.Close()
-	for _, id := range []string{warmID, plainID} {
-		assertParsedSessionEqual(t, reopened, fresh, id)
-	}
-
-	var cacheRead, output int
-	require.NoError(t, reopened.Reader().QueryRow(ctx, `
-		SELECT COALESCE(SUM(json_extract(token_usage, '$.cache_read_input_tokens')), 0),
-		       COALESCE(SUM(output_tokens), 0)
-		FROM messages WHERE session_id = ? AND token_usage != ''`, warmID).Scan(&cacheRead, &output))
-	assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
-	assert.Equal(t, 30+1+8, output)
 }
 
 func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
