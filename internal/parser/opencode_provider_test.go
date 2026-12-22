@@ -1707,7 +1707,6 @@ func TestOpenCodeSingleSessionMtimeDoesNotScanContainer(t *testing.T) {
 }
 
 func TestOpenCodeReconciliationRehydratesWatermarkMetadata(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
@@ -1742,7 +1741,6 @@ func TestOpenCodeReconciliationRehydratesWatermarkMetadata(t *testing.T) {
 }
 
 func TestOpenCodeReconciliationSourceStateRoundTrips(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")

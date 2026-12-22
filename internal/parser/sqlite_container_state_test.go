@@ -154,7 +154,6 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 // write invalidates it. Without the cache every parsed session re-queried
 // the full project table, which dominated re-parse CPU on large archives.
 func TestOpenCodeProjectsCacheReusesUntilContainerChanges(t *testing.T) {
-	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seeder.AddProject("prj_1", "/home/user/code/app-one")

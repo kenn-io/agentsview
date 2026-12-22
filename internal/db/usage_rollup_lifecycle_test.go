@@ -133,7 +133,6 @@ func TestUsageLocationNameDoesNotRewriteAnonymousFixedZone(t *testing.T) {
 }
 
 func TestUsageTimezoneIdentityCachesPerZoneNameNotPerPointer(t *testing.T) {
-	t.Parallel()
 	first, err := time.LoadLocation("Pacific/Chatham")
 	require.NoError(t, err)
 	second, err := time.LoadLocation("Pacific/Chatham")
@@ -192,7 +191,6 @@ func TestUsageLocalRequestsShareNamedZoneIdentity(t *testing.T) {
 }
 
 func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
-	t.Parallel()
 	newYork, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	anonymous := time.FixedZone("Local", -5*60*60)

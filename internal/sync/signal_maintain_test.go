@@ -202,7 +202,6 @@ func TestIncrementalMaintainerProceedsCurrentVersions(t *testing.T) {
 }
 
 func TestIncrementalMaintainerScansOnlyInsertedResultEvents(t *testing.T) {
-	t.Parallel()
 	const newContent = "new AKIA7QHWN2DKR4FYPLJM"
 	const oldContent = "old output that must not be rescanned"
 
@@ -642,7 +641,6 @@ const signalMaintainUUID = "019eb791-cf7d-75c1-8439-9ed74c122a01"
 // path: zero GetAllMessages calls and secret-scan bytes bounded by the
 // delta content.
 func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(day, 0o755))

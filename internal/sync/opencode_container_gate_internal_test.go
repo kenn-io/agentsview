@@ -1306,7 +1306,6 @@ func TestSQLiteContainerFullPassDropsUndiscoveredTrust(t *testing.T) {
 }
 
 func TestOpenCodeEphemeralVerificationIsLocal(t *testing.T) {
-	t.Parallel()
 	for _, seeded := range []bool{false, true} {
 		t.Run(strconv.FormatBool(seeded), func(t *testing.T) {
 			path, _ := seededCompositeContainerTestDB(t)

@@ -400,7 +400,6 @@ func TestCursorProviderParse(t *testing.T) {
 }
 
 func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")

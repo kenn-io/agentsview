@@ -1411,7 +1411,6 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 // stat purposes, so an unchanged full sync still paid parse cost that
 // scaled with archive size instead of staying flat.
 func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
-	t.Parallel()
 	for _, members := range []int{2, 30} {
 		t.Run(strconv.Itoa(members), func(t *testing.T) {
 			root := t.TempDir()

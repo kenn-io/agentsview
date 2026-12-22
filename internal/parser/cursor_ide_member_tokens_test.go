@@ -63,7 +63,6 @@ func listCursorIDETokensForTest(t *testing.T, dbPath string) []listedCursorIDETo
 }
 
 func TestListCursorIDEComposerTokens(t *testing.T) {
-	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "a-blob",
 		updatedAt: 1782026791522,

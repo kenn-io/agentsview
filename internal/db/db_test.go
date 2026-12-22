@@ -5410,7 +5410,6 @@ func TestExportedReaderAcquiredBeforeReopenStaysUsable(t *testing.T) {
 }
 
 func TestReopenDoesNotBlockNewReadsWhileClosingRetiredPool(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 

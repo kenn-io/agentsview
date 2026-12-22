@@ -239,7 +239,6 @@ func TestUsageCoverageTick(t *testing.T) {
 }
 
 func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
-	t.Parallel()
 	oldInterval := usageCoverageInterval
 	usageCoverageInterval = time.Hour
 	t.Cleanup(func() { usageCoverageInterval = oldInterval })
@@ -297,7 +296,6 @@ func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
 }
 
 func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		oldInterval := usageCoverageInterval
 		usageCoverageInterval = time.Second

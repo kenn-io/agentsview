@@ -33,7 +33,6 @@ import (
 // output: an immediate delegation announcement, elapsed-time heartbeats
 // while the blocking POST is in flight, and silence after stop.
 func TestDaemonPushHeartbeat(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		orig := daemonPushHeartbeatInterval
 		daemonPushHeartbeatInterval = 5 * time.Millisecond

@@ -130,7 +130,6 @@ func cursorIDESessionID(c cursorIDESyncComposer) string {
 }
 
 func TestCursorIDEWatcherEventParsesOnlyChangedComposer(t *testing.T) {
-	t.Parallel()
 	digestDeltas := map[int]int64{}
 	for _, n := range []int{20, 200} {
 		t.Run("composers_"+strconv.Itoa(n), func(t *testing.T) {
@@ -159,7 +158,6 @@ func TestCursorIDEWatcherEventParsesOnlyChangedComposer(t *testing.T) {
 }
 
 func TestCursorIDEWatcherEventWithNoComposerChangeParsesNothing(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	cursorIDEExec(t, dbPath, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
@@ -198,7 +196,6 @@ func TestCursorIDEWatcherEventWithNoComposerChangeParsesNothing(t *testing.T) {
 }
 
 func TestCursorIDEWatcherEventCatchesNewMessageWithStaleTimestamp(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	engine, database := newCursorIDESyncEngine(t, root)
 	require.Equal(t, len(composers), engine.SyncAll(t.Context(), nil).Synced)
@@ -218,7 +215,6 @@ func TestCursorIDEWatcherEventCatchesNewMessageWithStaleTimestamp(t *testing.T) 
 }
 
 func TestCursorIDEBubbleOnlyEditWaitsForScheduledReconcile(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	engine, database := newCursorIDESyncEngine(t, root)
 	require.Equal(t, len(composers), engine.SyncAll(t.Context(), nil).Synced)
@@ -258,7 +254,6 @@ func TestCursorIDEBubbleOnlyEditWaitsForScheduledReconcile(t *testing.T) {
 }
 
 func TestCursorIDEWatcherEventArchivesNewComposer(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	engine, database := newCursorIDESyncEngine(t, root)
 	require.Equal(t, len(composers), engine.SyncAll(t.Context(), nil).Synced)
@@ -278,7 +273,6 @@ func TestCursorIDEWatcherEventArchivesNewComposer(t *testing.T) {
 }
 
 func TestCursorIDEWatcherEventCommitDuringListingKeepsMemberSources(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 200)
 	createCursorIDEItemTable(t, dbPath)
 	engine, database := newCursorIDESyncEngine(t, root)
@@ -319,7 +313,6 @@ func TestCursorIDEWatcherEventCommitDuringListingKeepsMemberSources(t *testing.T
 }
 
 func TestCursorIDEWatcherEventTombstonesAndParsesInOneBatch(t *testing.T) {
-	t.Parallel()
 	for _, malformed := range []bool{false, true} {
 		name := "clean"
 		if malformed {
@@ -371,7 +364,6 @@ func TestCursorIDEWatcherEventTombstonesAndParsesInOneBatch(t *testing.T) {
 }
 
 func TestCursorIDELegacyRowsFallBackToContainerParse(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	createCursorIDEItemTable(t, dbPath)
 	engine, database := newCursorIDESyncEngine(t, root)
@@ -437,7 +429,6 @@ func TestCursorIDELegacyRowsFallBackToContainerParse(t *testing.T) {
 }
 
 func TestCursorIDEWatcherEventSkipsTrashedAndDeletedComposers(t *testing.T) {
-	t.Parallel()
 	root, dbPath, composers := seedCursorIDEFreshness(t, 20)
 	createCursorIDEItemTable(t, dbPath)
 	engine, database := newCursorIDESyncEngine(t, root)

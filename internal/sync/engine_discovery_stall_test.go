@@ -218,7 +218,6 @@ func TestSlowDiscoveryResultIsKeptForNextPass(t *testing.T) {
 }
 
 func TestNativeTitleInvalidationSkipsRootListingWhileDiscoveryPending(t *testing.T) {
-	t.Parallel()
 	var listed atomic.Int32
 	for i := range nativeTitleSources {
 		if nativeTitleSources[i].agent != parser.AgentAntigravityCLI {

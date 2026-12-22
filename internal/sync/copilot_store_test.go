@@ -229,7 +229,6 @@ INSERT INTO assistant_usage_events VALUES(1,'gap','gpt-5.4',100,7,0,0,0,'2026-09
 }
 
 func TestCopilotStoreUpdateOnlySyncsChangedSession(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{8, 80} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			root := t.TempDir()

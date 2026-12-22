@@ -1263,7 +1263,6 @@ func TestCursorStoreFingerprintTracksWAL(t *testing.T) {
 }
 
 func TestCursorStoreFingerprintIgnoresStoreForOversizedTranscript(t *testing.T) {
-	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	require.NoError(t, os.Truncate(fx.Transcript, CursorMaxTranscriptBytes()+1))
 

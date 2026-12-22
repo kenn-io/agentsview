@@ -389,7 +389,6 @@ func TestIsAutomatedSession(t *testing.T) {
 }
 
 func TestNormalizeUserPrefixes(t *testing.T) {
-	t.Parallel()
 	t.Cleanup(resetUserAutomationPatterns)
 	long := strings.Repeat("a", 1025)
 	tests := []struct {
@@ -483,7 +482,6 @@ func TestUserAutomationPrefixesReturnsCopy(t *testing.T) {
 }
 
 func TestNormalizeUserSubstrings(t *testing.T) {
-	t.Parallel()
 	t.Cleanup(resetUserAutomationPatterns)
 	long := strings.Repeat("a", 1025)
 	tests := []struct {
@@ -515,7 +513,6 @@ func TestNormalizeUserSubstrings(t *testing.T) {
 }
 
 func TestNormalizeUserExactMatches(t *testing.T) {
-	t.Parallel()
 	t.Cleanup(resetUserAutomationPatterns)
 	long := strings.Repeat("a", 1025)
 	tests := []struct {
