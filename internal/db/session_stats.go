@@ -4,6 +4,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -437,6 +438,14 @@ func windowBounds(
 		if err != nil {
 			return time.Time{}, time.Time{}, 0,
 				fmt.Errorf("parsing until %q: %w", f.Until, err)
+		}
+		// The query excludes its upper bound, so include the full UTC day.
+		if f.Until == to.Format(time.DateOnly) {
+			to = to.AddDate(0, 0, 1)
+			if to.Year() > 9999 {
+				return time.Time{}, time.Time{}, 0,
+					errors.New("until date must be before 9999-12-31")
+			}
 		}
 	}
 
