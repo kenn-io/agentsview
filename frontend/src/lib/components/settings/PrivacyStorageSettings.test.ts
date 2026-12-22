@@ -256,6 +256,22 @@ describe("PrivacyStorageSettings", () => {
     const name = "Check for updates automatically";
     const checkbox = () => screen.getByRole<HTMLInputElement>("checkbox", { name });
 
+    const updateCheck = vi.spyOn(MetadataService, "getApiV1UpdateCheck");
+
+    beforeEach(() => {
+      sync.updateAvailable = false;
+      updateCheck.mockReset().mockResolvedValue({
+        update_available: true,
+        current_version: "v1.0.0",
+        latest_version: "v2.0.0",
+      });
+    });
+
+    afterEach(() => {
+      sync.updateAvailable = false;
+      sync.latestVersion = null;
+    });
+
     it("saves the choice at once, without a pending change", async () => {
       settings.disableUpdateCheck = false;
       settingsService.putApiV1Settings.mockImplementation(async (patch: object) => ({
@@ -290,25 +306,12 @@ describe("PrivacyStorageSettings", () => {
     });
 
     describe("in a page opened with checks off", () => {
-      const updateCheck = vi.spyOn(MetadataService, "getApiV1UpdateCheck");
-
       beforeEach(() => {
         settings.disableUpdateCheck = true;
-        sync.updateAvailable = false;
-        updateCheck.mockReset().mockResolvedValue({
-          update_available: true,
-          current_version: "v1.0.0",
-          latest_version: "v2.0.0",
-        });
         settingsService.putApiV1Settings.mockImplementation(async (patch: object) => ({
           ...response(DEFAULTS, false),
           ...patch,
         }));
-      });
-
-      afterEach(() => {
-        sync.updateAvailable = false;
-        sync.latestVersion = null;
       });
 
       async function toggle() {
