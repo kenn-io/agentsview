@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,7 +11,10 @@ import (
 )
 
 func TestFileHistoryCommand(t *testing.T) {
-	archive, err := db.Open(t.Context(), filepath.Join(newAgentDataDir(t), "sessions.db"))
+	dir := newAgentDataDir(t)
+	host, port := testPingServer(t)
+	writeDaemonRuntimeForTest(t, dir, host, port, "test", false)
+	archive, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
 	for _, v := range []struct{ id, cat, path, ts, input string }{
@@ -32,6 +36,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	result := decodeCLIJSON[fileHistoryOutput](t, out)
 	require.Len(t, result.Calls, 1)
 	assert.Equal(t, "codex:unc", result.Calls[0].SessionID)
+	assert.Equal(t, "http://"+host+":"+strconv.Itoa(port)+"/sessions/codex/unc?msg=1", result.Calls[0].WebURL)
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
 	require.NoError(t, err)
 	result = decodeCLIJSON[fileHistoryOutput](t, out)

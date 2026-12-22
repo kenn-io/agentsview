@@ -67,6 +67,12 @@ func newFileCommand() *cobra.Command {
 			return err
 		}
 		base := browserURL(cfg)
+		if rt := FindDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken); rt != nil {
+			base = rt.BrowserURL
+			if base == "" {
+				base = urlFromDaemonRuntime(rt)
+			}
+		}
 		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)
