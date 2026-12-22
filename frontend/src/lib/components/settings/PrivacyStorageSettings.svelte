@@ -5,6 +5,7 @@
   import { isRemoteConnection } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
   import { settings, type ArchiveContentPolicy } from "../../stores/settings.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
   import RestartAction from "./RestartAction.svelte";
   import ToolImageCleanup from "./ToolImageCleanup.svelte";
@@ -183,8 +184,10 @@
 
   async function saveAutoUpdate(checked: boolean) {
     pendingAutoUpdate = checked;
-    await settings.save({ disable_update_check: !checked });
+    const saved = await settings.save({ disable_update_check: !checked });
     pendingAutoUpdate = null;
+    // The page otherwise checks only when it opens.
+    if (saved && checked) void sync.checkForUpdate();
   }
 </script>
 
