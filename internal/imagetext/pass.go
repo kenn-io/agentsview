@@ -56,21 +56,21 @@ func (m *Manager) Run(ctx context.Context) error {
 }
 
 func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash string) error {
+	items, err := m.DB.ImageTextSources(ctx, hash)
+	if err != nil {
+		return err
+	}
 	lastErr := errors.New("no retained source")
-	for offset := 0; ; offset++ {
-		items, err := m.DB.ImageTextSources(ctx, hash, offset, 1)
+	for _, item := range items {
+		content, err := m.DB.ImageTextContent(ctx, item)
 		if err != nil {
 			return err
 		}
-		if len(items) == 0 {
-			break
-		}
-		item := items[0]
 		var body []byte
 		if item.MessageID != 0 {
-			body, err = db.ReadPromptImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
+			body, err = db.ReadPromptImage(ctx, content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
 		} else {
-			body, err = db.ReadRetainedImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
+			body, err = db.ReadRetainedImage(ctx, content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
 		}
 		if errors.Is(err, db.ErrImageTooLarge) {
 			log.Printf("image text: skipping %s: %v", hash, err)

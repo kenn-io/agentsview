@@ -34,7 +34,6 @@ type ImageTextOccurrence struct {
 	Hash            string
 }
 type PendingImageText struct {
-	Content                    string
 	CallID, EventID, MessageID int64
 	Index                      int
 }
@@ -69,11 +68,11 @@ func (db *DB) PendingImageText(ctx context.Context, processor string, now time.T
 	return scanStrings(rows)
 }
 
-// ImageTextSources pages retained copies so a widely shared image stays bounded.
-func (db *DB) ImageTextSources(ctx context.Context, hash string, offset, limit int) ([]PendingImageText, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT COALESCE(e.content,tc.result_content,m.content,''),o.image_index,COALESCE(o.call_id,0),COALESCE(o.event_id,0),COALESCE(o.message_id,0)
- FROM image_text_occurrences o LEFT JOIN tool_calls tc ON tc.id=o.call_id LEFT JOIN tool_result_events e ON e.id=o.event_id LEFT JOIN messages m ON m.id=o.message_id
- WHERE o.image_hash=? ORDER BY o.session_id,o.call_id,o.event_id,o.message_id,o.image_index LIMIT ? OFFSET ?`, hash, limit, offset)
+// ImageTextSources lists every retained copy of an image in the order to try them.
+// It leaves out content so a widely shared image stays bounded; ImageTextContent loads one copy.
+func (db *DB) ImageTextSources(ctx context.Context, hash string) ([]PendingImageText, error) {
+	rows, err := db.getReader().QueryContext(ctx, `SELECT image_index,COALESCE(call_id,0),COALESCE(event_id,0),COALESCE(message_id,0)
+ FROM image_text_occurrences WHERE image_hash=? ORDER BY session_id,call_id,event_id,message_id,image_index`, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -81,12 +80,19 @@ func (db *DB) ImageTextSources(ctx context.Context, hash string, offset, limit i
 	var out []PendingImageText
 	for rows.Next() {
 		var p PendingImageText
-		if err := rows.Scan(&p.Content, &p.Index, &p.CallID, &p.EventID, &p.MessageID); err != nil {
+		if err := rows.Scan(&p.Index, &p.CallID, &p.EventID, &p.MessageID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// ImageTextContent returns the stored text holding one copy, or "" when its row is gone.
+func (db *DB) ImageTextContent(ctx context.Context, p PendingImageText) (string, error) {
+	var content string
+	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT content FROM tool_result_events WHERE id=?),(SELECT result_content FROM tool_calls WHERE id=?),(SELECT content FROM messages WHERE id=?),'')`, p.EventID, p.CallID, p.MessageID).Scan(&content)
+	return content, err
 }
 
 func (db *DB) requireImageTextStorage() error {
