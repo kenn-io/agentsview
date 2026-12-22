@@ -10,6 +10,9 @@ import (
 
 const streamingDirectoryBatchSize = 64
 
+// streamingDirectoryBatchSizeKey lets tests cross batch boundaries with a few files.
+type streamingDirectoryBatchSizeKey struct{}
+
 var (
 	errStopStreamingDiscovery    = errors.New("stop streaming discovery")
 	errStreamingDirectoryChanged = errors.New("streaming directory changed during discovery")
@@ -290,7 +293,11 @@ func streamDirectoryEntriesDirect(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entries, readErr := file.ReadDir(streamingDirectoryBatchSize)
+		batchSize := streamingDirectoryBatchSize
+		if size, ok := ctx.Value(streamingDirectoryBatchSizeKey{}).(int); ok {
+			batchSize = size
+		}
+		entries, readErr := file.ReadDir(batchSize)
 		observeStreamingDiscoveryBuffer(ctx, len(entries))
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {

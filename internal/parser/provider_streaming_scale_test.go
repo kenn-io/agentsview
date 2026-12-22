@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
@@ -16,16 +17,19 @@ import (
 
 func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 	const sessions = 130
+	const aiderSessions, aiderBatchSize = 5, 2
 
 	tests := []struct {
 		name  string
 		setup func(*testing.T) Provider
+		// sessions and batchSize override the defaults when set.
+		sessions, batchSize int
 	}{
-		{name: "aider", setup: func(t *testing.T) Provider {
+		{name: "aider", sessions: aiderSessions, batchSize: aiderBatchSize, setup: func(t *testing.T) Provider {
 			t.Helper()
 
 			root := t.TempDir()
-			for i := range sessions {
+			for i := range aiderSessions {
 				dir := filepath.Join(root, fmt.Sprintf("project-%03d", i))
 				require.NoError(t, os.MkdirAll(dir, 0o755))
 				require.NoError(t, os.WriteFile(
@@ -117,8 +121,14 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 			provider := tc.setup(t)
 			streaming, ok := provider.(StreamingDiscoverer)
 			require.True(t, ok)
+			want, batchSize := sessions, streamingDirectoryBatchSize
+			base := t.Context()
+			if tc.batchSize > 0 {
+				want, batchSize = tc.sessions, tc.batchSize
+				base = context.WithValue(base, streamingDirectoryBatchSizeKey{}, batchSize)
+			}
 			maxBuffered := 0
-			ctx := WithStreamingDiscoveryBufferObserver(t.Context(), func(buffered int) {
+			ctx := WithStreamingDiscoveryBufferObserver(base, func(buffered int) {
 				maxBuffered = max(maxBuffered, buffered)
 			})
 			count := 0
@@ -127,8 +137,8 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, err)
-			assert.Equal(t, sessions, count)
-			assert.LessOrEqual(t, maxBuffered, streamingDirectoryBatchSize)
+			assert.Equal(t, want, count)
+			assert.LessOrEqual(t, maxBuffered, batchSize)
 
 			stop := errors.New("stop after first source")
 			err = streaming.DiscoverEach(t.Context(), func(SourceRef) error {
