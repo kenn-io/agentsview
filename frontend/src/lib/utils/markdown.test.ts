@@ -153,7 +153,9 @@ describe("renderMarkdown", () => {
     it("keeps disclosures interactive around literal HTML", () => {
       const source = "<b>Example</b><script>alert(1)</script>";
       const dom = parseHTML(
-        renderMarkdown('<details title="Use <span>"><summary>More</summary>' + source + "</details>"),
+        renderMarkdown(
+          '<details title="Use <span>"><summary>More</summary>' + source + "</details>",
+        ),
       );
       expect(dom.querySelector("details summary")?.textContent).toBe("More");
       expect(dom.querySelector("details")?.textContent).toBe("More" + source);
