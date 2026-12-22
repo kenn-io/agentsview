@@ -1254,7 +1254,9 @@ message in its session.
 
 If you rewind a session and a pinned message is no longer part of it, the
 previous version of the session stays in [Trash](#trash) with its pins and
-notes. Pins on messages that survive the rewind stay on the current session.
+notes. Pins on messages that survive the rewind stay on the current session. Pins
+on the trashed copy don't appear on the Pinned page, and emptying Trash
+permanently deletes them and their notes.
 
 ### Session resume menu
 
