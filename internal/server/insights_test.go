@@ -466,6 +466,7 @@ func TestGenerateInsight_LocalDay(t *testing.T) {
 	w := te.post(t, "/api/v1/insights/generate",
 		`{"type":"daily_activity","date_from":"2025-11-02","date_to":"2025-11-02","timezone":"Asia/Tokyo"}`)
 	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, prompt, "## Date: 2025-11-02\n\nDates are in the Asia/Tokyo timezone. Session timestamps are in UTC.\n")
 	assert.Contains(t, prompt, "tokyo-today")
 	assert.NotContains(t, prompt, "tokyo-tomorrow")
 }

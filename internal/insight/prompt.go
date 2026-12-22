@@ -84,6 +84,9 @@ func buildPrompt(
 		b.WriteString(req.DateTo)
 	}
 	b.WriteString("\n\n")
+	if req.Timezone != "" {
+		fmt.Fprintf(&b, "Dates are in the %s timezone. Session timestamps are in UTC.\n\n", req.Timezone)
+	}
 
 	if req.Project != "" {
 		b.WriteString("## Project: ")
