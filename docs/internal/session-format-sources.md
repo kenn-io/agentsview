@@ -6466,6 +6466,10 @@ schemas keep their existing ordering behavior.
   [thread_store.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread_store.rs)
   and
   [thread.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread.rs).
+- **User mentions:** Zed stores the label fields in the tagged `Mention.uri`
+  object and the attached context in `Mention.content`. Keep the label inline
+  with surrounding text and omit the context. See
+  [MentionUri::name](https://github.com/zed-industries/zed/blob/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/crates/acp_thread/src/mention.rs).
 - **Usage and cost:** Thread metadata can persist aggregate input and output
   token usage with model identity. It does not provide per-message cache or
   reasoning splits in the consumed shape. Agentsview emits one aggregate usage
