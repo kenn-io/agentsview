@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -168,51 +167,20 @@ func claudeAIToolCalls(
 	return calls
 }
 
-// Match older imports without IDs and preserve known IDs on exports that omit them.
+// Link legacy pins only when the turn matches and its new ID is unique.
 func matchClaudeAIMessages(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
+	counts := make(map[string]int, len(msgs))
+	for _, row := range msgs {
+		counts[row.SourceUUID]++
+	}
 	for i := range min(len(archived), len(msgs)) {
 		old, row := archived[i], msgs[i]
-		if (old.SourceUUID == "") == (row.SourceUUID == "") {
+		if old.SourceUUID != "" || row.SourceUUID == "" || counts[row.SourceUUID] != 1 {
 			continue
 		}
-		db.SanitizeMessage(&row)
-		if !sameTurn(old, row) {
-			continue
-		}
-		if old.Content != row.Content && (parsed[i].Timestamp.IsZero() || !attachmentFill(old.Content, row.Content, parsed[i].AttachmentText)) {
-			continue
-		}
-		if row.SourceUUID == "" {
-			msgs[i].SourceUUID = old.SourceUUID
-		} else {
+		if !parsed[i].Timestamp.IsZero() && sameTurn(old, row) {
 			msgs[i].PriorContent = old.Content
 			db.SetLegacyPinOrdinal(&msgs[i], old.Ordinal)
 		}
 	}
-}
-
-// Removing newly extracted blocks must reproduce the archived text.
-func attachmentFill(old, content string, blocks []string) bool {
-	if len(blocks) == 0 {
-		return false
-	}
-	body, ok := strings.CutSuffix(content, db.SanitizeUTF8(strings.Join(blocks, "\n\n")))
-	if !ok {
-		return false
-	}
-	body = strings.TrimSuffix(body, "\n\n")
-	rest, ok := strings.CutPrefix(old, body)
-	if !ok {
-		return false
-	}
-	for _, block := range blocks {
-		part := db.SanitizeUTF8(block)
-		if rest != old {
-			part = "\n\n" + part
-		}
-		if tail, found := strings.CutPrefix(rest, part); found && (tail == "" || strings.HasPrefix(tail, "\n\n")) {
-			rest = tail
-		}
-	}
-	return rest == ""
 }

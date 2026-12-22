@@ -2927,7 +2927,8 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 	}{
 		{"first attachment", "Hello", "Hello", false},
 		{"native IDs", "Hello", "Hello", false},
-		{"missing IDs on reimport", "Hello", "Hello", false},
+		{"changed ID", "Hello", "Hello", false},
+		{"duplicate reply ID", "Hello", "Hello", false},
 		{"same filename", "Hello", "Hello", false},
 		{"identical prompts", "Hello", "Hello", false},
 		{"empty prompt", "", "", false},
@@ -2951,11 +2952,10 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			withoutIDs := strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "")
 			var opts ImportOptions
 			const extra = `,{"uuid":"more","sender":"human","text":"More"}]}`
-			switch tc.name {
-			case "native IDs":
-			case "missing IDs on reimport":
-				after = withoutIDs.Replace(after)
-			default:
+			if tc.name == "duplicate reply ID" {
+				after = strings.TrimSuffix(after, "]}") + strings.Replace(extra, "more", "reply", 1)
+			}
+			if tc.name != "native IDs" && tc.name != "changed ID" {
 				before = withoutIDs.Replace(before)
 			}
 			switch tc.name {
@@ -2984,6 +2984,11 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				return rows
 			}
 			rows := load(before)
+			if tc.name == "changed ID" {
+				rows = load(strings.Replace(before, `"root"`, `"new-root"`, 1))
+				require.Equal(t, "new-root", rows[0].SourceUUID)
+				after = strings.Replace(after, `"root"`, `"new-root"`, 1)
+			}
 			labels := []string{"prompt", "answer"}
 			if tc.name == "identical prompts" {
 				labels = append(labels, "duplicate")
@@ -3000,7 +3005,7 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			if tc.name == "replace shorter" {
 				require.Len(t, replacedCopies(t, d, attachmentChatID), 1)
 			}
-			if tc.name == "native IDs" || tc.name == "missing IDs on reimport" {
+			if tc.name == "native IDs" {
 				assert.Equal(t, "root", rows[0].SourceUUID)
 				assert.Equal(t, "reply", rows[1].SourceUUID)
 			}

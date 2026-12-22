@@ -35,8 +35,7 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 	matchClaudeAIMessages(archived, msgs, result.Messages)
 	same := sameClaudeAIMessages(store)
 	if same(archived, storedFormMessages(store, msgs)) {
-		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages, same)
-		if refusalReason(err) == RefusalShorterExport {
+		if len(msgs) < existing.MessageCount {
 			// Stored messages already match; update the selected branch's counts
 			// without replacing rows that may have pins.
 			_, err = store.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
@@ -48,7 +47,9 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 			}
 			return importUpdated, err
 		}
-		return status, err
+		sess := importedSession(result.Session)
+		unchanged := existing.MessageCount == sess.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
+		return writeConversation(ctx, store, sess, msgs, nil, false, unchanged)
 	}
 	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
 	if errors.Is(err, db.ErrReplaceUnchanged) {

@@ -136,12 +136,12 @@ func ParseClaudeAIDetail(data []byte) (ParseResult, error) {
 // the call it answers.
 func assembleClaudeAIContent(
 	m claudeAIMessage,
-) (content string, hasThinking bool, calls []ParsedToolCall, attachmentParts []string) {
-	attachmentParts = buildClaudeAttachmentText(m.Attachments)
+) (content string, hasThinking bool, calls []ParsedToolCall) {
+	attachmentParts := buildClaudeAttachmentText(m.Attachments)
 
 	if len(m.Content) == 0 {
 		if len(attachmentParts) == 0 {
-			return m.Text, false, nil, nil
+			return m.Text, false, nil
 		}
 
 		contentParts := make([]string, 0, 1+len(attachmentParts))
@@ -149,7 +149,7 @@ func assembleClaudeAIContent(
 			contentParts = append(contentParts, m.Text)
 		}
 		contentParts = append(contentParts, attachmentParts...)
-		return strings.Join(contentParts, "\n\n"), false, nil, attachmentParts
+		return strings.Join(contentParts, "\n\n"), false, nil
 	}
 
 	var (
@@ -187,7 +187,7 @@ func assembleClaudeAIContent(
 	}
 	contentParts = append(contentParts, attachmentParts...)
 
-	return strings.Join(contentParts, "\n\n"), hasThinking, calls, attachmentParts
+	return strings.Join(contentParts, "\n\n"), hasThinking, calls
 }
 
 // claudeAIToolCall converts a tool_use block. A block without a name
@@ -316,7 +316,7 @@ func convertClaudeAIConversation(
 	)
 
 	for i, m := range conv.Messages {
-		content, hasThinking, calls, attachments := assembleClaudeAIContent(m)
+		content, hasThinking, calls := assembleClaudeAIContent(m)
 
 		role := RoleAssistant
 		if m.Sender == "human" {
@@ -330,16 +330,15 @@ func convertClaudeAIConversation(
 		ts, _ := time.Parse(time.RFC3339Nano, m.CreatedAt)
 
 		msgs = append(msgs, ParsedMessage{
-			Ordinal:        i,
-			AttachmentText: attachments,
-			SourceUUID:     m.UUID,
-			Role:           role,
-			Content:        content,
-			Timestamp:      ts,
-			HasThinking:    hasThinking,
-			HasToolUse:     len(calls) > 0,
-			ContentLength:  len(content),
-			ToolCalls:      calls,
+			Ordinal:       i,
+			SourceUUID:    m.UUID,
+			Role:          role,
+			Content:       content,
+			Timestamp:     ts,
+			HasThinking:   hasThinking,
+			HasToolUse:    len(calls) > 0,
+			ContentLength: len(content),
+			ToolCalls:     calls,
 		})
 	}
 

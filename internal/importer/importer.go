@@ -270,24 +270,13 @@ func upsertConversation(
 		))
 	}
 
-	sess := db.Session{
-		ID:               s.ID,
-		Project:          s.Project,
-		Machine:          s.Machine,
-		FirstMessage:     strPtr(s.FirstMessage),
-		SessionName:      db.ParsedSessionName(s),
-		StartedAt:        timeStr(s.StartedAt),
-		EndedAt:          timeStr(s.EndedAt),
-		MessageCount:     s.MessageCount,
-		UserMessageCount: s.UserMessageCount,
-	}
-	db.ApplyParsedSessionIdentity(&sess, s)
+	sess := importedSession(s)
 
 	// Skip expensive message replacement when the conversation
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
-	unchanged := existing != nil && existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, timeStr(s.EndedAt))
+	unchanged := existing != nil && existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
 	if unchanged || !isNew && s.Agent == parser.AgentClaudeAI {
 		existingMsgs, err := store.GetAllMessages(ctx, s.ID)
 		if err != nil {
@@ -297,21 +286,25 @@ func upsertConversation(
 		// Compare in stored form: the write path sanitizes and
 		// projects rows, so raw parser output can differ from an
 		// unchanged archived copy.
-		if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
-			if err := store.UpsertSession(ctx, sess); err != nil {
-				if errors.Is(err, db.ErrSessionExcluded) {
-					return importSkipped, nil
-				}
-				return importNew, fmt.Errorf("upserting session: %w", err)
-			}
-			bumpImportedSession(ctx, store, s.ID)
-			return importSkipped, nil
-		}
-		if s.Agent == parser.AgentClaudeAI {
+		unchanged = unchanged && same(existingMsgs, storedFormMessages(store, msgs))
+		if !unchanged && s.Agent == parser.AgentClaudeAI {
 			matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
 		}
 	}
+	return writeConversation(ctx, store, sess, msgs, fts, isNew, unchanged)
+}
 
+func writeConversation(ctx context.Context, store db.Store, sess db.Session, msgs []db.Message, fts *lazyFTS, isNew, unchanged bool) (importStatus, error) {
+	if unchanged {
+		if err := store.UpsertSession(ctx, sess); err != nil {
+			if errors.Is(err, db.ErrSessionExcluded) {
+				return importSkipped, nil
+			}
+			return importNew, fmt.Errorf("upserting session: %w", err)
+		}
+		bumpImportedSession(ctx, store, sess.ID)
+		return importSkipped, nil
+	}
 	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
@@ -320,7 +313,7 @@ func upsertConversation(
 	}
 	// Keep search intact if the first write fails; suspend it for later writes.
 	fts.suspend(ctx)
-	bumpImportedSession(ctx, store, s.ID)
+	bumpImportedSession(ctx, store, sess.ID)
 
 	if isNew {
 		return importNew, nil
@@ -834,6 +827,9 @@ func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) 
 			return false
 		}
 		for i, in := range incoming {
+			if id := existing[i].SourceUUID; id != "" && in.SourceUUID != "" && id != in.SourceUUID {
+				return false
+			}
 			if !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
 				return false
 			}
