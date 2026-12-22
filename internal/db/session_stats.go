@@ -1068,7 +1068,7 @@ func computeCacheEconomics(ctx context.Context, stats *SessionStats, ids, rootID
 		},
 	}
 	var total cacheContribution
-	var responses []*cacheResponse
+	responses := []*cacheResponse{}
 	var hasUsage bool
 	sort.Strings(ids)
 	for _, id := range ids {
