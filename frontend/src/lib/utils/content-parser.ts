@@ -187,7 +187,7 @@ export function parseSkillInvocation(content: string): ContentSegment | null {
 const SKILL_RE = /\[Skill: (.+?)\]\n?([\s\S]*?)\n?\[\/Skill\]/g;
 
 const TOOL_NAMES =
-  "Tool|Read|Write|Edit|Patch|Bash|Glob|Find|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|TaskTracker|Task|Agent|Skill|" +
+  "Tool|Read|Write|Edit|Patch|Bash|Glob|Find|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|Skill|" +
   "SendMessage|Question|Todo List|Entering Plan Mode|" +
   "Exiting Plan Mode|exec_command|shell_command|" +
   "write_stdin|apply_patch|ApplyPatch|shell|parallel|view_image|" +
@@ -218,7 +218,7 @@ const TOOL_ALIASES: Record<string, string> = {
 };
 
 const TOOL_RE = new RegExp(
-  String.raw`\[(${TOOL_NAMES})\b(?!(?:[^\[\]\n]|\[[^\]\n]*\])*\][(:\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
+  String.raw`\[(${TOOL_NAMES})(?![^\[\]\n]*\][(\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
   "g",
 );
 

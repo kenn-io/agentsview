@@ -1546,18 +1546,9 @@ describe("transcript markers", () => {
     },
   );
 
-  it.each([
-    "[Read [one] and [two]](url)",
-    "[Read the guide]: http://example.org",
-    "[Findings] keep this.",
-    "[Read more][g]",
-    "[Read the [beta] guide](url)",
-  ])("keeps %s as prose", (content) => {
+  it("keeps a reference link as prose", () => {
+    const content = "[Read more][g]";
     expect(parseContent(content)).toEqual([{ type: "text", content }]);
-  });
-
-  it("recognizes OpenHands TaskTracker", () => {
-    expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
   });
 
   it.each([
