@@ -53,7 +53,7 @@ type SessionBatchWrite struct {
 	// append, stored-row completion, and metadata-only writes so omitted rows
 	// are never deleted.
 	ReplaceIfStale bool
-	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
+	// KeepTrashedCopyOnlyOnPinLoss keeps the previous session in Trash only if a replacement loses a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
 	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
@@ -298,7 +298,7 @@ func (db *DB) WriteSessionBatchContext(
 
 func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents) (int, string, error) {
 	var count int
-	if write.ReplaceMessages && write.KeepTrashedCopyOnlyOnPinLoss {
+	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
 			return 0, "", err
 		}
@@ -640,12 +640,8 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 		diffPlan, useDiff = planSessionMessageDiff(stored, msgs)
-		// Batch replacements keep message rowids in place when ordinal
-		// structure and message bodies are unchanged (metadata, dialogue,
-		// token-usage, or source-id upgrades). Transcript growth or body
-		// rewrites keep the full delete+reinsert path so ordinal-drift
-		// recovery and mirror push semantics match non-diff replacements.
-		if useDiff && (diffPlan.bodyChanged || len(diffPlan.inserts) > 0) {
+		// Keep existing message IDs when a pinned transcript grows.
+		if useDiff && (diffPlan.bodyChanged || (pinSnapshot == nil && len(diffPlan.inserts) > 0)) {
 			useDiff = false
 		}
 		if useDiff {

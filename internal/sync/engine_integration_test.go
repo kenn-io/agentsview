@@ -19137,3 +19137,92 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeRewindPins(t *testing.T) {
+	for _, mode := range []string{"all", "paths", "single", "retained only", "append"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			base := testjsonl.NewSessionBuilder().
+				AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "start", "u1", "").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
+				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:03Z", "later reply", "a2", "u2")
+			path := env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+			old := fetchMessages(t, env.db, "s1")
+			require.Len(t, old, 4)
+			_, err := env.db.PinMessage(ctx, "s1", old[1].ID, new("keep"))
+			require.NoError(t, err)
+			if mode != "retained only" {
+				_, err = env.db.PinMessage(ctx, "s1", old[3].ID, new("my note"))
+				require.NoError(t, err)
+			}
+			parent := "a1"
+			if mode == "append" {
+				parent = "a2"
+			}
+			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", parent).
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "other reply", "a3", "u3")
+			syncFile := func() {
+				t.Helper()
+				env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+				switch mode {
+				case "single", "append":
+					require.NoError(t, env.engine.SyncSingleSession("s1"))
+				case "paths":
+					env.engine.SyncPaths([]string{path})
+				default:
+					require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+				}
+			}
+			syncFile()
+			live := fetchMessages(t, env.db, "s1")
+			trash, err := env.db.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			pins, err := env.db.ListPinnedMessages(ctx, "s1", "")
+			require.NoError(t, err)
+			if mode == "append" {
+				require.Len(t, live, 6)
+				for i, m := range old {
+					assert.Equal(t, m.ID, live[i].ID)
+				}
+				assert.Len(t, pins, 2)
+				assert.Empty(t, trash)
+				return
+			}
+			require.Len(t, live, 4)
+			assert.Equal(t, "other reply", live[3].Content)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("keep"), pins[0].Note)
+			if mode == "retained only" {
+				assert.Empty(t, trash)
+				return
+			}
+			require.Len(t, trash, 1)
+			saved := fetchMessages(t, env.db, trash[0].ID)
+			require.Len(t, saved, len(old))
+			for i, m := range old {
+				assert.Equal(t, m.Content, saved[i].Content)
+			}
+			pins, err = env.db.ListPinnedMessages(ctx, trash[0].ID, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 2)
+			notes := map[int]string{}
+			for _, pin := range pins {
+				require.NotNil(t, pin.Note)
+				notes[pin.Ordinal] = *pin.Note
+			}
+			assert.Equal(t, map[int]string{1: "keep", 3: "my note"}, notes)
+			base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
+			syncFile()
+			assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
+			after, err := env.db.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, after, 1)
+			assert.Equal(t, trash[0].ID, after[0].ID)
+		})
+	}
+}

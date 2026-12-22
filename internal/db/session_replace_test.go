@@ -357,3 +357,23 @@ func TestReplaceSessionKeepingTrashedCopyWhenRowsGainSourceUUIDs(t *testing.T) {
 	require.NotNil(t, copyPins[0].Note)
 	assert.Equal(t, "note", *copyPins[0].Note)
 }
+
+func TestBatchStaleReplacementKeepsLostPins(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedReplaceSession(t, d)
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = 'replace'", CurrentDataVersion()-1)
+	require.NoError(t, err)
+	write := replaceWrite("new branch")
+	write.ReplaceMessages = false
+	write.ReplaceIfStale = true
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	result, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.WrittenSessions)
+	ids := trashedSessionIDs(t, d)
+	require.Len(t, ids, 1)
+	pins, err := d.ListPinnedMessages(ctx, ids[0], "")
+	require.NoError(t, err)
+	assert.Len(t, pins, 2)
+}
