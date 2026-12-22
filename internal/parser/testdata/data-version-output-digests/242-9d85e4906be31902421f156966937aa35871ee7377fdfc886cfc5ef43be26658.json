@@ -1,7 +1,7 @@
 {
   "version": 242,
   "bump": true,
-  "digest": "d5361e45efc698da4724c2f5c36a0962b884fe3f0c0ff4d146f3fbc8e3109c84",
+  "digest": "9d85e4906be31902421f156966937aa35871ee7377fdfc886cfc5ef43be26658",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -53,7 +53,7 @@
       "project/stop_sequence.jsonl": "9a202011cc7fda683f614f9ef29eed14e1e2c8edb9d58d95d7a253883c4d79ee",
       "project/system_messages.jsonl": "bb77fe4045180a8971a3fff177bc77f1d2cda12bfc33bd2dc89d27b2af5abcb8",
       "project/tool_call_pending.jsonl": "f9724172fd0d32a577513f5a002a260f9ffc6f6102e0c9077fd04272ff5d110f",
-      "project/typed.jsonl": "d73970fa6298aa22645233093b3363efe440a502d8666f27e1076085cfc81dd1",
+      "project/typed.jsonl": "71fdea7cec4577dba52ed3801d599eee7b78cd170ad60ec87c62b5168ff84d80",
       "project/usage_peer_conversation.jsonl": "147a16d9e29943f44cdf9aed854d894ad7f1c531a4a3d584cacac5b3b152b8c5",
       "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
       "project/valid_session.jsonl": "f7581fcf792ec242ff67af5ff61d5116c2468dba92928115aaa16d8e9db5f88d",

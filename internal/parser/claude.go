@@ -3814,7 +3814,6 @@ func classifyClaudeUserText(msg *ParsedMessage) {
 	if stdout || stderr {
 		msg.IsSystem = true
 		msg.SourceSubtype = SourceSubtypeToolResult
-		msg.DialogueText = nil
 	} else if isHarnessMessage(msg.Content) {
 		msg.SourceSubtype = SourceSubtypeHarnessMessage
 	}
