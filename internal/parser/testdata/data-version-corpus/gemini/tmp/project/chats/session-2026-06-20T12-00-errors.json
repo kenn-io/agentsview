@@ -19,7 +19,7 @@
           "id": "run",
           "name": "run_shell_command",
           "status": "cancelled",
-          "result": [{"functionResponse":{"name":"run_shell_command","response":{"error":"User cancelled"}}}]
+          "result": [{"functionResponse":{"name":"run_shell_command","response":{"output":"Running tests","error":"User cancelled"}}}]
         }
       ]
     }

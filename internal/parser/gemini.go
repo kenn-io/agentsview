@@ -453,27 +453,29 @@ func extractGeminiContent(
 					func(_, r gjson.Result) bool {
 						response := r.Get("functionResponse.response")
 						output := response.Get("output")
-						status := ""
-						source := ""
-						if !output.Exists() {
-							output = response.Get("error")
-							status = "errored"
-							source = "functionResponse"
-						}
-						if !output.Exists() {
+						failure := response.Get("error")
+						if !output.Exists() && !failure.Exists() {
 							return true
 						}
-						rid := r.Get("functionResponse.id").Str
-						if rid == "" {
-							rid = tcID
+						result := ParsedToolResult{ToolUseID: r.Get("functionResponse.id").Str}
+						if result.ToolUseID == "" {
+							result.ToolUseID = tcID
 						}
-						results = append(results, ParsedToolResult{
-							ToolUseID:     rid,
-							Status:        status,
-							Source:        source,
-							ContentLength: toolResultContentLength(output),
-							ContentRaw:    output.Raw,
-						})
+						if failure.Exists() {
+							result.Status = "errored"
+							result.Source = "functionResponse"
+						}
+						if output.Exists() && failure.Exists() {
+							result.ContentText = DecodeContent(output.Raw) + "\n" + DecodeContent(failure.Raw)
+							result.ContentLength = len(result.ContentText)
+						} else {
+							if !output.Exists() {
+								output = failure
+							}
+							result.ContentRaw = output.Raw
+							result.ContentLength = toolResultContentLength(output)
+						}
+						results = append(results, result)
 						return true
 					},
 				)
