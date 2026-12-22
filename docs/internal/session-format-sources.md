@@ -4587,7 +4587,7 @@ schemas keep their existing ordering behavior.
   text, thought, or a tool call is therefore one request. Agentsview stores it
   as one usage record with that request's model and timestamp, even when a
   visible reply combines several requests. The reply keeps the summed output
-  and largest prompt for display. Data version 241 reparses available Qwen
+  and largest prompt for display. Data version 242 reparses available Qwen
   Code sources in place; sessions whose source is gone keep their combined
   usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
