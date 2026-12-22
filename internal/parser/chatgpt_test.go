@@ -837,3 +837,29 @@ func TestParseChatGPTConversation_DropsEmptyReplies(t *testing.T) {
 	}
 	assert.Equal(t, 3, result.Session.MessageCount)
 }
+
+func TestAssembleTextPartsPreservesFencedJSON(t *testing.T) {
+	const body = `{"hint":"Press “Send” to finish."}`
+	parts := []jsontext.Value{
+		jsontext.Value(`"“Before”\n` + "```json" + `"`),
+		jsontext.Value(`"{\"hint\":\"Press “Send” to finish.\"}"`),
+		jsontext.Value("\"```\\n“After”\""),
+	}
+	for _, role := range []string{"user", "assistant"} {
+		t.Run(role, func(t *testing.T) {
+			got, _ := assembleTextParts(parts, nil, role == "assistant", role == "user", nil)
+			assert.Equal(t, "\"Before\"\n```json\n"+body+"\n```\n\"After\"", got)
+		})
+	}
+}
+
+func TestChatGPTFenceAcrossImage(t *testing.T) {
+	parts := []jsontext.Value{
+		jsontext.Value("\"```json\""),
+		jsontext.Value(`{"content_type":"image_asset_pointer"}`),
+		jsontext.Value(`"{\"hint\":\"Press “Send”\"}"`),
+		jsontext.Value("\"```\""),
+	}
+	got, _ := assembleTextParts(parts, nil, true, false, nil)
+	assert.Contains(t, got, ImageUnavailable+"\n"+`{"hint":"Press “Send”"}`)
+}

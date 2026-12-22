@@ -377,3 +377,22 @@ func escapedAt(s string, i int) bool {
 	}
 	return n%2 == 1
 }
+
+func normalizeChatGPTProse(s string) string {
+	normalized := NormalizeUnicode(s)
+	if normalized == s || (!strings.Contains(s, "```") && !strings.Contains(s, "~~~")) {
+		return normalized
+	}
+	var out strings.Builder
+	pos := 0
+	for kind, idx := range markdownCodeRanges([]byte(s)) {
+		if kind != ast.CodeBlockKindFenced {
+			continue
+		}
+		out.WriteString(NormalizeUnicode(s[pos:idx.Start]))
+		out.WriteString(s[idx.Start:idx.Stop])
+		pos = idx.Stop
+	}
+	out.WriteString(NormalizeUnicode(s[pos:]))
+	return out.String()
+}
