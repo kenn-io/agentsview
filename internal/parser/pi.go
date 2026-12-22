@@ -494,8 +494,8 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	text := piFencedBlock("", output)
 	if msg.Get("cancelled").Bool() {
 		text += "\n(command cancelled)"
-	} else if code := msg.Get("exitCode").Int(); code != 0 {
-		text += fmt.Sprintf("\nCommand exited with code %d", code)
+	} else if code := msg.Get("exitCode"); code.Type == gjson.Number {
+		text += fmt.Sprintf("\nCommand exited with code %d", code.Int())
 	}
 	if msg.Get("truncated").Bool() {
 		if path := msg.Get("fullOutputPath").Str; path != "" {

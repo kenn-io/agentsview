@@ -1961,7 +1961,8 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 	assert.Equal(t, rows[0].SourceUUID, rows[1].SourceParentUUID)
 
 	for _, tc := range []struct{ name, fields, want string }{
-		{"empty", `"exitCode":0`, "```\n(no output)\n```"},
+		{"success", `"exitCode":0`, "```\n(no output)\n```\nCommand exited with code 0"},
+		{"missing exit code", `"output":""`, "```\n(no output)\n```"},
 		{"cancelled", `"cancelled":true,"exitCode":130`, "```\n(no output)\n```\n(command cancelled)"},
 		{"path", `"truncated":true,"fullOutputPath":"/work/out"`, "```\n(no output)\n```\n[Output truncated. Full output: /work/out]"},
 		{"error", `"truncated":true,"fullOutputError":"disk full"`, "```\n(no output)\n```\n[Output truncated. Could not save the full output: disk full]"},

@@ -4321,8 +4321,8 @@ schemas keep their existing ordering behavior.
   writes a user row holding `!` and the command in a `shell` code fence
   (source UUID `<entry id>:command`) and a child row holding the output in a
   code fence (source UUID `<entry id>`).
-  Both rows are tool output, so neither counts as a prompt. Cancellation, nonzero exit, and
-  truncation notes use Pi's wording and follow the output block. Data version
+  Both rows are tool output, so neither counts as a prompt. The output block is followed by
+  a cancellation note or the recorded exit code (including zero), then any truncation note. Data version
   241 reparses OMP, OMO, StepCode, Direct API, and Prime Agent archives, and
   Pi sessions whose transcripts may contain `bashExecution`.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;

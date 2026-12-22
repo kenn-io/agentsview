@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"pi-success","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/work/release"}
+{"type":"message","id":"check","timestamp":"2026-12-14T10:00:02.000Z","message":{"role":"bashExecution","command":"true","output":"","exitCode":0}}
