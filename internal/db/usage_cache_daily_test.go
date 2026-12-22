@@ -11,37 +11,25 @@ import (
 )
 
 func TestRecordUsageFactsPricingSeparatesReportedAndBilledProvenance(t *testing.T) {
-	rows := []export.EffectivePricingRow{{
+	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
-	}}
-	for _, tc := range []struct {
-		name                 string
-		reported, aggregates int
-		rates                []int64
-	}{
-		{"reported and billed", 1, 1, []int64{1_000_000, 1_100_000}},
-		{"empty group", 0, 0, []int64{1_100_000}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resolver := export.NewPricingResolver(rows)
-			_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
-				Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
-				ReportedCount: tc.reported, ComputedAggregateCount: tc.aggregates,
-			})
-			require.NoError(t, err)
-			block, err := resolver.BuildBlock()
-			require.NoError(t, err)
-			var rates []int64
-			var aggregates int
-			for _, resolution := range block.Models["model"].Resolutions {
-				rates = append(rates, resolution.OutputCostPerMTok.Microdollars)
-				require.Zero(t, resolution.Application.BaseRequestCount)
-				aggregates += resolution.Application.AggregateRowCount
-			}
-			require.ElementsMatch(t, tc.rates, rates)
-			require.Equal(t, tc.aggregates, aggregates)
-		})
+	}})
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
+		Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
+		ReportedCount: 1, ComputedAggregateCount: 1,
+	})
+	require.NoError(t, err)
+	block, err := resolver.BuildBlock()
+	require.NoError(t, err)
+	resolutions := block.Models["model"].Resolutions
+	require.Len(t, resolutions, 2)
+	asserted := map[int64]bool{}
+	for _, resolution := range resolutions {
+		asserted[resolution.OutputCostPerMTok.Microdollars] = true
+	}
+	if !asserted[1_000_000] || !asserted[1_100_000] {
+		require.Failf(t, "reported and billed provenance merged", "%#v", resolutions)
 	}
 }
 

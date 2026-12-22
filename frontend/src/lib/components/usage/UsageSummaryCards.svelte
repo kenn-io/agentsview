@@ -371,10 +371,4 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-
-  /* Wide enough to keep "Excludes unpriced: <model>" on one line. */
-  .summary-cards :global(.stat-card.featured.sub-two-lines) {
-    min-width: 164px;
-  }
-
 </style>

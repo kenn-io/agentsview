@@ -136,11 +136,6 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		)
 	}
 	queries = append(queries,
-		// Rebuild only sessions whose empty facts could inflate computed counts.
-		`DELETE FROM usage_rollup_installs WHERE session_id IN (
- SELECT s.session_id FROM usage_facts f JOIN usage_cached_sessions s ON s.id=f.cached_session_id
- WHERE f.token_eligible=1 AND f.input_tokens=0 AND f.output_tokens=0 AND f.reasoning_tokens=0
- AND f.cache_creation_tokens=0 AND f.cache_read_tokens=0 AND f.web_search_requests=0)`,
 		fmt.Sprintf(`UPDATE usage_cache_metadata SET value = '%d' WHERE key = 'format_version'`, usageCacheUpgradeTo),
 	)
 	for _, query := range queries {

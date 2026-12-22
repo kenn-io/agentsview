@@ -4000,11 +4000,13 @@ func MirrorPricingRows(
 
 // UnpricedUsage tracks missing rates until session totals are known.
 // Drop sessions with a reported total before marking the daily rows.
-type UnpricedUsage map[string]map[unpricedBucket]struct{}
-type unpricedBucket struct {
-	date, model, project, agent, branch string
-	attributed                          bool
-}
+type (
+	UnpricedUsage  map[string]map[unpricedBucket]struct{}
+	unpricedBucket struct {
+		date, model, project, agent, branch string
+		attributed                          bool
+	}
+)
 
 func (u UnpricedUsage) Add(session, date, model, project, agent, branch string, attributed bool) {
 	if u[session] == nil {

@@ -776,14 +776,14 @@ func fetchHTTPDailyUsage(
 		schemaVersion = int(*out.SchemaVersion)
 	}
 	report := dailyUsageReport{
-		SchemaVersion: schemaVersion,
-		Pricing:       out.Pricing,
-		Projects:      out.Projects,
-		Daily:         out.Daily,
-		Totals:        out.Totals,
-		SessionCounts: out.SessionCounts,
+		SchemaVersion:  schemaVersion,
+		Pricing:        out.Pricing,
+		Projects:       out.Projects,
+		Daily:          out.Daily,
+		UnpricedModels: out.UnpricedModels,
+		Totals:         out.Totals,
+		SessionCounts:  out.SessionCounts,
 	}
-	report.UnpricedModels = out.UnpricedModels
 	if out.PlanOnlySessions != nil {
 		report.PlanOnlySessions = int(*out.PlanOnlySessions)
 	}

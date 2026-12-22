@@ -622,7 +622,8 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 		fmt.Fprintf(w, "%s %s%s%s\n", label("Cost"), prefix,
 			money.FormatUSD(out.Cost, money.DisplayCents), suffix)
 	case len(out.UnpricedModels) > 0:
-		fmt.Fprintf(w, "%s n/a (%s)\n", label("Cost"), unpricedNote(out.UnpricedModels))
+		fmt.Fprintf(w, "%s n/a (unpriced: %s)\n", label("Cost"),
+			sanitizeTerminal(strings.Join(out.UnpricedModels, ", ")))
 	default:
 		fmt.Fprintf(w, "%s n/a\n", label("Cost"))
 	}

@@ -1198,7 +1198,8 @@ func chUsageAggregateResolvedCost(
 		reportedModel, canonicalModel, pricingTimestamp,
 	)
 	var err error
-	hasBillableTokens := db.HasUsageTokens(billableInput, billableOutput, billableReasoning, billableCacheCr, billableCacheRd)
+	hasBillableTokens := billableInput != 0 || billableOutput != 0 ||
+		billableReasoning != 0 || billableCacheCr != 0 || billableCacheRd != 0
 	hasComputedUsage := hasBillableTokens || billableWebSearchRequests > 0
 	if !hasReportedCost &&
 		explicitCost == 0 &&

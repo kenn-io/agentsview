@@ -54,7 +54,7 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 	contributions := `WITH sessions AS MATERIALIZED (
         SELECT s.session_id, s.project, s.machine, s.group_key, s.group_label, s.agent, s.baked_started_at AS started_at,
         r.input_tokens AS input, r.output_tokens AS output, r.cache_creation_tokens AS cache_write, r.cache_read_tokens AS cache_read, r.estimated_cost_microdollars AS cost,
-        (r.rate_ok=0 AND (r.computed_request_count>0 OR r.computed_aggregate_count>0)
+        (r.reported_count=0 AND r.rate_ok=0 AND (r.computed_request_count>0 OR r.computed_aggregate_count>0)
          AND (r.input_tokens OR r.output_tokens OR r.reasoning_tokens OR r.cache_creation_tokens OR r.cache_read_tokens)) AS unpriced
         FROM usage_daily_rollups r JOIN (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s ON s.id=r.rollup_install_id
         WHERE ` + where + `

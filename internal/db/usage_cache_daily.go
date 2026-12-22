@@ -245,8 +245,7 @@ func recordUsageFactsPricing(
 	if group.BandThreshold == nil {
 		requestCount = group.BaseRequestCount
 	}
-	noComputedRows := group.ComputedAggregateCount == 0 && requestCount == 0
-	if noComputedRows && group.ReportedCount > 0 {
+	if group.ComputedAggregateCount == 0 && requestCount == 0 {
 		return false, nil
 	}
 	_, computedLookup, err := resolver.ResolveBilledAt(
@@ -254,12 +253,8 @@ func recordUsageFactsPricing(
 	if err != nil {
 		return false, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
 	}
-	if noComputedRows {
-		resolver.RecordResolvedComputed(group.Model, group.PricedModel, computedLookup)
-		return false, nil
-	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
-	return !computedLookup.OK, nil
+	return group.ReportedCount == 0 && !computedLookup.OK, nil
 }
 
 func buildDailyUsageFactsEntries(

@@ -283,8 +283,7 @@ func testUsagePriceContextReplaysPricingBlock(t *testing.T, groupEvents int) {
 		}
 		stored, err := decodeUsagePriceContext(contexts[contextID])
 		require.NoError(t, err)
-		group := chDailyUsageGroupRow{ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
-		group.InputTok = in.inputTok
+		group := chDailyUsageGroupRow{InputTok: in.inputTok, ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
 		_, _, missing, err := chUsageGroupCost(group, map[string]chUsagePriceContext{contextID: stored}, "", replayed)
 		require.NoError(t, err)
 		assert.Equal(t, e.input.model == "unknown-model", missing)

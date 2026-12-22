@@ -71,11 +71,10 @@ const (
 	// Version 25 adds partial and timestamp indexes on authoritative rollup
 	// installs and Cursor usage facts so daily-total and hourly reads avoid
 	// full-table scans.
-	// Version 26 excludes empty facts from computed usage counts.
-	usageCacheFormatVersion = 26
-	// Formats 21 through 25 are audited sources for format 26.
+	usageCacheFormatVersion = 25
+	// Formats 21 through 24 are audited sources for format 25.
 	usageCacheUpgradeFrom               = 21
-	usageCacheUpgradeTo                 = 26
+	usageCacheUpgradeTo                 = 25
 	usageCacheApplicationID             = 0x41565543
 	usageCacheKind                      = "agentsview-usage-facts"
 	usageCacheRetirementProtocolVersion = 1
