@@ -346,7 +346,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 		followUp    = "Also identify the safest regression test."
 	)
 	initialContext := fmt.Sprintf(
-		`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<recommended_plugins>\nplugin list\n</recommended_plugins>"},{"type":"input_text","text":"# AGENTS.md\n<INSTRUCTIONS>\nRepository rules\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>"}]}}`,
+		`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<recommended_plugins>\nplugin list\n</recommended_plugins>"},{"type":"input_text","text":"# AGENTS.md instructions\n<INSTRUCTIONS>\nRepository rules\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>"}]}}`,
 		tsEarlyS1,
 	)
 	content := testjsonl.JoinJSONL(
@@ -2571,7 +2571,7 @@ func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
-			testjsonl.CodexMsgJSON("user", "# AGENTS.md\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "# AGENTS.md instructions\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsEarlyS1),
 			testjsonl.CodexMsgJSON("user", "<environment_context>stuff</environment_context>", "2024-01-01T10:00:02Z"),
 			testjsonl.CodexMsgJSON("user", "<INSTRUCTIONS>ignore</INSTRUCTIONS>", "2024-01-01T10:00:03Z"),
 			testjsonl.CodexMsgJSON("user", "Actual user message", "2024-01-01T10:00:04Z"),
@@ -3779,7 +3779,7 @@ func TestParseCodexSessionFrom_SystemMessageDoesNotRequireFullParse(t *testing.T
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("user", "# AGENTS.md\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsLate),
+		testjsonl.CodexMsgJSON("user", "# AGENTS.md instructions\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsLate),
 	))
 	require.NoError(t, err)
 	require.NoError(t, f.Close())

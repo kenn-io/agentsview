@@ -3466,8 +3466,9 @@ func IsIncrementalFullParseFallback(err error) bool {
 
 func hasCodexAgentsHeader(content string) bool {
 	heading, body, _ := strings.Cut(content, "\n")
-	return (strings.TrimSuffix(heading, "\r") == "# AGENTS.md" ||
-		strings.HasPrefix(heading, "# AGENTS.md instructions")) &&
+	heading = strings.TrimSuffix(heading, "\r")
+	return (heading == "# AGENTS.md instructions" ||
+		strings.HasPrefix(heading, "# AGENTS.md instructions for ")) &&
 		strings.HasPrefix(strings.TrimSpace(body), "<INSTRUCTIONS>")
 }
 

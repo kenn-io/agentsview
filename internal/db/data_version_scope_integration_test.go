@@ -853,44 +853,11 @@ func TestCodexAgentsHeadingUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 		scope)
-	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	const prompt = "# AGENTS.md\nwait for the script"
-	sessionID := "codex:" + id
-	source := filepath.Join(root, "rollout-"+id+".jsonl")
-	body := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-10-08T12:00:00Z"),
+	const prompt = "# AGENTS.md instructions\nwait for the script"
+	messages := reparseCodexUpgrade(t, scope,
+		"DELETE FROM messages WHERE role='user'",
 		testjsonl.CodexMsgJSON("user", prompt, "2026-10-08T12:00:01Z"),
 	)
-	dbtest.WriteTestFile(t, source, []byte(body))
-	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
-	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	engine.Close()
-
-	// Simulate the previous parser dropping the prompt.
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf(
-			"DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d",
-			version-1, version-1,
-		))
-		return err
-	}))
-	path := database.Path()
-	require.NoError(t, database.Close())
-	database, err := db.OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	engine = sync.NewEngine(ctx, database, cfg)
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-
-	messages, err := database.GetAllMessages(ctx, sessionID)
-	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, prompt, messages[0].Content)
 }
@@ -903,33 +870,47 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 		scope)
-	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const output = testjsonl.CodexCodeModeWaitOutput
-	sessionID := "codex:" + id
-	source := filepath.Join(root, "rollout-"+id+".jsonl")
-	body := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-10-08T12:00:00Z"),
+	messages := reparseCodexUpgrade(t, scope,
+		"DELETE FROM tool_result_events; UPDATE tool_calls SET result_content='', result_content_length=0",
 		testjsonl.CodexMsgJSON("user", "wait for the script", "2026-10-08T12:00:01Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("wait", "call_wait", map[string]any{
 			"cell_id": "6", "yield_time_ms": 30000, "max_tokens": 5000,
 		}, "2026-10-08T12:00:02Z"),
 		testjsonl.CodexFunctionCallOutputJSON("call_wait", jsontext.Value(output), "2026-10-08T12:00:03Z"),
 	)
+	var resultContent string
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if call.ToolUseID == "call_wait" {
+				resultContent = call.ResultContent
+			}
+		}
+	}
+	assert.Equal(t, output, resultContent)
+}
+
+func reparseCodexUpgrade(t *testing.T, scope []parser.AgentType, rollback string, events ...string) []db.Message {
+	t.Helper()
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	sessionID := "codex:" + id
+	source := filepath.Join(root, "rollout-"+id+".jsonl")
+	meta := testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-10-08T12:00:00Z")
+	body := testjsonl.JoinJSONL(append([]string{meta}, events...)...)
 	dbtest.WriteTestFile(t, source, []byte(body))
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Simulate the previous parser, which dropped code-mode wait results.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(
-			"DELETE FROM tool_result_events; UPDATE tool_calls SET result_content='', result_content_length=0; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d",
+			rollback+"; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d",
 			version-1, version-1,
 		))
 		return err
@@ -945,15 +926,7 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 
 	messages, err := database.GetAllMessages(ctx, sessionID)
 	require.NoError(t, err)
-	var resultContent string
-	for _, message := range messages {
-		for _, call := range message.ToolCalls {
-			if call.ToolUseID == "call_wait" {
-				resultContent = call.ResultContent
-			}
-		}
-	}
-	assert.Equal(t, output, resultContent)
+	return messages
 }
 
 func TestCodexTranscriptFidelityUpgradeReparsesInPlace(t *testing.T) {
