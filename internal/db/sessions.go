@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -6634,7 +6635,7 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	if locked == 0 {
 		return 0, nil
 	}
-	n, err := deleteSessionsTx(ctx, tx, "id = ? AND deleted_at IS NOT NULL", id)
+	n, err := deleteSessionsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
 		return 0, err
 	}
@@ -7184,17 +7185,26 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 	return paths, rows.Err()
 }
 
-// SoftDeleteSession moves an active session to user trash. Source availability
-// is independent and is left unchanged.
+// subagentTree follows only delegation edges. UNION stops malformed cycles.
+func subagentTree(roots string) string {
+	return `id IN (
+		WITH RECURSIVE tree(id) AS (
+			SELECT id FROM sessions WHERE ` + roots + `
+			UNION
+			SELECT s.id FROM sessions s JOIN tree ON s.parent_session_id = tree.id
+			WHERE s.relationship_type = 'subagent'
+		)
+		SELECT id FROM tree
+	)`
+}
+
+// Older trash has no group, so only the selected row qualifies there.
+var trashedSubagentTree = `deleted_at IS NOT NULL AND ` + subagentTree("id = ?1 AND deleted_at IS NOT NULL") + `
+	AND (id = ?1 OR trash_group = (SELECT trash_group FROM sessions WHERE id = ?1))`
+
+// SoftDeleteSession moves an active session and its subagents to user trash.
 func (db *DB) SoftDeleteSession(ctx context.Context, id string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions
-		 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-		     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NULL`, id,
-	)
+	_, err := db.SoftDeleteSessions(ctx, []string{id})
 	return err
 }
 
@@ -7214,24 +7224,25 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	group := rand.Text()
 	total := 0
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
 		end := min(i+batchSize, len(ids))
 		batch := ids[i:end]
 
-		args := make([]any, len(batch))
+		args := make([]any, len(batch)+1)
+		args[0] = group
 		for j, id := range batch {
-			args[j] = id
+			args[j+1] = id
 		}
 		placeholders := strings.Repeat(",?", len(batch))[1:]
 
 		res, err := tx.ExecContext(ctx,
 			`UPDATE sessions
-			 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			 SET trash_group = ?, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id IN (`+placeholders+`)
-			   AND deleted_at IS NULL`,
+			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL"),
 			args...,
 		)
 		if err != nil {
@@ -7259,22 +7270,21 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE sessions
-		 SET deleted_at = NULL,
-		     data_version = ?,
-		     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NOT NULL`,
-		max(CurrentDataVersion()-1, 0), id,
-	)
+	ids, err := sessionIDsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if n > 0 {
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions
+			 SET deleted_at = NULL, trash_group = NULL,
+				 data_version = ?,
+				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			 WHERE id = ?`,
+			max(CurrentDataVersion()-1, 0), id,
+		); err != nil {
+			return 0, err
+		}
 		if err := invalidateRestoredArchiveSourceTx(ctx, tx, id); err != nil {
 			return 0, err
 		}
@@ -7319,7 +7329,7 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return n, nil
+	return int64(len(ids)), nil
 }
 
 // RenameSession sets or clears the display_name for a session.

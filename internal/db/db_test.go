@@ -10430,3 +10430,46 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestTrashSubagentTree(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "proj")
+	for _, edge := range []struct{ id, parent, relation string }{
+		{"child", "root", "subagent"},
+		{"leaf", "child", "subagent"},
+		{"prior", "root", "subagent"},
+		{"fork", "root", "fork"},
+	} {
+		insertSession(t, d, edge.id, "proj", func(s *Session) {
+			s.ParentSessionID = &edge.parent
+			s.RelationshipType = edge.relation
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(ctx, "prior"))
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionTrashed(ctx, id), id)
+	}
+	assert.False(t, d.IsSessionTrashed(ctx, "fork"))
+
+	n, err := d.RestoreSession(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.False(t, d.IsSessionTrashed(ctx, id), id)
+	}
+
+	count, err := d.SoftDeleteSessions(ctx, []string{"child", "root"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	n, err = d.DeleteSessionIfTrashed(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionExcluded(ctx, id), id)
+	}
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
+}

@@ -1526,6 +1526,10 @@ func (d *DB) CopySessionMetadataFrom(
 		trashScopeCopy = ", trash_includes_codex_pages = old_s.trash_includes_codex_pages"
 	}
 
+	if oldDBHasColumn(ctx, tx, "sessions", "trash_group") {
+		trashScopeCopy += ", trash_group = old_s.trash_group"
+	}
+
 	if hasDeletedAt && hasDeletionCause {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE main.sessions
@@ -2590,6 +2594,9 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 	}
 	if oldDBHasColumn(ctx, tx, "sessions", "trash_includes_codex_pages") {
 		cols = append(cols, "trash_includes_codex_pages")
+	}
+	if oldDBHasColumn(ctx, tx, "sessions", "trash_group") {
+		cols = append(cols, "trash_group")
 	}
 
 	if oldDBHasColumn(ctx, tx, "sessions", "deletion_cause") {
