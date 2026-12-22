@@ -689,15 +689,18 @@ lint-tools:
 tidy: pricing-snapshot
 	go mod tidy
 
-# Clean build artifacts
-clean:
+# Keep temporary snapshots until an explicit clean.
+clean: clean-worktree
+	rm -rf tmp/
+
+.PHONY: clean-worktree
+clean-worktree: ensure-embed-dir
 	rm -f agentsview agentsv
 	rm -f $(PRICING_SNAPSHOT_FILE)
-	rm -rf internal/web/dist dist/ tmp/ $(SQLITE_INCLUDE_DIR)
-	mkdir -p internal/web/dist
-	printf '%s\n' \
-		'keep embed dir for generated frontend assets' \
-		> internal/web/dist/.keep
+	rm -f custom-gcl
+	rm -rf dist $(SQLITE_INCLUDE_DIR) .golangci-cache frontend/dist desktop/src-tauri/target
+	rm -rf frontend/node_modules desktop/node_modules docs/screenshots/node_modules docs/.venv
+	git clean -fdX -- internal/web/dist
 
 docs-install:
 	cd docs && uv sync --frozen --no-dev
