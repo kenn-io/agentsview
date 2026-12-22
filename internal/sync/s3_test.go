@@ -502,20 +502,29 @@ func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
 		fetchS3Object = oldFetch
 		findCodexS3ParentSessionObjects = oldFindParent
 	})
-	findCodexS3ParentSessionObjects = func(_, _, thread string) []parser.S3Object {
-		return []parser.S3Object{{URI: path(thread)}}
-	}
 	for _, tt := range []struct {
 		name          string
+		grandListed   bool
 		grandFetchErr bool
 		wantOutput    int
 		wantDeferred  int
 	}{
-		{"ancestor downloaded", false, 0, 0},
-		{"ancestor download fails", true, 17, 1},
+		{"ancestor downloaded", true, false, 0, 0},
+		{"ancestor not listed", false, false, 17, 0},
+		{"ancestor download fails", true, true, 17, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			findCodexS3ParentSessionObjects = func(_, _, thread string) []parser.S3Object {
+				if thread == grandID && !tt.grandListed {
+					return nil
+				}
+				return []parser.S3Object{{URI: path(thread)}}
+			}
+			var grandFetched bool
 			fetchS3Object = func(got string) (io.ReadCloser, error) {
+				if got == path(grandID) {
+					grandFetched = true
+				}
 				content, ok := objects[got]
 				if !ok || tt.grandFetchErr && got == path(grandID) {
 					return nil, missingS3ObjectError()
@@ -530,7 +539,12 @@ func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
 			t.Cleanup(res.releaseStaged)
 			require.NoError(t, res.err)
 			require.Len(t, res.results, 1)
+			assert.Equal(t, tt.grandListed, grandFetched)
 			assert.Equal(t, tt.wantDeferred, res.deferredCount)
+			if tt.grandFetchErr {
+				require.Len(t, res.retryCauses, 1)
+				assert.Contains(t, res.retryCauses[0].reason, parentID)
+			}
 			assert.Equal(t, tt.wantOutput, res.results[0].Session.TotalOutputTokens)
 		})
 	}

@@ -138,12 +138,10 @@ func localCodexSessionIndexPath(sessionPath string) string {
 
 // hydrateS3CodexParent downloads every rollout of a fork's replay parent (the
 // thread's own rollout and its revert pages) next to the child, so the parser
-// can recognize replayed turns. A partial set would end the replay early, so
-// any failed download removes the files already written and leaves the parent
-// unresolved. When ctx carries a pass-scoped parent cache, children of the same
-// parent reuse one download. Older ancestors follow until one holds the fork's
-// usage base, as the parser's walk does; a failed ancestor stops there and
-// keeps what was written, so the parser reports its retry.
+// can recognize replayed turns. Follow ancestors to the fork's usage base.
+// If a listed object fails to download, remove the whole chain so the parser
+// retries the unresolved fork. An unlisted ancestor just ends the walk.
+// Children of the same parent share downloads through the pass-scoped cache.
 func hydrateS3CodexParent(
 	ctx context.Context,
 	tempDir, childPath, configuredRoot, childURI string,
@@ -155,10 +153,10 @@ func hydrateS3CodexParent(
 	}
 	cache := s3CodexParentCacheFor(ctx)
 	seen := map[string]bool{}
-	hydrated := false
+	var written []string
 	for thread := parentID; thread != "" && !seen[thread]; {
 		seen[thread] = true
-		var written []string
+		start := len(written)
 		for _, parent := range findCodexS3ParentSessionObjects(
 			configuredRoot, childURI, thread,
 		) {
@@ -172,19 +170,13 @@ func hydrateS3CodexParent(
 				for _, path := range written {
 					_ = os.Remove(path)
 				}
-				return hydrated
+				return false
 			}
 			written = append(written, parentPath)
 		}
-		if thread == parentID {
-			hydrated = len(written) > 0
-			if !hydrated {
-				return false
-			}
-		}
-		thread = parser.CodexForkUsageNextAncestor(ctx, usageBase, thread, written)
+		thread = parser.CodexForkUsageNextAncestor(ctx, usageBase, thread, written[start:])
 	}
-	return hydrated
+	return len(written) > 0
 }
 
 func hydrateS3CodexParentObject(
