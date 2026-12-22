@@ -329,13 +329,38 @@ func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, pr
 }
 
 func scaleModelRates(r ModelRates, numerator, denominator int64) (ModelRates, error) {
-	if err := money.ScaleRates(numerator, denominator, &r.InputPerMTok, &r.OutputPerMTok, &r.CacheWritePerMTok, &r.CacheWrite1hPerMTok, &r.CacheReadPerMTok); err != nil {
+	scale := func(v money.Money) (money.Money, error) { return money.ScaleRatio(v, numerator, denominator) }
+	var err error
+	if r.InputPerMTok, err = scale(r.InputPerMTok); err != nil {
 		return ModelRates{}, err
 	}
-	r.Bands = slices.Clone(r.Bands)
+	if r.OutputPerMTok, err = scale(r.OutputPerMTok); err != nil {
+		return ModelRates{}, err
+	}
+	if r.CacheWritePerMTok, err = scale(r.CacheWritePerMTok); err != nil {
+		return ModelRates{}, err
+	}
+	if r.CacheWrite1hPerMTok, err = scale(r.CacheWrite1hPerMTok); err != nil {
+		return ModelRates{}, err
+	}
+	if r.CacheReadPerMTok, err = scale(r.CacheReadPerMTok); err != nil {
+		return ModelRates{}, err
+	}
+	r.Bands = append([]PricingBand(nil), r.Bands...)
 	for i := range r.Bands {
-		b := &r.Bands[i]
-		if err := money.ScaleRates(numerator, denominator, &b.InputPerMTok, &b.OutputPerMTok, &b.CacheWritePerMTok, &b.CacheWrite1hPerMTok, &b.CacheReadPerMTok); err != nil {
+		if r.Bands[i].InputPerMTok, err = scale(r.Bands[i].InputPerMTok); err != nil {
+			return ModelRates{}, err
+		}
+		if r.Bands[i].OutputPerMTok, err = scale(r.Bands[i].OutputPerMTok); err != nil {
+			return ModelRates{}, err
+		}
+		if r.Bands[i].CacheWritePerMTok, err = scale(r.Bands[i].CacheWritePerMTok); err != nil {
+			return ModelRates{}, err
+		}
+		if r.Bands[i].CacheWrite1hPerMTok, err = scale(r.Bands[i].CacheWrite1hPerMTok); err != nil {
+			return ModelRates{}, err
+		}
+		if r.Bands[i].CacheReadPerMTok, err = scale(r.Bands[i].CacheReadPerMTok); err != nil {
 			return ModelRates{}, err
 		}
 	}
