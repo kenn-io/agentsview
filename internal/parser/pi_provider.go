@@ -2,7 +2,9 @@ package parser
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,7 +276,19 @@ func (p *piProvider) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
 ) (SourceFingerprint, error) {
-	return p.sources.Fingerprint(ctx, source)
+	fp, err := p.sources.Fingerprint(ctx, source)
+	if err != nil || p.Def.Type != AgentPi {
+		return fp, err
+	}
+	// A fork can lose its copied usage when a previously missing parent arrives.
+	read := p.parentHeaderLookup(ctx, nil)
+	if header, ok := read(source.DisplayPath); ok {
+		parent, _, _, found := resolvePiLineage(source.DisplayPath, header, AgentPi, p.Def.IDPrefix, read, nil)
+		if found {
+			fp.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte(fp.Hash+":"+parent)))
+		}
+	}
+	return fp, ctx.Err()
 }
 
 func (p *piProvider) Parse(
@@ -336,7 +350,7 @@ func (p *piProvider) Parse(
 			DataVersion: DataVersionCurrent,
 		}},
 		ResultSetComplete: true,
-		ForceReplace:      p.Def.Type == AgentPrimeAgent,
+		ForceReplace:      p.Def.Type == AgentPrimeAgent || (p.Def.Type == AgentPi && sess.RelationshipType == RelFork),
 	}, nil
 }
 
@@ -497,7 +511,10 @@ func piProviderCapabilities(agent AgentType) Capabilities {
 	if agent == AgentPi || agent == AgentOMO || agent == AgentStepCode {
 		caps.Source.ChangedPathRelevance = CapabilitySupported
 	}
-	if agent == AgentPrimeAgent {
+	if agent == AgentPi {
+		caps.Sync.FingerprintHashRequiredForFreshness = true
+	}
+	if agent == AgentPrimeAgent || agent == AgentPi {
 		caps.Source.ForceReplaceOnParse = CapabilitySupported
 	}
 	return withPollMetadataScan(caps)

@@ -87,7 +87,7 @@ func TestPiForkActivity(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	var body, parent string
+	var body, parent, original string
 	for i, project := range []string{"reader", "writer"} {
 		dir := filepath.Join(root, "--code-"+project+"--")
 		require.NoError(t, os.Mkdir(dir, 0700))
@@ -97,10 +97,18 @@ func TestPiForkActivity(t *testing.T) {
 		for j := 0; j < []int{8, 2}[i]; j++ {
 			body += fmt.Sprintf(`{"type":"message","id":"%d-%d","timestamp":"2026-10-%dT10:%02d:00Z","message":{"role":"%s","content":"review","model":"custom","usage":{"input":1,"output":1000,"cost":{"total":0.035}}}}`+"\n", i, j, 14+i, j, []string{"user", "assistant"}[j%2])
 		}
+		if i == 0 {
+			parent, original = path, header+"\n"+body
+			continue
+		}
 		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body), 0600))
-		parent = path
-		engine.SyncPaths([]string{path})
+		engine.SyncAll(t.Context(), nil)
 	}
+	before, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Project: "writer", From: "2026-10-14", To: "2026-10-14"})
+	require.NoError(t, err)
+	require.EqualValues(t, 140000, before.Totals.TotalCost.Microdollars)
+	require.NoError(t, os.WriteFile(parent, []byte(original), 0600))
+	engine.SyncAll(t.Context(), nil)
 	forkActivity(t, database, "2026-10-14", 4, 4000)
 	for _, f := range []db.UsageFilter{{ExcludeProject: "reader"}, {Project: "writer"}} {
 		f.From = "2026-10-14"

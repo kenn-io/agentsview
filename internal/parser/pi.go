@@ -1091,7 +1091,7 @@ func piHeaderCandidate(next func() (string, bool)) (string, string, bool) {
 
 func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	line, _, ok := piHeaderCandidate(next)
-	if !ok || gjson.Get(line, "type").Str != "session" {
+	if !ok || !gjson.Valid(line) || gjson.Get(line, "type").Str != "session" {
 		return "", false
 	}
 	return strings.TrimSpace(line), true

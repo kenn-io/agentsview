@@ -109,7 +109,7 @@ func (p *commandCodeProvider) parseSessionContext(
 		text, thinking, hasThinking, hasToolUse, toolCalls, toolResults := extractCommandCodeContent(content)
 		text = strings.TrimSpace(text)
 
-		inherited := parentSession != "" && !ts.After(forkTime)
+		inherited := parentSession != "" && !ts.IsZero() && !ts.After(forkTime)
 		switch role {
 		case "user":
 			if text == "" && len(toolResults) == 0 {

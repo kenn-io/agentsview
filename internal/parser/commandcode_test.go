@@ -358,6 +358,17 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 	}
 }
 
+func TestCommandCodeForkUndatedReply(t *testing.T) {
+	t.Parallel()
+	result, err := parseCommandCodeFixture(t, `{"type":"session","version":3,"timestamp":"2026-10-14T21:00:02Z","parentSession":"parent.jsonl"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"New"}]},"usage":{"inputTokens":10,"outputTokens":5}}
+`, "")
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	assert.Empty(t, result.Messages[0].SourceType)
+	assert.Equal(t, 5, result.Session.TotalOutputTokens)
+}
+
 func TestCommandCodeProviderRejectsFutureVersion(t *testing.T) {
 	t.Parallel()
 	_, err := parseCommandCodeFixture(t, `{"type":"session","version":4,"timestamp":"2026-10-14T21:00:00Z"}
