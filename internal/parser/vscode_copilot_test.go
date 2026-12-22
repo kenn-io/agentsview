@@ -1625,3 +1625,39 @@ func TestVSCodeCopilotRequestSourceIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVSCodeCopilotSession_Thinking(t *testing.T) {
+	const data = `{"version":3,"sessionId":"thinking","requests":[
+		{"message":{"text":"Which option?"},"response":[
+			{"kind":"thinking","value":"Reject cormorant."},
+			{"kind":"thinking","value":["Check ","gannet."]},
+			{"value":"Use gannet."}
+		]},
+		{"message":{"text":"Why?"},"response":[
+			{"kind":"thinking","value":""},
+			{"kind":"thinking","value":[]},
+			{"kind":"thinking","id":"boundary"},
+			{"value":"It fits."}
+		]},
+		{"message":{"text":"Are you sure?"},"response":[
+			{"kind":"thinking","value":"Recheck."}
+		]}
+	]}`
+	path := filepath.Join(t.TempDir(), "chat.json")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	_, msgs, err := parseVSCodeCopilotTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 6)
+	const content = "[Thinking]\nReject cormorant.\n\nCheck gannet.\n[/Thinking]\n\nUse gannet."
+	assert.Equal(t, content, msgs[1].Content)
+	assert.Equal(t, len(content), msgs[1].ContentLength)
+	assert.Equal(t, new("Use gannet."), msgs[1].DialogueText)
+	assert.True(t, msgs[1].HasThinking)
+	assert.Equal(t, "Reject cormorant.\n\nCheck gannet.", msgs[1].ThinkingText)
+	assert.Equal(t, "It fits.", msgs[3].Content)
+	assert.False(t, msgs[3].HasThinking)
+	assert.Empty(t, msgs[3].ThinkingText)
+	assert.Equal(t, "[Thinking]\nRecheck.\n[/Thinking]", msgs[5].Content)
+	assert.Equal(t, new(""), msgs[5].DialogueText)
+	assert.Equal(t, "Recheck.", msgs[5].ThinkingText)
+}
