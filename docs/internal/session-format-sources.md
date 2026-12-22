@@ -169,15 +169,19 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
-- **Advisor (2026-12-22).** The [advisor tool API](https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool)
-  documents `usage.iterations[]` entries of type `advisor_message` with their
-  own model and token counters. [Claude Code](https://code.claude.com/docs/en/advisor)
-  bills these separately from the executor. A `server_tool_use` named
-  `advisor` pairs by ID with `advisor_tool_result.tool_use_id`. Its content
-  carries `advisor_result.text` or an `advisor_tool_result_error` error code.
-  For `advisor_redacted_result`, only ciphertext is available. The synthetic
-  fixture follows the API examples. Transcript serialization of iterations
-  has not been verified against a recorded Claude Code session.
+- **Advisor (observed 2026-12-22):** The
+  [advisor tool API](https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool)
+  and [Claude Code](https://code.claude.com/docs/en/advisor) document the
+  feature. In one recorded Claude Code 2.1.355 session, the consulting reply
+  was five assistant records sharing one `message.id` and `requestId`, with
+  one content block each, including a `server_tool_use` named `advisor` and an
+  `advisor_tool_result` holding `advisor_result.text`. All five repeated the
+  same `usage.iterations[]`, whose `advisor_message` entry had its own model
+  and token counters, absent from the top-level counters. The parser therefore
+  counts each `advisor_message` once per `message.id` and position, and pairs
+  the advice with its call by `tool_use_id`. `advisor_tool_result_error` and
+  `advisor_redacted_result` follow the API reference; neither was observed.
+  See `addClaudeAdvisorUsage` in `internal/parser/claude.go`.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
   2.1.341 with an empty config directory exits 1, and its last assistant

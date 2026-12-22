@@ -174,7 +174,7 @@ describe("groupModelName", () => {
 
 it("counts a blank executor and excludes advisor votes even within an alias", () => {
   const executor = { ...msg("assistant", "sonnet", "medium"), is_system: true };
-  const advisor = { ...msg("assistant", "opus", "high"), claude_request_id: "req/advisor/1" };
+  const advisor = { ...msg("assistant", "opus", "high"), claude_request_id: "/advisor/1" };
   expect(computeMainModel([executor, advisor])).toBe("sonnet");
   expect(computeMainModelInfo([executor, advisor], { opus: "sonnet" })).toEqual({
     model: "sonnet",
