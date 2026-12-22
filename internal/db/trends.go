@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"time"
@@ -348,7 +349,7 @@ func simpleSilentEStemMatchers(value string) []string {
 		return nil
 	}
 	for _, r := range value {
-		if !isASCIITrendWordRune(r) {
+		if !syntax.IsWordChar(r) {
 			return nil
 		}
 	}
@@ -469,24 +470,20 @@ func hasWordBoundaries(text []byte, start, end int) bool {
 }
 
 func joinsTrendWord(text []byte, at int) bool {
-	left, _ := utf8.DecodeLastRune(text[:at])
+	left, _ := utf8.DecodeLastRune(bytes.TrimRightFunc(text[:at], unicode.IsMark))
 	right, _ := utf8.DecodeRune(text[at:])
 	return isTrendWordRune(left) && isTrendWordRune(right)
 }
 
-func isASCIITrendWordRune(r rune) bool {
-	return r == '_' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9'
-}
-
 func isTrendWordRune(r rune) bool {
 	if r < utf8.RuneSelf {
-		return isASCIITrendWordRune(r)
+		return syntax.IsWordChar(r)
 	}
 	if unicode.IsDigit(r) {
 		return true
 	}
-	// The Japanese prolonged sound mark has script Common.
-	return r != 'ー' && r != 'ｰ' && (unicode.IsLetter(r) || unicode.IsMark(r)) && !unicode.In(r,
+	return (unicode.IsLetter(r) || unicode.IsMark(r)) && !unicode.In(r,
+		unicode.Common,
 		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
