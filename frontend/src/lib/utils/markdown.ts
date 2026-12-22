@@ -923,7 +923,7 @@ const LITERAL_TAG =
   /(<\/?(?:img|details|summary|p|br)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)|<[^<>]*/gi;
 
 function showLiteralTags(raw: string): string {
-  return raw.replace(LITERAL_TAG, (match, kept) => kept ?? escapeHTML(match));
+  return raw.replace(LITERAL_TAG, (match: string, kept?: string) => kept ?? escapeHTML(match));
 }
 
 // Offset of the first disclosure that follows the preceding elements rather than
