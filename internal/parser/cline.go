@@ -648,7 +648,7 @@ func parseClineRawMessages(
 				rawMsg.Metrics.CacheReadTokens > 0 ||
 				rawMsg.Metrics.CacheWriteTokens > 0
 
-			ctx := max(rawMsg.Metrics.InputTokens, rawMsg.Metrics.CacheReadTokens+rawMsg.Metrics.CacheWriteTokens)
+			ctx := rawMsg.Metrics.InputTokens
 			if ctx > 0 {
 				msg.ContextTokens = ctx
 				msg.HasContextTokens = true

@@ -49,15 +49,6 @@ type rooCodeHistoryItem struct {
 	CompletionResultSummary string          `json:"completionResultSummary,omitempty"`
 }
 
-// uncachedTokensIn splits cache out of the task total, unless a request
-// showed that the task stored uncached input.
-func (h rooCodeHistoryItem) uncachedTokensIn(oldInput bool) int {
-	if oldInput {
-		return h.TokensIn
-	}
-	return uncachedInput(h.TokensIn, h.CacheReads, h.CacheWrites)
-}
-
 // rooCodeMessage mirrors the ClineMessage in ui_messages.json.
 type rooCodeMessage struct {
 	Timestamp int64    `json:"ts"`
@@ -295,7 +286,10 @@ func parseRooCodeSession(
 			DedupKey: "session:" + sessionID,
 		}
 		if historyItem.TokensIn > 0 {
-			event.InputTokens = historyItem.uncachedTokensIn(oldInput)
+			event.InputTokens = historyItem.TokensIn
+			if !oldInput {
+				event.InputTokens = uncachedInput(historyItem.TokensIn, historyItem.CacheReads, historyItem.CacheWrites)
+			}
 		}
 		if historyItem.TokensOut > 0 {
 			event.OutputTokens = historyItem.TokensOut
@@ -410,9 +404,17 @@ func parseRooCodeMessages(
 		// context from api_req_started before skipping.
 		if rooCodeIsMetadataSay(msg.Say) {
 			if msg.Say == "api_req_started" && msg.Text != "" {
-				ctx, old := rooCodeRequestContext(msg.Text)
-				peakCtx = max(peakCtx, ctx)
-				oldInput = oldInput || old
+				var reqData map[string]any
+				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
+					total := floatInt(reqData["tokensIn"])
+					cache := floatInt(reqData["cacheReads"]) + floatInt(reqData["cacheWrites"])
+					// Only the old uncached count can be below the cache total.
+					if total < cache {
+						oldInput = true
+						total += cache
+					}
+					peakCtx = max(peakCtx, total)
+				}
 			}
 			continue
 		}
@@ -1056,18 +1058,6 @@ func floatInt(v any) int {
 		return int(f)
 	}
 	return 0
-}
-
-// rooCodeRequestContext returns an api_req_started payload's prompt size and
-// whether its cache alone exceeds tokensIn, which only the old count does.
-func rooCodeRequestContext(text string) (int, bool) {
-	var reqData map[string]any
-	if json.Unmarshal([]byte(text), &reqData) != nil {
-		return 0, false
-	}
-	total := floatInt(reqData["tokensIn"])
-	reads, writes := floatInt(reqData["cacheReads"]), floatInt(reqData["cacheWrites"])
-	return uncachedInput(total, reads, writes) + reads + writes, total < reads+writes
 }
 
 // rooCodeIsMetadataSay reports whether the say type is internal metadata
