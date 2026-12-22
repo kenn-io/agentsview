@@ -1258,7 +1258,11 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 		}
 	}
 
-	switch b.toolCallNameForOutput(callID) {
+	name := b.toolCallNameForOutput(callID)
+	if !output.Exists() {
+		name = ""
+	}
+	switch name {
 	case "spawn_agent":
 		agentID := strings.Clone(strings.TrimSpace(output.Get("agent_id").Str))
 		if agentID == "" {

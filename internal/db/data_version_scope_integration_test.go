@@ -3995,3 +3995,51 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
+
+func TestCodexRefusedLaunchUpgradeReparsesInPlace(t *testing.T) {
+	const version = 240
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, db.ScopedDataVersionProviders(version-1, version))
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const id = "12345678-1234-4234-8234-123456789abc"
+	const reason = "agent type is currently not available"
+	sessionID := "codex:" + id
+	source := filepath.Join(root, "rollout-"+id+".jsonl")
+	body := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-12-21T00:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "delegate a task", "2026-12-21T00:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "call_launch", map[string]any{}, "2026-12-21T00:00:02Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_launch", reason, "2026-12-21T00:00:03Z"),
+	)
+	dbtest.WriteTestFile(t, source, []byte(body))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM tool_result_events; UPDATE tool_calls SET result_content='', result_content_length=0; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync())
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, source, database.GetSessionFilePath(ctx, sessionID))
+	messages, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	var result string
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if call.ToolUseID == "call_launch" {
+				result = call.ResultContent
+			}
+		}
+	}
+	assert.Equal(t, reason, result)
+}
