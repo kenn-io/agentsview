@@ -1,7 +1,7 @@
 {
-  "version": 242,
+  "version": 243,
   "bump": true,
-  "digest": "023bced107db561fbbad99d1ea079bb6298c1d3bca680ba57a935ef0154e88cb",
+  "digest": "c412e79a3555ce108024fd82984f0537dfd01954def4ff6e60a72fc388072406",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -181,6 +181,7 @@
       "tasks/session/task_metadata.json": "d3b69fe76080e29dd4185b87d32d74dc7a78fc3678abe3a1a24b95de11d59f02"
     },
     "kimi": {
+      "abc123/steer/wire.jsonl": "8fb0a98532d2b8488d1c4d1e54957d68e03b451c0ed7cd4706a12b8a9d074949",
       "abc123/uuid-1/wire.jsonl": "8f9ffa408cd55b18d49c305cc015668d83740512da5a30e41f46a398c6823a5b"
     },
     "kimi-work": {

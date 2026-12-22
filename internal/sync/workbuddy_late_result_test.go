@@ -59,7 +59,7 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 }
 
 func TestWorkBuddyVersionUpgrade(t *testing.T) {
-	for _, prev := range []int{238, 241} {
+	for _, prev := range []int{238, 242} {
 		t.Run(fmt.Sprint(prev), func(t *testing.T) {
 			testWorkBuddyVersionUpgrade(t, prev)
 		})
@@ -93,11 +93,15 @@ func testWorkBuddyVersionUpgrade(t *testing.T, prev int) {
 			}
 		}
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(`
- UPDATE messages SET token_usage = '{"input_tokens":60,"cache_read_input_tokens":40,"cache_creation_input_tokens":50}', context_tokens = 150 WHERE ordinal = 2;
+ UPDATE messages SET token_usage = '{"input_tokens":60,"cache_read_input_tokens":40,"cache_creation_input_tokens":50}', context_tokens = 150 WHERE ordinal = 3;
  UPDATE sessions SET data_version = %[1]d;
  PRAGMA user_version = %[1]d`, prev))
 		return err
 	}))
+	stale, err := database.GetAllMessages(ctx, "workbuddy:"+id)
+	require.NoError(t, err)
+	require.Len(t, stale, 3)
+	require.Equal(t, 150, stale[2].ContextTokens)
 	require.NoError(t, database.Close())
 	reopened, err := db.OpenIsolated(ctx, archive)
 	require.NoError(t, err)
