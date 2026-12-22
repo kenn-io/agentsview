@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -888,28 +887,14 @@ func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 		ExcludeOneShot:   !cfg.IncludeOneShot,
 		ExcludeAutomated: !cfg.IncludeAutomated,
 		IncludeChildren:  cfg.IncludeChildren,
-		Outcome:          splitSessionFilterCSV(cfg.Outcome),
-		HealthGrade:      splitSessionFilterCSV(cfg.HealthGrade),
+		Outcome:          db.CSVFilterValues(cfg.Outcome),
+		HealthGrade:      db.CSVFilterValues(cfg.HealthGrade),
 		HasSecret:        cfg.HasSecret,
 	}
 	if cfg.MinToolFailuresSet {
 		filter.MinToolFailures = &cfg.MinToolFailures
 	}
 	return filter
-}
-
-func splitSessionFilterCSV(s string) []string {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
 }
 
 func buildExportSessionsMeta(

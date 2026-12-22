@@ -47,7 +47,11 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 		{"outcome", outcome, []string{"completed", "abandoned", "errored", "unknown"}},
 		{"health-grade", grade, []string{"A", "B", "C", "D", "F"}},
 	} {
-		for _, value := range splitSessionFilterCSV(f.value) {
+		values := db.CSVFilterValues(f.value)
+		if f.value != "" && len(values) == 0 {
+			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use "+strings.Join(f.allowed, ", "))
+		}
+		for _, value := range values {
 			if !slices.Contains(f.allowed, value) {
 				return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use "+strings.Join(f.allowed, ", "))
 			}
@@ -127,8 +131,8 @@ func newSessionListCommand() *cobra.Command {
 				IncludeAutomated:   includeAutomated,
 				IncludeChildren:    includeChildren,
 				IncludeSource:      includeSource,
-				Outcome:            strings.Join(splitSessionFilterCSV(outcome), ","),
-				HealthGrade:        strings.Join(splitSessionFilterCSV(healthGrade), ","),
+				Outcome:            strings.Join(db.CSVFilterValues(outcome), ","),
+				HealthGrade:        strings.Join(db.CSVFilterValues(healthGrade), ","),
 				HasSecret:          hasSecret,
 				Labels:             labels,
 				Model:              model,
