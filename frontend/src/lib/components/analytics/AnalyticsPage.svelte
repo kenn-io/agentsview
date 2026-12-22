@@ -625,7 +625,7 @@
       if (dateChanged) {
         sessionDateIntentEstablished = true;
         changed = applyAnalyticsPanelDate(state);
-        sessionChanged = syncSessionFiltersForDateState(state);
+        sessionChanged = windowDays !== null && syncSessionFiltersForDateState(state);
         yokedDates.updateFromPanel(state);
       }
       if (changed || initialHydration) {

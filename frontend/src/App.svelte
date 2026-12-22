@@ -795,10 +795,7 @@
     settings.load();
     starred.load();
     sync.loadStatus();
-    sync.loadStats({
-      include_one_shot: sessions.filters.includeOneShot || undefined,
-      include_automated: sessions.filters.includeAutomated || undefined,
-    });
+    sync.loadStats(sessions.metadataParams);
     sync.loadVersion();
     sync.checkForUpdate();
     sync.startPolling();
