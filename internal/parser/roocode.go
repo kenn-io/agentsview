@@ -322,6 +322,13 @@ func parseRooCodeSession(
 	return sess, parsedMessages, nil
 }
 
+// Roo Code and legacy Kilo stored Anthropic input without cache before
+// 416fa5727e. Later requests can still come from older installations.
+func rooLegacyInput(ts int64, protocol string, total, cache int) bool {
+	change := time.Date(2025, time.October, 31, 19, 14, 29, 0, time.UTC).UnixMilli()
+	return total < cache || (protocol == "anthropic" && ts > 0 && ts < change)
+}
+
 // parseRooCodeMessages reads and parses ui_messages.json into ParsedMessages.
 // Returns nil, nil, 0 when the file does not exist (empty sessions).
 // Also returns peakContextTokens: the maximum per-request tokensIn from
@@ -406,8 +413,8 @@ func parseRooCodeMessages(
 				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
 					total := floatInt(reqData["tokensIn"])
 					cache := floatInt(reqData["cacheReads"]) + floatInt(reqData["cacheWrites"])
-					// Only the old uncached count can be below the cache total.
-					if total < cache {
+					protocol, _ := reqData["apiProtocol"].(string)
+					if rooLegacyInput(msg.Timestamp, protocol, total, cache) {
 						legacyCache += cache
 						total += cache
 					}

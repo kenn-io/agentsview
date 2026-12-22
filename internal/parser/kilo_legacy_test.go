@@ -709,6 +709,13 @@ func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
 	assert.Equal(t, 0, sess.MessageCount)
 }
 
+func TestKiloLegacyAnthropicInput(t *testing.T) {
+	const request = `{"apiProtocol":"anthropic","tokensIn":15000,"cacheWrites":10000}`
+	peak, input, _, _, _, _, _, _, _ := kiloExtractAPIRequestStats(request, 1759276801000)
+	assert.Equal(t, 15000, input)
+	assert.Equal(t, 25000, peak)
+}
+
 func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 	taskDir := writeKiloLegacyFixture(t)
 	api := `[

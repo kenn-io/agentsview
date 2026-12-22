@@ -1935,6 +1935,24 @@ func TestRooCodeLegacyCumulativeInput(t *testing.T) {
 	assert.Equal(t, 2200, sess.PeakContextTokens)
 }
 
+func TestRooCodeAnthropicInputAcrossFormatChange(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{
+		ID: "mixed", Timestamp: 1764547200000, TokensIn: 30000, CacheWrites: 20000,
+	})
+	const request = `{"apiProtocol":"anthropic","tokensIn":15000,"cacheWrites":10000}`
+	mustWriteJSON(t, filepath.Join(dir, "ui_messages.json"), []rooCodeMessage{
+		{Timestamp: 1759276800000, Type: "say", Say: "text", Text: "Review this file."},
+		{Timestamp: 1759276801000, Type: "say", Say: "api_req_started", Text: request},
+		{Timestamp: 1764547200000, Type: "say", Say: "api_req_started", Text: request},
+	})
+	sess, _, err := parseRooCodeSession(t.Context(), dir, "", "")
+	require.NoError(t, err)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 20000, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 25000, sess.PeakContextTokens)
+}
+
 func TestRooCodeMixedCumulativeInput(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{

@@ -3554,8 +3554,9 @@ schemas keep their existing ordering behavior.
   [commit 416fa5727e](https://github.com/Kilo-Org/kilocode-legacy/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
   (2025-10-31), `tokensIn` held the provider's own count, which excludes
   cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
-  when it is below the cache total. Older uncached records at or above the
-  cache total can't be told apart and are undercounted.
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
 - **Agentsview:** `internal/parser/kilo_legacy.go` and
   `internal/parser/kilo_legacy_provider.go`; the parser borrows RooCode's
   Cline message handling (tool-call pairing, reasoning, compact boundaries,
@@ -3590,10 +3591,11 @@ schemas keep their existing ordering behavior.
   [commit 416fa5727e](https://github.com/RooCodeInc/Roo-Code/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
   (2025-10-31), `tokensIn` held the provider's own count, which excludes
   cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
-  when it is below the cache total. Older uncached records at or above the
-  cache total can't be told apart and are undercounted.
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
   Agentsview subtracts only the cache included in the task total, excluding
-  cache from requests whose `tokensIn` is below their cache total.
+  cache from both kinds of legacy requests.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.

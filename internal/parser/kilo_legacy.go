@@ -597,7 +597,7 @@ func parseKiloLegacyMessages(
 		// accounting for peak context and aggregate totals.
 		if kiloIsMetadataSay(msg.Say) {
 			if msg.Say == "api_req_started" && msg.Text != "" {
-				ctx, in, out, cost, costPresent, prov, cr, cw, valid := kiloExtractAPIRequestStats(msg.Text)
+				ctx, in, out, cost, costPresent, prov, cr, cw, valid := kiloExtractAPIRequestStats(msg.Text, msg.Timestamp)
 				if ctx > peakContext {
 					peakContext = ctx
 				}
@@ -1513,7 +1513,7 @@ func kiloToolResultContent(toolName, text string) (string, bool) {
 // 0; it is authoritative, not absent). validPayload reports
 // whether the text was valid JSON (i.e. a real API request
 // payload rather than non-JSON workspace metadata).
-func kiloExtractAPIRequestStats(text string) (
+func kiloExtractAPIRequestStats(text string, ts int64) (
 	contextWindow int,
 	inputTokens int,
 	outputTokens int,
@@ -1525,6 +1525,7 @@ func kiloExtractAPIRequestStats(text string) (
 	validPayload bool,
 ) {
 	var data struct {
+		APIProtocol       string         `json:"apiProtocol"`
 		TokensIn          any            `json:"tokensIn"`
 		TokensOut         any            `json:"tokensOut"`
 		Cost              jsontext.Value `json:"cost"`
@@ -1540,7 +1541,10 @@ func kiloExtractAPIRequestStats(text string) (
 	tokensOut := JSONFloatInt(data.TokensOut)
 	cacheReads = JSONFloatInt(data.CacheReads)
 	cacheWrites = JSONFloatInt(data.CacheWrites)
-	inputTokens = uncachedInput(tokensIn, cacheReads, cacheWrites)
+	inputTokens = tokensIn
+	if !rooLegacyInput(ts, data.APIProtocol, tokensIn, cacheReads+cacheWrites) {
+		inputTokens -= cacheReads + cacheWrites
+	}
 	contextWindow = inputTokens + cacheReads + cacheWrites
 
 	// Cline records a cost even when the provider returned a free
