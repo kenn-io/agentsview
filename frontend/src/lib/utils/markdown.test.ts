@@ -115,8 +115,40 @@ describe("renderMarkdown", () => {
   });
 
   describe("security and sanitization", () => {
-    it("strips script tags (XSS)", () => {
-      expect(renderMarkdown('<script>alert("xss")</script>')).toBe("");
+    it("shows HTML source in prompts and replies without creating script or style elements", () => {
+      const question = "Why is the meta tag inside <head> ignored when <title> is empty?";
+      expect(parseHTML(renderMarkdown(question)).textContent?.trim()).toBe(question);
+
+      const reply = parseHTML(
+        renderMarkdown(
+          'Move it. A minimal page is:\n\n<script>\nconsole.log("SCRIPT_BODY")\n</script>\n\n<style>\n.STYLE_BODY { color: red }\n</style>',
+        ),
+      );
+      expect(reply.querySelector("script, style")).toBeNull();
+      expect(reply.textContent).toContain('<script>console.log("SCRIPT_BODY")</script>');
+      expect(reply.textContent).toContain("<style>.STYLE_BODY { color: red }</style>");
+      expect(reply.querySelectorAll("br")).toHaveLength(4);
+
+      const card = '<div class="card">\n  <span>Total</span>\n</div>\nwhy is this not centred?';
+      expect(parseHTML(renderMarkdown(card)).textContent?.trim()).toBe(card.replaceAll("\n", ""));
+    });
+
+    it.each([
+      'Use <span title="A &amp; B"> here.',
+      "Try <script>a<b && c>d</script> or <td> here.",
+      '<script>alert("xss")</script>',
+    ])("shows %s as text", (source) => {
+      const dom = parseHTML(renderMarkdown(source));
+      expect(dom.querySelector("script")).toBeNull();
+      expect(dom.textContent?.trim()).toBe(source);
+    });
+
+    it("renders formatting blocks even with tag names in attributes", () => {
+      const details = '<details title="Use <span>"><summary>More</summary>Text</details>';
+      const table = "<table><tr><td>Cell</td></tr></table>";
+      const dom = parseHTML(renderMarkdown(`${details}\n\n${table}`));
+      expect(dom.querySelector("details summary")?.textContent).toBe("More");
+      expect(dom.querySelector("table td")?.textContent).toBe("Cell");
     });
 
     it("strips event handlers (XSS)", () => {
@@ -667,7 +699,7 @@ describe("renderMarkdown", () => {
       }
     });
 
-    it("keeps known HTML closing tags on the HTML path", () => {
+    it("shows stray closing tags before a preformatted XML block", () => {
       const dom = parseHTML(
         renderMarkdown("  </div>\n</span>\n<policy>\n# heading\n</policy>", {
           renderUnknownXmlBlocksAsPreformatted: true,
@@ -675,7 +707,7 @@ describe("renderMarkdown", () => {
       );
 
       expect(dom.querySelector("pre > code")?.textContent).toBe("<policy>\n# heading\n</policy>\n");
-      expect(dom.textContent).not.toContain("</div>");
+      expect(dom.textContent).toContain("</div>");
     });
 
     it("captures one block in the second list item", () => {
