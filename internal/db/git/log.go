@@ -21,7 +21,7 @@ type LogResult struct {
 }
 
 // AggregateLog runs `git log --numstat` filtered by author and window and
-// returns total commits, lines added, lines removed, and files changed.
+// counts each commit reachable from local branches or this checkout's HEAD once.
 //
 // The since/until timestamps should be RFC3339 strings; git accepts them
 // directly via `--since`/`--until`. LOC counts from binary files (which
@@ -44,6 +44,10 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 	out, stderr, err := runner.Run(
 		ctx, repo, nil,
 		"log",
+		"--branches",
+		// Add only this worktree's HEAD. Excluding refs/* from --all
+		// leaves HEAD if it exists and skips it on an unborn branch.
+		"--single-worktree", "--exclude=refs/*", "--all",
 		"--numstat",
 		"--format=%H",
 		"--since="+since,
@@ -52,14 +56,6 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 	)
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
-		// An empty repo (initialized but no commits, or a worktree
-		// pointed at an unborn branch) is a normal state, not an
-		// error — there is simply no log to aggregate. Treat as a
-		// zero result so callers don't spam the user with errors
-		// for every checkout that hasn't been used yet.
-		if isEmptyRepoErr(msg) {
-			return nil, nil
-		}
 		if msg == "" {
 			return nil, fmt.Errorf("git log in %s: %w", repo, err)
 		}
@@ -68,17 +64,6 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 		)
 	}
 	return parseCommitNumstat(out), nil
-}
-
-// isEmptyRepoErr reports whether a `git log` stderr message indicates
-// the repo has no commits on the current branch — i.e., not a real
-// failure, just nothing to aggregate. Both phrasings below have been
-// stable across modern git versions; the second one shows up when
-// HEAD points at a ref that doesn't yet exist (a freshly-created
-// worktree on an unborn branch).
-func isEmptyRepoErr(stderr string) bool {
-	return strings.Contains(stderr, "does not have any commits yet") ||
-		strings.Contains(stderr, "bad default revision 'HEAD'")
 }
 
 // parseNumstat walks `git log --numstat --format=%H` output and aggregates

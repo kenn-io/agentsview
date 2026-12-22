@@ -170,11 +170,6 @@ func TestAggregateLog_BadRepoReturnsError(t *testing.T) {
 	require.Error(t, err, "AggregateLog on non-repo")
 }
 
-// TestAggregateLog_EmptyRepoReturnsZero covers the "git init but no
-// commits yet" case (e.g., a freshly-created worktree). git exits 128
-// with "your current branch 'main' does not have any commits yet";
-// this is normal state, not an error, so AggregateLog must return a
-// zero LogResult and nil error rather than spamming the user log.
 func TestAggregateLog_EmptyRepoReturnsZero(t *testing.T) {
 	skipIfNoGit(t)
 	repo := initRepo(t) // creates the repo but never commits
@@ -324,4 +319,36 @@ func TestParseNumstat_SkipsBinaryLOCButCountsFile(t *testing.T) {
 		FilesChanged: 4,
 	}
 	assert.Equal(t, want, got, "parseNumstat")
+}
+
+func TestAggregateLog_LocalBranchesAndHEAD(t *testing.T) {
+	skipIfNoGit(t)
+	repo := initRepo(t)
+	const email = "test@example.com"
+	commit := func(file string) {
+		t.Helper()
+		writeFile(t, repo, file, []byte("line\n"))
+		commitAs(t, repo, email, "Test User", file)
+	}
+	check := func(n int) {
+		t.Helper()
+		got, err := AggregateLog(t.Context(), repo, email, "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+		require.NoError(t, err)
+		assert.Equal(t, LogResult{Commits: n, LOCAdded: n, FilesChanged: n}, got)
+	}
+
+	commit("base")
+	gitRun(t, repo, nil, "checkout", "-b", "feature")
+	commit("feature.txt")
+	gitRun(t, repo, nil, "checkout", "main")
+	check(2)
+
+	gitRun(t, repo, nil, "checkout", "--detach")
+	commit("detached")
+	check(3)
+
+	gitRun(t, repo, nil, "tag", "tag-only")
+	gitRun(t, repo, nil, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	gitRun(t, repo, nil, "checkout", "--orphan", "unborn")
+	check(2)
 }

@@ -161,7 +161,7 @@ func (c *Cache) store(
 
 // AggregateLogCached caches each checkout's per-commit counts and adds only
 // commits not yet seen in this repository group. The separate cache kind keeps
-// old aggregate-only rows from being read as per-commit data.
+// old HEAD-only results out of totals across local branches.
 func AggregateLogCached(
 	ctx context.Context,
 	cache *Cache,
@@ -169,9 +169,9 @@ func AggregateLogCached(
 	ttl time.Duration,
 	seen map[string]struct{},
 ) (LogResult, error) {
-	key := CacheKey("log-commits", repo, author, since, until)
+	key := CacheKey("log-local-branches", repo, author, since, until)
 	payload, err := cache.GetOrCompute(
-		ctx, key, "log-commits", ttl,
+		ctx, key, "log-local-branches", ttl,
 		func() ([]byte, error) {
 			res, err := logCommits(ctx, repo, author, since, until)
 			if err != nil {
