@@ -511,14 +511,14 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 	require.NoError(t, err)
 	root := t.TempDir()
 	path := filepath.Join(root, "MyActivity.html")
-	var cells string
+	var cells strings.Builder
 	for _, minute := range []string{"01", "02", "03", "04", "05"} {
-		cells += geminiAppsImportPromptedCell("Jan 2, 2025, 3:"+minute+":00 PM UTC", "prompt")
+		cells.WriteString(geminiAppsImportPromptedCell("Jan 2, 2025, 3:"+minute+":00 PM UTC", "prompt"))
 	}
 	wrap := func(s string) []byte {
 		return []byte(`<!doctype html><html><head><title>My Activity History</title></head><body>` + s + `</body></html>`)
 	}
-	require.NoError(t, os.WriteFile(path, wrap(cells), 0o644))
+	require.NoError(t, os.WriteFile(path, wrap(cells.String()), 0o644))
 	stats, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 5, stats.Imported)
@@ -526,16 +526,16 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 		t.Helper()
 		v, err := d.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{})
 		require.NoError(t, err)
-		assert.Equal(t, 60.0, v.Overall.FirstResponseSec.P50)
-		assert.Equal(t, 60.0, v.Overall.FirstResponseSec.P90)
-		assert.Equal(t, 60.0, v.Overall.TurnCycleSec.P50)
+		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P50, 0)
+		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P90, 0)
+		assert.InDelta(t, 60.0, v.Overall.TurnCycleSec.P50, 0)
 		stats, err := d.GetSessionStats(ctx, db.StatsFilter{Since: "2025-01-01", Until: "2025-01-03", IncludeOneShot: true})
 		require.NoError(t, err)
-		assert.Equal(t, 60.0, stats.Velocity.FirstResponseSeconds.P50)
+		assert.InDelta(t, 60.0, stats.Velocity.FirstResponseSeconds.P50, 0)
 	}
 	check()
-	cells = strings.ReplaceAll(cells, `</div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`, `<p>Detailed response.</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`)
-	require.NoError(t, os.WriteFile(path, wrap(cells), 0o644))
+	updatedCells := strings.ReplaceAll(cells.String(), `</div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`, `<p>Detailed response.</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`)
+	require.NoError(t, os.WriteFile(path, wrap(updatedCells), 0o644))
 	stats, err = ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 5, stats.Updated)

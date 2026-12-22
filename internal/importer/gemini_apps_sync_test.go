@@ -803,5 +803,5 @@ func TestSyncGeminiAppsResponseLatency(t *testing.T) {
 	}
 	v, err := d.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{})
 	require.NoError(t, err)
-	assert.Equal(t, 60.0, v.Overall.FirstResponseSec.P50)
+	assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P50, 0)
 }
