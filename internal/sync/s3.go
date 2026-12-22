@@ -153,7 +153,7 @@ func hydrateS3CodexParent(
 	}
 	cache := s3CodexParentCacheFor(ctx)
 	seen := map[string]bool{}
-	var written []string
+	written := []string{}
 	for thread := parentID; thread != "" && !seen[thread]; {
 		seen[thread] = true
 		start := len(written)
