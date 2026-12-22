@@ -181,7 +181,7 @@ carry no header and count as typed.
   counts and first messages. The command stays a prompt, and so does a message
   that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
   parser, but their transcripts were not checked for this record. Data version
-  242 reparses their sources in place. `TestTypedPrompt` covers full and
+  243 reparses their sources in place. `TestTypedPrompt` covers full and
   incremental parsing.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
@@ -928,7 +928,7 @@ fixtures retain this field; missing identities remain source-local.
   outside prompt counts and first messages. A message that only quotes an
   opening tag stays a prompt. Shapes come from the producer source and
   synthetic fixtures; no local rollout with either record was found. TraeX,
-  Augure Code, and Open Interpreter share the parser. Data version 242
+  Augure Code, and Open Interpreter share the parser. Data version 243
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
@@ -2474,14 +2474,15 @@ fixtures retain this field; missing identities remain source-local.
   adds `displayContent` with the typed text only when it differs from
   `content`. Agentsview stores a record as a hidden system row when either tag
   wraps all of its text; an opening tag without its closing tag stays a
-  prompt. It stores `displayContent` as the prompt and the text parts after
+  prompt. Only when `content` contains `--- Content from referenced files ---`
+  does it store `displayContent` as the prompt and the text parts after
   the first in a searchable row with role `tool` and `source_subtype`
   `tool_result`; when `content` has one text part, that row holds the whole
   part. Prompt counts and first messages skip both kinds of row. Records
   without `displayContent` keep their full `content` as the prompt. Reported
   in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 242 reparses Gemini
+  sessions; no real recording was checked. Data version 243 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
@@ -3050,7 +3051,7 @@ and the file text goes to the attached row. Other v2 attachments keep their
 the hidden and attached rows. Reported in
 [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
 [#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
-ICodeMate share this decoder. Data version 242 reparses all four in place.
+ICodeMate share this decoder. Data version 243 reparses all four in place.
 `TestTypedPrompt` covers both layouts with the synthetic corpus input
 `opencode-typed.db`.
 
@@ -4152,7 +4153,7 @@ schemas keep their existing ordering behavior.
   row, outside prompt counts and first messages. The reply and its usage stay.
   Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
   a synthetic session; no real artifact was checked. Positron and Windsurf
-  share this decoding, but neither was checked for the flag. Data version 242
+  share this decoding, but neither was checked for the flag. Data version 243
   reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
@@ -4725,7 +4726,7 @@ schemas keep their existing ordering behavior.
   messages skip the hidden and attached rows. Reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 242 reparses Qwen
+  sessions; no real recording was checked. Data version 243 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
@@ -5573,8 +5574,8 @@ schemas keep their existing ordering behavior.
   no real export was checked. The parser stores a flagged user message that
   has no text as an empty system row, outside prompt counts and first
   messages. A flagged message with text stays a prompt. Chats already imported
-  are not reparsed; importing or syncing one again marks its archived empty
-  row as a system row in place and corrects the prompt count
+  are not reparsed. Importing or syncing one again is accepted but leaves
+  its archived empty row and prompt count as they were
   (`TestChatGPTReimportHiddenInstructions`).
 
 ## Kiro CLI (`kiro`)
