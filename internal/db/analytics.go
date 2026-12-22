@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -4257,8 +4258,9 @@ func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsA
 
 // GetAnalyticsSignalSessions returns concrete examples for a
 // signal within the current analytics filter. Candidates are ranked by the
-// session-level signal counts (see GetAnalyticsSignals); under a model filter
-// the drill-down evidence is model-scoped while the ranking stays session-level.
+// session-level signal counts (see GetAnalyticsSignals). Under a model filter,
+// tool examples still show the causing call from any model; other evidence is
+// limited to the filtered model.
 func (db *DB) GetAnalyticsSignalSessions(
 	ctx context.Context,
 	f AnalyticsFilter,
@@ -5896,13 +5898,9 @@ func LoadSignalMessages(
 			if m.Ordinal != call.MessageOrdinal {
 				continue
 			}
-			content := m.Content
-			pairs := parser.ToolUseRenderingCandidates(parser.AgentType(row.Agent), call.Category, call.ToolName, call.InputJSON)
-			if len(pairs) > 0 && pairs[0].Full != "" {
-				content = pairs[0].Full
-			}
+			full, _ := toolUseRenderingToReplace(m.Content, ToolCall{Category: call.Category, ToolName: call.ToolName, InputJSON: call.InputJSON})
 			out[row.ID] = []SignalMessage{{
-				SessionID: row.ID, Ordinal: m.Ordinal, Content: content,
+				SessionID: row.ID, Ordinal: m.Ordinal, Content: cmp.Or(full, m.Content),
 				IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
 			}}
 			break

@@ -5695,7 +5695,7 @@ func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
 	add := func(name, input, status string) {
 		ord := len(msgs)
 		call := ToolCall{SessionID: "s", ToolName: name, Category: name, InputJSON: input, ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: status}}}
-		msgs = append(msgs, Message{SessionID: "s", Ordinal: ord, Role: "assistant", HasToolUse: true, Content: fmt.Sprintf("%s %d", name, ord), ToolCalls: []ToolCall{call}})
+		msgs = append(msgs, Message{SessionID: "s", Ordinal: ord, Role: "assistant", HasToolUse: true, Content: map[string]string{"Read": "[Read: ]", "Edit": "Editing [Edit: a]", "Bash": "[Bash]\n$ pytest"}[name], ToolCalls: []ToolCall{call}})
 	}
 	add("Read", "{}", "ok")
 	for range 3 {
@@ -5706,7 +5706,7 @@ func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
 	}
 	add("Bash", `{"command":"pytest"}`, "ok")
 	msgs[0].Model = "gpt-4o"
-	msgs[4].Content = "Reading a file first [Read: a] then running tests [Bash] $ pytest"
+	msgs[4].Content = "Reading a file first [Read: a] then running tests\n[Bash]\n$ pytest"
 	msgs[4].ToolCalls = append([]ToolCall{msgs[0].ToolCalls[0]}, msgs[4].ToolCalls...)
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s", SessionSignalUpdate{
@@ -5730,11 +5730,35 @@ func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
 	assert.Equal(t, new(4), resp.Sessions[0].MessageOrdinal)
 }
 
+func TestGetAnalyticsSignalSessionsExcerptMatchesStoredMessage(t *testing.T) {
+	for name, tc := range map[string]struct{ content, want string }{
+		"stored rendering": {"Running tests\n[Bash]\n$ pytest", "[Bash] $ pytest"},
+		"no rendering":     {"Running the tests", "Running the tests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "g", "project", func(s *Session) { s.Agent = "gemini" })
+			insertMessages(t, d, Message{
+				SessionID: "g", Role: "assistant", HasToolUse: true, Content: tc.content,
+				ToolCalls: []ToolCall{{
+					SessionID: "g", ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"pytest"}`,
+					ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "error"}},
+				}},
+			})
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), "g", SessionSignalUpdate{ToolFailureSignalCount: 1}))
+			resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
+			require.NoError(t, err)
+			require.Len(t, resp.Sessions, 1)
+			assert.Equal(t, tc.want, resp.Sessions[0].Excerpt)
+		})
+	}
+}
+
 func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "blocked", "project")
 	insertMessages(t, d, Message{
-		SessionID: "blocked", Role: "assistant", HasToolUse: true,
+		SessionID: "blocked", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ pytest",
 		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Bash", Category: "Bash", ToolUseID: "cmd", InputJSON: `{"command":"pytest"}`}},
 	})
 	_, err := d.WriteSessionIncremental(t.Context(), "blocked", nil, IncrementalSessionUpdate{
