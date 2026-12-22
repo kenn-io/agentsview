@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -54,7 +55,11 @@ func TestTextIndexSearch(t *testing.T) {
 					VALUES (?, 'project', 'machine', 'claude', ?, ?, 2, 2, 1)`, id, ended, ended)
 				addMessage(id, body, 1)
 			}
-			if state == "being indexed" {
+			switch state {
+			case "indexed":
+				lookup := fmt.Sprintf(textLookup([]string{"abcd"}, 1), contentSearchColumns["messages"][0].column)
+				exec("SELECT count() FROM messages WHERE " + lookup + " SETTINGS final = 0, force_data_skipping_indices = 'dialogue_pieces'")
+			case "being indexed":
 				require.NoError(t, EnsureSchemaOn(t.Context(), store.conn))
 			}
 			addMessage("s3", "nothing here", 2)
@@ -65,7 +70,7 @@ func TestTextIndexSearch(t *testing.T) {
 				want []string
 			}{
 				{"widens past false candidates", db.ContentSearchFilter{Pattern: "abcd", Limit: 1}, []string{"s4"}},
-				{"page past the end", db.ContentSearchFilter{Pattern: "abcd", Limit: 1, Cursor: 9}, []string{}},
+				{"page past the end", db.ContentSearchFilter{Pattern: "abcd", Limit: 1, Cursor: math.MaxInt}, []string{}},
 				{"exact text, then every word, then fewer", db.ContentSearchFilter{Pattern: "alpha beta"}, []string{"s6", "s7", "s8", "s9"}},
 				{"page across ranks", db.ContentSearchFilter{Pattern: "alpha beta", Limit: 2, Cursor: 1}, []string{"s7", "s8"}},
 				{"fts words", db.ContentSearchFilter{Pattern: "gamma alpha", Mode: "fts"}, []string{"s6", "s7", "s8"}},

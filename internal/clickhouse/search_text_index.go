@@ -93,12 +93,13 @@ func newestMatches[T any](
 	).Scan(&unbuilt); err != nil {
 		return nil, fmt.Errorf("checking clickhouse text indexes: %w", err)
 	}
-	if unbuilt > 0 {
-		return search(ctx, f, "", scanned)
-	}
-	// Each list is read from its start, so the page is cut from the whole.
+	// Each list is read from its start, so the page is cut from the whole. A
+	// cursor so large that want overflows is left to the scan.
 	first, want := f, f.Cursor+f.Limit+1
 	first.Cursor, first.Limit = 0, want-1
+	if unbuilt > 0 || want < 0 {
+		return search(ctx, f, "", scanned)
+	}
 	var matches []T
 	for held := len(words.Terms) + 1; held > 0 && len(matches) < want; held-- {
 		lookup, matched := textLookup(literals, len(literals)), ""
@@ -140,7 +141,7 @@ func newestMatches[T any](
 				return nil, err
 			}
 			// Read twice the rows that would do at the match rate so far.
-			reach *= max(4, 2*want/max(len(list), 1))
+			reach = found * max(4, 2*want/max(len(list), 1))
 		}
 		matches = append(matches, list...)
 	}
