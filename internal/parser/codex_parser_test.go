@@ -4602,7 +4602,8 @@ func TestCodexHostedToolCalls(t *testing.T) {
 		assert.Equal(t, want.id, call.ToolUseID)
 		assert.Contains(t, msg.Content, want.text)
 		if call.ToolName == "local_shell" {
-			assert.JSONEq(t, `{"command":["git","status"]}`, call.InputJSON)
+			assert.JSONEq(t, `["git","status"]`, gjson.Get(call.InputJSON, "command").Raw)
+			assert.Contains(t, call.InputJSON, "git status")
 			assert.Equal(t, "[Bash]\n$ git status", msg.Content)
 		} else {
 			assert.Contains(t, call.InputJSON, want.text)
@@ -4635,4 +4636,20 @@ func TestCodexLocalShellLaunchNeedsFullParse(t *testing.T) {
 
 func TestCodexWebSearchQueryAppearsOnce(t *testing.T) {
 	assert.Equal(t, "[Tool: web_search]\nfirst\nsecond", codexHostedRendering("web_search", `{"query":"first","queries":["first","second"]}`))
+}
+
+func TestCodexLocalShellSkillRead(t *testing.T) {
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("shell-skill", "/workspace", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "read skill", tsEarlyS1),
+		`{"type":"response_item","payload":{"type":"local_shell_call","action":{"type":"exec","command":["cat","skills/inspect/SKILL.md"]}}}`,
+	)
+	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "inspect", msgs[1].ToolCalls[0].SkillName)
+}
+
+func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
+	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
 }

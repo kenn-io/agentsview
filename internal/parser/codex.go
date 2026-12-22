@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -1094,12 +1095,21 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 }
 
 func codexLocalShellInput(payload gjson.Result) string {
-	// Keep argument boundaries without copying the shell environment.
-	command := payload.Get("action.command")
-	if !command.IsArray() {
+	argv := payload.Get("action.command")
+	commands, ok := ShellInputCommands(`{"command":` + argv.Raw + "}")
+	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
 	}
-	return `{"command":` + command.Raw + "}"
+	cmd, _ := json.Marshal(commands[0])
+	return `{"command":` + argv.Raw + `,"cmd":` + string(cmd) + "}"
+}
+
+// codexToolMarker puts detail on the line after a tool marker header.
+func codexToolMarker(header, detail string) string {
+	if strings.TrimSpace(detail) == "" {
+		return header
+	}
+	return header + "\n" + detail
 }
 
 func codexHostedRendering(name, inputJSON string) string {
@@ -1119,20 +1129,13 @@ func codexHostedRendering(name, inputJSON string) string {
 		}
 		detail = strings.Join(queries, "\n")
 	case "local_shell":
-		if commands, ok := ShellInputCommands(inputJSON); ok && len(commands) == 1 {
-			return "[Bash]\n$ " + commands[0]
-		}
-		return "[Bash]"
+		return formatCodexBashCall("", gjson.Parse(inputJSON), "")
 	case "tool_search":
 		detail = gjson.Get(inputJSON, "query").Str
 	default:
 		return ""
 	}
-	content := formatToolHeader("Tool", name)
-	if detail = firstNonEmpty(detail, inputJSON); detail != "" {
-		content += "\n" + detail
-	}
-	return content
+	return codexToolMarker(formatToolHeader("Tool", name), cmp.Or(detail, inputJSON))
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
