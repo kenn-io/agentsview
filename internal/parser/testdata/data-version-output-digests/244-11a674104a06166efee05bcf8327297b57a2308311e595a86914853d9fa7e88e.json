@@ -1,7 +1,7 @@
 {
   "version": 244,
   "bump": true,
-  "digest": "68c6fbedc21a26f556a0afb3670e076cec98b61c9be70dd703ace79a5451b9a8",
+  "digest": "11a674104a06166efee05bcf8327297b57a2308311e595a86914853d9fa7e88e",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -94,6 +94,7 @@
     "copilot": {
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
+      "session-state/resumed.jsonl": "df2a72d1d363dfc094fdb762d829b431d776ba7966118afb2677bf6fe8173296",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
       "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
     },

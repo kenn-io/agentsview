@@ -2049,7 +2049,7 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 		cost                           int64
 	}{
 		{`"session.usage_record"`, "", 1, 12, 12, 1000},
-		{`"session.usage_record"`, resumed, 1, 15, 15, 1000},
+		{`"session.usage_record"`, resumed, 1, 15, 15, 1006},
 		{childReceipt, "", 1, 7, 12, 1000},
 		{childReceipt, later, 2, 7, 17, 1010},
 	} {
