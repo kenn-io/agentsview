@@ -113,6 +113,16 @@ func TestAnalyzeHeuristics_ShortStartExemptions(t *testing.T) {
 			[]string{"<command-name>/model</command-name>", "<local-command-stdout>Set model to opus</local-command-stdout>", "fix bug"},
 			1,
 		},
+		{
+			"short task after enveloped command with a reminder",
+			[]string{"<system-reminder>context</system-reminder>\n<command-name>/clear</command-name>", "fix bug"},
+			1,
+		},
+		{
+			"enveloped task command with a reminder",
+			[]string{"<system-reminder>context</system-reminder>\n<command-name>/plan</command-name><command-args>fix bug</command-args>"},
+			1,
+		},
 		{"enveloped command that takes a task", []string{"<command-name>/plan</command-name><command-args>fix bug</command-args>"}, 1},
 
 		{"bare ticket", []string{"ENG-123"}, 0},

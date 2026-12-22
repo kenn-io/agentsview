@@ -3657,12 +3657,14 @@ func extractCommandText(content string) (string, bool) {
 
 // PromptText returns the text a user typed in a stored message. Some sources,
 // such as sessions imported into Codex, keep Claude Code command envelopes in
-// the transcript. A command envelope becomes "/name args", and a message that
-// is only another control wrapper, such as command output, becomes empty.
+// the transcript. A command envelope becomes "/name args", leading system
+// reminders are dropped, and a message that is only another control wrapper,
+// such as command output, becomes empty.
 func PromptText(content string) string {
 	text, _ := SplitUserImageLines(content)
-	if command, ok := extractCommandText(text); ok {
-		return command
+	text, skip := preprocessClaudeUserText(text)
+	if skip {
+		return ""
 	}
 	trimmed := strings.TrimSpace(text)
 	if end, ok := codexControlWrapperEnd(trimmed); ok && end == len(trimmed) {
