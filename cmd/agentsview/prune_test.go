@@ -610,14 +610,14 @@ func TestPruneHelpWarnsAboutFiles(t *testing.T) {
 	}
 }
 
-func TestPruneCountsInaccessibleTranscript(t *testing.T) {
+func TestPruneSkipsInaccessibleDatabaseEntries(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
+	path := filepath.Join(dir, "sessions.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	require.NoError(t, os.Chmod(dir, 0))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 	if _, err := os.Stat(path); !os.IsPermission(err) {
 		t.Skip("directory permissions don't prevent stat")
 	}
-	assert.Equal(t, []string{path}, pruneFilePaths([]db.Session{{FilePath: &path}}, nil))
+	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "opencode", FilePath: new(path + "#one")}, {Agent: "opencode", FilePath: new(path + "#two")}}, nil))
 }

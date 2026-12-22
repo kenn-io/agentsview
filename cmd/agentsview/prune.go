@@ -211,7 +211,7 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []string {
 			continue
 		}
 		seen[path] = true
-		if info, err := os.Stat(path); os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		paths = append(paths, path)
