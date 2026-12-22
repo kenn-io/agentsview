@@ -10430,3 +10430,49 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyFilePromptPinUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		agent, old string
+		rebuild    bool
+	}{
+		{"gemini", "expanded text\n\nfile contents", true},
+		{"qwen", "review @notes\nfile contents", false},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "old.db")
+			d := testDBAtPath(t, path, "old")
+			setAgent := func(s *Session) { s.Agent = tc.agent }
+			insertSession(t, d, "s", "project", setAgent)
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+
+			rows := []Message{
+				{SessionID: "s", Role: "user", Content: "other @notes"},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: "other contents"},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes"},
+				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: "file contents"},
+			}
+			if tc.rebuild {
+				require.NoError(t, d.Close())
+				d = testDB(t)
+				insertSession(t, d, "s", "project", setAgent)
+				insertMessages(t, d, rows...)
+				require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+			} else {
+				rows[1].Content = "file contents"
+				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", rows))
+			}
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 2, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}

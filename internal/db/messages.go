@@ -3363,15 +3363,29 @@ func restoreLegacyPinByRankTx(
 				SELECT id, ordinal, content,
 					COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
+			), attached AS (
+				SELECT p.id, p.ordinal, instr(?, p.content) = 1 AS starts_prompt
+				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
+				JOIN sessions s ON s.id = a.session_id
+				WHERE NOT EXISTS (SELECT 1 FROM matching)
+					AND s.agent IN ('gemini', 'qwen')
+					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
+					AND a.content != '' AND substr(?, -length(a.content)) = a.content
+			), candidates AS (
+				SELECT id, ordinal FROM attached
+				WHERE starts_prompt OR (SELECT COUNT(*) FROM attached) = 1
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching
-			WHERE size = ? AND rank = ?`,
-			sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
-			sp.promptIdentityCount, sp.promptIdentityRank,
+			WHERE size = ? AND rank = ?
+			UNION ALL
+			SELECT ?, id, ordinal, ?, ? FROM candidates WHERE (SELECT COUNT(*) FROM candidates) = 1`,
+			sessionID, promptPinText(sp.content), sp.content, sessionID, sp.content,
+			sessionID, sp.note, sp.createdAt,
+			sp.promptIdentityCount, sp.promptIdentityRank, sessionID, sp.note, sp.createdAt,
 		)
 		if err != nil {
-			return fmt.Errorf("restoring image prompt pin ord=%d: %w", sp.ordinal, err)
+			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
 		}
 		return nil
 	}
