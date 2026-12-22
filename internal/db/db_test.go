@@ -7792,6 +7792,39 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 		"pin follows the reply to its shifted ordinal")
 }
 
+func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
+	ctx := t.Context()
+	const id = "aider:demo"
+	src, dst := testDB(t), testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSessionWithSourcePath(t, d, id, "aider", "/demo/.aider.chat.history.md#0")
+	}
+	insertMessages(t, src,
+		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
+		Message{SessionID: id, Ordinal: 1, Role: "user", Content: "Details"},
+		Message{SessionID: id, Ordinal: 2, Role: "assistant", Content: "Explanation"},
+	)
+	msgs, err := src.GetMessages(ctx, id, 0, 3, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	note := "Check this explanation"
+	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
+	require.NoError(t, err)
+	_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 240; UPDATE sessions SET data_version = 240")
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro\n#### Details\nExplanation"})
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
+
+	var content, savedNote string
+	require.NoError(t, dst.getReader().QueryRow(ctx, `
+		SELECT m.content, p.note FROM sessions s
+		JOIN pinned_messages p ON p.session_id = s.id
+		JOIN messages m ON m.id = p.message_id AND m.session_id = s.id
+		WHERE s.deleted_at IS NOT NULL AND s.id != ?`, id).Scan(&content, &savedNote))
+	assert.Equal(t, "Explanation", content)
+	assert.Equal(t, note, savedNote)
+}
+
 func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

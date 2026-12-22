@@ -268,9 +268,9 @@ func writeAiderProviderHistory(t *testing.T, repo string) string {
 	t.Helper()
 	path := filepath.Join(repo, AiderHistoryFileName())
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n" +
+		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 	writeSourceFile(t, path, content)
 	return path
 }
@@ -288,9 +288,9 @@ func TestAiderProviderFindSourceRejectsStalePositionalPath(t *testing.T) {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, AiderHistoryFileName())
 
-	runA := "# aider chat started at 2026-06-09 14:01:00\n#### alpha\nansA\n"
-	runB := "# aider chat started at 2026-06-09 15:30:00\n#### bravo\nansB\n"
-	runC := "# aider chat started at 2026-06-09 16:45:00\n#### charlie\nansC\n"
+	runA := "# aider chat started at 2026-06-09 14:01:00\n#### alpha  \nansA\n"
+	runB := "# aider chat started at 2026-06-09 15:30:00\n#### bravo  \nansB\n"
+	runC := "# aider chat started at 2026-06-09 16:45:00\n#### charlie  \nansC\n"
 	require.NoError(t, os.WriteFile(path, []byte(runA+runB+runC), 0o644))
 
 	// runB is stored under the positional path "<path>#1".
@@ -315,7 +315,7 @@ func TestAiderProviderFindSourceRejectsStalePositionalPath(t *testing.T) {
 
 	// Insert a new run at the front: runB shifts from index 1 to index 2, so the
 	// stored "<path>#1" now points at runA.
-	runX := "# aider chat started at 2026-06-09 13:00:00\n#### xray\nansX\n"
+	runX := "# aider chat started at 2026-06-09 13:00:00\n#### xray  \nansX\n"
 	require.NoError(t, os.WriteFile(path, []byte(runX+runA+runB+runC), 0o644))
 	shifted, ok := AiderVirtualPathForRawID(path, rawB)
 	require.True(t, ok)
