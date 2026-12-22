@@ -302,21 +302,22 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
-func firstResultPage(base toolResultCursor, event *int, text string, maxChars int) (string, bool, string) {
+func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
 	page, cut := truncate(text, maxChars)
 	if !cut {
 		return page, false, ""
 	}
-	base.Event = event
-	base.Digest = textDigest(text)
+	if event != nil {
+		base.Event = &event.EventIndex
+	}
+	base.Digest = resultDigest(text, event)
 	base.Offset = utf8.RuneCountInString(page)
 	return page, true, encodeToolResultCursor(base)
 }
 
 func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) toolResultEventOut {
 	out := toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
-	base.EventDigest = eventDigest(ev)
-	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev.EventIndex, secrets.RedactJSON(ev.Content), maxChars)
+	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
 	return out
 }
 
@@ -325,19 +326,18 @@ func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int)
 func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.ToolCall, maxChars int) (toolCallOut, error) {
 	call := toolCallOut{Ordinal: cursor.Ordinal, ToolName: tc.ToolName, ResultLength: tc.ResultContentLength}
 	text, event := secrets.RedactJSON(tc.ResultContent), toolResultEventOut{}
+	var selected *db.ToolResultEvent
 	if cursor.Event != nil {
 		i := slices.IndexFunc(tc.ResultEvents, func(ev db.ToolResultEvent) bool { return ev.EventIndex == *cursor.Event })
 		if i < 0 {
 			return call, fmt.Errorf("%w: cited result event no longer exists", service.ErrSourceChanged)
 		}
 		ev := tc.ResultEvents[i]
-		if !bytes.Equal(cursor.EventDigest, eventDigest(ev)) {
-			return call, fmt.Errorf("%w: result event changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
-		}
+		selected = &ev
 		text = secrets.RedactJSON(ev.Content)
 		event = toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
 	}
-	if !bytes.Equal(cursor.Digest, textDigest(text)) {
+	if !bytes.Equal(cursor.Digest, resultDigest(text, selected)) {
 		return call, fmt.Errorf("%w: result changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
 	}
 	runes := []rune(text)
@@ -371,25 +371,23 @@ const toolResultCursorVersion = 1
 // toolResultCursor binds a continuation to the exact masked text it pages
 // through, by digest, so unrelated transcript growth does not invalidate it.
 type toolResultCursor struct {
-	Version     int    `json:"v"`
-	SessionID   string `json:"i"`
-	Digest      []byte `json:"d"`
-	EventDigest []byte `json:"ed,omitempty"`
-	Ordinal     int    `json:"o"`
-	Position    int    `json:"c"`
-	Event       *int   `json:"e,omitempty"`
-	Offset      int    `json:"p"`
+	Version   int    `json:"v"`
+	SessionID string `json:"i"`
+	Digest    []byte `json:"d"`
+	Ordinal   int    `json:"o"`
+	Position  int    `json:"c"`
+	Event     *int   `json:"e,omitempty"`
+	Offset    int    `json:"p"`
 }
 
-func eventDigest(ev db.ToolResultEvent) []byte {
-	identity, _ := json.Marshal([]string{ev.ToolUseID, ev.AgentID, ev.SubagentSessionID, ev.Source, ev.Status, ev.Timestamp})
-	sum := sha256.Sum256(identity)
-	return sum[:]
-}
-
-func textDigest(text string) []byte {
-	sum := sha256.Sum256([]byte(text))
-	return sum[:]
+func resultDigest(text string, ev *db.ToolResultEvent) []byte {
+	h := sha256.New()
+	if ev != nil {
+		identity, _ := json.Marshal([]string{ev.ToolUseID, ev.AgentID, ev.SubagentSessionID, ev.Source, ev.Status, ev.Timestamp})
+		h.Write(identity)
+	}
+	h.Write([]byte(text))
+	return h.Sum(nil)
 }
 
 func encodeToolResultCursor(cursor toolResultCursor) string {
