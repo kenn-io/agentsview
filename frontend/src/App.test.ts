@@ -559,13 +559,17 @@ describe("App session URL date state", () => {
     sessions.activeSessionId = "s1";
     messages.sessionId = "s1";
     messages.loadedRevision = "branch-a";
-    messages.messages = [msg({ id: 26, ordinal: 1, role: "assistant", content: "Approved with backup." })];
+    messages.messages = [
+      msg({ id: 26, ordinal: 1, role: "assistant", content: "Approved with backup." }),
+    ];
     component = mount(App, { target: document.body });
     await flushEffects();
     expect(pins.isPinned(26)).toBe(true);
 
     messages.loadedRevision = "branch-b";
-    messages.messages = [msg({ id: 26, ordinal: 1, role: "assistant", content: "Hold for a review." })];
+    messages.messages = [
+      msg({ id: 26, ordinal: 1, role: "assistant", content: "Hold for a review." }),
+    ];
     await flushEffects();
     expect(pins.isPinned(26)).toBe(false);
     expect(pins.isPinned(25)).toBe(true);
