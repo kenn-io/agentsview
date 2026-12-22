@@ -152,7 +152,7 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return copyID, nil
 }
 
-// trashLostAiderPinsTx keeps a trashed copy of each pre-242 Aider session in old_db whose pins did not all survive a rebuild.
+// trashLostAiderPinsTx keeps a trashed copy of each pre-244 Aider session in old_db whose pins did not all survive a rebuild.
 func (db *DB) trashLostAiderPinsTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
 	// A copy absent from old_db was already made while reparsing into this database.
 	rows, err := tx.QueryContext(ctx, `
@@ -160,7 +160,7 @@ func (db *DB) trashLostAiderPinsTx(ctx context.Context, tx *sql.Tx, sourcePath s
 		WHERE n.agent = 'aider'
 		AND (SELECT COUNT(*) FROM old_db.pinned_messages p JOIN old_db.messages m ON m.id = p.message_id WHERE p.session_id = n.id)
 			> (SELECT COUNT(*) FROM main.pinned_messages p WHERE p.session_id = n.id)
-		AND (SELECT data_version FROM old_db.sessions o WHERE o.id = n.id) < 242
+		AND (SELECT data_version FROM old_db.sessions o WHERE o.id = n.id) < 244
 		AND NOT EXISTS (SELECT 1 FROM main.sessions c
 			WHERE c.id > n.id || ':replaced:' AND c.id < n.id || ':replaced;'
 			AND c.id NOT IN (SELECT id FROM old_db.sessions))`)
