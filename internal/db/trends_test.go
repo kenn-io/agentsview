@@ -87,6 +87,29 @@ func TestCountTrendOccurrences(t *testing.T) {
 	}
 }
 
+func TestCountTrendOccurrencesUnicodeBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		term, text string
+		want       int
+	}{
+		{"привет", "Привет! приветствие напривет", 1},
+		{"zur", "zur zurück", 1},
+		{"über", "über überall darüber", 1},
+		{"café", "café cafés cafésine", 2},
+		{"api", "٣api api４ api", 1},
+		{"中文", "学习中文写作", 1},
+		{"かな", "ひらかなです", 1},
+		{"ไทย", "ภาษาไทยดี", 1},
+		{"API", "使用API调用", 1},
+	} {
+		t.Run(tc.term, func(t *testing.T) {
+			terms, err := ParseTrendTerms([]string{tc.term})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, CountTrendOccurrences(tc.text, terms[0]))
+		})
+	}
+}
+
 func TestCountTrendOccurrencesSilentEStem(t *testing.T) {
 	terms, err := ParseTrendTerms([]string{"slic"})
 	require.NoError(t, err, "ParseTrendTerms")
@@ -571,7 +594,8 @@ func TestTrendAccumulatorUnicodeCounts(t *testing.T) {
 		}
 		acc.Add(message, date)
 	}
-	assert.Equal(t, []int{5, 8}, want)
+	// The lowercase İ matcher ("i") no longer matches inside éclair.
+	assert.Equal(t, []int{5, 6}, want)
 	result := acc.Response()
 	for i := range terms {
 		assert.Equal(t, want[i], result.Series[i].Total, terms[i].Term)

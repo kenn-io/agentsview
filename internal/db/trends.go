@@ -25,7 +25,7 @@ type TrendTermInput struct {
 }
 
 // trendsMatchingVersion changes when term matching or variant expansion changes.
-const trendsMatchingVersion = 1
+const trendsMatchingVersion = 2
 
 // TrendsKeptVariant identifies the ordered terms and their matching rules.
 func TrendsKeptVariant(terms []TrendTermInput, granularity string) string {
@@ -450,8 +450,8 @@ func isSingleWordMatcher(matcher string) bool {
 	if matcher == "" {
 		return false
 	}
-	for i := range len(matcher) {
-		if !isWordByte(matcher[i]) {
+	for _, r := range matcher {
+		if !isTrendWordRune(r) {
 			return false
 		}
 	}
@@ -459,20 +459,19 @@ func isSingleWordMatcher(matcher string) bool {
 }
 
 func hasWordBoundaries(text []byte, start, end int) bool {
-	if start > 0 && isWordByte(text[start-1]) {
-		return false
-	}
-	if end < len(text) && isWordByte(text[end]) {
-		return false
-	}
-	return true
+	before, _ := utf8.DecodeLastRune(text[:start])
+	after, _ := utf8.DecodeRune(text[end:])
+	return !isTrendWordRune(before) && !isTrendWordRune(after)
 }
 
-func isWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') ||
-		(b >= 'A' && b <= 'Z') ||
-		(b >= '0' && b <= '9') ||
-		b == '_'
+func isTrendWordRune(r rune) bool {
+	if r == '_' || unicode.IsDigit(r) {
+		return true
+	}
+	// Keep substring matching in scripts that commonly omit spaces between words.
+	return unicode.IsLetter(r) && !unicode.In(r,
+		unicode.Han, unicode.Hiragana, unicode.Katakana,
+		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
 func mergeCountSpans(spans []matchSpan) int {
