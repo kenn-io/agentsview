@@ -49,6 +49,16 @@ describe("QualityPage", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows both years in the Quality patterns heading across New Year", async () => {
+    router.params = { date_from: "2025-12-23", date_to: "2026-12-22" };
+    component = mount(QualityPage, { target: document.body });
+    await tick();
+
+    expect(
+      document.querySelector('[aria-labelledby="facts-title"] .section-heading')?.textContent,
+    ).toContain("Dec 23, 2025 – Dec 22, 2026");
+  });
+
   it("adds newly imported agents to the filter without remounting", async () => {
     let onEvent: ((event: { scope: "sessions" }) => void) | undefined;
     vi.spyOn(events, "subscribeDebounced").mockImplementation((listener) => {
