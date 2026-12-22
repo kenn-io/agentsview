@@ -3542,6 +3542,9 @@ components:
     DbSessionSourceRevision:
       additionalProperties: false
       properties:
+        created_at:
+          format: date-time
+          type: string
         source_archive_id:
           type: string
         source_database_generation:
@@ -3549,6 +3552,7 @@ components:
         transcript_revision:
           type: string
       required:
+        - created_at
         - transcript_revision
         - source_archive_id
         - source_database_generation
@@ -25990,7 +25994,7 @@ paths:
         - Sessions
   /api/v1/sessions/{id}/source-revision:
     get:
-      description: Compare all three fields with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+      description: Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
       operationId: get-api-v1-sessions-id-source-revision
       parameters:
         - in: path

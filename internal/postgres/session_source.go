@@ -11,7 +11,8 @@ import (
 
 func (s *Store) SessionSourceRevision(ctx context.Context, id string) (db.SessionSourceRevision, bool, error) {
 	var result db.SessionSourceRevision
-	err := s.pg.QueryRowContext(ctx, `SELECT transcript_revision, source_archive_id, source_database_generation FROM sessions WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&result.TranscriptRevision, &result.SourceArchiveID, &result.SourceDatabaseGeneration)
+	var createdAt sql.NullTime
+	err := s.pg.QueryRowContext(ctx, `SELECT created_at, transcript_revision, source_archive_id, source_database_generation FROM sessions WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&createdAt, &result.TranscriptRevision, &result.SourceArchiveID, &result.SourceDatabaseGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, false, nil
 	}
@@ -20,8 +21,9 @@ func (s *Store) SessionSourceRevision(ctx context.Context, id string) (db.Sessio
 	}
 	revision, err := strconv.ParseUint(result.TranscriptRevision, 10, 64)
 	// Older replica rows can have the default revision even with source IDs.
-	if err != nil || revision == 0 || result.SourceArchiveID == "" || result.SourceDatabaseGeneration == "" {
+	if err != nil || revision == 0 || !createdAt.Valid || result.SourceArchiveID == "" || result.SourceDatabaseGeneration == "" {
 		return result, false, db.ErrSessionRevisionUnavailable
 	}
+	result.CreatedAt = createdAt.Time.UTC()
 	return result, true, nil
 }

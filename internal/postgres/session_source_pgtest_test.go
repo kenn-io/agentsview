@@ -95,3 +95,33 @@ func TestSessionSource(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionSourceReimport(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	const id = "old"
+	_, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	store := &Store{pg: f.pg}
+	before, found, err := store.SessionSourceRevision(ctx, id)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	deleted, err := f.local.DeleteParserExcludedSessions(ctx, []string{id})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: id, Project: "proj", Machine: "machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "user", Content: "changed", ContentLength: 7}}))
+	local, found, err := f.local.SessionSourceRevision(ctx, id)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, before.TranscriptRevision, local.TranscriptRevision)
+	require.NotEqual(t, before.CreatedAt, local.CreatedAt)
+
+	_, err = f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	after, found, err := store.SessionSourceRevision(ctx, id)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, after)
+}

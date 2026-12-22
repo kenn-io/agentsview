@@ -869,7 +869,7 @@ export const getGetApiV1SessionsByIdSourceRevisionUrl = ({
 };
 
 /**
- * Compare all three fields with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+ * Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
  * @summary Read session source revision
  */
 export const getApiV1SessionsByIdSourceRevision = async (

@@ -3,6 +3,7 @@
  */
 
 export interface DbSessionSourceRevision {
+  created_at: string;
   source_archive_id: string;
   source_database_generation: string;
   transcript_revision: string;
