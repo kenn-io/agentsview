@@ -100,7 +100,9 @@ jobs:
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     needs: changes
     if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
-    runs-on: ubuntu-latest
+    # Merge groups use Namespace so the queue does not wait for GitHub-hosted
+    # runners; see docs/agents/build.md#ci-runner-policy.
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -176,7 +178,7 @@ jobs:
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
     if: &frontend-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) }}
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
@@ -265,7 +267,7 @@ jobs:
 
   docs:
     name: Docs and scripts
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 10
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -320,7 +322,7 @@ jobs:
     needs: changes
     if: *go-lane
     name: &go-test-name Go ${{ matrix.testSet == 'lint' && 'Lint' || 'Test' }} (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: *linux-runner
     timeout-minutes: ${{ matrix.timeout }}
     env: &go-test-env
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -329,18 +331,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            name: ubuntu-latest, Sync
+          - name: ubuntu-latest, Sync
             package: ./internal/sync
             suite: linux-sync
             timeout: 29
-          - os: ubuntu-latest
-            name: ubuntu-latest, Other packages
+          - name: ubuntu-latest, Other packages
             testSet: other
             suite: linux-other
             timeout: 32
-          - os: ubuntu-latest
-            name: ubuntu-latest, Eval ingest
+          - name: ubuntu-latest, Eval ingest
             testSet: evalingest
             # Fixed by the Makefile's test-evalingest target.
             suite: evalingest
@@ -1348,7 +1347,7 @@ jobs:
     needs: changes
     if: *frontend-lane
     name: e2e (${{ matrix.browser }})
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: ${{ matrix.browser == 'chromium' && 42 || 24 }}
     env:
       PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3000/
