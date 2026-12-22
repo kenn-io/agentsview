@@ -93,7 +93,9 @@ const previousSpec =
 run("go", ["run", "./internal/pricing/cmd/litellm-snapshot", "-restore"], {
   cwd: repoRoot,
 });
-const spec = run("go", ["run", "./cmd/agentsview", "openapi", "--yaml"], {
+// Every other build uses the fts5 tag, so this one reuses their compiled packages.
+const printSpec = ["run", "-tags", "fts5", "./cmd/agentsview", "openapi"];
+const spec = run("go", [...printSpec, "--yaml"], {
   cwd: repoRoot,
   capture: true,
 });
@@ -146,7 +148,7 @@ writeFileSync(
 
 // Keep the declaration order used by the existing TypeScript client.
 const apiDocument = JSON.parse(
-  run("go", ["run", "./cmd/agentsview", "openapi"], {
+  run("go", printSpec, {
     cwd: repoRoot,
     capture: true,
   }),
