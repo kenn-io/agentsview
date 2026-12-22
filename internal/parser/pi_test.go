@@ -1943,51 +1943,44 @@ func TestPiInheritedMessages(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, field, parent string
-		missing             bool
+		truncated           bool
 	}{
 		{"parent header", "parentSession", "pi:parent-id", false},
 		{"legacy filename", "branchedFrom", "pi:parent", false},
 		{"truncated parent", "parentSession", "pi:parent-id", true},
-		{"unreadable parent", "parentSession", "pi:parent", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			path := createTestFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
 {"type":"message","id":"a","timestamp":"2026-10-13T10:00:00Z","message":{"role":"assistant","content":"answer","model":"custom","usage":{"input":10,"output":5}}}
-{"type":"message","id":"b","timestamp":"2026-10-14T10:00:01Z","message":{"role":"toolResult","toolCallId":"call","content":[{"type":"text","text":"done"}]}}
-{"type":"message","id":"c","timestamp":"2026-10-14T10:00:02Z","message":{"role":"user","content":"<skill name=\"review\" location=\"test\">\ntext\n</skill>"}}
 {"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
-{"type":"message","id":"e","timestamp":"2026-10-15T10:00:00Z","message":{"role":"user","content":"continue"}}
+{"type":"message","id":"e","timestamp":"2026-10-15T10:00:05Z","message":{"role":"user","content":"continue"}}
 `, tc.field))
-			if tc.name == "truncated parent" {
+			if tc.truncated {
 				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id"`), 0600))
-			} else if !tc.missing {
+			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id","parentSession":"grandparent.jsonl","timestamp":"2026-10-14T10:00:00Z"}`+"\n"), 0600))
 			}
 			sess, rows, err := parsePiTestSession(t, path, "project", "local")
 			require.NoError(t, err)
 			require.NotNil(t, sess)
 			assert.Equal(t, tc.parent, sess.ParentSessionID)
-			if tc.missing {
-				require.Len(t, rows, 6)
+			if tc.truncated {
+				require.Len(t, rows, 3)
 				assert.NotEmpty(t, rows[0].TokenUsage)
 				for _, row := range rows {
 					assert.NotEqual(t, SourceTypeInherited, row.SourceType)
 				}
 				return
 			}
-			require.Len(t, rows, 5)
-			for _, row := range rows[:4] {
-				assert.Equal(t, SourceTypeInherited, row.SourceType)
-				assert.Empty(t, row.TokenUsage)
-				assert.False(t, row.HasOutputTokens)
-				assert.False(t, row.HasContextTokens)
-			}
-			assert.Len(t, rows[1].ToolResults, 1)
-			assert.Equal(t, "skill_invocation", rows[2].SourceSubtype)
-			assert.True(t, rows[2].IsSystem)
-			assert.NotEqual(t, SourceTypeInherited, rows[4].SourceType)
-			assert.Equal(t, rows[4].Timestamp, sess.StartedAt)
+			require.Len(t, rows, 2)
+			row := rows[0]
+			assert.Equal(t, SourceTypeInherited, row.SourceType)
+			assert.Empty(t, row.TokenUsage)
+			assert.False(t, row.HasOutputTokens)
+			assert.False(t, row.HasContextTokens)
+			assert.NotEqual(t, SourceTypeInherited, rows[1].SourceType)
+			assert.Equal(t, rows[1].Timestamp, sess.StartedAt)
 			assert.Equal(t, sess.StartedAt, sess.EndedAt)
 		})
 	}

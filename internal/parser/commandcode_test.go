@@ -275,6 +275,7 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 	for _, tt := range []struct {
 		name, content, meta, wantParent       string
 		wantMessages, wantOutput, wantContext int
+		ownFirst                              bool
 	}{
 		{
 			name: "header parent on Windows",
@@ -318,6 +319,15 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 			wantMessages: 3, wantOutput: 10, wantContext: 10,
 		},
 		{
+			name: "undated fork reply",
+			content: `{"type":"session","version":3,"timestamp":"2026-10-14T21:00:02Z","parentSession":"parent.jsonl"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"New"}]},"usage":{"inputTokens":10,"outputTokens":5}}
+`,
+			wantParent:   "commandcode:parent",
+			wantMessages: 1, wantOutput: 5, wantContext: 10,
+			ownFirst: true,
+		},
+		{
 			name: "same millisecond",
 			content: `{"type":"session","version":3,"timestamp":"2026-10-14T21:00:02.123Z","parentSession":"/example/parent.jsonl"}
 {"type":"message","timestamp":"2026-10-14T21:00:02.123Z","message":{"role":"assistant","content":[{"type":"text","text":"Copied answer"}]},"usage":{"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0}}
@@ -333,7 +343,9 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantParent, result.Session.ParentSessionID)
 			require.Len(t, result.Messages, tt.wantMessages)
-			if tt.wantParent != "" {
+			if tt.ownFirst {
+				assert.Empty(t, result.Messages[0].SourceType)
+			} else if tt.wantParent != "" {
 				assert.Equal(t, SourceTypeInherited, result.Messages[0].SourceType)
 				if tt.wantMessages == 1 {
 					assert.Equal(t, result.Messages[0].Timestamp, result.Session.StartedAt)
@@ -356,17 +368,6 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCommandCodeForkUndatedReply(t *testing.T) {
-	t.Parallel()
-	result, err := parseCommandCodeFixture(t, `{"type":"session","version":3,"timestamp":"2026-10-14T21:00:02Z","parentSession":"parent.jsonl"}
-{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"New"}]},"usage":{"inputTokens":10,"outputTokens":5}}
-`, "")
-	require.NoError(t, err)
-	require.Len(t, result.Messages, 1)
-	assert.Empty(t, result.Messages[0].SourceType)
-	assert.Equal(t, 5, result.Session.TotalOutputTokens)
 }
 
 func TestCommandCodeProviderRejectsFutureVersion(t *testing.T) {
