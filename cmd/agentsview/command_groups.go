@@ -200,9 +200,9 @@ func markLegacyCommand(cmd *cobra.Command, legacy, replacement string) {
 }
 
 func guardLocalPruneFlags(cmd *cobra.Command) {
-	cmd.Long = "Prune sessions from the local archive using the selected filters.\n" +
-		"Use --dry-run to inspect the selection. Remote and output-format flags\n" +
-		"inherited from session are not supported by this local maintenance action."
+	cmd.Long += "\n" +
+		"Remote and output-format flags inherited from session are not supported\n" +
+		"by this local maintenance action."
 	previous := cmd.PreRunE
 	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		for _, name := range []string{"server", "server-token-file", "pg", "json", "format"} {
