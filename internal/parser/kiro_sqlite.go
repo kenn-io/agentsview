@@ -328,10 +328,16 @@ func (s *KiroSQLiteStore) ParseSession(
 					"env_context.env_state.current_working_directory",
 				).Str
 			}
-			if prompt := strings.TrimSpace(
-				user.Get("content.Prompt.prompt").Str,
-			); prompt != "" {
-				if firstMessage == "" {
+			content := user.Get("content")
+			prompt := strings.TrimSpace(content.Get("Prompt.prompt").Str)
+			results := content.Get("ToolUseResults.tool_use_results")
+			if cancelled := content.Get("CancelledToolUses"); cancelled.Exists() {
+				prompt = strings.TrimSpace(cancelled.Get("prompt").Str)
+				results = cancelled.Get("tool_use_results")
+			}
+			toolResults := kiroSQLiteToolResults(results)
+			if prompt != "" || len(toolResults) > 0 {
+				if firstMessage == "" && prompt != "" {
 					firstMessage = truncate(
 						strings.ReplaceAll(prompt, "\n", " "),
 						300,
@@ -342,6 +348,7 @@ func (s *KiroSQLiteStore) ParseSession(
 					Role:          RoleUser,
 					Content:       prompt,
 					ContentLength: len(prompt),
+					ToolResults:   toolResults,
 					Timestamp: parseTimestamp(
 						user.Get("timestamp").Str,
 					),
@@ -500,6 +507,50 @@ func parseKiroSQLiteAssistant(
 		HasToolUse:    hasToolUse,
 		ToolCalls:     toolCalls,
 	}, true
+}
+
+func kiroSQLiteToolResults(results gjson.Result) []ParsedToolResult {
+	var parsed []ParsedToolResult
+	results.ForEach(func(_, result gjson.Result) bool {
+		id := result.Get("tool_use_id").Str
+		var parts []string
+		var shellFailed bool
+		result.Get("content").ForEach(func(_, block gjson.Result) bool {
+			if text := block.Get("Text"); text.Exists() {
+				parts = append(parts, text.Str)
+			} else if value := block.Get("Json"); value.Exists() {
+				stdout, stderr := value.Get("stdout"), value.Get("stderr")
+				if exit := value.Get("exit_status"); exit.Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
+					shellFailed = shellFailed || exit.Int() != 0
+					output := stdout.Str
+					if output != "" && stderr.Str != "" && !strings.HasSuffix(output, "\n") {
+						output += "\n"
+					}
+					parts = append(parts, output+stderr.Str)
+				} else {
+					parts = append(parts, value.Raw)
+				}
+			}
+			return true
+		})
+		output := strings.Join(parts, "\n")
+		tr := ParsedToolResult{
+			ToolUseID: id, Source: "tool_result",
+			ContentText: output, ContentLength: len(output),
+		}
+		switch result.Get("status").Str {
+		case "Success":
+			tr.Status = "completed"
+		case "Error":
+			tr.Status = "errored"
+		}
+		if shellFailed {
+			tr.Status = "errored"
+		}
+		parsed = append(parsed, tr)
+		return true
+	})
+	return parsed
 }
 
 func kiroSQLiteToolCalls(

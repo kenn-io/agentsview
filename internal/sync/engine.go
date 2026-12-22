@@ -12699,7 +12699,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || revisesEarlierMessages(pw.sess.Agent) {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -13882,6 +13882,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14113,6 +14114,17 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
 		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
+}
+
+// revisesEarlierMessages reports whether an agent's later records change
+// messages it already wrote: Gemini completes a reply by repeating its ID,
+// and the others attach tool results to earlier calls.
+func revisesEarlierMessages(agent parser.AgentType) bool {
+	return slices.Contains([]parser.AgentType{
+		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
+		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+	}, agent)
 }
 
 func shouldReplaceFullParseMessages(

@@ -222,6 +222,12 @@ repositories and aggregates activity for the configured author in each one:
 - lines added and removed
 - files changed
 
+The report counts each commit reachable from any local branch once across
+all checkouts. It excludes commits reachable only from tags, remote-tracking
+branches, or a detached HEAD. If you keep a local branch after a squash merge,
+both its original commits and the squash commit count when they match the
+author and date range.
+
 To include pull-request counts, pass `--include-github-outcomes`, which also
 turns on `--include-git-outcomes`. That flag triggers a GitHub token lookup
 using CLI-oriented sources:
