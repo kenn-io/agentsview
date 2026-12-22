@@ -766,13 +766,25 @@ const thinkingHTML = `<div class="thinking-block">` +
 
 func formatContentForExport(text string) string {
 	s := html.EscapeString(text)
-	s = codeBlockRe.ReplaceAllString(s, "<pre><code>$2</code></pre>")
+	var out strings.Builder
+	last := 0
+	for _, match := range codeBlockRe.FindAllStringSubmatchIndex(s, -1) {
+		out.WriteString(formatExportProse(s[last:match[0]]))
+		out.WriteString("<pre><code>")
+		out.WriteString(s[match[4]:match[5]])
+		out.WriteString("</code></pre>")
+		last = match[1]
+	}
+	out.WriteString(formatExportProse(s[last:]))
+	return out.String()
+}
+
+func formatExportProse(s string) string {
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s,
+	return toolBlockRe.ReplaceAllString(s,
 		`<div class="tool-block">[$1$2]$3</div>`)
-	return s
 }
 
 func isThinkingOnly(content string) bool {

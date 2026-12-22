@@ -180,6 +180,13 @@ func TestFormatDateShort(t *testing.T) {
 	}
 }
 
+func TestFormatContentForExport_FencedCode(t *testing.T) {
+	t.Parallel()
+	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n[Thinking]\nkeep\n[/Thinking]\n[Read file]\nkeep\n```\nAfter `inline`"
+	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n[Thinking]\nkeep\n[/Thinking]\n[Read file]\nkeep\n</code></pre>\nAfter <code>inline</code>"
+	assert.Equal(t, want, formatContentForExport(input))
+}
+
 func TestFormatContentForExport_Escaping(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
