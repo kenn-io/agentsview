@@ -1388,16 +1388,27 @@ or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 
 Raw backfill and watch support standalone Antigravity CLI roots, configured
 `antigravity_cli_dirs`, and T3 Code provider containers. Each
-`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is
-a separate source, and capture needs no decryption key. A corrupt
-`conversation_summaries.db` leaves out a conversation's title, workspace, and
-parent without blocking its upload.
+`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is a
+separate source, and capture needs no decryption key. When a conversation has
+both `conversations/*.db` and `conversations/*.pb`, only the database uploads.
 
-Changes to the shared `history.jsonl`, `cache/last_conversations.json`, and
-`conversation_summaries.db` reach a conversation on its next write or when an
-audit pass reaches it. Capture keeps only that conversation’s summaries row and
-cache entries, alongside its history rows and timestamped untagged rows. Changes
-to another conversation’s tagged rows leave its capture unchanged. Large roots
-take several audit passes.
+Each conversation uploads with whole copies of the shared `history.jsonl`,
+`cache/last_conversations.json`, `conversation_summaries.db`, and
+`conversation_summaries.db-wal` files that exist, including rows about other
+conversations. Changes to these files reach a conversation on its next write or
+when an audit pass reaches it. Large roots take several audit passes. A damaged
+`conversation_summaries.db` does not block the upload.
+
+A damaged conversation database is not uploaded. The laptop names it in a
+`raw capture rejected damaged SQLite source` warning, reports the backfill or
+watch pass incomplete, continues with other conversations, and keeps the
+generations already uploaded for it.
+
+The hosted parser never receives `ANTIGRAVITY_KEY`, even when it is set on the
+server. An older `.pb` conversation that shows a decrypted preview locally
+appears on the server without that preview, using its prompt history and
+`brain/` summaries. An `implicit/*.pb` conversation with neither does not appear
+there. Conversations with a trajectory sidecar or brain transcript do not need
+the key.
 
 Upgrade the hosted worker before uploading these archives.
