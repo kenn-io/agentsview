@@ -181,7 +181,7 @@ carry no header and count as typed.
   counts and first messages. The command stays a prompt, and so does a message
   that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
   parser, but their transcripts were not checked for this record. Data version
-  245 reparses their sources in place. `TestTypedPrompt` covers full and
+  246 reparses their sources in place. `TestTypedPrompt` covers full and
   incremental parsing.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
@@ -929,7 +929,7 @@ fixtures retain this field; missing identities remain source-local.
   outside prompt counts and first messages. A message that only quotes an
   opening tag stays a prompt. Shapes come from the producer source and
   synthetic fixtures; no local rollout with either record was found. TraeX,
-  Augure Code, and Open Interpreter share the parser. Data version 245
+  Augure Code, and Open Interpreter share the parser. Data version 246
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
@@ -2488,7 +2488,7 @@ fixtures retain this field; missing identities remain source-local.
   without `displayContent` keep their full `content` as the prompt. Reported
   in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 245 reparses Gemini
+  sessions; no real recording was checked. Data version 246 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
@@ -3057,7 +3057,7 @@ and the file text goes to the attached row. Other v2 attachments keep their
 the hidden and attached rows. Reported in
 [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
 [#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
-ICodeMate share this decoder. Data version 245 reparses all four in place.
+ICodeMate share this decoder. Data version 246 reparses all four in place.
 `TestTypedPrompt` covers both layouts with the synthetic corpus input
 `opencode-typed.db`.
 
@@ -4159,7 +4159,7 @@ schemas keep their existing ordering behavior.
   row, outside prompt counts and first messages. The reply and its usage stay.
   Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
   a synthetic session; no real artifact was checked. Positron and Windsurf
-  share this decoding, but neither was checked for the flag. Data version 245
+  share this decoding, but neither was checked for the flag. Data version 246
   reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
@@ -4746,7 +4746,7 @@ schemas keep their existing ordering behavior.
   messages skip the hidden and attached rows. Reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 245 reparses Qwen
+  sessions; no real recording was checked. Data version 246 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
@@ -5294,8 +5294,8 @@ schemas keep their existing ordering behavior.
   updates and send session refresh notifications. Reverified 2026-10-11 with
   reconstructed fixtures in `TestSyncClaudeAIZipTitleFreshness` and
   `TestClaudeAISyncMutationNotifications`. Sync stores messages in the same
-  shape as zip import, without source UUIDs. Pins match by role, text, and
-  occurrence rank. Reverified 2026-10-08 against the reconstructed list and
+  shape as zip import, with source UUIDs. Pins match by UUID, or on older rows
+  by turn or text. Reverified 2026-10-08 against the reconstructed list and
   detail fixtures and `TestSyncClaudeAIResyncRestoresTranscript`,
   `TestSyncClaudeAIZipFreshness`, `TestSyncClaudeAIZipSameCountFreshness`, and
   `TestSyncClaudeAIBranchSwitch`. Usage-only message and user-turn counts
