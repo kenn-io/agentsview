@@ -125,7 +125,7 @@ func shouldLoadMarkdownChildren(depth string, level int) bool {
 func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 	ids := map[string]bool{}
 	for _, msg := range msgs {
-		for _, tc := range db.ProviderToolCalls(msg.ToolCalls) {
+		for _, tc := range msg.ToolCalls {
 			if tc.SubagentSessionID != "" {
 				ids[tc.SubagentSessionID] = true
 			}
@@ -935,7 +935,6 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	if len(calls) == 0 {
 		return segments
 	}
-	calls = db.ProviderToolCalls(calls)
 	result := make([]markdownSegment, 0, len(segments)+len(calls))
 	tcIdx := 0
 	for i := 0; i < len(segments); i++ {

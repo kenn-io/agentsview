@@ -357,7 +357,7 @@ func (b *codexSessionBuilder) refreshPendingCallPositions() {
 	positionsByID := make(map[string][]ParsedToolCallPosition)
 	for _, msg := range b.sink.Messages() {
 		for callIndex, call := range msg.ToolCalls {
-			if call.ToolUseID == "" {
+			if call.ToolUseID == "" || (callIndex > 0 && msg.ToolCalls[callIndex-1].ToolUseID == call.ToolUseID) {
 				continue
 			}
 			positionsByID[call.ToolUseID] = append(
@@ -1138,8 +1138,15 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	}
 	toolCalls := []ParsedToolCall{call}
 	if name == "apply_patch" {
+		// The patch body is the only place the paths appear, and one
+		// patch can touch several files. Emit a call per file so
+		// file-keyed views such as Recent Edits can group by path.
 		if files := codexApplyPatchFiles(payload); len(files) > 0 {
-			toolCalls = appendPatchFiles(nil, call, files)
+			toolCalls = make([]ParsedToolCall, len(files))
+			for i, file := range files {
+				toolCalls[i] = call
+				toolCalls[i].FilePath = file
+			}
 		}
 	}
 

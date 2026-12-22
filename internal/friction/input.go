@@ -33,6 +33,7 @@ type RawMessage struct {
 // Timestamp is the call's time when known; zero falls back to the
 // owning message's timestamp.
 type RawToolCall struct {
+	ToolUseID           string
 	MessageOrdinal      int
 	CallIndex           int
 	ToolName            string
@@ -76,6 +77,7 @@ type SessionInput struct {
 
 func (c RawToolCall) row() signals.ToolCallRow {
 	return signals.ToolCallRow{
+		ToolUseID:           c.ToolUseID,
 		ToolName:            c.ToolName,
 		Category:            c.Category,
 		InputJSON:           c.InputJSON,

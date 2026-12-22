@@ -229,7 +229,7 @@ func (db *DB) queryCallRows(
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.category <> 'PatchFile' AND tc.session_id = ?
+		WHERE tc.session_id = ?
 		ORDER BY tc.message_id, COALESCE(tc.call_index, 2147483647), tc.id
 	`, sessionID)
 	if err != nil {

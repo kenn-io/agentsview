@@ -166,7 +166,7 @@ func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.category <> 'PatchFile' AND tc.session_id IN ` + idSet + `
+			WHERE tc.session_id IN ` + idSet + `
 			GROUP BY tc.session_id, m.model, m.timestamp`, slices.Concat(args, args)
 }
 
@@ -376,7 +376,7 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		UNION ALL
 		SELECT session_id, toInt64(COUNT(*))
 		FROM tool_calls
-		WHERE category <> 'PatchFile' AND `+sessionIn+`
+		WHERE `+sessionIn+`
 		GROUP BY session_id`,
 		slices.Concat(knownArgs, args)...,
 	)

@@ -408,7 +408,7 @@ func (s *Store) getModelScopedToolCallCounts(
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.category <> 'PatchFile' AND tc.session_id IN `+placeholders+`
+			WHERE tc.session_id IN `+placeholders+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -1064,7 +1064,7 @@ func (s *Store) mergeActivityToolCalls(
 			AND m.ordinal = tc.message_ordinal`
 	}
 	q += `
-		WHERE tc.category <> 'PatchFile' AND ` + strings.Join(preds, " AND ") + `
+		WHERE ` + strings.Join(preds, " AND ") + `
 		GROUP BY tc.session_id`
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
 	if err != nil {
@@ -1771,7 +1771,7 @@ func pgAnalyticsCallsSQL(
 			COALESCE(m.timestamp, s.session_at)
 				AT TIME ZONE ` + pb.add(pgAnalyticsZone(f)) + `::text AS local_at
 		FROM tool_calls tc
-		JOIN analytics_sessions s ON tc.category <> 'PatchFile' AND s.id = tc.session_id
+		JOIN analytics_sessions s ON s.id = tc.session_id
 		LEFT JOIN messages m
 			ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal` + callWhere + `
@@ -2205,7 +2205,7 @@ func (s *Store) loadAnalyticsVelocity(
 				ph := pgInPlaceholders(chunk, chunkPB)
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
-					WHERE category <> 'PatchFile' AND session_id IN ` + ph + `
+					WHERE session_id IN ` + ph + `
 					GROUP BY session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,

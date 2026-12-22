@@ -1601,19 +1601,3 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
 }
-
-func TestGenerateExportMarkdownMultiFilePatch(t *testing.T) {
-	msg := db.Message{Role: "assistant", HasToolUse: true}
-	for i, path := range []string{"a", "b"} {
-		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{
-			ToolName:  "apply_patch",
-			ToolUseID: "patch",
-			Category:  []string{"Edit", "PatchFile"}[i],
-			FilePath:  path,
-			InputJSON: `{"input":"*** Begin Patch\n*** Add File: a\n+first\n*** Add File: b\n+second\n*** End Patch"}`,
-		})
-	}
-	out := generateExportMarkdown(testSession(), []db.Message{msg}, exportMarkdownOptions{})
-	assert.Equal(t, 1, strings.Count(out, `<tool_call id="patch"`))
-	assert.Contains(t, out, "+second")
-}

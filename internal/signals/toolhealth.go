@@ -2,7 +2,6 @@ package signals
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -213,12 +212,17 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// ProviderCalls counts a patch once, excluding presentation events and
-// extra file rows. Edit churn still reads every row.
+// ProviderCalls excludes presentation events and counts each multi-file patch once.
+// Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
-		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || c.Category == "PatchFile"
-	})
+	out := make([]ToolCallRow, 0, len(calls))
+	for i, c := range calls {
+		if c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || (i > 0 && c.ToolUseID != "" && calls[i-1].ToolUseID == c.ToolUseID && calls[i-1].MessageOrdinal == c.MessageOrdinal) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained
@@ -268,7 +272,7 @@ func EditChurnFiles(calls []ToolCallRow) []EditChurn {
 	var order []string
 	byFile := map[string]fileEdits{}
 	for _, c := range calls {
-		if c.Category != "Edit" && c.Category != "Write" && c.Category != "PatchFile" {
+		if c.Category != "Edit" && c.Category != "Write" {
 			continue
 		}
 		path := c.filePath()

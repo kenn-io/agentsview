@@ -227,7 +227,7 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 			"exec_command", callID, nil, tsEarlyS5,
 		),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", callID, nil, tsLateS5,
+			"apply_patch", callID, map[string]string{"input": "*** Begin Patch\n*** Delete File: a\n*** Delete File: b\n*** End Patch"}, tsLateS5,
 		),
 	)
 	root := t.TempDir()

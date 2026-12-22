@@ -692,22 +692,3 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Equal(t, "tie-b", page.Results[0].SessionID)
 	require.Equal(t, 31, page.Results[0].Ordinal)
 }
-
-func TestGetMessagesLoadsBothPatchFiles(t *testing.T) {
-	t.Parallel()
-	store := newClonedReadStore(t)
-	ctx := t.Context()
-	_, err := store.conn.ExecContext(ctx, `INSERT INTO tool_calls
-		(session_id, message_ordinal, call_index, tool_name, category, tool_use_id, file_path)
-		VALUES (?, 0, 0, 'apply_patch', 'Edit', 'patch', 'a.go'),
-		       (?, 0, 1, 'apply_patch', 'PatchFile', 'patch', 'b.go')`, fixtureBetaID, fixtureBetaID)
-	require.NoError(t, err)
-
-	messages, err := store.GetMessages(ctx, fixtureBetaID, 0, 1, true)
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	calls := messages[0].ToolCalls
-	require.Len(t, calls, 2)
-	assert.Equal(t, "a.go", calls[0].FilePath)
-	assert.Equal(t, "b.go", calls[1].FilePath)
-}

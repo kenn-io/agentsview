@@ -263,7 +263,7 @@ func buildRecallEvidenceWindow(
 		       COALESCE(tc.subagent_session_id, '')
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
-		WHERE tc.category <> 'PatchFile' AND m.session_id = ?
+		WHERE m.session_id = ?
 		  AND m.ordinal BETWEEN ? AND ?
 		ORDER BY m.ordinal ASC,
 		         COALESCE(tc.call_index, 2147483647) ASC,

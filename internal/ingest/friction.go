@@ -181,8 +181,9 @@ func FrictionRawInput(
 			ContextTokens:     m.ContextTokens,
 			HasContextTokens:  m.HasContextTokens,
 		})
-		for ci, tc := range db.ProviderToolCalls(m.ToolCalls) {
+		for ci, tc := range m.ToolCalls {
 			c := friction.RawToolCall{
+				ToolUseID:      tc.ToolUseID,
 				MessageOrdinal: m.Ordinal,
 				CallIndex:      db.ResolvedToolCallIndex(ci, tc),
 				ToolName:       tc.ToolName,

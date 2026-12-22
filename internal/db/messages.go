@@ -1497,15 +1497,6 @@ func insertToolCallsChunkTx(
 	return nil
 }
 
-// ProviderToolCalls excludes extra file rows stored for multi-file edits.
-func ProviderToolCalls(calls []ToolCall) []ToolCall {
-	extra := func(c ToolCall) bool { return c.Category == "PatchFile" }
-	if !slices.ContainsFunc(calls, extra) {
-		return calls
-	}
-	return slices.DeleteFunc(slices.Clone(calls), extra)
-}
-
 func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
 	discard := func(call ToolCall) bool {
 		return call.usageTouchCandidate && !call.usageRebuildTouch && len(call.RepositoryTouches) == 0

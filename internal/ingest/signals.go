@@ -78,7 +78,7 @@ func sessionContentBytes(messages []db.Message) int {
 	total := 0
 	for _, message := range messages {
 		total += len(message.Content)
-		for _, call := range db.ProviderToolCalls(message.ToolCalls) {
+		for _, call := range message.ToolCalls {
 			total += len(call.InputJSON) + len(call.ResultContent)
 			for _, event := range call.ResultEvents {
 				total += len(event.Content)
@@ -310,7 +310,7 @@ func ScanSecretsFromMessages(
 	var items []scanItem
 	for _, message := range messages {
 		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
-		for callIndex, call := range db.ProviderToolCalls(message.ToolCalls) {
+		for callIndex, call := range message.ToolCalls {
 			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
 			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
 			if len(call.ResultEvents) > 0 {

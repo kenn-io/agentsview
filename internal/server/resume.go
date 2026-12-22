@@ -366,7 +366,7 @@ func renderClaudeMessagePointMessage(msg db.Message) string {
 	if msg.Content != "" {
 		parts = append(parts, msg.Content)
 	}
-	for _, tc := range db.ProviderToolCalls(msg.ToolCalls) {
+	for _, tc := range msg.ToolCalls {
 		header := tc.ToolName
 		if header == "" {
 			header = "Tool"

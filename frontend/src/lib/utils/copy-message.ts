@@ -1,5 +1,4 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { providerCalls } from "./content-parser.js";
 import { isTaskCall, parseToolInput } from "../search/tool-input.js";
 import { extractToolParamMeta, generateFallbackContent, toolCopyText } from "./tool-params.js";
 
@@ -14,7 +13,7 @@ export function formatMessageForCopy(message: Message): string {
   }
 
   if (message.tool_calls?.length) {
-    for (const tc of providerCalls(message.tool_calls)) {
+    for (const tc of message.tool_calls) {
       const input = parseToolInput(tc.input_json);
       const params = input.params ?? {};
       const meta = extractToolParamMeta(tc.category ?? "", params) ?? [];

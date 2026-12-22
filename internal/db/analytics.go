@@ -1317,7 +1317,7 @@ func (db *DB) getModelScopedToolCallCounts(
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
-			WHERE tc.category <> 'PatchFile' AND tc.session_id IN `+ph+`
+			WHERE tc.session_id IN `+ph+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1621,7 +1621,7 @@ func (db *DB) mergeActivityToolCalls(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	q += `
-		WHERE tc.category <> 'PatchFile' AND tc.session_id IN ` + ph
+		WHERE tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3025,7 +3025,7 @@ func analyticsToolsQuery(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	query += `
-		WHERE tc.category <> 'PatchFile' AND tc.session_id IN ` + placeholders
+		WHERE tc.session_id IN ` + placeholders
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3832,7 +3832,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 				ph, chunkArgs := InPlaceholders(chunk)
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
-					WHERE category <> 'PatchFile' AND session_id IN ` + ph + `
+					WHERE session_id IN ` + ph + `
 					GROUP BY session_id`
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
