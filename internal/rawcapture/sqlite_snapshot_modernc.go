@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"strings"
 	"unsafe"
 
 	"modernc.org/libc"
@@ -127,5 +126,5 @@ func sqliteSourceDamaged(err error) bool {
 	}
 	code := e.Code() & 0xff
 	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB ||
-		(code == sqlite3.SQLITE_ERROR && strings.Contains(e.Error(), "unsupported file format"))
+		(code == sqlite3.SQLITE_ERROR && errors.Is(err, errUnsupportedSQLiteSchema))
 }

@@ -1776,7 +1776,7 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	require.NoError(t, conversation.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&size))
 	require.NoError(t, conversation.Close())
 	bad := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
-	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0600))
+	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0o600))
 	unsupported := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555553.db")
 	data, err := os.ReadFile(primary)
 	require.NoError(t, err)
