@@ -1882,6 +1882,9 @@ func TestSessionFilterActiveSinceInstants(t *testing.T) {
 	for _, since := range []string{"2026-01-01T12:20:00Z", "2026-01-01T12:00:00Z"} {
 		assert.Equal(t, []string{"ongoing"}, listSortedIDs(t, d, SessionFilter{ActiveSince: since, Limit: 1}))
 	}
+	for _, since := range []string{"2026-01-01T14:30:00+02:00", "2026-01-01T12:30:00.000Z"} {
+		assert.Equal(t, []string{"ongoing"}, listSortedIDs(t, d, SessionFilter{ActiveSince: since}))
+	}
 	const cutoff = "2026-01-01T13:00:00.1234Z"
 	insertSession(t, d, "equal", "p", func(s *Session) { s.EndedAt = Ptr(cutoff) })
 	insertSession(t, d, "before", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T13:00:00.1231Z") })

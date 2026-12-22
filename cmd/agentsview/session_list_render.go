@@ -22,13 +22,10 @@ const resumeActiveWindow = 15 * time.Minute
 // activeMarker is the in-flight dot rendered for recently-active sessions.
 const activeMarker = "●"
 
-// sessionActivityTime returns a session's last-activity time: EndedAt if
-// present and parseable, else StartedAt, else CreatedAt, else the zero time.
-// Timestamps are stored as RFC3339/RFC3339Nano strings, so both layouts are
-// accepted. The list filter and recent sort can also use the last message
-// time when EndedAt is missing, but the session summary doesn't carry it.
+// Prefer the recent sort key, which includes the last message for ongoing sessions.
+// Other sorts and older servers only supply the session timestamps.
 func sessionActivityTime(s db.Session) time.Time {
-	for _, ts := range []*string{s.EndedAt, s.StartedAt} {
+	for _, ts := range []*string{&s.ActivityAt, s.EndedAt, s.StartedAt} {
 		if ts == nil {
 			continue
 		}

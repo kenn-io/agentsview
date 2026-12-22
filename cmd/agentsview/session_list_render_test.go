@@ -317,3 +317,13 @@ func TestSessionModelsCell(t *testing.T) {
 	assert.Equal(t, emDash, sessionModelsCell(nil, false))
 	assert.Equal(t, "n/a", sessionModelsCell(nil, true))
 }
+
+func TestSessionActivityTimeRecentMessage(t *testing.T) {
+	t.Parallel()
+	s := db.Session{
+		StartedAt:  new(renderNow.Add(-time.Hour).Format(time.RFC3339)),
+		ActivityAt: renderNow.Add(-2 * time.Minute).Format(time.RFC3339),
+	}
+	assert.Equal(t, "2m", humanizeSessionAge(s, renderNow))
+	assert.True(t, isSessionRecentlyActive(s, renderNow))
+}

@@ -296,23 +296,7 @@ func (s *Store) FindSessionIDsByPartial(
 func scanPGSessionRows(
 	rows *sql.Rows,
 ) ([]db.Session, error) {
-	return scanPGSessionRowsWithSource(rows, true)
-}
-
-func scanPGSessionRowsWithSource(
-	rows *sql.Rows, includeSource bool,
-) ([]db.Session, error) {
-	sessions := []db.Session{}
-	for rows.Next() {
-		s, err := scanPGSessionWithSource(rows, includeSource)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"scanning session: %w", err,
-			)
-		}
-		sessions = append(sessions, s)
-	}
-	return sessions, rows.Err()
+	return db.ScanSessionRows(rows, true, false, scanPGSessionWithSource)
 }
 
 func buildPGSessionBaseFilter(
@@ -465,6 +449,7 @@ func (s *Store) ListSessions(
 	if f.IncludeSource {
 		columns = pgSessionCols
 	}
+	columns, activity := dialect.SessionPageColumns(columns, rs)
 	query := "SELECT " + columns +
 		" FROM sessions WHERE " + cursorWhere + " " +
 		pageBuilder.OrderByClause(rs, f) + " " +
@@ -480,15 +465,13 @@ func (s *Store) ListSessions(
 	}
 	defer rows.Close()
 
-	sessions, err := scanPGSessionRowsWithSource(rows, f.IncludeSource)
+	sessions, err := db.ScanSessionRows(rows, f.IncludeSource, activity, scanPGSessionWithSource)
 	if err != nil {
 		return db.SessionPage{}, err
 	}
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
-	if err := db.LoadCursorActivity(ctx, s.pg, dialect, sessions, f.Limit, rs); err != nil {
-		return db.SessionPage{}, err
-	}
+
 	page := db.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
 	if err := db.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
 		return db.SessionPage{}, err

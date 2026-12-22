@@ -237,6 +237,9 @@ func SQLiteQueryDialect() QueryDialect {
 			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
 		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
+			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				ts = t.UTC().Format(time.RFC3339Nano)
+			}
 			return sqliteInstant(sqliteLastActivity(q)) + " >= " + sqliteInstant(b.Add(ts))
 		},
 		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
