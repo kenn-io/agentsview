@@ -693,7 +693,7 @@ func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 		case _, ok := <-events:
 			require.True(t, ok, "watch closed")
 		case <-time.After(5 * time.Second):
-			t.Fatalf("no update for %q", content)
+			require.Failf(t, "watch timed out", "no update for %q", content)
 		}
 		msgs, err := database.GetMessages(ctx, "watched", 0, 10, true)
 		require.NoError(t, err)
@@ -743,7 +743,7 @@ func TestWatchSourcePersistentError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	for range w.Events(ctx, "watched") {
-		t.Error("unexpected update")
+		assert.Fail(t, "unexpected update")
 	}
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
 }
