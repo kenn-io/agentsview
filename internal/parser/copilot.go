@@ -230,13 +230,24 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 			if name == "create" {
 				category = "Write"
 			}
-			toolCalls = append(toolCalls, ParsedToolCall{
+			call := ParsedToolCall{
 				ToolUseID: req.Get("toolCallId").Str,
 				ToolName:  name,
 				Category:  category,
 				InputJSON: inputJSON,
 				SkillName: skillName,
-			})
+			}
+			if name == "apply_patch" {
+				paths := ExtractPatchedFiles(inputJSON)
+				for _, path := range paths {
+					call.FilePath = path
+					toolCalls = append(toolCalls, call)
+				}
+				if len(paths) > 0 {
+					return true
+				}
+			}
+			toolCalls = append(toolCalls, call)
 			return true
 		},
 	)
@@ -369,10 +380,10 @@ func copilotResultText(result gjson.Result) string {
 	}
 	if result.IsObject() {
 		detail := result.Get("detailedContent")
-		if detail.Str != "" {
+		content := result.Get("content")
+		if len(detail.Str) > len(content.Str) {
 			return detail.Str
 		}
-		content := result.Get("content")
 		if content.Type == gjson.String || detail.Type == gjson.String {
 			return content.Str
 		}

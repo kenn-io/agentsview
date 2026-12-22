@@ -232,6 +232,21 @@ func TestParseCopilotSession_ToolCompletions(t *testing.T) {
 	assert.Equal(t, "errored", msgs[1].ToolCalls[1].ResultEvents[0].Status)
 }
 
+func TestParseCopilotSession_ApplyPatch(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"patch"}}`,
+		`{"type":"user.message","data":{"content":"Update files"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"a","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** Delete File: b.go\n*** End Patch"},{"toolCallId":"b","name":"apply_patch","arguments":"invalid"}]}}`,
+	)
+	_, msgs := parseAndValidateHelper(t, path, "m", 2)
+	calls := msgs[1].ToolCalls
+	require.Len(t, calls, 3)
+	for i, want := range []string{"a.go", "b.go", ""} {
+		assert.Equal(t, want, calls[i].FilePath)
+	}
+	assert.Equal(t, "b", calls[2].ToolUseID)
+}
+
 func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -243,6 +258,7 @@ func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 		{"EmptyString", `""`, 0},
 		{"Content", `{"content":"hello"}`, 5},
 		{"EmptyDetail", `{"detailedContent":"","content":"hello"}`, 5},
+		{"ShorterDetail", `{"detailedContent":"hi","content":"hello"}`, 5},
 	}
 
 	for _, tt := range tests {
