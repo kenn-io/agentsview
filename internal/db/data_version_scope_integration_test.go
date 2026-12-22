@@ -4001,7 +4001,7 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
-	scope := db.ScopedDataVersionProviders(240, 241)
+	scope := db.ScopedDataVersionProviders(242, 243)
 	require.Equal(t, []parser.AgentType{parser.AgentGemini}, scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
@@ -4018,7 +4018,7 @@ func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Version 240 kept only response.output, even on cancellation.
+	// Version 242 kept only response.output, even on cancellation.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			DELETE FROM tool_result_events WHERE tool_use_id='read';
