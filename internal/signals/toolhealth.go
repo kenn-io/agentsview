@@ -221,8 +221,13 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	})
 	return slices.CompactFunc(calls, func(a, b ToolCallRow) bool {
 		return a.MessageOrdinal == b.MessageOrdinal && a.ToolUseID == b.ToolUseID &&
-			a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath && sameRetryInput(a, b)
+			distinctPatchFiles(a, b)
 	})
+}
+
+func distinctPatchFiles(a, b ToolCallRow) bool {
+	return a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath &&
+		(a.ToolUseID != "" || a.InputJSON != "") && a.ToolName == b.ToolName && a.InputJSON == b.InputJSON
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained

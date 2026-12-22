@@ -685,3 +685,11 @@ func TestProviderCallsMultiFilePatch(t *testing.T) {
 	assert.Empty(t, RetryRuns(calls))
 	assert.Equal(t, 1, ComputeToolHealth(calls).FailureSignalCount)
 }
+
+func TestProviderCallsTranscriptPatch(t *testing.T) {
+	var calls []ToolCallRow
+	for _, path := range []string{"a", "b", "c"} {
+		calls = append(calls, ToolCallRow{ToolUseID: "p", ToolName: "apply_patch", FilePath: path, EventStatus: "errored"})
+	}
+	assert.Equal(t, 1, ComputeToolHealth(calls).FailureSignalCount)
+}
