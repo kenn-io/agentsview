@@ -486,7 +486,7 @@ func pgSubagentTree(roots string) string {
 	)`
 }
 
-var pgTrashedSubagentTree = pgSubagentTree("s.id = $1 AND s.deleted_at IS NOT NULL") +
+var pgTrashedSubagentTree = pgSubagentTree("s.id = $1") +
 	` AND s.deleted_at = (SELECT deleted_at FROM sessions WHERE id = $1)`
 
 // SoftDeleteSessions moves multiple sessions and their subagents to user trash.
@@ -637,7 +637,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC LIMIT 500",
+			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL+" LIMIT 500",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

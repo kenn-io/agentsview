@@ -10475,6 +10475,21 @@ func TestTrashSubagentTree(t *testing.T) {
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
 }
 
+func TestTrashListsParentBeforeSubagents(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
+		INSERT INTO sessions (id, project, machine, agent, message_count, parent_session_id, relationship_type)
+		SELECT 'a-' || i, 'proj', 'local', 'claude', 1, 'root', 'subagent' FROM n`)
+	require.NoError(t, err)
+	insertSession(t, d, "root", "proj")
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	trashed, err := d.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 500)
+	assert.Equal(t, "root", trashed[0].ID)
+}
+
 func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 	for _, state := range []string{"trashed", "purged"} {
 		t.Run(state, func(t *testing.T) {

@@ -7198,7 +7198,7 @@ func subagentTree(roots string) string {
 }
 
 // Only restore or purge descendants trashed at the same time as the root.
-var trashedSubagentTree = `deleted_at IS NOT NULL AND ` + subagentTree("id = ?1 AND deleted_at IS NOT NULL") + `
+var trashedSubagentTree = subagentTree("id = ?1") + `
 	AND deleted_at = (SELECT deleted_at FROM sessions WHERE id = ?1)`
 
 // SoftDeleteSession moves an active session and its subagents to user trash.
@@ -7368,13 +7368,19 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 	return tx.Commit()
 }
 
+// TrashedWithParentSQL marks subagents trashed along with their parent. Trash
+// lists them last, so its row limit never hides the session that restores them.
+const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
+	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
+	  AND sessions.relationship_type = 'subagent')`
+
 // ListTrashedSessions returns sessions that have been soft-deleted.
 func (db *DB) ListTrashedSessions(
 	ctx context.Context,
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)
