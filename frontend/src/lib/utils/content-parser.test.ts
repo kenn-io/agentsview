@@ -1554,6 +1554,14 @@ describe("parseSkillInvocation", () => {
 });
 
 describe("transcript markers", () => {
+  it("keeps prose and Bash separate after Grep searches for an opening bracket", () => {
+    expect(parseContent("[Grep: \\[]\n\nNext step.\n\n[Bash]\n$ pwd")).toMatchObject([
+      { type: "tool", label: "Grep : \\[" },
+      { type: "text", content: "Next step." },
+      { type: "tool", label: "Bash", content: "$ pwd" },
+    ]);
+  });
+
   it.each(["[Grep: [A-Z][a-z]+]", "[Grep: handlers[name](]"])(
     "recognizes %s as a tool",
     (content) => {
