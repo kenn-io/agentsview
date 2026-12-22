@@ -12,47 +12,45 @@ source files. To attribute that same spend to specific time ranges and
 concurrent agent activity, open the [Activity](/docs/activity/) dashboard.
 
 If you have used [`ccusage`](https://github.com/ryoppippi/ccusage), this setup
-is familiar. AgentsView answers the same core question, "how much did I spend
-on AI coding yesterday?", across multiple coding agents from a single archive.
+is familiar. AgentsView answers the same core question, "how much did I spend on
+AI coding yesterday?", across multiple coding agents from a single archive.
 
 !!! warning "Experimental"
 
     Token usage and cost reporting is a newer part of AgentsView and is still
-    maturing. The Usage dashboard and the `agentsview report usage` CLI can
-    have rough edges, especially for agents whose parsers recently added token
-    counts. If you run into a bug or want to request a feature,
+    maturing. The Usage dashboard and the `agentsview report usage` CLI can have
+    rough edges, especially for agents whose parsers recently added token counts. If
+    you run into a bug or want to request a feature,
     [open an issue](https://github.com/kenn-io/agentsview/issues).
 
 ## Agent coverage
 
 !!! note
 
-    AgentsView populates usage totals whenever the source session includes
-    token metadata for **Claude Code**, **Codex**, **Command Code**,
-    **Copilot CLI**, **OpenCode** and OpenCode-format forks such as
-    **IcodeMate**, **Kilo**, and **MiMoCode**, **Cursor IDE**, **Posit
-    Assistant**, **Pi**, **Prime Agent**, **Gemini**, **Qwen Code**,
-    **OpenClaw**, **QClaw**, **Hermes**, **WorkBuddy**, **Forge**, **Piebald**,
-    **Antigravity IDE/CLI**, **Zed**, **VS Code Copilot**, **Visual Studio
-    Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**,
-    **StepCode**, and **Direct API** usage files. Coverage also includes
-    **Cline CLI**, **Tencent CodeBuddy CN**, **Augure Code**, **Open
-    Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Muse
-    Code**, and **Factory Droid**, and reads **DeepSeek Harness** formats
-    through version 3.
+    AgentsView populates usage totals whenever the source session includes token
+    metadata for **Claude Code**, **Codex**, **Command Code**, **Copilot CLI**,
+    **OpenCode** and OpenCode-format forks such as **IcodeMate**, **Kilo**, and
+    **MiMoCode**, **Cursor IDE**, **Posit Assistant**, **Pi**, **Prime Agent**,
+    **Gemini**, **Qwen Code**, **OpenClaw**, **QClaw**, **Hermes**, **WorkBuddy**,
+    **Forge**, **Piebald**, **Antigravity IDE/CLI**, **Zed**, **VS Code Copilot**,
+    **Visual Studio Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**,
+    **OMO**, **StepCode**, and **Direct API** usage files. Coverage also includes
+    **Cline CLI**, **Tencent CodeBuddy CN**, **Augure Code**, **Open Interpreter**,
+    **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Muse Code**, and **Factory
+    Droid**, and reads **DeepSeek Harness** formats through version 3.
 
     Command Code forks count only usage produced after the fork.
 
-    What you see depends on what each agent records. AgentsView uses recorded
-    costs when available; otherwise it estimates cost from usable token counts
-    and a model it can price. Sessions without usage metadata still appear in
-    the browser, search, and analytics. Warp records session-level totals, but
-    those totals are not yet folded into the per-message cost report.
+    What you see depends on what each agent records. AgentsView uses recorded costs
+    when available; otherwise it estimates cost from usable token counts and a model
+    it can price. Sessions without usage metadata still appear in the browser,
+    search, and analytics. Warp records session-level totals, but those totals are
+    not yet folded into the per-message cost report.
 
-Crush contributes recorded session totals and cost, with no per-message token
-or cache breakdown. Because its aggregate usage is attributed to the most
-recent assistant model, it cannot break down a session by model if the session
-switched models.
+Crush contributes recorded session totals and cost, with no per-message token or
+cache breakdown. Because its aggregate usage is attributed to the most recent
+assistant model, it cannot break down a session by model if the session switched
+models.
 
 Factory Droid writes one running token total per session, with no per-message
 breakdown, in the `<id>.settings.json` file beside each transcript. AgentsView
@@ -61,16 +59,16 @@ prices it from the pricing catalog; Factory credits are not used. AgentsView
 adds subagent totals to the session that started them. Because Droid does not
 record which model a subagent used, AgentsView prices those totals as that
 session's model. A subagent session with its own transcript shows its messages
-but no usage, because its parent already counts it. Droid also omits
-per-request usage, so Factory sessions report total output tokens without a
-peak context size. A bring-your-own-key model appears under its Droid name,
-such as `custom:my-model-0`, which stays unpriced until you map it with
-`price_as` in [custom model pricing](#custom-model-pricing).
+but no usage, because its parent already counts it. Droid also omits per-request
+usage, so Factory sessions report total output tokens without a peak context
+size. A bring-your-own-key model appears under its Droid name, such as
+`custom:my-model-0`, which stays unpriced until you map it with `price_as` in
+[custom model pricing](#custom-model-pricing).
 
 For gptme messages, AgentsView uses provider-reported billed costs when
 available, including a reported zero, while gptme messages with estimated costs
-still use catalog pricing. Provider-routing suffixes in model names do not
-block a catalog match.
+still use catalog pricing. Provider-routing suffixes in model names do not block
+a catalog match.
 
 fx stopped writing `usage-v2.json` in
 [vercel-labs/fx#1226](https://github.com/vercel-labs/fx/pull/1226). When an
@@ -91,26 +89,25 @@ bills those tokens once at the cached rate. Automated approval reviews are not
 counted.
 
 Augure Code and Augure Desktop keep their recorded usage. Proprietary Augure
-models have no catalog price, so token-based cost estimates stay unpriced
-unless you add [custom model pricing](#custom-model-pricing). Recorded
-authoritative costs are preserved whenever the source provides them.
+models have no catalog price, so token-based cost estimates stay unpriced unless
+you add [custom model pricing](#custom-model-pricing). Recorded authoritative
+costs are preserved whenever the source provides them.
 
 Codex Cloud chats (ChatGPT dot, Codex web, and Codex cloud tasks) get token
-counts only from live capture, which is off unless you set
-`live_tokens = true`. AgentsView must listen in on a chat at least once while
-it runs. Because each token update from OpenAI carries the chat's running
-total, one update also covers earlier turns back to the last time OpenAI
-restarted that total. Chats that AgentsView never listened in on carry plan
-usage instead: OpenAI's usage report gives each chat's share of your ChatGPT
-plan's weekly and five-hour limits along with a credits figure. AgentsView
-leaves those chats out of token and cost totals. The Usage page and
-`agentsview report usage daily` tell you how many were left out, and per-model
-rows show "Plan usage" when those chats are the model's only usage. A chat that
-AgentsView has not asked about yet is counted too, and its session details say
-"Plan usage: not checked yet". If a chat has recorded token counts and a
-finished turn that live capture did not fully see, it stays in the totals, and
-the totals note that its token counts are low. See
-[Codex Cloud](/docs/configuration/#codex-cloud) for setup and limits.
+counts only from live capture, which is off unless you set `live_tokens = true`.
+AgentsView must listen in on a chat at least once while it runs. Because each
+token update from OpenAI carries the chat's running total, one update also
+covers earlier turns back to the last time OpenAI restarted that total. Chats
+that AgentsView never listened in on carry plan usage instead: OpenAI's usage
+report gives each chat's share of your ChatGPT plan's weekly and five-hour
+limits along with a credits figure. AgentsView leaves those chats out of token
+and cost totals. The Usage page and `agentsview report usage daily` tell you how
+many were left out, and per-model rows show "Plan usage" when those chats are
+the model's only usage. A chat that AgentsView has not asked about yet is
+counted too, and its session details say "Plan usage: not checked yet". If a
+chat has recorded token counts and a finished turn that live capture did not
+fully see, it stays in the totals, and the totals note that its token counts are
+low. See [Codex Cloud](/docs/configuration/#codex-cloud) for setup and limits.
 
 Junie coverage applies to CLI sessions and excludes tool calls and IDE-only
 conversations. Antigravity plaintext transcripts include conversation,
@@ -122,12 +119,12 @@ model and token counts to the matching model replies. See
 
 When an agent filter selects only agents that do not expose per-message token
 rows, AgentsView shows an unsupported usage state instead of an empty chart.
-Copilot-family filters (`copilot`, `vscode-copilot`, and
-`visualstudio-copilot`) keep Copilot-specific wording; any other no-token agent
-falls back to the generic message "Matching sessions do not expose token usage
-data." AI-credit cost denomination (shown as "Copilot AI Credits" for Copilot
-agents) is tracked separately from no-token-data, so future agents can opt into
-either behavior independently.
+Copilot-family filters (`copilot`, `vscode-copilot`, and `visualstudio-copilot`)
+keep Copilot-specific wording; any other no-token agent falls back to the
+generic message "Matching sessions do not expose token usage data." AI-credit
+cost denomination (shown as "Copilot AI Credits" for Copilot agents) is tracked
+separately from no-token-data, so future agents can opt into either behavior
+independently.
 
 ### Cursor Admin usage events
 
@@ -199,9 +196,8 @@ Costs come from the export's USD `Pricing Contracted` field, rounded to
 microdollars, and a reported $0 stays $0 even when model pricing is available.
 AgentsView estimates cache savings at base model rates. Aggregate counters do
 not establish a single request's context size for pricing bands. Blank models
-stay blank in the archive and appear as `<unknown>` in reports. Event
-timestamps retain their UTC instant, and reports display them in the selected
-timezone.
+stay blank in the archive and appear as `<unknown>` in reports. Event timestamps
+retain their UTC instant, and reports display them in the selected timezone.
 
 These exports do not include conversations, session IDs, projects, machine
 names, or automation evidence, and the import creates no sessions. Project,
@@ -209,25 +205,24 @@ machine, and session-only filters exclude these billing events, while agent,
 model, and date filters apply. Each event's kind retains `Charge Category` and
 `Usage Type` alongside the product.
 
-AgentsView cannot match billing IDs to native session events or Cursor Admin
-API fingerprints, and importing overlapping usage through those sources can
-count the same usage twice. CSV reimport deduplication applies only to
-identical billing IDs.
+AgentsView cannot match billing IDs to native session events or Cursor Admin API
+fingerprints, and importing overlapping usage through those sources can count
+the same usage twice. CSV reimport deduplication applies only to identical
+billing IDs.
 
 ## Usage dashboard
 
-AgentsView includes a dedicated **Usage** page in the web UI, available from
-the **Usage** button in the header or directly at `/usage`. It gives you a
-focused view of cost and token totals driven by the same data the CLI commands
-read.
+AgentsView includes a dedicated **Usage** page in the web UI, available from the
+**Usage** button in the header or directly at `/usage`. It gives you a focused
+view of cost and token totals driven by the same data the CLI commands read.
 
 When recent sessions are still being processed, the page can show saved totals
 with a catching-up status. The totals update when processing finishes.
 
 ![Token usage dashboard](/docs/assets/generated/screenshots/usage-page.png)
 
-The page is organized into four panels: summary cards, a cost trend over time,
-a cost attribution treemap, and a bottom grid with top sessions by cost and a
+The page is organized into four panels: summary cards, a cost trend over time, a
+cost attribution treemap, and a bottom grid with top sessions by cost and a
 cache efficiency breakdown.
 
 Since 0.23.0, the page also includes several workflow updates:
@@ -238,13 +233,13 @@ Since 0.23.0, the page also includes several workflow updates:
   chart and the attribution panel.
 - Active filters stay intact when you switch between the **Sessions** and
   **Usage** tabs.
-- The top-cost sessions table shows session names instead of only IDs or
-  message previews when names are available.
+- The top-cost sessions table shows session names instead of only IDs or message
+  previews when names are available.
 
 ### Filters & date range
 
-The toolbar at the top of the page scopes the entire dashboard. Pick a start
-and end date with the date inputs, or narrow the view with the **Project**,
+The toolbar at the top of the page scopes the entire dashboard. Pick a start and
+end date with the date inputs, or narrow the view with the **Project**,
 **Branch**, **Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day
 range. Linking its date selection to other date-aware pages is optional; to turn
 it on, go to **Settings > General > Link date ranges across pages**. The URL
@@ -254,8 +249,8 @@ exclusions by key and the opened attribution project stay on the current page
 because project keys belong to the current archive set. A **Clear filters** link
 appears next to the refresh button whenever any filter is active.
 
-To narrow the page's stats, click a tile or row in Usage attribution to select
-a project, model, agent, or project-scoped branch. Every tile and row stays
+To narrow the page's stats, click a tile or row in Usage attribution to select a
+project, model, agent, or project-scoped branch. Every tile and row stays
 visible in its own color, with your selection highlighted and the rest dimmed.
 Click the selection again or choose **Clear selection** in the panel header to
 clear that dimension while keeping your dates and other filters. The **Project**
@@ -271,17 +266,17 @@ select any item.
 
 For Hermes and Augure Desktop, usage counts model calls recorded in
 `session_model_usage`, including background review and title generation.
-Main-loop and voice-chat calls count once alongside any main usage recorded
-only in the session summary, and each ledger row keeps its recorded model and
-billing provider. Main ledger costs follow the session summary's actual,
-included, or estimated cost basis, with any positive uncovered cost placed on
-the summary model. When the summary cost is unknown, known ledger costs stay on
-their models and unknown costs fall back to catalog pricing, while auxiliary
-calls use their own recorded cost. Sourced actual and included zero costs
-remain known; default zero estimates remain open to catalog pricing. Older
-databases without the ledger use session summaries. Malformed ledger rows are
-skipped with a warning, and uncovered main usage remains in the session
-summary. Session-list token totals still show the session summary.
+Main-loop and voice-chat calls count once alongside any main usage recorded only
+in the session summary, and each ledger row keeps its recorded model and billing
+provider. Main ledger costs follow the session summary's actual, included, or
+estimated cost basis, with any positive uncovered cost placed on the summary
+model. When the summary cost is unknown, known ledger costs stay on their models
+and unknown costs fall back to catalog pricing, while auxiliary calls use their
+own recorded cost. Sourced actual and included zero costs remain known; default
+zero estimates remain open to catalog pricing. Older databases without the
+ledger use session summaries. Malformed ledger rows are skipped with a warning,
+and uncovered main usage remains in the session summary. Session-list token
+totals still show the session summary.
 
 Hermes cron jobs from different homes stay separate, showing their latest
 recorded name in that range and their home-scoped ID on hover. To return to
@@ -289,17 +284,16 @@ project tiles with your current dates, filters, and selection intact, click
 **All projects** or press Escape or Backspace. Opening a project stays inside
 the panel, while browser Back and Forward follow page history. Use the
 **Projects** picker to exclude a project. Usage-only and discarded-evidence
-archives omit titles and show job IDs, as do archives without `state.db`
-titles. Archived Hermes and Augure Desktop cron runs whose sources were gone
-before upgrading stay individual sessions unless they already have a stored job
-ID.
+archives omit titles and show job IDs, as do archives without `state.db` titles.
+Archived Hermes and Augure Desktop cron runs whose sources were gone before
+upgrading stay individual sessions unless they already have a stored job ID.
 
 ![A selected project in the cost breakdown](/docs/assets/generated/screenshots/usage-attribution-selected.png)
 
 To analyze token volume instead of spend, switch the toolbar metric from
-**Cost** to **Tokens**. The token-type multi-select scopes token totals,
-trends, attribution, comparisons, and top-session rankings to any combination
-of **Input**, **Cache Writes**, **Cached Read**, and **Output** (all four are
+**Cost** to **Tokens**. The token-type multi-select scopes token totals, trends,
+attribution, comparisons, and top-session rankings to any combination of
+**Input**, **Cache Writes**, **Cached Read**, and **Output** (all four are
 selected by default). Token-type selections are written to the URL, so you can
 share an Output-only project or session ranking directly.
 
@@ -338,9 +332,8 @@ uncached input, cache writes, and cache reads to show the full prompt volume the
 models read. **Uncached Input** counts input not reported as a cache read or
 cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
-active days. When Copilot-family sessions have priced usage, an extra
-**Copilot AI Credits** card shows the same spend converted at 100 credits per
-dollar.
+active days. When Copilot-family sessions have priced usage, an extra **Copilot
+AI Credits** card shows the same spend converted at 100 credits per dollar.
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -348,16 +341,15 @@ dollar.
 
 A stacked chart plots cost per day across the range, grouped by project, model,
 agent, or branch. Switch the grouping with the segment buttons in the panel
-header.
-Each series uses the same color as the attribution panel below so you can
-cross-reference them. Attribution selections and sidebar session-filter changes
-preserve the range selected with the chart's brush.
+header. Each series uses the same color as the attribution panel below so you
+can cross-reference them. Attribution selections and sidebar session-filter
+changes preserve the range selected with the chart's brush.
 
-Pick **Smooth**, **Lines**, or **Bars** in the chart header, and the page
-saves that style in your browser. Days with no spend stay visible as zero, and
-you can drag across the chart to select a narrower date range. Hovering a day
-shows the day's total cost or tokens above the per-series breakdown, counting
-only the series drawn on the chart. The same controls work in **Tokens** mode.
+Pick **Smooth**, **Lines**, or **Bars** in the chart header, and the page saves
+that style in your browser. Days with no spend stay visible as zero, and you can
+drag across the chart to select a narrower date range. Hovering a day shows the
+day's total cost or tokens above the per-series breakdown, counting only the
+series drawn on the chart. The same controls work in **Tokens** mode.
 
 ![Cost over time chart](/docs/assets/generated/screenshots/usage-cost-trend.png)
 
@@ -380,17 +372,17 @@ Use the **Projects** filter to hide projects.
 ### Pairwise cost comparison
 
 The Usage page includes **Comparative cost analysis** for side-by-side cost
-checks. Pick a dimension (**Project** or **Model**) and value for the left
-side, then pick the same or a different dimension and value for the right side.
-The comparison uses the page's active date range and shared filters and asks
-the backend to compute both slices.
+checks. Pick a dimension (**Project** or **Model**) and value for the left side,
+then pick the same or a different dimension and value for the right side. The
+comparison uses the page's active date range and shared filters and asks the
+backend to compute both slices.
 
 The result table shows total cost, session count, cost per session, total
 tokens, tokens per session, uncached input tokens, output tokens, the absolute
 delta from left to right, and the percent delta when a ratio can be computed.
 This helps answer questions like "how much more expensive was project A than
-project B this week?" or "how do two models compare after normalizing by
-session count?"
+project B this week?" or "how do two models compare after normalizing by session
+count?"
 
 The same comparison is available over REST:
 
@@ -406,12 +398,12 @@ projects, then a model and a project. Each response side includes its
 `dimension` and `value`. When too few options exist, both sides return zero
 totals and omit `dimension` and `value`.
 
-To fall back to the default pair if either side is missing from the scope's
-cost ranking, pass `fallback_to_default=true` along with a full pair. The
-response echoes the pair used.
+To fall back to the default pair if either side is missing from the scope's cost
+ranking, pass `fallback_to_default=true` along with a full pair. The response
+echoes the pair used.
 
-For branch-scoped comparisons, pass the shared `git_branch` usage filter with
-an opaque token from `GET /api/v1/branches`.
+For branch-scoped comparisons, pass the shared `git_branch` usage filter with an
+opaque token from `GET /api/v1/branches`.
 
 ### Top sessions by cost
 
@@ -502,16 +494,16 @@ TOTAL       369376132  18650016  288882628  6114711413  $5814.8710
 $195.64 today
 ```
 
-The daily table lists input, output, cache-creation, and cache-read token
-totals for each local-time day, along with the estimated cost and the models
-that contributed to that row. Pass `--breakdown` to print indented per-model
-sub-rows so you can see which model drove spend each day. In JSON output,
-`--breakdown` also populates per-project, per-agent, and per-machine breakdown
-arrays for every day, so you can separate costs from shared multi-machine
-archives without a second query.
+The daily table lists input, output, cache-creation, and cache-read token totals
+for each local-time day, along with the estimated cost and the models that
+contributed to that row. Pass `--breakdown` to print indented per-model sub-rows
+so you can see which model drove spend each day. In JSON output, `--breakdown`
+also populates per-project, per-agent, and per-machine breakdown arrays for
+every day, so you can separate costs from shared multi-machine archives without
+a second query.
 
-On large archives, AgentsView serves aggregate usage reads from a local cache
-of daily totals that stays exact as sessions sync. The first query after an
+On large archives, AgentsView serves aggregate usage reads from a local cache of
+daily totals that stays exact as sessions sync. The first query after an
 install, upgrade, or cache deletion takes longer while that cache builds; later
 queries are fast.
 
@@ -521,12 +513,12 @@ Every message parsed from a session file stores its raw `token_usage` JSON
 (input, output, cache creation, cache read) and the model name the agent
 reported. When you run a usage command, AgentsView does the following:
 
-1. Loads `model_pricing` and its `model_pricing_bands` children into memory
-   once per invocation. These tables hold base per-million-token rates and any
+1. Loads `model_pricing` and its `model_pricing_bands` children into memory once
+   per invocation. These tables hold base per-million-token rates and any
    whole-request input thresholds published by the pricing catalog.
-1. Scans `messages` filtered by the requested date range and agent, parsing
-   each row's `token_usage` blob in Go with `gjson`, which is faster than
-   SQLite's per-row `json_extract`.
+1. Scans `messages` filtered by the requested date range and agent, parsing each
+   row's `token_usage` blob in Go with `gjson`, which is faster than SQLite's
+   per-row `json_extract`.
 1. Selects the applicable complete rate tuple for each request, multiplies that
    row's tokens by the selected rates, and buckets and aggregates the result.
 
@@ -535,17 +527,16 @@ requests. For those rows, AgentsView sums uncached input, cache creation, and
 cache-read input, then picks the highest catalog band whose threshold is
 strictly below that total. Because the threshold is exclusive, exactly 272,000
 tokens keep the 272K base rate, while 272,001 tokens select the band. Unbound
-usage events can summarize several requests, so they conservatively use the
-base rate instead of applying a threshold to an aggregate.
+usage events can summarize several requests, so they conservatively use the base
+rate instead of applying a threshold to an aggregate.
 
-The default window is the last 30 days. To scan your full history, pass
-`--all`.
+The default window is the last 30 days. To scan your full history, pass `--all`.
 
 !!! note
 
-    AgentsView does not mint usage events on your behalf. It can only report
-    token usage that the agent wrote to its own session files. Agents that do
-    not emit token counts, or that strip them from local logs, do not show up.
+    AgentsView does not mint usage events on your behalf. It can only report token
+    usage that the agent wrote to its own session files. Agents that do not emit
+    token counts, or that strip them from local logs, do not show up.
 
 ### Pricing source
 
@@ -557,8 +548,8 @@ together (at most hourly on `usage` invocations, and daily in the server) and
 merges them into the `model_pricing` table. When both catalogs list a model,
 LiteLLM's rate wins, and an OpenRouter row is dropped once LiteLLM adds the
 model. If the LiteLLM fetch fails, AgentsView keeps the last stored rates; if
-only the OpenRouter fetch fails, it stores the fresh LiteLLM rates and keeps
-the previously stored OpenRouter rates. Fresh databases start from an embedded
+only the OpenRouter fetch fails, it stores the fresh LiteLLM rates and keeps the
+previously stored OpenRouter rates. Fresh databases start from an embedded
 LiteLLM snapshot so offline use works before any refresh finishes. To skip the
 fetch and always use the embedded fallback, pass `--offline`.
 
@@ -583,52 +574,51 @@ $0 for models they have no rate for, so those rows stay unpriced.
 AgentsView records these agent-supplied costs from Pi and the agents built on
 it, OpenClaw, QClaw, Shelley, fx, and OpenCode, Kilo, and MiMo Code. For the
 OpenCode family, it sums the cost of each model request in a message. Some of
-these figures are what a provider or gateway billed rather than an estimate,
-and they follow the same rule. For fx, costs are kept only when fx has a
-billing record for every request. Existing sessions from these agents are
-re-read once after you upgrade.
+these figures are what a provider or gateway billed rather than an estimate, and
+they follow the same rule. For fx, costs are kept only when fx has a billing
+record for every request. Existing sessions from these agents are re-read once
+after you upgrade.
 
-Run `agentsview session usage <id>` to compare the two figures. An
-`Agent cost:` line (and a `recorded_cost` object in JSON) shows what the agent
-recorded next to what AgentsView calculated for the same rows. A large gap
-usually means the agent used different rates or the transcript is missing calls
-the agent billed.
+Run `agentsview session usage <id>` to compare the two figures. An `Agent cost:`
+line (and a `recorded_cost` object in JSON) shows what the agent recorded next
+to what AgentsView calculated for the same rows. A large gap usually means the
+agent used different rates or the transcript is missing calls the agent billed.
 
 Claude Code also writes a running total for each session with its own cost
 estimate and token counts per model, including subagents and side calls such as
 title generation that never reach the transcript. AgentsView keeps the latest
-one and displays it as an `Agent total:` line and a `session_total` object.
-That figure is never added to usage totals because it overlaps the per-call
-rows. Compare it against a report that includes subagents (the default), and
-expect it to sit slightly above AgentsView's figure in short sessions where the
-title call is a larger share of the work.
+one and displays it as an `Agent total:` line and a `session_total` object. That
+figure is never added to usage totals because it overlaps the per-call rows.
+Compare it against a report that includes subagents (the default), and expect it
+to sit slightly above AgentsView's figure in short sessions where the title call
+is a larger share of the work.
 
 Agents whose cost AgentsView already uses as the price (such as Junie, gptme,
 Codebuff, Hermes, Goose, and Crush) keep that treatment: their reported cost is
 the price.
 
 When a usage record carries a cost but names no model, AgentsView counts it
-under the `<unknown>` model, the same label Cursor account imports use. Its
-cost and tokens appear in totals and breakdowns instead of being dropped.
+under the `<unknown>` model, the same label Cursor account imports use. Its cost
+and tokens appear in totals and breakdowns instead of being dropped.
 
 ### Anthropic web search fee
 
 Anthropic charges a flat
-[$10 per 1,000 server-side web search requests](https://docs.claude.com/en/docs/agents-and-tools/tool-use/web-search-tool)
+\[$10 per 1,000 server-side web search requests](https://docs.claude.com/en/docs/agents-and-tools/tool-use/web-search-tool)
 on top of tokens. Because that fee is not a per-token rate, it lives outside
 the `model_pricing` catalog as a fixed $0.01 per request. AgentsView adds it to
 any usage row whose stored `token_usage` reports
 `server_tool_use.web_search_requests`, and `session usage --format json`
-includes the per-row count as `web_search_requests` so you can audit the
-charge. Rows with an authoritative reported cost are left alone because that
-cost already settles the whole row.
+includes the per-row count as `web_search_requests` so you can audit the charge.
+Rows with an authoritative reported cost are left alone because that cost
+already settles the whole row.
 
 Claude Code runs each `WebSearch` in an out-of-band side call and writes a zero
 counter on the assistant message, so AgentsView reads the count from the linked
 tool result instead. That side call's own tokens, tens of thousands of input
-tokens on a Haiku model per search, are not written to the transcript at all
-and are therefore a known undercount: AgentsView records the fee, not the
-hidden tokens.
+tokens on a Haiku model per search, are not written to the transcript at all and
+are therefore a known undercount: AgentsView records the fee, not the hidden
+tokens.
 
 Since 0.32.0, the embedded fallback includes `claude-opus-4-7` at the same Opus
 tier used for 4.6 and 4.8, so offline reports and fresh installs price Opus 4.7
@@ -638,8 +628,8 @@ creation, and $1 cache read per million tokens).
 
 ### Custom model pricing
 
-Since 0.24.0, you can supply per-million-token rates for models missing from
-the LiteLLM catalog, or override catalog rates for models that are listed. Add
+Since 0.24.0, you can supply per-million-token rates for models missing from the
+LiteLLM catalog, or override catalog rates for models that are listed. Add
 `[custom_model_pricing.<model>]` tables to `~/.agentsview/config.toml`:
 
 ```toml
@@ -661,17 +651,17 @@ output_microdollars_per_mtok = 800_000
 | `cache_creation_microdollars_per_mtok`    | Integer microdollars per million cache-creation tokens (optional)                                                                                           |
 | `cache_creation_1h_microdollars_per_mtok` | Integer microdollars per million 1-hour-TTL cache-creation tokens (optional; when omitted or `0`, 1h writes bill at `cache_creation_microdollars_per_mtok`) |
 | `cache_read_microdollars_per_mtok`        | Integer microdollars per million cache-read tokens (optional)                                                                                               |
-| `price_as`                                | Target model whose rates and tiers this name uses; excludes rate fields                                                                                    |
+| `price_as`                                | Target model whose rates and tiers this name uses; excludes rate fields                                                                                     |
 
 Set the table key to the model name as it appears in your session data (match
 the exact string the agent writes, dots and all, and quote the key if it
-contains special characters). Custom rates override LiteLLM, OpenRouter, and
-the embedded fallback across the Usage dashboard, `agentsview report usage`,
-and `pg serve`. An entry with explicit rates replaces the entire rate row for
-that model, so omitted fields count as zero instead of falling through to
-another catalog. Explicit rates are flat and suppress fetched request bands for
-that model, while models without a custom entry keep resolving through the
-stored catalog.
+contains special characters). Custom rates override LiteLLM, OpenRouter, and the
+embedded fallback across the Usage dashboard, `agentsview report usage`, and
+`pg serve`. An entry with explicit rates replaces the entire rate row for that
+model, so omitted fields count as zero instead of falling through to another
+catalog. Explicit rates are flat and suppress fetched request bands for that
+model, while models without a custom entry keep resolving through the stored
+catalog.
 
 To map a deployment name to a catalog model's rates and future updates, use
 `price_as`:
@@ -703,10 +693,9 @@ restart AgentsView:
 Usage combines both variants as `qwen3.6` and adds their tokens and costs
 together. Analytics gets the grouped **Model** filter, though it has no
 per-model rows. Activity shows the group in its session table and model
-breakdown. Each variant keeps its own pricing before totals are combined.
-Keys and names must be non-empty, cannot have surrounding whitespace or commas,
-and cannot form alias chains or use the reserved names `__all__` and
-`__other__`.
+breakdown. Each variant keeps its own pricing before totals are combined. Keys
+and names must be non-empty, cannot have surrounding whitespace or commas, and
+cannot form alias chains or use the reserved names `__all__` and `__other__`.
 
 Plan-only usage counts each session once per model group, even if the session
 uses several variants in that group.
@@ -724,18 +713,17 @@ keep the reported model name. The session usage API also returns the
 `model_aliases` map, which the page uses to show group names.
 
 A saved filter naming one model variant keeps its one-variant meaning after you
-configure an alias, and the picker reflects that selection on the group row.
-The selected variant names appear on hover and are available to screen readers.
-On Analytics, the trigger also shows the selected variant names; click the row
-once to clear those variants, and click again to apply the whole group. On
-Usage, excluding individual variants keeps the group row ticked and shows the
+configure an alias, and the picker reflects that selection on the group row. The
+selected variant names appear on hover and are available to screen readers. On
+Analytics, the trigger also shows the selected variant names; click the row once
+to clear those variants, and click again to apply the whole group. On Usage,
+excluding individual variants keeps the group row ticked and shows the
 hidden-variant count on the trigger. Even when you exclude every configured
-variant, a raw model sharing the group's name can still have visible usage.
-The row appears unticked only when you exclude the group name. Clicking the
-ticked row excludes the whole group and replaces its individual variant
-exclusions; clicking the unticked row removes the group exclusion. Grouped
-summary responses include the `model_aliases` map used to display these
-selections.
+variant, a raw model sharing the group's name can still have visible usage. The
+row appears unticked only when you exclude the group name. Clicking the ticked
+row excludes the whole group and replaces its individual variant exclusions;
+clicking the unticked row removes the group exclusion. Grouped summary responses
+include the `model_aliases` map used to display these selections.
 
 Model filters expand group names on `/api/v1/usage/summary`,
 `/api/v1/usage/summary/stream`, `/api/v1/usage/hourly`,
@@ -752,11 +740,11 @@ exports, and MCP keep raw model names and raw `pricing.models` entries.
 
 ### Posit Assistant billing
 
-For usage rows whose stored provider ID is exactly `positai`, AgentsView estimates
-computed token costs and cache savings at 110% of the selected catalog rates.
-Model, timestamp, and request-band selection happen before that adjustment.
-Rows with empty or other provider IDs, including observed `anthropic`
-bring-your-own-provider rows in the same session, use base rates.
+For usage rows whose stored provider ID is exactly `positai`, AgentsView
+estimates computed token costs and cache savings at 110% of the selected catalog
+rates. Model, timestamp, and request-band selection happen before that
+adjustment. Rows with empty or other provider IDs, including observed
+`anthropic` bring-your-own-provider rows in the same session, use base rates.
 
 Custom pricing overrides are not adjusted. Explicit reported costs stay
 authoritative, and fixed web-search fees stay at their published face value.
@@ -765,45 +753,44 @@ authoritative, and fixed web-search fees stay at their published face value.
 
 Codex messages whose latest `thread_settings_applied` event records provider
 `openai` and service tier `priority` are estimated at LiteLLM's `_priority`
-prices. This reflects the selected tier rather than the tier Codex sent on
-every request. Because Codex can omit priority for a model that does not
-advertise support, the estimate can exceed the billed cost. Fast bands take
-precedence at matching thresholds. A standard input threshold fills a gap; its
-published companion rates supply fields missing from that Fast band, and other
-fields use the Fast base rate. If neither row publishes bands, Fast base rates
-apply at every request size. Ultrafast and other recorded tiers use standard
-rates, as do rollouts without a tier record. Forks can inherit the parent's
-last recorded tier through replay until the child records a new setting. The
-embedded catalog includes tier prices for offline use, and any model without a
-price for its tier (or with a custom override) keeps its standard rates.
+prices. This reflects the selected tier rather than the tier Codex sent on every
+request. Because Codex can omit priority for a model that does not advertise
+support, the estimate can exceed the billed cost. Fast bands take precedence at
+matching thresholds. A standard input threshold fills a gap; its published
+companion rates supply fields missing from that Fast band, and other fields use
+the Fast base rate. If neither row publishes bands, Fast base rates apply at
+every request size. Ultrafast and other recorded tiers use standard rates, as do
+rollouts without a tier record. Forks can inherit the parent's last recorded
+tier through replay until the child records a new setting. The embedded catalog
+includes tier prices for offline use, and any model without a price for its tier
+(or with a custom override) keeps its standard rates.
 
-Because the catalog does not keep historical Fast prices, LiteLLM's current
-Fast prices apply to every session date.
+Because the catalog does not keep historical Fast prices, LiteLLM's current Fast
+prices apply to every session date.
 
 ### Copilot CLI token metrics
 
 Since 0.32.0, Copilot CLI sessions contribute to usage and cost reports. When
-available, per-call usage from `session-store.db` supplies input, output,
-cache, and reasoning counts for sessions starting June 1, 2026 or later.
-Otherwise, `session.usage_record` receipts supply those counts at each
-request's own timestamp, including for sessions without a shutdown summary.
-Store rows replace all `session.shutdown.modelMetrics` rollups. When using
-receipts, AgentsView sums shutdown token rows from before the first usable
-receipt, as it does for sessions without receipts, and drops shutdown token
-rows written after that receipt because they are cumulative snapshots of what
-receipts already record. The published
+available, per-call usage from `session-store.db` supplies input, output, cache,
+and reasoning counts for sessions starting June 1, 2026 or later. Otherwise,
+`session.usage_record` receipts supply those counts at each request's own
+timestamp, including for sessions without a shutdown summary. Store rows replace
+all `session.shutdown.modelMetrics` rollups. When using receipts, AgentsView
+sums shutdown token rows from before the first usable receipt, as it does for
+sessions without receipts, and drops shutdown token rows written after that
+receipt because they are cumulative snapshots of what receipts already record.
+The published
 [Copilot CLI 1.0.105 schema](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
 describes `tokenDetails` and `totalNanoAiu` as "Session-wide accumulated" and
 `accountingSnapshot` as "captured atomically with receipt watermarks", and it
 defines `session.usage_checkpoint` for "reconstructing aggregate accounting on
-resume". Without either per-call source, AgentsView sums shutdown token
-metrics, then known `assistant.message.outputTokens`. That message-only
-fallback cannot report input, cache, reasoning, or Copilot AI Credit totals.
-Fresh input tokens equal total input minus cache reads and cache writes, with
-cache writes mapped to cache-creation tokens and cache reads mapped to
-cache-read tokens. Because Copilot's Claude model IDs use dotted version
-numbers, the parser normalizes names such as `claude-sonnet-4.6` to
-`claude-sonnet-4-6` before pricing lookup.
+resume". Without either per-call source, AgentsView sums shutdown token metrics,
+then known `assistant.message.outputTokens`. That message-only fallback cannot
+report input, cache, reasoning, or Copilot AI Credit totals. Fresh input tokens
+equal total input minus cache reads and cache writes, with cache writes mapped
+to cache-creation tokens and cache reads mapped to cache-read tokens. Because
+Copilot's Claude model IDs use dotted version numbers, the parser normalizes
+names such as `claude-sonnet-4.6` to `claude-sonnet-4-6` before pricing lookup.
 
 Store updates refresh the affected sessions without rereading unchanged
 transcripts. Overlapping transcript output contributes only its positive
@@ -819,20 +806,19 @@ Some Copilot CLI records include `session.shutdown.modelMetrics` totals without
 per-message `assistant.message.outputTokens`. AgentsView can still use complete
 aggregate model totals from those records, though it cannot reconstruct
 per-message output-token rows. Session, Analytics, and Top Sessions output
-totals count that shutdown output plus any reply after the shutdown. If a
-shutdown lists token usage with no output and there are no per-call records,
-those totals use the transcript's own output counts instead. Since 0.35.1, the
-CLI reports that limit directly instead of implying that the session has no
-usage data at all.
+totals count that shutdown output plus any reply after the last shutdown that
+reported output. A shutdown that lists token usage with no output doesn't
+replace the transcript's own output counts. Since 0.35.1, the CLI reports that
+limit directly instead of implying that the session has no usage data at all.
 
 ### VS Code Copilot token metrics
 
 Since 0.34.0, VS Code Copilot chat sessions contribute when their persisted
 request metadata includes token counts. AgentsView reads `promptTokens`,
-`outputTokens`, and the resolved model from the session payload. Because VS
-Code reports prompt tokens as a single total, AgentsView treats them as input
-tokens and does not split out prompt-cache discounts unless the source log
-exposes them separately.
+`outputTokens`, and the resolved model from the session payload. Because VS Code
+reports prompt tokens as a single total, AgentsView treats them as input tokens
+and does not split out prompt-cache discounts unless the source log exposes them
+separately.
 
 Upgrading to 0.34.0 re-indexes existing VS Code Copilot sessions so historical
 chats pick up the newly available usage rows.
@@ -850,44 +836,52 @@ Copilot CLI `session.shutdown` events can include a `totalNanoAiu` billing
 total. Copilot sessions starting on or after June 1, 2026 can report an
 authoritative `totalNanoAiu` billing total, while older sessions stay
 catalog-priced because they were created under the premium-request pricing
-model. AgentsView converts that cumulative amount exactly
-(`totalNanoAiu / 1e11` USD) and stores the session-level value in the normal
-reported-cost fields on one stable usage-event row. Later shutdowns supersede
-earlier totals, including an authoritative final zero.
+model. AgentsView converts that cumulative amount exactly (`totalNanoAiu / 1e11`
+USD) and stores the session-level value in the normal reported-cost fields on
+one stable usage-event row. Later shutdowns supersede earlier totals, including
+an authoritative final zero.
 
-A reported charge covers the work up to its shutdown. When you resume the
-session and Copilot replies again, AgentsView keeps the charge for the earlier
-work and adds a catalog estimate for the later replies. For example, a session
-billed $0.15 on Monday and resumed on Tuesday for a reply estimated at $0.0015
-shows $0.1515, labeled `mixed`. The next shutdown that reports a charge
-replaces both amounts with its new total.
+A reported charge covers the work up to its shutdown. When you resume a session
+that has no per-call usage from `session-store.db` or receipts, and Copilot's
+main agent replies again, AgentsView keeps the charge for the earlier work and
+adds a catalog estimate for the later replies. For example, a session billed
+$0.15 on Monday and resumed on Tuesday for a reply estimated at $0.0015 shows
+$0.1515, labeled `mixed`. The next shutdown that reports a charge replaces both
+amounts with its new total. Token usage from a later shutdown that reports no
+charge is estimated the same way.
 
-Until then:
+Until the next reported charge, in these sessions:
 
 - Each day keeps its own cost. A shutdown's day gets the increase over the
   previous reported total. If a later total is lower, the earlier amounts are
   reduced to match it.
-- Models split each increase by the per-model charges Copilot recorded, or
-  evenly if it recorded none.
+- Models split each increase by how much Copilot's recorded charge for each
+  model grew, or evenly if none grew or it recorded none.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.
 - If the latest charge came without per-model token usage, AgentsView can't tie
   it to specific work, so it drops the charge and estimates the whole session.
-  It does the same when the session has per-call usage from `session-store.db`
-  or receipts and the main agent or a subagent replies after the charge.
+  It keeps the charge if the total is unchanged from an earlier shutdown that
+  had per-model usage.
 
-When the selected data contains a reported session cost with no later main-agent
-reply, AgentsView suppresses every catalog-priced estimate for that session to
-avoid double counting across models, days, and resumed segments. Historical
-Copilot sessions without `totalNanoAiu` and other Copilot-family agents keep
-catalog pricing.
+When a session has per-call usage from `session-store.db` or receipts, a later
+reply alone doesn't change the reported charge. The reply's cost is added when
+the next shutdown reports a new total. If later per-call usage makes the charge
+stale, AgentsView estimates the whole session until then. That happens when
+receipts are the selected source, or when the session has linked subagents.
+
+When the selected data contains a reported session cost and none of the cases
+above adds estimates to it or drops it, AgentsView suppresses every
+catalog-priced estimate for that session to avoid double counting across models,
+days, and resumed segments. Historical Copilot sessions without `totalNanoAiu`
+and other Copilot-family agents keep catalog pricing.
 
 For unfiltered reports, AgentsView allocates that session total across the
 selected usage rows in proportion to their catalog-price estimates. That keeps
 per-day and per-model breakdowns additive, so their costs sum to the displayed
 session or report total. In a multi-model session, those model costs are
-estimated attributions, and Copilot reports only the session total rather than
-a charge for each model.
+estimated attributions, and Copilot reports only the session total rather than a
+charge for each model.
 
 For these sessions, a date window containing only rows before the reported
 settlement can still show catalog estimates because the later session total
@@ -905,7 +899,7 @@ Usage reports compute **Copilot AI Credits** for Copilot-family agents
 rows have a complete cost. The conversion divides cost by `$0.01`, matching the
 unit AgentsView uses for Copilot credit reporting. When a session carries an
 authoritative Copilot-reported cost, credits derive from that reported total,
-plus the estimate for any replies after it in a resumed session; otherwise they
+plus any estimate added for later replies as described above; otherwise they
 derive from the catalog estimate. The Usage dashboard displays this as an
 optional summary card, `agentsview session usage` prints an `AI Credits` line
 for priced Copilot-family sessions, and usage report totals expose the
@@ -913,8 +907,8 @@ for priced Copilot-family sessions, and usage report totals expose the
 
 ### Claude streaming & Codex token events
 
-The 0.20.0 cost tracking release also improved how AgentsView extracts raw
-token usage so the input side is accurate:
+The 0.20.0 cost tracking release also improved how AgentsView extracts raw token
+usage so the input side is accurate:
 
 - **Claude Code.** Streaming deltas previously wrote the same token counts
   multiple times, roughly doubling input totals. The parser now deduplicates
@@ -935,8 +929,8 @@ cache-write rate. Hosted raw archives pick up the change through the existing
 
 Amp thread documents carry a `usage` object on each assistant message with the
 model and its input, output, cache-creation, and cache-read token counts.
-AgentsView reads them per inference, so a thread that switches models keeps
-each model's own tokens instead of collapsing to one.
+AgentsView reads them per inference, so a thread that switches models keeps each
+model's own tokens instead of collapsing to one.
 
 Amp routes every prompt token into one of three input buckets. Anthropic-backed
 threads already use Anthropic's cache semantics and are read as-is.
@@ -959,18 +953,17 @@ stub-only threads have nothing to read.
 
 ### Direct API sessions
 
-Tools that call model APIs directly, with no coding agent in between, can
-record their token usage as **Direct API** sessions. The tool writes one
-body-free JSONL file per session (never prompts, documents, or replies), with
-one JSON object per line. After the header, each line's `parentId` is the `id`
-of the line before it, and the first line after the header has a null
-`parentId`:
+Tools that call model APIs directly, with no coding agent in between, can record
+their token usage as **Direct API** sessions. The tool writes one body-free
+JSONL file per session (never prompts, documents, or replies), with one JSON
+object per line. After the header, each line's `parentId` is the `id` of the
+line before it, and the first line after the header has a null `parentId`:
 
 1. Header, with a UUID4 `id`, an ISO `timestamp`, and the absolute `cwd`:
    `{"type":"session","version":3,"id":<uuid4>,"timestamp":<iso>,"cwd":<cwd>}`
-2. Optional name, with an 8-hex `id`:
+1. Optional name, with an 8-hex `id`:
    `{"type":"session_info","id":<8 hex>,"parentId":null,"timestamp":<iso>,"name":<name>}`
-3. One line per model call, with an 8-hex `id` and `timestamp` in epoch
+1. One line per model call, with an 8-hex `id` and `timestamp` in epoch
    milliseconds inside `message`:
    `{"type":"message","id":<8 hex>,"parentId":<previous line id>,"timestamp":<iso>,"message":{"role":"assistant","provider":<provider>,"model":<model>,"content":[],"usage":{"input":I,"output":O,"cacheRead":C,"cacheWrite":0,"totalTokens":I+O+C},"timestamp":<epoch ms>}}`
 
@@ -1005,8 +998,8 @@ reporting workflow also:
 - **Reads committed archive data.** Daily reports can run while the daemon
   imports new source changes. Run `agentsview source sync` first if those
   changes must be included. Statusline reads saved totals without waiting for
-  startup ingestion, while session usage attempts a targeted refresh by default
-  and can return saved totals while startup is pending.
+  startup ingestion, while session usage attempts a targeted refresh by
+  default and can return saved totals while startup is pending.
 
 <a id="agentsview-usage-daily"></a>
 
@@ -1015,21 +1008,20 @@ reporting workflow also:
 Run this command for a daily cost report. It prints a tab-aligned table to
 stdout by default, or JSON if you pass `--format json` (or `--json`).
 
-When the cache is cold, the command prepares the sessions needed for the
-report. Slow reports print preparation phases and elapsed time to stderr, even
-when you request JSON output. Usage reports can take longer than the server's
-normal write timeout. Press Ctrl+C to stop waiting; shared cache preparation
-can keep running in the daemon, and canceling daemon startup leaves the
-detached child running.
+When the cache is cold, the command prepares the sessions needed for the report.
+Slow reports print preparation phases and elapsed time to stderr, even when you
+request JSON output. Usage reports can take longer than the server's normal
+write timeout. Press Ctrl+C to stop waiting; shared cache preparation can keep
+running in the daemon, and canceling daemon startup leaves the detached child
+running.
 
-Full parser rebuilds continue serving the retained archive while rebuilding,
-and CLI reports print a stale warning to stderr. Scoped upgrades serve saved
-rows while affected agents reparse, so reports can use those saved rows. Schema
+Full parser rebuilds continue serving the retained archive while rebuilding, and
+CLI reports print a stale warning to stderr. Scoped upgrades serve saved rows
+while affected agents reparse, so reports can use those saved rows. Schema
 repairs finish before the daemon serves requests. While waiting for repairs at
-startup, the CLI displays phases and keeps waiting as
-long as progress updates arrive, including when a foreground server starts in
-another terminal. Restart older daemons after upgrading so the usage progress
-endpoint is available.
+startup, the CLI displays phases and keeps waiting as long as progress updates
+arrive, including when a foreground server starts in another terminal. Restart
+older daemons after upgrading so the usage progress endpoint is available.
 During a scoped upgrade, daily reports may use saved totals and print the stale
 warning to stderr until a successful authoritative pass clears the marker.
 
@@ -1172,38 +1164,38 @@ everything up to that date.
 ```
 
 `modelsUsed` is sorted by cost within each day, so the most expensive model
-appears first. Daily entries always emit `modelBreakdowns`,
-`projectBreakdowns`, `agentBreakdowns`, and `machineBreakdowns` as arrays;
-empty breakdowns appear as `[]` rather than being omitted. `modelBreakdowns`
-always includes one row per model. The other three arrays populate when you
-pass `--breakdown`, which also enables per-model sub-rows in the terminal
-table. With `--breakdown`, `machine_labels` maps each
-`machineBreakdowns[].machineName` key to its display label and includes only
-keys present in the report. If the archive has no labels or the catalog read
-fails, the map is `{}` (failures write a warning to stderr and the report
-continues). Without `--breakdown`, `machine_labels` is omitted and the command
-does not read the catalog. Adding this field does not change `schema_version`.
+appears first. Daily entries always emit `modelBreakdowns`, `projectBreakdowns`,
+`agentBreakdowns`, and `machineBreakdowns` as arrays; empty breakdowns appear as
+`[]` rather than being omitted. `modelBreakdowns` always includes one row per
+model. The other three arrays populate when you pass `--breakdown`, which also
+enables per-model sub-rows in the terminal table. With `--breakdown`,
+`machine_labels` maps each `machineBreakdowns[].machineName` key to its display
+label and includes only keys present in the report. If the archive has no labels
+or the catalog read fails, the map is `{}` (failures write a warning to stderr
+and the report continues). Without `--breakdown`, `machine_labels` is omitted
+and the command does not read the catalog. Adding this field does not change
+`schema_version`.
 
 ### JSON contract
 
-`agentsview report usage daily --json` is a versioned JSON surface. The Usage daily
-JSON, Activity report JSON, and session summary export JSON/NDJSON are separate
-versioned surfaces, so a future bump in one does not imply a bump in the others.
-Usage and activity already emitted `schema_version: 1` before 0.38, and the
-session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and 0.38.1
-emitted the substantially revised project-evidence shape while still reporting
-version 1. Version 2 corrected those markers, version 3 introduced exact
-microdollar money objects, and version 4 adds resolved-model pricing provenance
-with request-pricing bands and application counts. Version 5 selects complete
-Claude snapshots before generic deduplication and charges the maximum observed
-server-side web-search count. Versions 4 and 5 are contract bumps because
-version 4 changed band-selection pricing semantics and digest canonicalization,
-while version 5 changes snapshot and server-tool accounting. Version 6 applies
-provider-specific billing identity to computed usage and preserves reported
-costs and custom pricing overrides; consumers must not treat v5 and v6 costs as
-interchangeable. The two transitional releases must not be treated as
-v1-compatible. The commands do not provide an earlier-version output mode.
-Consumers should require the expected `schema_version` and ignore unknown
+`agentsview report usage daily --json` is a versioned JSON surface. The Usage
+daily JSON, Activity report JSON, and session summary export JSON/NDJSON are
+separate versioned surfaces, so a future bump in one does not imply a bump in
+the others. Usage and activity already emitted `schema_version: 1` before 0.38,
+and the session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and
+0.38.1 emitted the substantially revised project-evidence shape while still
+reporting version 1. Version 2 corrected those markers, version 3 introduced
+exact microdollar money objects, and version 4 adds resolved-model pricing
+provenance with request-pricing bands and application counts. Version 5 selects
+complete Claude snapshots before generic deduplication and charges the maximum
+observed server-side web-search count. Versions 4 and 5 are contract bumps
+because version 4 changed band-selection pricing semantics and digest
+canonicalization, while version 5 changes snapshot and server-tool accounting.
+Version 6 applies provider-specific billing identity to computed usage and
+preserves reported costs and custom pricing overrides; consumers must not treat
+v5 and v6 costs as interchangeable. The two transitional releases must not be
+treated as v1-compatible. The commands do not provide an earlier-version output
+mode. Consumers should require the expected `schema_version` and ignore unknown
 additive fields.
 
 | Change                                                                                | Requires `schema_version` bump? |
@@ -1256,13 +1248,13 @@ that null-versus-nonempty-array representation within schema version 6.
 Ordinary models have one resolution whose `priced_model` is the reported model.
 Fixed aliases such as `k2d6-agent`, `gpt-reserve`, and `codex-auto-review` keep
 that reported name and resolve `priced_model` to a catalog row
-(`moonshot/kimi-k2.6`, and `gpt-5.6-luna` for both Codex names).
-Timestamp-aware aliases can have more than one resolution in a report. For
-example, one `kimi-for-coding` entry can contain both `moonshot/kimi-k2.6` and
-`kimi-k3` resolutions when its rows span the pricing cutoff. An exact
-custom-pricing row for the reported alias takes precedence before timestamp
-canonicalization and produces one self-resolution. Fallback provenance also
-lists reported model names.
+(`moonshot/kimi-k2.6`, and `gpt-5.6-luna` for both Codex names). Timestamp-aware
+aliases can have more than one resolution in a report. For example, one
+`kimi-for-coding` entry can contain both `moonshot/kimi-k2.6` and `kimi-k3`
+resolutions when its rows span the pricing cutoff. An exact custom-pricing row
+for the reported alias takes precedence before timestamp canonicalization and
+produces one self-resolution. Fallback provenance also lists reported model
+names.
 
 `cost_source` is a closed enum everywhere it appears: `computed`, `reported`, or
 `mixed`. It was established in schema version 2 and is unchanged in version 6.
@@ -1338,9 +1330,10 @@ boundary. Remote-backed catalog identities omit machine-local `root_key`;
 session rows retain their own complete root, worktree, and checkout facts.
 
 SQLite catalog keys are archive-scoped. Shared PostgreSQL and ClickHouse
-dashboard responses may aggregate archives, so their catalog keys are response-scoped and
-must not be persisted as durable selectors. The canonical `identity.key`, not
-the display label or catalog key, represents project continuity.
+dashboard responses may aggregate archives, so their catalog keys are
+response-scoped and must not be persisted as durable selectors. The canonical
+`identity.key`, not the display label or catalog key, represents project
+continuity.
 
 <a id="agentsview-usage-statusline"></a>
 
@@ -1412,8 +1405,8 @@ agentsview source cursor sync-usage [flags]
 | `--user-id`   | config        | Filter by Cursor team member user ID                     |
 
 An API key is required. Set `cursor_admin_api_key` in
-`~/.agentsview/config.toml` or export `AGENTSVIEW_CURSOR_ADMIN_API_KEY`. You
-can also set optional default member filters with `cursor_admin_email` and
+`~/.agentsview/config.toml` or export `AGENTSVIEW_CURSOR_ADMIN_API_KEY`. You can
+also set optional default member filters with `cursor_admin_email` and
 `cursor_admin_user_id` or their matching environment variables.
 
 ### Example: Starship prompt module
@@ -1427,8 +1420,8 @@ format = "[$output]($style) "
 style = "bold green"
 ```
 
-The offline flags read the existing archive without starting a daemon or
-syncing source files, leaving a separate `agentsview serve` process or periodic
+The offline flags read the existing archive without starting a daemon or syncing
+source files, leaving a separate `agentsview serve` process or periodic
 `agentsview source sync` to keep the archive fresh. Cache preparation can still
 take time. `usage statusline` always reads the local archive even when a
 [default remote](/docs/configuration/#default-remote-reads) is configured.
@@ -1436,11 +1429,11 @@ take time. `usage statusline` always reads the local archive even when a
 ## Source freshness
 
 `usage daily` reads committed archive data. When it starts a daemon, routine
-source ingestion runs after the daemon is ready. If your report must include
-new source changes, run `agentsview source sync` first. Full parser rebuilds
+source ingestion runs after the daemon is ready. If your report must include new
+source changes, run `agentsview source sync` first. Full parser rebuilds
 continue serving the retained archive with a stale warning. Scoped upgrades
-serve saved rows while affected agents reparse. Schema repairs finish before
-the daemon serves requests.
+serve saved rows while affected agents reparse. Schema repairs finish before the
+daemon serves requests.
 
 `usage statusline` reads saved archive totals without waiting for startup
 ingestion, both during routine startup and during a full parser rebuild.
@@ -1452,28 +1445,27 @@ By default, `session usage` (and its `token-use` alias) tries to refresh known
 sessions without waiting. To wait for startup or a rebuild before refreshing,
 pass `session usage --wait` (known sessions can still refresh during catch-up).
 The wait has a 30-second deadline that extends while a scoped upgrade reports
-progress. It ends after 30 seconds without progress.
-Missing sessions are retried until the wait expires: a confirmed missing ID
-exits with code 2 when status is clear, while an incomplete lookup, pending
-work, or unavailable status returns a retry error. Passing `--own-only --wait`
-can start deferred ingestion before reading the session's own archived usage,
-and combined totals include archived descendants. See the
+progress. It ends after 30 seconds without progress. Missing sessions are
+retried until the wait expires: a confirmed missing ID exits with code 2 when
+status is clear, while an incomplete lookup, pending work, or unavailable status
+returns a retry error. Passing `--own-only --wait` can start deferred ingestion
+before reading the session's own archived usage, and combined totals include
+archived descendants. See the
 [session usage contract](/docs/session-api/#agentsview-session-usage) for
 refresh behavior, missing-session exit codes, and the `refresh_incomplete` JSON
 field.
 
 `--no-sync` skips source refresh. A daemon started by the query may collect
-sessions in the background.
-`--offline` reads the archive directly without starting a daemon, syncing
-sources, or fetching pricing. When daemon autostart is disabled, a direct
-online query still runs its incremental refresh before reading. Read-only
-mirror daemons do not refresh the local SQLite archive, so stop them before
-running a local online usage report.
+sessions in the background. `--offline` reads the archive directly without
+starting a daemon, syncing sources, or fetching pricing. When daemon autostart
+is disabled, a direct online query still runs its incremental refresh before
+reading. Read-only mirror daemons do not refresh the local SQLite archive, so
+stop them before running a local online usage report.
 
 To investigate an archived session's cost, run `session diagnose <id>`, which
 combines usage with context growth, compactions, large tool results, retry
-candidates, and child links. It uses the same source refresh as
-`session usage`. See the
+candidates, and child links. It uses the same source refresh as `session usage`.
+See the
 [diagnosis contract](https://agentsview.io/docs/session-api/#agentsview-session-diagnose)
 for coverage limits.
 
@@ -1542,5 +1534,5 @@ message row in the `messages` table stores its token usage, and a small
 Your usage data stays on your machine unless you turn on a sharing feature. The
 only outbound requests the usage commands make are the LiteLLM and OpenRouter
 pricing fetches, which you can disable with `--offline`. See
-[Privacy and Telemetry](/docs/configuration/#privacy-and-telemetry) for the
-full picture.
+[Privacy and Telemetry](/docs/configuration/#privacy-and-telemetry) for the full
+picture.
