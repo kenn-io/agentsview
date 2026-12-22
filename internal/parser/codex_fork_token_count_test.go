@@ -190,7 +190,7 @@ func TestCodexForkAncestorTokenCount(t *testing.T) {
 			grandparent := map[string]any{"thread_id": revertThread, "end_byte_offset": len(prefix)}
 			child := []string{testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count}
 			key := revertRollout1
-			want, retry := 0, false
+			want := 0
 			switch name {
 			case "grandparent":
 				writeRevertRollout(t, root, revertThread, meta, count)
@@ -199,7 +199,7 @@ func TestCodexForkAncestorTokenCount(t *testing.T) {
 			case "missing ancestor":
 				fork(revertOther, revertThread, grandparent)
 				fork(revertRollout1, revertOther, grandparent, child...)
-				want, retry = 17, true
+				want = 17
 			case "cycle":
 				// The chain loops without the base; retrying can't change that.
 				fork(revertThread, revertOther, grandparent)
@@ -224,7 +224,7 @@ func TestCodexForkAncestorTokenCount(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, out.Results, 1)
 			require.Equal(t, want, out.Results[0].Result.Session.TotalOutputTokens)
-			require.Equal(t, retry, out.Results[0].RetryReason != "", out.Results[0].RetryReason)
+			require.Empty(t, out.Results[0].RetryReason)
 		})
 	}
 }

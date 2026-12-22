@@ -85,7 +85,6 @@ type codexSessionBuilder struct {
 	parentHistory               codexParentHistory
 	usageHistory                codexParentHistory
 	usageThread                 string
-	usageRetry                  string
 	inheritedUsageLine          int
 	historyEndByte              int64
 	historyEndOrdinal           int
@@ -1202,10 +1201,9 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 // so the base may name that ancestor's rollout. Replay turn membership stays
 // tied to the direct parent; each ancestor inventory is cached on its own.
 // Bases in the thread's own history (revert pages) aren't inherited and are
-// not looked up. Only an unreadable ancestor leaves the fork eligible for
-// retry; a chain that ends or loops without the base can't change by retrying.
+// not looked up. Only the direct parent can trigger a retry.
 func (b *codexSessionBuilder) resolveForkUsageHistory() {
-	b.usageThread, b.usageRetry = "", ""
+	b.usageThread = ""
 	b.usageHistory = codexParentHistory{}
 	if b.historyBase == "" || b.forkedFromID == "" || b.forkBaseOwn || b.parentHistory.rollouts == nil {
 		return
@@ -1227,7 +1225,6 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 		var ok bool
 		history, ok = b.resolveParentTurns(parent, true)
 		if !ok {
-			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
 			return
 		}
 		thread = parent
@@ -1236,13 +1233,6 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 
 func codexRolloutMatchesBase(key, thread, base string) bool {
 	return key == base || key == thread+"_"+base
-}
-
-func (b *codexSessionBuilder) forkRetryReason() string {
-	if reason := b.forkGate.retryReason(); reason != "" {
-		return reason
-	}
-	return b.usageRetry
 }
 
 func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
@@ -3231,7 +3221,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	return sess, msgs, seed, safe, hashState, anchorDigest,
-		b.forkRetryReason(), nil
+		b.forkGate.retryReason(), nil
 }
 
 // CodexSessionIndexFilename is the name of the Codex index file that maps

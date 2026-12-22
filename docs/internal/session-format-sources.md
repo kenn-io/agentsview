@@ -1431,9 +1431,9 @@ fixtures retain this field; missing identities remain source-local.
   and missing parents retain their usage when the parser cannot establish
   that they were inherited. A base naming an older ancestor's rollout follows
   `forked_from_id` until that rollout is found, and raw capture and S3 imports
-  fetch the same ancestors. An unreadable ancestor leaves the fork eligible
-  for retry; a chain that ends or loops without the base, or a revert page
-  whose base is its thread's own rollout, retains its usage without retrying.
+  fetch the same ancestors. Only a missing or unreadable direct parent triggers
+  a retry. If an older ancestor is unreadable, the chain ends or loops without
+  the base, or a revert page names its own thread, the fork keeps its usage.
   A count dropped as inherited after a missing parent returns also removes
   the usage-only row an earlier parse kept for it. Forks with recorded
   boundaries reparse in full until their first count is classified; later
