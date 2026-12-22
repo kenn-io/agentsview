@@ -380,7 +380,7 @@ func escapedAt(s string, i int) bool {
 
 func normalizeChatGPTProse(s string) string {
 	if !strings.Contains(s, "```") && !strings.Contains(s, "~~~") {
-		return normalizeUnicode(s)
+		return NormalizeUnicode(s)
 	}
 	var out strings.Builder
 	pos := 0
@@ -388,10 +388,10 @@ func normalizeChatGPTProse(s string) string {
 		if kind != ast.CodeBlockKindFenced {
 			continue
 		}
-		out.WriteString(normalizeUnicode(s[pos:idx.Start]))
+		out.WriteString(NormalizeUnicode(s[pos:idx.Start]))
 		out.WriteString(s[idx.Start:idx.Stop])
 		pos = idx.Stop
 	}
-	out.WriteString(normalizeUnicode(s[pos:]))
+	out.WriteString(NormalizeUnicode(s[pos:]))
 	return out.String()
 }

@@ -2820,3 +2820,37 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
 }
+
+func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	assetsDir := t.TempDir()
+	importChat := func(code string, appendMessage bool) {
+		t.Helper()
+		answer := "Use <Entity category=\"software\" value=\"Example Synth\"/>.\n" + code
+		chat := strings.Replace(chatGPTMarkupConv(strconv.Quote(answer)), `"Hello"`, strconv.Quote(code), 1)
+		if appendMessage {
+			chat = strings.NewReplacer(
+				`"current_node":"n2"`, `"current_node":"n3"`,
+				`"children":[]`, `"children":["n3"]`,
+				`"mapping":{`, `"mapping":{"n3":{"id":"n3","parent":"n2","children":[],"message":{
+					"id":"m3","author":{"role":"user"},"create_time":1706745670.0,
+					"content":{"content_type":"text","parts":["Thanks"]},"status":"finished_successfully"}},`,
+			).Replace(chat)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(chat), 0o644))
+		stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
+		require.NoError(t, err)
+		require.Empty(t, stats.Refusals)
+	}
+	importChat("```\n\"text\"\n```", false)
+	const code = "```\n“text”\n```"
+	importChat(code, true)
+	rows, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, code, rows[0].Content)
+	assert.Equal(t, "Use Example Synth.\n"+code, rows[1].Content)
+	assert.Equal(t, "Thanks", rows[2].Content)
+}

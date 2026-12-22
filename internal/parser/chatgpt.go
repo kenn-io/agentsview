@@ -446,7 +446,7 @@ func assembleContent(
 		var parts []string
 		for _, t := range c.Thoughts {
 			if t.Content != "" {
-				parts = append(parts, normalizeUnicode(t.Content))
+				parts = append(parts, NormalizeUnicode(t.Content))
 			}
 		}
 		if len(parts) == 0 {
@@ -455,9 +455,9 @@ func assembleContent(
 		return "[Thinking]\n" + strings.Join(parts, "\n") + "\n[/Thinking]", ""
 
 	case "tether_quote":
-		line := "> " + normalizeUnicode(c.Text)
+		line := "> " + NormalizeUnicode(c.Text)
 		if c.Title != "" || c.URL != "" {
-			line += "\n> -- [" + normalizeUnicode(c.Title) + "](" + c.URL + ")"
+			line += "\n> -- [" + NormalizeUnicode(c.Title) + "](" + c.URL + ")"
 		}
 		return line, ""
 
@@ -465,7 +465,7 @@ func assembleContent(
 		return "", ""
 
 	case "system_error":
-		return normalizeUnicode(c.Text), ""
+		return NormalizeUnicode(c.Text), ""
 
 	default:
 		return assembleFallbackParts(c.Parts), ""
@@ -503,7 +503,7 @@ func assembleTextParts(
 			if s == "" {
 				continue
 			}
-			before = append(before, normalizeUnicode(s))
+			before = append(before, NormalizeUnicode(s))
 			run = append(run, s)
 			continue
 		}
@@ -574,8 +574,6 @@ func resolveImageAsset(
 	return "![image](" + ref + ")"
 }
 
-// normalizeUnicode replaces decorative Unicode characters with
-// their plain ASCII equivalents.
 var unicodeReplacer = strings.NewReplacer(
 	"\u275D", `"`, // HEAVY DOUBLE TURNED COMMA QUOTATION MARK ORNAMENT
 	"\u275E", `"`, // HEAVY DOUBLE COMMA QUOTATION MARK ORNAMENT
@@ -590,7 +588,9 @@ var unicodeReplacer = strings.NewReplacer(
 	"\u2026", "...", // HORIZONTAL ELLIPSIS
 )
 
-func normalizeUnicode(s string) string {
+// NormalizeUnicode replaces decorative Unicode characters with
+// their plain ASCII equivalents.
+func NormalizeUnicode(s string) string {
 	return unicodeReplacer.Replace(s)
 }
 
