@@ -136,6 +136,8 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 			for _, want := range []string{
 				"include_automated: false", "hit ordinal as `around`", "`mode: substring`", "`pattern`", "body_cursor",
 				"For each tool_result hit, first read its ordinal with get_messages",
+				"Cite that message only if it has no has_tool_use flag and contains the match",
+				"For a message or tool_result hit whose role is outside the default",
 				"include the hit role in the get_messages roles array when it is eligible (for example, tool)",
 				"Verify that the returned ordinal contains the match before citing it",
 				"If the matching message cannot be read, disclose the gap",
