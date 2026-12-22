@@ -3900,6 +3900,76 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	assert.Equal(t, 30+1+8, output)
 }
 
+func TestPiBashUpgradeReparsesOnlyShellSessions(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-bash.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_release.jsonl"), corpus)
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
+		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
+			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
+			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentPi: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const releaseID, plainID = "pi:pi-release", "pi:pi-plain-session"
+	// Put the archive back in the state the version 240 parser left: no rows
+	// for the shell command.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid LIKE 'check%'`, releaseID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 2 {
+			return fmt.Errorf("deleted %d shell rows: %w", n, err)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 240; PRAGMA user_version = 240`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	// Later versions may reparse every Pi session; empty them so this test
+	// sees only version 241's narrowing to transcripts with a shell command.
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(241))
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
+	assert.Equal(t, 240, reopened.GetSessionDataVersion(ctx, releaseID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+	for _, id := range []string{releaseID, plainID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+
+	for _, query := range []string{"releasecheck", "blockedviolet"} {
+		page, err := reopened.Search(ctx, db.SearchFilter{Query: query, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, releaseID, page.Results[0].SessionID)
+	}
+}
+
 func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(228))
 	ctx := t.Context()

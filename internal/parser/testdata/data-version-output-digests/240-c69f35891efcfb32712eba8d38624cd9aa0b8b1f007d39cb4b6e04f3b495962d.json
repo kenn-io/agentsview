@@ -1,0 +1,9 @@
+{
+  "version": 240,
+  "digest": "c69f35891efcfb32712eba8d38624cd9aa0b8b1f007d39cb4b6e04f3b495962d",
+  "providers": {
+    "pi": {
+      "encoded-cwd/session-bash.jsonl": "93e53917336674d13f1e5e1abdf4d7136c13b9894f9353fa066f7060d0df45fa"
+    }
+  }
+}
