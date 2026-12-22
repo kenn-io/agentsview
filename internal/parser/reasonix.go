@@ -222,8 +222,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
 		}
 		if err != nil {
-			var readErr *os.PathError
-			if errors.As(err, &readErr) {
+			if _, ok := errors.AsType[*os.PathError](err); ok {
 				return false, err
 			}
 			return replayed && errors.Is(err, io.EOF), ctx.Err()

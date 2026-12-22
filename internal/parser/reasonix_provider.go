@@ -213,7 +213,7 @@ func hashReasonixSourceFile(ctx context.Context, path string) (string, error) {
 			return "", err
 		}
 		defer file.Close()
-		io.WriteString(h, sidecar.marker)
+		_, _ = io.WriteString(h, sidecar.marker)
 		if _, err := io.Copy(h, ctxio.Reader{Context: ctx, Reader: file}); err != nil {
 			return "", fmt.Errorf("hash %s: %w", sidecar.path, err)
 		}
