@@ -1539,12 +1539,22 @@ describe("parseSkillInvocation", () => {
 });
 
 describe("transcript markers", () => {
-  it.each(["[Findings] keep this.", "[Read more][g]", "[Read the [beta] guide](url)"])(
-    "keeps %s as prose",
+  it.each(["[Grep: [A-Z][a-z]+]", "[Grep: handlers[name](]"])(
+    "recognizes %s as a tool",
     (content) => {
-      expect(parseContent(content)).toEqual([{ type: "text", content }]);
+      expect(parseContent(content)).toMatchObject([{ type: "tool" }]);
     },
   );
+
+  it.each([
+    "[Read [one] and [two]](url)",
+    "[Read the guide]: http://example.org",
+    "[Findings] keep this.",
+    "[Read more][g]",
+    "[Read the [beta] guide](url)",
+  ])("keeps %s as prose", (content) => {
+    expect(parseContent(content)).toEqual([{ type: "text", content }]);
+  });
 
   it("recognizes OpenHands TaskTracker", () => {
     expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
