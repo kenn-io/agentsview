@@ -315,6 +315,7 @@ func firstResultPage(base toolResultCursor, event *int, text string, maxChars in
 
 func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) toolResultEventOut {
 	out := toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
+	base.EventDigest = eventDigest(ev)
 	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev.EventIndex, secrets.RedactJSON(ev.Content), maxChars)
 	return out
 }
@@ -330,6 +331,9 @@ func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.Tool
 			return call, fmt.Errorf("%w: cited result event no longer exists", service.ErrSourceChanged)
 		}
 		ev := tc.ResultEvents[i]
+		if !bytes.Equal(cursor.EventDigest, eventDigest(ev)) {
+			return call, fmt.Errorf("%w: result event changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
+		}
 		text = secrets.RedactJSON(ev.Content)
 		event = toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
 	}
@@ -367,13 +371,20 @@ const toolResultCursorVersion = 1
 // toolResultCursor binds a continuation to the exact masked text it pages
 // through, by digest, so unrelated transcript growth does not invalidate it.
 type toolResultCursor struct {
-	Version   int    `json:"v"`
-	SessionID string `json:"i"`
-	Digest    []byte `json:"d"`
-	Ordinal   int    `json:"o"`
-	Position  int    `json:"c"`
-	Event     *int   `json:"e,omitempty"`
-	Offset    int    `json:"p"`
+	Version     int    `json:"v"`
+	SessionID   string `json:"i"`
+	Digest      []byte `json:"d"`
+	EventDigest []byte `json:"ed,omitempty"`
+	Ordinal     int    `json:"o"`
+	Position    int    `json:"c"`
+	Event       *int   `json:"e,omitempty"`
+	Offset      int    `json:"p"`
+}
+
+func eventDigest(ev db.ToolResultEvent) []byte {
+	identity, _ := json.Marshal([]string{ev.ToolUseID, ev.AgentID, ev.SubagentSessionID, ev.Source, ev.Status, ev.Timestamp})
+	sum := sha256.Sum256(identity)
+	return sum[:]
 }
 
 func textDigest(text string) []byte {
