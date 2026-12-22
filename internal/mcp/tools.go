@@ -1322,9 +1322,10 @@ func validateSearchDates(from, to string) error {
 }
 
 func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSearchRequest, legacy bool, keep func(db.ContentMatch) bool) (int, bool, error) {
-	req.Context, req.Limit = 0, maxContentSearchLimit
+	req.Context = 0
 	cursor, total, scanned := 0, 0, 0
 	for {
+		req.Limit = contentTotalCap - scanned
 		req.Cursor = cursor
 		res, err := t.svc.SearchContent(ctx, req)
 		if err != nil {

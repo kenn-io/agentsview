@@ -3121,9 +3121,14 @@ type pagedContentSearchService struct {
 	service.SessionService
 	matches []db.ContentMatch
 	legacy  bool
+	calls   int
 }
 
 func (f *pagedContentSearchService) SearchContent(_ context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	f.calls++
+	if f.legacy {
+		req.Limit = min(req.Limit, 20)
+	}
 	start := min(req.Cursor, len(f.matches))
 	end := min(start+req.Limit, len(f.matches))
 	result := &service.ContentSearchResult{Matches: f.matches[start:end], ActiveFilterApplied: !f.legacy}
@@ -3170,6 +3175,9 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 			assert.True(t, fitsResponse(t.Context(), out))
 			assert.Equal(t, tc.want, out.Total)
 			assert.Equal(t, tc.capped, out.TotalCapped)
+			if tc.capped {
+				assert.Equal(t, 2, fake.calls, "one page for display and one for the total")
+			}
 			if tc.mode != "" {
 				assert.Positive(t, out.Omitted)
 				assert.Contains(t, out.Note, "Reduce limit")
