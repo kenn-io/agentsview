@@ -12982,3 +12982,62 @@ func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeLocalCommandOutcome(t *testing.T) {
+	command := func(name string) string {
+		return "<command-name>/" + name + "</command-name><command-message>" + name + "</command-message><command-args></command-args>"
+	}
+	for _, tc := range []struct {
+		name, tail, role, outcome string
+		recent, split             bool
+	}{
+		{"control", "", "assistant", "completed", false, false},
+		{"exit", command("exit"), "assistant", "completed", false, false},
+		{"cost", command("cost"), "assistant", "completed", false, false},
+		{"model", command("model"), "assistant", "completed", false, false},
+		{"bash", "<bash-input>git status</bash-input>", "assistant", "completed", false, false},
+		{"unanswered", command("exit"), "user", "abandoned", false, false},
+		{"skill", "<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", "user", "abandoned", false, false},
+		{"recent", command("exit"), "assistant", "completed", true, false},
+		{"append", command("exit"), "assistant", "completed", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newEngineFixture(t)
+			t.Cleanup(fx.engine.Close)
+			stamp := "2024-01-01T00:00:00Z"
+			if tc.recent {
+				stamp = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+			b := testjsonl.NewSessionBuilder().AddClaudeUser(stamp, "Explain this").AddClaudeAssistant(stamp, "Done.")
+			if !tc.recent && tc.name != "skill" {
+				b.AddClaudeUser(stamp, "And this?")
+				if tc.name != "unanswered" {
+					b.AddClaudeAssistant(stamp, "Done.")
+				}
+			}
+			path := filepath.Join(fx.claudeDir, "project", "commands.jsonl")
+			if tc.split {
+				dbtest.WriteTestFile(t, path, []byte(b.String()))
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			if tc.tail != "" {
+				b.AddClaudeUser(stamp, tc.tail)
+			}
+			dbtest.WriteTestFile(t, path, []byte(b.String()))
+			if tc.split {
+				require.NoError(t, fx.engine.SyncSingleSession("commands"))
+			} else {
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			s, err := fx.db.GetSessionFull(t.Context(), "commands")
+			require.NoError(t, err)
+			require.NotNil(t, s)
+			assert.Equal(t, tc.role, s.EndedWithRole)
+			assert.Equal(t, tc.outcome, s.Outcome)
+			if tc.outcome == "completed" {
+				require.NotNil(t, s.HealthScore)
+				assert.Equal(t, 100, *s.HealthScore)
+			}
+		})
+	}
+}

@@ -312,7 +312,10 @@ func refreshSessionSignalsPG(
 			where += ` AND s.automation_audit_hash = ` + pb.add(hash)
 		}
 		rows, err := pg.QueryContext(ctx,
-			`SELECT s.id, s.is_automated, s.message_count, s.ended_at,
+			`SELECT s.id, s.is_automated,
+		        s.message_count - (SELECT COUNT(*) FROM messages m
+		                           WHERE m.session_id = s.id AND m.source_subtype = 'local_command'),
+		        s.ended_at,
 			        s.ended_with_role, s.final_failure_streak,
 			        s.signals_pending_since, s.has_tool_calls,
 			        s.tool_failure_signal_count, s.tool_retry_count,
@@ -333,7 +336,7 @@ func refreshSessionSignalsPG(
 			     FROM messages m
 			     WHERE m.session_id = s.id
 			       AND m.is_system = false
-			       AND m.source_subtype <> 'tool_result'
+			       AND m.source_subtype NOT IN ('tool_result', 'local_command')
 			     ORDER BY m.ordinal DESC
 			     LIMIT 1
 			 ) last_msg ON true

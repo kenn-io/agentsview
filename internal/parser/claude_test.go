@@ -870,3 +870,29 @@ func TestClaudeRenameSetsDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeLocalCommandSubtype(t *testing.T) {
+	const exit = "<command-name>/exit</command-name><command-message>exit</command-message>"
+	for _, tc := range []struct{ text, want string }{
+		{exit, SourceSubtypeLocalCommand},
+		{" <system-reminder>note</system-reminder> " + exit, SourceSubtypeLocalCommand},
+		{"<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", ""},
+		{"<bash-input>git status</bash-input>", SourceSubtypeLocalCommand},
+		{"<bash-stdout>clean</bash-stdout>", SourceSubtypeLocalCommand},
+		{"<bash-stderr>failed</bash-stderr>", SourceSubtypeLocalCommand},
+		{"Explain " + exit, ""},
+		{exit + " explain this", ""},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			entries := []dagEntry{{entryType: "user", line: buildMetadataLine(map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": tc.text}})}}
+			full, _, _, err := extractMessagesContext(t.Context(), entries)
+			require.NoError(t, err)
+			appended, _, _, err := extractMessagesFrom(t.Context(), entries, 1)
+			require.NoError(t, err)
+			for _, messages := range [][]ParsedMessage{full, appended} {
+				require.Len(t, messages, 1)
+				assert.Equal(t, tc.want, messages[0].SourceSubtype)
+			}
+		})
+	}
+}

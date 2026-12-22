@@ -824,9 +824,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
+// (241: distinguish local Claude commands from unanswered prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 240
+	dataVersion                         = 241
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -5459,7 +5460,10 @@ func loadAutomatedSignalRefreshesTx(
 		phs[j] = "?"
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT s.id, s.is_automated, s.message_count, s.ended_at,
+		`SELECT s.id, s.is_automated,
+		        s.message_count - (SELECT COUNT(*) FROM messages m
+		                           WHERE m.session_id = s.id AND m.source_subtype = 'local_command'),
+		        s.ended_at,
 		        s.ended_with_role, s.final_failure_streak,
 		        s.signals_pending_since, s.has_tool_calls,
 		        s.tool_failure_signal_count, s.tool_retry_count,
@@ -5476,7 +5480,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.role FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_role,
@@ -5484,7 +5488,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.content FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_content

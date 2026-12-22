@@ -228,8 +228,14 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 		lastActivity, _ = time.Parse(time.RFC3339Nano, *session.EndedAt)
 	}
 	lastRole, lastContent := ExtractLastMessageRole(messages)
+	messageCount := session.MessageCount
+	for _, message := range messages {
+		if message.SourceSubtype == parser.SourceSubtypeLocalCommand {
+			messageCount--
+		}
+	}
 	outcome := signals.ClassifyOutcomeAt(signals.OutcomeInput{
-		IsAutomated: session.IsAutomated, MessageCount: session.MessageCount,
+		IsAutomated: session.IsAutomated, MessageCount: messageCount,
 		EndedWithRole: lastRole, FinalFailureStreak: update.FinalFailureStreak,
 		LastAssistantText: lastContent, LastActivity: lastActivity,
 	}, now)
@@ -413,10 +419,10 @@ func ExtractMostCommonModel(messages []db.Message) string {
 	return best
 }
 
-// ExtractLastMessageRole returns the final visible transcript row.
+// ExtractLastMessageRole returns the last message that counts toward the outcome.
 func ExtractLastMessageRole(messages []db.Message) (role, content string) {
 	for _, message := range slices.Backward(messages) {
-		if !message.IsSystem && message.SourceSubtype != "tool_result" {
+		if !message.IsSystem && message.SourceSubtype != parser.SourceSubtypeToolResult && message.SourceSubtype != parser.SourceSubtypeLocalCommand {
 			return message.Role, message.Content
 		}
 	}

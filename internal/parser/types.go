@@ -1578,6 +1578,9 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceSubtypeLocalCommand marks Claude Code commands that need no assistant reply.
+const SourceSubtypeLocalCommand = "local_command"
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop

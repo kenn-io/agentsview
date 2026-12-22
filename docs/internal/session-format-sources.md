@@ -169,6 +169,12 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Local commands (Claude Code 2.1.301–2.1.354):** Local slash commands
+  start with `<command-name>` after the local command warning. Skill prompts
+  start with `<command-message>` and lead to a skill expansion. Shell commands
+  use `<bash-input>`, `<bash-stdout>`, and `<bash-stderr>`. Neither local
+  commands nor shell output expect an assistant reply.
+
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
   2.1.341 with an empty config directory exits 1, and its last assistant
   record has `model: "<synthetic>"`, `stop_reason: "stop_sequence"`,

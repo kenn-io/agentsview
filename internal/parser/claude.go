@@ -1823,8 +1823,13 @@ func extractMessagesFrom(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			switch {
+			case isClaudeLocalCommand(originalContent):
+				msg.SourceSubtype = SourceSubtypeLocalCommand
+			case isHarnessMessage(text):
+				msg.SourceSubtype = SourceSubtypeHarnessMessage
+			}
 		}
 
 		if e.entryType == "assistant" {
@@ -3341,8 +3346,13 @@ func extractMessagesContext(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			switch {
+			case isClaudeLocalCommand(originalContent):
+				msg.SourceSubtype = SourceSubtypeLocalCommand
+			case isHarnessMessage(text):
+				msg.SourceSubtype = SourceSubtypeHarnessMessage
+			}
 		}
 
 		if e.entryType == "assistant" {
@@ -3674,6 +3684,15 @@ func preprocessClaudeUserText(content string) (string, bool) {
 		return content, false
 	}
 	return trimmed, false
+}
+
+func isClaudeLocalCommand(content string) bool {
+	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
+	// Skill prompts put command-message first and expect a reply.
+	return strings.HasPrefix(text, "<command-name>") && isCommandEnvelope(text) ||
+		strings.HasPrefix(text, "<bash-input>") ||
+		strings.HasPrefix(text, "<bash-stdout>") ||
+		strings.HasPrefix(text, "<bash-stderr>")
 }
 
 // isCommandEnvelope returns true if the content is a pure
