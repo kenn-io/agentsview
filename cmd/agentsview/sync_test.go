@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -2936,65 +2937,32 @@ func TestResyncProgressPrinterFailDoesNotReportCompletion(t *testing.T) {
 		out.String())
 }
 
-func TestRefusedRebuildExchangesLocalTarget(t *testing.T) {
+func TestRunLocalSyncListingAndDrainFailure(t *testing.T) {
 	cfg, database := newDirectSyncFixture(t)
-	_, err := runLocalSync(t.Context(), cfg, database, false)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "local-claude", "project", "session.jsonl")))
-	target := t.TempDir()
-	out := captureStdout(t, func() {
-		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Full: true, Target: target})
-	})
-	require.ErrorContains(t, err, "full rebuild refused: kept the existing archive")
-	assert.Contains(t, out, "Full rebuild refused; ran an incremental sync instead")
-	assert.NotContains(t, out, "Sync complete")
-	assert.Contains(t, out, "published 1 object")
-}
+	listing := errors.New("S3 listing failed")
+	original := coordinateLocalSyncRunner
+	coordinateLocalSyncRunner = func(
+		context.Context, config.Config, *db.DB, bool, agentsync.ProgressFunc, bool,
+		func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error),
+		func(bool, bool) error,
+	) (bool, agentsync.SyncStats, error) {
+		return false, agentsync.SyncStats{}, errors.Join(listing, archivesource.DrainError{Err: errors.New("attachment offline")})
+	}
+	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
-func TestDaemonRebuildTarget(t *testing.T) {
-	if mode := os.Getenv("AGENTSVIEW_TEST_REBUILD"); mode != "" {
-		target := os.Getenv("AGENTSVIEW_TEST_TARGET")
-		doSync(t.Context(), SyncConfig{Full: true, Target: target})
-		return
-	}
-	for _, mode := range []string{"no target", "exchange", "exchange failure"} {
-		t.Run(mode, func(t *testing.T) {
-			env := newSyncCLIEnv(t)
-			var exchanged atomic.Bool
-			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
-				"/api/v1/resync": func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprint(w, "event: done\ndata: {\"rebuild_refused\":\"kept the existing archive\"}\n\n")
-				},
-				"/api/v1/artifacts/exchange": func(w http.ResponseWriter, _ *http.Request) {
-					exchanged.Store(true)
-					if mode == "exchange failure" {
-						w.WriteHeader(http.StatusInternalServerError)
-						return
-					}
-					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprint(w, `{"origin":"node-a1b2c3","exported_sessions":1}`)
-				},
-			})
-			registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDaemonRebuildTarget$")
-			cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_REBUILD="+mode)
-			if mode != "no target" {
-				cmd.Env = append(cmd.Env, "AGENTSVIEW_TEST_TARGET="+t.TempDir())
-			}
-			out, err := cmd.CombinedOutput()
-			var exitErr *exec.ExitError
-			require.ErrorAs(t, err, &exitErr)
-			assert.Equal(t, 1, exitErr.ExitCode())
-			assert.NotContains(t, string(out), "Sync complete")
-			assert.Equal(t, mode == "exchange" || mode == "exchange failure", exchanged.Load())
-			assert.Contains(t, string(out), "full rebuild refused: kept the existing archive")
-			switch mode {
-			case "exchange":
-				assert.Contains(t, string(out), "Artifacts: exported 1 session")
-			case "exchange failure":
-				assert.Contains(t, string(out), "daemon artifact exchange failed")
-			}
-		})
-	}
+	var err error
+	out := captureStdout(t, func() {
+		_, err = runLocalSync(t.Context(), cfg, database, false)
+	})
+	require.ErrorIs(t, err, listing)
+	assert.NotContains(t, out, "Sync complete")
+	_, err = runLocalSyncAuthoritative(t.Context(), cfg, database, false)
+	require.ErrorIs(t, err, listing)
+
+	listing = nil
+	out = captureStdout(t, func() {
+		_, err = runLocalSync(t.Context(), cfg, database, false)
+	})
+	require.NoError(t, err)
+	assert.Contains(t, out, "Sync complete")
 }

@@ -58,6 +58,25 @@ type DrainError struct{ Err error }
 func (e DrainError) Error() string { return e.Err.Error() }
 func (e DrainError) Unwrap() error { return e.Err }
 
+// OnlyDrainErrors reports whether every failure is retryable attachment work.
+func OnlyDrainErrors(err error) bool {
+	// Inspect one node at a time: errors.As would match a single branch of a join.
+	switch e := any(err).(type) {
+	case DrainError:
+		return true
+	case interface{ Unwrap() []error }:
+		children := e.Unwrap()
+		for _, child := range children {
+			if !OnlyDrainErrors(child) {
+				return false
+			}
+		}
+		return len(children) > 0
+	default:
+		return err != nil && OnlyDrainErrors(errors.Unwrap(err))
+	}
+}
+
 // Manager owns one drain for a receiving database. A caller's cancellation ends
 // its wait, while the owner's context controls the shared work.
 type Manager struct {

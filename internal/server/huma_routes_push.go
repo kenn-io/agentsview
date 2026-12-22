@@ -512,7 +512,7 @@ func (s *Server) syncThenRunForPush(
 	}
 	// Attachment retries do not prevent copying a current local archive.
 	// Keep local sync and rebuild failures fatal.
-	if _, pending := errors.AsType[archivesource.DrainError](err); pending && ctx.Err() == nil && !local.NeedsResync() {
+	if archivesource.OnlyDrainErrors(err) && ctx.Err() == nil && !local.NeedsResync() {
 		incomplete = errors.Join(incomplete, err)
 		err = nil
 	}

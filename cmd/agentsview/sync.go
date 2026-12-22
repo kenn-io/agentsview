@@ -888,8 +888,8 @@ func primaryCoordinatorError(err error) error {
 func runLocalSync(
 	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
 ) (didResync bool, err error) {
-	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
-	if _, pending := errors.AsType[archivesource.DrainError](err); pending {
+	didResync, _, err = runLocalSyncResult(ctx, appCfg, database, full)
+	if archivesource.OnlyDrainErrors(err) {
 		log.Printf("attachment ingestion warning: %v", err)
 		fmt.Fprintf(os.Stderr, "warning: attachment ingestion unfinished: %v\n", err)
 		err = nil
@@ -903,7 +903,7 @@ func runLocalSyncAuthoritative(
 	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
 ) (bool, error) {
 	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
-	if _, pending := errors.AsType[archivesource.DrainError](err); pending && ctx.Err() == nil && !database.NeedsResync() && stats.Deferred == 0 {
+	if archivesource.OnlyDrainErrors(err) && ctx.Err() == nil && !database.NeedsResync() && stats.Deferred == 0 {
 		// The coordinator drains attachments only after local ingestion
 		// completes. Its merged statistics may include attachment failures.
 		// An installed rebuild can still hold deferred sources, which must
@@ -947,8 +947,7 @@ func runLocalSyncResult(
 	)
 	// A failed sync must not print "Sync complete". Unfinished attachment
 	// ingestion still committed the session history, so it keeps the summary.
-	_, pending := errors.AsType[archivesource.DrainError](err)
-	failed := err != nil && !pending
+	failed := err != nil && !archivesource.OnlyDrainErrors(err)
 	if resyncProgress != nil {
 		if failed {
 			resyncProgress.Fail()
