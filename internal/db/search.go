@@ -666,8 +666,9 @@ func (db *DB) searchAttempt(
 		matchSQL = "messages_fts MATCH ?"
 	}
 	ftsArgs := []any{f.Query}
+	wordRows := "SELECT rowid FROM messages_fts WHERE " + matchSQL
 	if literal {
-		matchSQL, ftsArgs = ftsQuery.literalWhere("CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END")
+		matchSQL, ftsArgs = ftsQuery.where("CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END", "m2.id", wordRows)
 	}
 	innerWhere := []string{
 		matchSQL,
@@ -825,8 +826,9 @@ func (db *DB) searchAttempt(
 			// The index omits rendered tool and thinking text. Check non-user
 			// messages with separate dialogue directly so those hits survive.
 			bestRowsWhere += ` AND m2.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?
-				UNION ALL SELECT id FROM messages WHERE dialogue_text IS NOT NULL AND role <> 'user')`
-			ftsArgs = append(ftsArgs, match)
+				UNION ALL SELECT id FROM messages WHERE dialogue_text IS NOT NULL AND role <> 'user'
+				UNION ALL ` + wordRows + `)`
+			ftsArgs = append(ftsArgs, match, f.Query)
 		}
 	}
 	switch {
@@ -896,7 +898,7 @@ func (db *DB) searchAttempt(
 	imageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?`, snippetTokenLength)
 	if literal {
 		imageRank, imageFrom = "-1.0", "image_text_cache c"
-		imageWhere, imageArgs = ftsQuery.literalWhere("c.text")
+		imageWhere, imageArgs = ftsQuery.where("c.text", "c.rowid", wordRows)
 		imageSnippet = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
 	}
 	imageSelectSQL := fmt.Sprintf(`
@@ -1000,7 +1002,7 @@ func (db *DB) searchAttempt(
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s`, snippetTokenLength, matchSQL)
 	if literal {
-		messageSnippet = "SELECT rendered FROM message_search_content WHERE id = page.best_rowid"
+		messageSnippet = "SELECT CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END FROM messages WHERE id = page.best_rowid"
 	} else {
 		args = append(args, f.Query)
 	}

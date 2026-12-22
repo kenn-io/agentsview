@@ -1668,10 +1668,11 @@ var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
 func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
-		predicate, args = q.literalWhere("COALESCE(m.dialogue_text, m.content)")
+		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
+		predicate, args = q.where("COALESCE(m.dialogue_text, m.content)", "m.id", words)
 		if match := q.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, db.getReader()) {
-			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
-			args = append(args, match)
+			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ? UNION ALL " + words + ")"
+			args = append(args, match, q.match)
 		}
 		return "messages m", predicate, "julianday((SELECT COALESCE(ended_at, started_at) FROM sessions WHERE id = m.session_id)) DESC, m.session_id, ", args
 	}

@@ -38,7 +38,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	if !cjk && containsCJK(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
 		// unicode61 indexes an unspaced sentence as one token. Match each
 		// literal within the same message when the character index is absent.
-		query.literals = ParseContentSearchTerms(query.plain)
+		query.literals = parseContentSearchTerms(query.plain, true)
 		if len(query.literals) > 0 {
 			query.snippetTerm = query.literals[0]
 		}
@@ -115,6 +115,13 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 		}
 	}
 	return predicateTree(predicates, " AND "), b.Args()
+}
+
+// where matches the literal terms or, as before the fallback, the indexed words.
+// words selects the row IDs of the latter and takes q.match.
+func (q messageFTSQuery) where(column, id, words string) (string, []any) {
+	literal, args := q.literalWhere(column)
+	return "(" + literal + " OR " + id + " IN (" + words + "))", append(args, q.match)
 }
 
 func (q messageFTSQuery) trigramQuery() string {

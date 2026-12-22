@@ -108,7 +108,7 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	}
 }
 
-func TestCJKSearchLongQueryAndImage(t *testing.T) {
+func TestCJKSearchImage(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	if d.HasCJKFTS(ctx) {
@@ -125,10 +125,6 @@ func TestCJKSearchLongQueryAndImage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Contains(t, page.Results[0].Snippet, "<mark>登录</mark>")
-	// SQLite rejects expressions nested more than 1,000 deep, so long queries
-	// need a balanced tree.
-	where, _ := messageFTSQuery{literals: []string{"登录", "页面", "崩溃", "问题"}}.literalWhere("c")
-	assert.Regexp(t, `^\(\([^()]*\([^()]*\)[^()]*\([^()]*\)[^()]*\) AND \(`, where)
 }
 
 func TestCJKLiteralPunctuation(t *testing.T) {
@@ -175,4 +171,57 @@ func TestCJKLiteralSnippets(t *testing.T) {
 
 func TestUncasedCJKLongVowel(t *testing.T) {
 	assert.True(t, uncasedCJKTerm("サーバー"))
+}
+
+func TestCJKLiteralKeepsWordMatches(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	seedSearchSession(t, d, "punctuation", "proj", [][2]string{{"assistant", "see 登录。"}})
+	seedSearchSession(t, d, "stem", "proj", [][2]string{{"assistant", "please test the 退出 flow"}})
+	seedSearchSession(t, d, "separator", "proj", [][2]string{{"assistant", "修复 页面"}})
+	seedSearchSession(t, d, "accent", "proj", [][2]string{{"assistant", "café 菜单"}})
+	seedSearchSession(t, d, "dotted", "proj", [][2]string{{"assistant", "搜索 İtem"}})
+	for query, want := range map[string]string{
+		"登录，":          "punctuation",
+		"tests 退出":     "stem",
+		"修复-页面":        "separator",
+		"cafe 菜单":      "accent",
+		"搜索 item İtem": "dotted",
+		"搜索 İtem item": "dotted",
+	} {
+		for _, sort := range []string{"relevance", "recency"} {
+			page, err := d.Search(ctx, SearchFilter{Query: query, Sort: sort})
+			require.NoError(t, err, query)
+			require.Len(t, page.Results, 1, query)
+			assert.Equal(t, want, page.Results[0].SessionID)
+		}
+		f := ContentSearchFilter{Pattern: query, Mode: "fts", Limit: 10}
+		content, err := d.SearchContent(ctx, f)
+		require.NoError(t, err, query)
+		require.Len(t, content.Matches, 1, query)
+		assert.Equal(t, want, content.Matches[0].SessionID)
+		hits, err := d.fetchHybridFTSBatch(ctx, f, 10, 0)
+		require.NoError(t, err, query)
+		require.Len(t, hits, 1, query)
+		assert.Equal(t, want, hits[0].sessionID)
+	}
+}
+
+func TestCJKSearchLongQuery(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	var terms []string
+	for r := rune(0x4e00); len(terms) < 1100; r++ {
+		terms = append(terms, string(r))
+	}
+	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", strings.Join(terms, "")}})
+	page, err := d.Search(ctx, SearchFilter{Query: strings.Join(terms, " ")})
+	require.NoError(t, err)
+	assert.Len(t, page.Results, 1)
 }
