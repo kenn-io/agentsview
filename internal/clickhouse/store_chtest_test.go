@@ -644,3 +644,23 @@ func TestStoreMessageWindowCompactBoundary(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, 2, got[0].Ordinal)
 }
+
+func TestSearchExactPhraseTie(t *testing.T) {
+	store, syncer, local := newPushedStore(t)
+	ctx := t.Context()
+	for _, id := range []string{"tie-a", "tie-b"} {
+		messages := []db.Message{fixtureMessage(id, 11, "user", "Replace violet with amber.", "2026-01-10T00:06:00.000Z")}
+		if id == "tie-b" {
+			messages = append(messages, fixtureMessage(id, 31, "user", " Replace amber with violet.", "2026-01-10T00:06:00.000Z"))
+		}
+		_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: fixtureSession(id, "project", "first", "2026-01-10T00:06:00.000Z", len(messages)), Messages: messages, DataVersion: 1, ReplaceMessages: true}})
+		require.NoError(t, err)
+	}
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	page, err := store.Search(ctx, db.SearchFilter{Query: "Replace amber with violet", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	require.Equal(t, "tie-b", page.Results[0].SessionID)
+	require.Equal(t, 31, page.Results[0].Ordinal)
+}
