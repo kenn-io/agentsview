@@ -4980,9 +4980,8 @@ func TestUploadSessionVariants(t *testing.T) {
 	})
 
 	t.Run("shorter replacement broadcasts", func(t *testing.T) {
-		builder := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello upload")
-		shorter := builder.String()
-		content := builder.AddClaudeAssistant(tsEarlyS5, "Hello").String()
+		shorter := claudeTranscriptWithMessageCount(1)
+		content := claudeTranscriptWithMessageCount(2)
 		assertStatus(t, te.upload(t, "shorter-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
 		events, unsubscribe := te.broadcaster.Subscribe()
 		defer unsubscribe()
