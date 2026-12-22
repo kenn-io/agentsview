@@ -562,27 +562,22 @@ func newClaudeLayoutSourceSet(
 	return claudeSourceSet{spec: spec, roots: cleanJSONLRoots(roots)}
 }
 
-func (s claudeSourceSet) sessionFiles(root string, idx *ClaudeSubagentIndex) ([]DiscoveredFile, error) {
-	if isS3URI(root) && s.spec.s3Scanner != nil {
-		return s3PrefixScan(root, s.spec.s3Scanner())
-	}
-	if s.spec.agent != AgentClaude {
-		idx = nil
-	}
-	return projectJSONLSessionFiles(root, s.spec.agent, nil, nil, idx), nil
-}
-
 func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
+	var incomplete error
 	subagentIdx := claudeSubagentIndexFrom(ctx)
+	if s.spec.agent != AgentClaude {
+		subagentIdx = nil
+	}
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		files, err := s.sessionFiles(root, subagentIdx)
+		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, subagentIdx)
 		if err != nil {
-			return nil, err
+			incomplete = errors.Join(incomplete, err)
+			continue
 		}
 		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
@@ -593,21 +588,26 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		}
 	}
 	sortJSONLSources(sources)
-	return sources, nil
+	return sources, incomplete
 }
 
 func (s claudeSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
+	var incomplete error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := s.discoverEachRoot(ctx, root, yield); err != nil {
+			if _, ok := errors.AsType[DiscoveryIncompleteError](err); ok {
+				incomplete = errors.Join(incomplete, err)
+				continue
+			}
 			return err
 		}
 	}
-	return nil
+	return incomplete
 }
 
 func (s claudeSourceSet) DiscoverScopesEach(
@@ -681,7 +681,7 @@ func (s claudeSourceSet) discoverEachRoot(
 	yield func(SourceRef) error,
 ) error {
 	if strings.HasPrefix(root, "s3://") {
-		files, err := s.sessionFiles(root, nil)
+		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -769,7 +769,7 @@ func (s claudeSourceSet) streamLocalSubtree(ctx context.Context, root, path stri
 
 // discoveredSourceRef builds the SourceRef for one enumerated session file.
 // Local files resolve through the regular file-backed source ref; s3://
-// objects (which spec.listFiles enumerates via the agent's S3 scanner) carry
+// objects (which projectJSONLSessionFiles enumerates via the agent's S3 scanner) carry
 // their durable object metadata in the Opaque payload, because the
 // IsRegularFile gate that sourceRef applies to a local path would otherwise drop
 // every remote object.
@@ -1161,6 +1161,7 @@ func claudeProviderCapabilities() Capabilities {
 			StopReason:           CapabilitySupported,
 		},
 		Sync: ProviderSyncSemantics{
+			PartialDiscovery:                    true,
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,

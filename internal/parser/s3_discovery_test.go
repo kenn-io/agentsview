@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -271,32 +270,39 @@ func TestS3ListingFailure(t *testing.T) {
 	oldList := listS3Objects
 	t.Cleanup(func() { listS3Objects = oldList })
 	failure := errors.New("access denied")
-	listS3Objects = func(string) ([]S3Object, error) { return nil, failure }
 
 	for _, agent := range []AgentType{AgentClaude, AgentCodex, AgentCursor, AgentIcodemate} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := "s3://bucket/laptop/raw/" + string(agent)
-			roots := []string{root}
-			var set interface {
-				Discover(context.Context) ([]SourceRef, error)
-				StreamingDiscoverer
+			healthy := "s3://bucket/desktop/raw/" + string(agent)
+			path := "/proj/11111111-1111-4111-8111-111111111111.jsonl"
+			if agent == AgentCodex {
+				path = "/2026/06/24/rollout-2026-06-24T00-00-00-11111111-1111-4111-8111-111111111111.jsonl"
 			}
-			switch agent {
-			case AgentClaude:
-				set = newClaudeSourceSet(roots)
-			case AgentCodex:
-				set = newCodexSourceSet(agent, roots)
-			case AgentCursor:
-				set = newCursorSourceSet(roots)
-			case AgentIcodemate:
-				set = newIcodemateCLISourceSet(roots)
+			listS3Objects = func(r string) ([]S3Object, error) {
+				if r != healthy {
+					return nil, failure
+				}
+				return []S3Object{{URI: healthy + path, Size: 11, LastModified: time.Unix(100, 0)}}, nil
 			}
-			_, err := set.Discover(t.Context())
-			assert.ErrorIs(t, err, failure)
-			assert.ErrorContains(t, err, root)
-			err = set.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
-			assert.ErrorIs(t, err, failure)
-			assert.ErrorContains(t, err, root)
+			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root, healthy}})
+			require.True(t, ok)
+			require.True(t, provider.Capabilities().Sync.PartialDiscovery)
+			check := func(sources []SourceRef, err error) {
+				t.Helper()
+				assert.ErrorIs(t, err, failure)
+				assert.ErrorContains(t, err, root)
+				assert.ErrorAs(t, err, new(DiscoveryIncompleteError))
+				require.Len(t, sources, 1)
+				assert.Equal(t, healthy+path, sources[0].DisplayPath)
+			}
+			check(provider.Discover(t.Context()))
+			var streamed []SourceRef
+			err := provider.(StreamingDiscoverer).DiscoverEach(t.Context(), func(src SourceRef) error {
+				streamed = append(streamed, src)
+				return nil
+			})
+			check(streamed, err)
 		})
 	}
 }

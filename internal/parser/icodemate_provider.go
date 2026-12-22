@@ -93,6 +93,7 @@ func icodemateProviderCapabilities() Capabilities {
 	caps.Source.ExcludedSessions = CapabilitySupported
 	caps.Source.ForceReplaceOnParse = CapabilitySupported
 	caps.Source.S3Discovery = CapabilitySupported
+	caps.Sync.PartialDiscovery = true
 	caps.Content.SessionName = CapabilitySupported
 	caps.Content.GitBranch = CapabilitySupported
 	caps.Content.Subagents = CapabilitySupported
@@ -142,10 +143,7 @@ func (p *icodemateProvider) Discover(ctx context.Context) ([]SourceRef, error) {
 		return nil, err
 	}
 	cliSources, err := p.cli.Discover(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return append(opencodeSources, cliSources...), nil
+	return append(opencodeSources, cliSources...), err
 }
 
 func (p *icodemateProvider) DiscoverEach(

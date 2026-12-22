@@ -47,8 +47,7 @@ var (
 //	                   An "http://" prefix selects insecure transport for
 //	                   loopback endpoints, or with explicit unsafe opt-in.
 //
-// Returning an error here means an s3:// source simply yields nothing,
-// so a misconfigured store never aborts the local sync.
+// A misconfigured store marks discovery incomplete while other roots still sync.
 func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	endpoint, secure, err := s3EndpointConfig(os.Getenv("AWS_S3_ENDPOINT"))
 	if err != nil {
@@ -469,7 +468,7 @@ type S3SessionScanner struct {
 func s3PrefixScan(root string, scan S3SessionScanner) ([]DiscoveredFile, error) {
 	objects, err := listS3Objects(root)
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", root, err)
+		return nil, incompleteDiscoveryError(scan.Agent, "list "+root, err)
 	}
 	machine := s3MachineFromRoot(root, string(scan.Agent))
 	var sidecars func(string) []S3Object

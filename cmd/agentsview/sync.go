@@ -1044,7 +1044,7 @@ func coordinateLocalSync(
 		return didResync, stats, unifiedRebuildAbortError(stats.Warnings)
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, stats.ProcessingError()
+		return didResync, stats, fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
 	}
 	archiveStats, err := attached.Drain(ctx, progress)
 	stats.Merge(archiveStats)
