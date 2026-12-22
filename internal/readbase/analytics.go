@@ -689,7 +689,7 @@ func (s *Analytics) GetAnalyticsHeatmap(
 	if strings.TrimSpace(f.Model) != "" &&
 		(metric == "messages" || metric == "output_tokens" ||
 			metric == "sessions") {
-		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, false)
+		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, metric == "output_tokens")
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}

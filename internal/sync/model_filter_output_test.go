@@ -42,6 +42,10 @@ func TestModelFilterReplyOutput(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, messages, summary.TotalMessages)
 		assert.Equal(t, tokens, summary.TotalOutputTokens)
+		heatmap, err := database.GetAnalyticsHeatmap(ctx, filter, "output_tokens")
+		require.NoError(t, err)
+		require.Len(t, heatmap.Entries, 3)
+		assert.Equal(t, tokens, heatmap.Entries[1].Value)
 		top, err := database.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
 		require.NoError(t, err)
 		var got []int

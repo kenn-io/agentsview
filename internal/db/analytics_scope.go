@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // MessageScopeFilter adapts analytics model and time filters for message reduction.
@@ -32,7 +32,7 @@ type UsageOutput map[string]map[string]int
 // Add keeps request totals separate from messages: the hour filter
 // can keep a prompt but exclude the corresponding reply.
 func (s UsageOutput) Add(f ScopeFilter, source, id, model string, tokens int, at time.Time, valid bool) {
-	if _, ok := f.Models[model]; !ok || strings.HasPrefix(source, parser.PositAssistantUsageSourcePrefix) || !f.MatchesDayHour(at, valid) {
+	if _, ok := f.Models[model]; !ok || strings.HasPrefix(source, usagefacts.RequestScopedSourcePrefix) || !f.MatchesDayHour(at, valid) {
 		return
 	}
 	if s[id] == nil {

@@ -1782,7 +1782,11 @@ func (db *DB) GetAnalyticsHeatmap(
 		for _, row := range heatmapRows {
 			ids = append(ids, row.id)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		messageStats := db.getAnalyticsFilteredMessageStats
+		if metric == "output_tokens" {
+			messageStats = db.summaryMessageStats
+		}
+		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
 			return HeatmapResponse{}, err
 		}

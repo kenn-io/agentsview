@@ -32,11 +32,11 @@ const (
 	positAssistantWorkspaceFile    = "workspace.json"
 	positAssistantSubagentsDir     = "subagents"
 	positAssistantIDPrefix         = "posit-assistant:"
-	// PositAssistantUsageSourcePrefix prefixes the usage-event Source with
+	// positAssistantUsageSourcePrefix prefixes the usage-event Source with
 	// the sidecar line's kind (keepalive, classifier). Every sidecar line
 	// records one provider request, so db.UsageSourceIsRequestScoped
 	// matches this prefix.
-	PositAssistantUsageSourcePrefix = "posit-assistant-"
+	positAssistantUsageSourcePrefix = "posit-assistant-"
 )
 
 // positAssistantSummaryTagRe strips the assistant's inline bookkeeping tags
@@ -998,7 +998,7 @@ func positAssistantUsageEvent(
 	timestamp := parsed.Get("timestamp").Int()
 	event := ParsedUsageEvent{
 		SessionID:                sessionID,
-		Source:                   PositAssistantUsageSourcePrefix + kind,
+		Source:                   positAssistantUsageSourcePrefix + kind,
 		Model:                    model,
 		ProviderID:               parsed.Get("providerId").Str,
 		InputTokens:              input,

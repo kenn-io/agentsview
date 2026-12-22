@@ -1200,7 +1200,11 @@ func (s *Store) GetAnalyticsHeatmap(
 		for _, row := range heatmapRows {
 			ids = append(ids, row.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		messageStats := s.getAnalyticsFilteredMessageStats
+		if metric == "output_tokens" {
+			messageStats = s.summaryMessageStats
+		}
+		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}

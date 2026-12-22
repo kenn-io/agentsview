@@ -1434,4 +1434,8 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, top.Sessions, 1)
 	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+	heatmap, err := store.GetAnalyticsHeatmap(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, heatmap.Entries, 1)
+	assert.Equal(t, 42, heatmap.Entries[0].Value)
 }
