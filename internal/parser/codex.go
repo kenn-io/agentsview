@@ -3466,10 +3466,9 @@ func IsIncrementalFullParseFallback(err error) bool {
 
 func hasCodexAgentsHeader(content string) bool {
 	heading, body, _ := strings.Cut(content, "\n")
-	// Older sessions use a bare heading without an instructions tag.
-	return strings.TrimSuffix(heading, "\r") == "# AGENTS.md" ||
-		(strings.HasPrefix(heading, "# AGENTS.md instructions") &&
-			strings.HasPrefix(strings.TrimSpace(body), "<INSTRUCTIONS>"))
+	return (strings.TrimSuffix(heading, "\r") == "# AGENTS.md" ||
+		strings.HasPrefix(heading, "# AGENTS.md instructions")) &&
+		strings.HasPrefix(strings.TrimSpace(body), "<INSTRUCTIONS>")
 }
 
 func isCodexSystemMessage(content string) bool {

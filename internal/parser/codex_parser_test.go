@@ -2571,7 +2571,7 @@ func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
-			testjsonl.CodexMsgJSON("user", "# AGENTS.md\nsome instructions", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "# AGENTS.md\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsEarlyS1),
 			testjsonl.CodexMsgJSON("user", "<environment_context>stuff</environment_context>", "2024-01-01T10:00:02Z"),
 			testjsonl.CodexMsgJSON("user", "<INSTRUCTIONS>ignore</INSTRUCTIONS>", "2024-01-01T10:00:03Z"),
 			testjsonl.CodexMsgJSON("user", "Actual user message", "2024-01-01T10:00:04Z"),
@@ -3779,7 +3779,7 @@ func TestParseCodexSessionFrom_SystemMessageDoesNotRequireFullParse(t *testing.T
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("user", "# AGENTS.md\nsome instructions", tsLate),
+		testjsonl.CodexMsgJSON("user", "# AGENTS.md\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsLate),
 	))
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
