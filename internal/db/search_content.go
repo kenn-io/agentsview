@@ -1666,13 +1666,12 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
-// ErrSearchRebuilding reports a temporary gap during deferred index repair.
-var ErrSearchRebuilding = errors.New(SearchRebuildReason + " " + SearchRebuildHint)
+// SearchRebuildReason says why search is unavailable while the index rebuilds.
+const SearchRebuildReason = "AgentsView is rebuilding its search index after an upgrade, which can take several minutes"
 
-const (
-	SearchRebuildReason = "AgentsView is rebuilding the search index after an upgrade."
-	SearchRebuildHint   = "Try again when it finishes."
-)
+// ErrSearchRebuilding means search will work again once the pending index
+// rebuild finishes.
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes.")
 
 func (db *DB) ftsUnavailableError() error {
 	if db.BlockingSearchRepairPending() {

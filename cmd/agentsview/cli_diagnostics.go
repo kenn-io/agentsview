@@ -339,7 +339,7 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 	status, message, ok := servicehttp.HTTPErrorDetails(err)
 	if errors.Is(err, db.ErrSearchRebuilding) || (status == http.StatusServiceUnavailable && message == db.ErrSearchRebuilding.Error()) {
 		d.kind, d.code = "unavailable", cliUnavailableExitCode
-		d.display, d.hint = db.SearchRebuildReason, db.SearchRebuildHint
+		d.display, d.hint = db.SearchRebuildReason, "try again when it finishes"
 		return
 	}
 	if ok {

@@ -886,15 +886,15 @@ func TestSessionSearchRebuilding(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding the search index after an upgrade. Try again when it finishes."}`))
+		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding its search index after an upgrade, which can take several minutes. Try again when it finishes."}`))
 	}))
 	t.Cleanup(ts.Close)
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", "--fts", "--server", ts.URL}, &stdout, &stderr)
 	require.Error(t, err)
 	assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
-	assert.Contains(t, stderr.String(), "rebuilding the search index after an upgrade.")
-	assert.Contains(t, stderr.String(), "hint: Try again when it finishes.")
+	assert.Contains(t, stderr.String(), "AgentsView is rebuilding its search index after an upgrade, which can take several minutes\n")
+	assert.Contains(t, stderr.String(), "hint: try again when it finishes\n")
 }
 
 func TestSessionSearchRemoteFTSHints(t *testing.T) {
