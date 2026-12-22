@@ -257,11 +257,11 @@ func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []dr
 		var vals [][]driver.Value
 		for table, cols := range c.state.columns {
 			for colName, typ := range cols {
-				vals = append(vals, []driver.Value{table, colName, typ})
+				vals = append(vals, []driver.Value{table, colName, typ, ""})
 			}
 		}
 		c.state.mu.Unlock()
-		return &chSchemaProbeRows{columns: []string{"table", "name", "type"}, values: vals}, nil
+		return &chSchemaProbeRows{columns: []string{"table", "name", "type", "compression_codec"}, values: vals}, nil
 	case strings.Contains(lower, "from system.data_skipping_indices"):
 		var vals [][]driver.Value
 		for table, idxs := range c.state.skipIndexes {
