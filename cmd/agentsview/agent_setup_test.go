@@ -899,6 +899,7 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 			}
 			legacy := sessionStartHookOptions()
 			legacy.Executable = "agentsview"
+			legacy.Hooks[0].StatusMessage = ""
 			_, err := agenthook.Install(agenthook.Agent(tc.agent), legacy)
 			require.NoError(t, err)
 			data := setup()
