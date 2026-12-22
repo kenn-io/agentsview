@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 base=$(git rev-parse --verify --end-of-options "${DOCS_BASE-HEAD}^{commit}")
 paths=$(mktemp)
 trap 'rm -f "$paths"' EXIT
@@ -15,7 +16,10 @@ if ((${#files[@]} == 0)); then
   exit 0
 fi
 
-if ! go run go.kenn.io/kit/cmd/kennlint@v0.71.0 frontmatter -changed "$base" \
+# Resolve the pinned tool from this checkout, because the repository being
+# checked may have no go.mod.
+kennlint=$(go -C "$root" tool -modfile=tools/go.mod -n kennlint)
+if ! "$kennlint" frontmatter -changed "$base" \
   -exclude 'plugins/agentsview-memory/agents/**' \
   -exclude 'plugins/agentsview-memory/skills/**' -- "${files[@]}"; then
   echo 'Check type, title, description and generated. For content edits, set generated.by to the editor and advance generated.at in UTC.' >&2
