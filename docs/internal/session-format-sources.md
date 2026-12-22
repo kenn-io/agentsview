@@ -4001,6 +4001,13 @@ schemas keep their existing ordering behavior.
   [chatModel.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatModel.ts)
   and
   [chatSessionStore.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatSessionStore.ts).
+- **Thinking:** VS Code includes
+  [`IChatThinkingPart` in serialized responses](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L2277).
+  Its [optional `value`](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/chatService/chatService.ts#L721-L724)
+  is a string or an array of string chunks. The
+  [chat model](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L1101-L1155)
+  joins chunks without a separator and treats empty or missing text as a
+  boundary between thinking blocks.
 - **Usage and cost:** Request metadata can persist prompt and output tokens plus
   the resolved model, but has no cache split or provider-reported USD cost in
   the consumed shape. Copilot credits are not treated as currency.
