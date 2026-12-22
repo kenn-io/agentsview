@@ -4601,7 +4601,38 @@ func TestCodexHostedToolCalls(t *testing.T) {
 		assert.Equal(t, want.name, call.ToolName)
 		assert.Equal(t, want.id, call.ToolUseID)
 		assert.Contains(t, msg.Content, want.text)
-		assert.Contains(t, call.InputJSON, want.text)
+		if call.ToolName == "local_shell" {
+			assert.JSONEq(t, `{"command":["git","status"]}`, call.InputJSON)
+			assert.Equal(t, "[Bash]\n$ git status", msg.Content)
+		} else {
+			assert.Contains(t, call.InputJSON, want.text)
+		}
+		for _, agent := range []AgentType{AgentCodex, ""} {
+			assert.Contains(t, ToolUseRenderingCandidates(agent, call.Category, call.ToolName, call.InputJSON),
+				ToolUseRenderingPair{Full: msg.Content, Redacted: "[" + call.Category + "]"})
+		}
 		assert.NotContains(t, call.InputJSON, "private")
 	}
+}
+
+func TestCodexSearchCallsKeepCheckpoint(t *testing.T) {
+	b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+	for i := range 10 {
+		for _, kind := range []string{"web_search_call", "tool_search_call"} {
+			payload := gjson.Parse(fmt.Sprintf(`{"type":%q,"id":"%s%d"}`, kind, kind, i))
+			b.handleResponseItem(t.Context(), payload, time.Time{})
+		}
+	}
+	assert.Zero(t, b.pendingCallCount)
+	assert.False(t, b.pendingCallsOverflow)
+	assert.Empty(t, b.callNames)
+}
+
+func TestCodexLocalShellLaunchNeedsFullParse(t *testing.T) {
+	b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+	assert.True(t, b.codexIncrementalNeedsFullParse(`{"type":"response_item","payload":{"type":"local_shell_call","action":{"type":"exec","command":["claude","-p","--session-id","`+launchedID+`","hello"]}}}`))
+}
+
+func TestCodexWebSearchQueryAppearsOnce(t *testing.T) {
+	assert.Equal(t, "[Tool: web_search]\nfirst\nsecond", codexHostedRendering("web_search", `{"query":"first","queries":["first","second"]}`))
 }
