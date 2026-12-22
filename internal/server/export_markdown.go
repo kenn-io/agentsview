@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -544,7 +545,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			patch = inputJSON
 		}
 	} else if toolName != "Write" {
-		patch = firstString(params, "patch", "patch_text", "patchText")
+		patch = firstString(params, "patch", "patch_text", "patchText", "input")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
@@ -935,6 +936,11 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	if len(calls) == 0 {
 		return segments
 	}
+	// Each expanded file row carries the entire patch and its result.
+	calls = slices.CompactFunc(slices.Clone(calls), func(a, b db.ToolCall) bool {
+		return a.ToolName == "apply_patch" && b.ToolName == a.ToolName && a.ToolUseID == b.ToolUseID &&
+			a.InputJSON != "" && a.InputJSON == b.InputJSON && a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath
+	})
 	result := make([]markdownSegment, 0, len(segments)+len(calls))
 	tcIdx := 0
 	for i := 0; i < len(segments); i++ {

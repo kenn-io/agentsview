@@ -5248,9 +5248,9 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 			SELECT id, session_id, (
 				SELECT value FROM json_each(input_json)
 				WHERE type = 'text' AND value <> ''
-				  AND key IN ('file_path','path','filePath','file','dir_path')
+				  AND key IN ('file_path','path','filePath','file','notebook_path','dir_path')
 				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
-					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 ELSE 5 END
+					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 WHEN 'notebook_path' THEN 5 ELSE 6 END
 				LIMIT 1
 			) AS path
 			FROM tool_calls

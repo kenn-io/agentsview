@@ -42,3 +42,9 @@ func TestPatchEditPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGooseEditorView(t *testing.T) {
+	call, ok := gooseParseToolCall(t.Context(), gjson.Parse(`{"id":"read","toolCall":{"status":"success","value":{"name":"developer__text_editor","arguments":{"command":"view","path":"a.go"}}}}`))
+	require.True(t, ok)
+	assert.Equal(t, "Read", call.Category)
+}

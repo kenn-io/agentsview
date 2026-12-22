@@ -213,12 +213,15 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// ProviderCalls drops Codex patch presentation rows, which sit between calls
-// without being model tool calls and must not break failure streaks, retry
-// runs, or tool sequences. Edit churn still reads every row.
+// ProviderCalls counts a patch once, excluding presentation events and
+// extra file rows. Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
+	calls = slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
 		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
+	})
+	return slices.CompactFunc(calls, func(a, b ToolCallRow) bool {
+		return a.MessageOrdinal == b.MessageOrdinal && a.ToolUseID == b.ToolUseID &&
+			a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath && sameRetryInput(a, b)
 	})
 }
 
