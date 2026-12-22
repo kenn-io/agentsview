@@ -516,7 +516,10 @@ jobs:
       # prunes them and those jobs recompile SQLite and the packages above it.
       - name: Warm default-flag builds for jobs that share the cache
         if: ((runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'Windows' && matrix.testSet != 'lint')) && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
-        run: go build -tags "fts5" ./...
+        run: |
+          go build -tags "fts5" ./...
+          # The frontend job generates the API client with this tool.
+          go tool -n oapi-codegen
         env:
           CGO_ENABLED: "1"
 
