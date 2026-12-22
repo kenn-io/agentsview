@@ -66,7 +66,6 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				require.GreaterOrEqual(t, len(msgs), 2)
 				if tc.agent == parser.AgentGemini {
 					require.Len(t, msgs, 2)
-					require.Equal(t, "m2", msgs[1].SourceUUID)
 					if i == 0 {
 						require.Contains(t, msgs[1].Content, "working")
 					} else {

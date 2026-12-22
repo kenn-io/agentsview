@@ -2953,54 +2953,29 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if err != nil {
 		return nil, err
 	}
-	identifyIncomingPins(pins, incoming)
-	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
-		return nil, err
-	}
-	return pins, nil
-}
-
-// identifyIncomingPins gives a pin on a message without a native ID the ID of
-// the incoming message that replaces it.
-func identifyIncomingPins(pins []savedPin, incoming []Message) {
+	// A Grok migration can introduce additional identical replies. Use the
+	// ordered matches from history reconciliation before falling back to rank.
 	legacy := make(map[int]*savedPin)
 	for i := range pins {
 		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
 			legacy[pins[i].ordinal] = &pins[i]
 		}
 	}
-	if len(legacy) == 0 {
-		return
-	}
-	for i := range incoming {
-		m := &incoming[i]
-		if m.SourceUUID == "" || m.IsSystem {
-			continue
-		}
-		var pin *savedPin
-		var same bool
-		// A Grok migration can introduce additional identical replies. Use the
-		// ordered matches from history reconciliation before falling back to rank.
-		if m.legacyPinOrdinal != nil {
-			pin = legacy[*m.legacyPinOrdinal]
-			same = pin != nil && pin.content == cmp.Or(m.PriorContent, m.Content)
-		} else if m.Role == "assistant" {
-			// A reply completed in place gains its ID and more text.
-			pin = legacy[m.Ordinal]
-			same = pin != nil && extendsPinnedReply(*pin, m.Content, incoming)
-		}
-		if same && pin != nil && pin.role == m.Role {
-			pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+	if len(legacy) > 0 {
+		for i := range incoming {
+			m := &incoming[i]
+			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
+				continue
+			}
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
+				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+			}
 		}
 	}
-}
-
-// extendsPinnedReply reports whether content completes the pinned text and no
-// incoming message still holds that text for the content restore to find.
-func extendsPinnedReply(pin savedPin, content string, incoming []Message) bool {
-	return IsTextExtension(pin.content, content) && !slices.ContainsFunc(incoming, func(m Message) bool {
-		return !m.IsSystem && m.Role == pin.role && m.Content == pin.content
-	})
+	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
+		return nil, err
+	}
+	return pins, nil
 }
 
 // LegacyVSCodeReplyAnchor identifies a request by its prompt and timestamp.
