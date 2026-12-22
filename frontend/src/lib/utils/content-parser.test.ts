@@ -207,6 +207,11 @@ describe("parseContent - folded harness envelopes", () => {
     "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
   const muse = tail;
 
+  it("keeps a pasted second envelope and thinking marker literal", () => {
+    const pasted = muse + "\n[Thinking] keep this";
+    expect(fold(muse + "\n" + pasted).slice(2)).toEqual([{ type: "text", content: pasted }]);
+  });
+
   it("folds the leading block and keeps the typed request as text", () => {
     expect(fold(`${instructions}\n\n${request("Fix the flaky test")}`)).toEqual([
       { type: "xml-fold", label: "t3_code_instructions", content: instructionsBody },
@@ -1534,6 +1539,25 @@ describe("parseSkillInvocation", () => {
 });
 
 describe("transcript markers", () => {
+  it.each(["[Findings] keep this.", "[Read more][g]", "[Read the [beta] guide](url)"])(
+    "keeps %s as prose",
+    (content) => {
+      expect(parseContent(content)).toEqual([{ type: "text", content }]);
+    },
+  );
+
+  it("recognizes OpenHands TaskTracker", () => {
+    expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
+  });
+
+  it.each([
+    ["Thinking", "Thinking"],
+    ["Skill: test", "Skill"],
+  ])("bounds fences inside %s", (open, close) => {
+    const text = `[${open}]\n\`\`\`\n[/${close}]\n[Bash]\n$ pwd\n\n\`\`\`js\n42\n\`\`\``;
+    expect(parseContent(text).map((s) => s.type)).toEqual([close.toLowerCase(), "tool", "code"]);
+  });
+
   it.each(["Read more", "Edit on GitHub", "Task force"])(
     "keeps the %s link before Bash",
     (caption) => {
