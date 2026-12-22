@@ -2902,7 +2902,7 @@ func (db *DB) enrichSemanticHits(
 				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
 				"FROM hits h " +
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
-				"JOIN sessions s ON s.id = m.session_id"
+				"JOIN sessions s ON s.id = m.session_id WHERE " + DialoguePredicate("m")
 
 			rows, err := db.getReader().QueryContext(ctx, query, args...)
 			if err != nil {

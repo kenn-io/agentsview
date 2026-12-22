@@ -1145,7 +1145,7 @@ is the fastest mode on large archives, though it searches message bodies only.
 Substring (the default) and regex modes also scan `tool_calls.input_json`,
 `tool_calls.result_content`, and `tool_result_events` rows.
 
-Some agents record tool output as a separate message with no tool name or
+Aider and gptme record some tool output as separate messages with no tool name or
 status. Substring and regex searches return that output as `tool_result`, so
 `--in tool_result` finds it and `--in messages` does not. `--failed`,
 `--tool`, `--fts`, `--semantic`, and `--hybrid` skip it.

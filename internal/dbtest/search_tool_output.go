@@ -16,18 +16,15 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 	t.Helper()
 	const id = outputSession
 	const image = "![image](data:image/png;base64,iVBORw0KGgpzaGFyZWQ=)"
-	SeedSession(t, d, id, id, func(s *db.Session) {
-		s.UserMessageCount = 2
-		s.MessageCount = 4
-		s.StartedAt = new("2026-06-01T00:00:00Z")
-		s.EndedAt = new("2026-06-01T00:01:00Z")
-	})
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
+	SeedSessionWithMessages(t, d, id, id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "amber " + image},
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "violet zircon", SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 2, Role: "user", Content: "violet cobalt " + image, SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 3, Role: "assistant", Content: "approved"},
-	}))
+	}, WithMessageCounts(4, 2), func(s *db.Session) {
+		s.StartedAt = new("2026-06-01T00:00:00Z")
+		s.EndedAt = new("2026-06-01T00:01:00Z")
+	})
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
 	images := db.MarkdownAssetImages(image)
 	require.Len(t, images, 1)
