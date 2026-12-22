@@ -3256,7 +3256,7 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
 			var entries int
-			require.NoError(t, d.rawReader().QueryRow("SELECT count(*) FROM git_cache").Scan(&entries))
+			require.NoError(t, d.rawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
 			wantLogs := 2
 			if tc.linked {
 				wantLogs = 1
