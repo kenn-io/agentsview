@@ -826,10 +826,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (240: recover plain-text Codex agent launch and wait results.)
 // (241: reparse Pi-family tool results in place to retain explicit outcomes.)
 // (242: recover Kimi string prompts and mid-turn corrections.)
-// (243: separate shell output, injected messages, and attachments from prompts.)
+// (243: recover OpenHands tool errors and rejection reasons.)
+// (244: separate shell output, injected messages, and attachments from prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 243
+	dataVersion                         = 244
 )
 
 const archiveOnlyVersionBase = 1 << 20
