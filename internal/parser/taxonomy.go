@@ -43,7 +43,7 @@ func NormalizeToolCategory(rawName string) string {
 		return "Write"
 	case "edit_file", "replace":
 		return "Edit"
-	case "run_command", "run_commands", "execute_command", "run_shell_command":
+	case "run_command", "run_commands", "execute_command", "run_shell_command", "execute_bash", "execute_cmd":
 		return "Bash"
 	case "search_files", "grep", "grep_search":
 		return "Grep"

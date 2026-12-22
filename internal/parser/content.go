@@ -660,7 +660,8 @@ func ToolUseRenderingCandidates(
 		}}
 	case AgentCodex:
 		full := codexToolUseRendering(name, inputJSON)
-		return []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
+		pairs := []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
+		return appendCodexHostedRendering(pairs, name, inputJSON)
 	default:
 		// Keep the existing search for providers without a selected renderer.
 	}
@@ -715,7 +716,14 @@ func ToolUseRenderingCandidates(
 			kept = append(kept, pair)
 		}
 	}
-	return kept
+	return appendCodexHostedRendering(kept, name, inputJSON)
+}
+
+func appendCodexHostedRendering(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+	if full := codexHostedRendering(name, inputJSON); full != "" {
+		pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
+	}
+	return pairs
 }
 
 // RedactToolUseRendering returns the redacted form of full, the exact text a
