@@ -5353,6 +5353,11 @@ schemas keep their existing ordering behavior.
   input, and result match, so a result that arrives after its call is stored
   even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
   `TestSyncClaudeAIStoresLateToolResult`).
+- **Unreadable conversations:** Imports are untrusted input. An exported
+  conversation whose `created_at` or `updated_at` is not RFC 3339 counts as an
+  error and the rest of the export still imports
+  (`TestImportClaudeAIContinuesPastUnreadableConversation`). No captured export
+  contains one.
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.

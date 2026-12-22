@@ -264,7 +264,7 @@ func parseClaudeAIExport(
 	if !ok {
 		return errors.New("claude.ai provider does not support exports")
 	}
-	return exporter.ParseClaudeAIExport(r, onConversation)
+	return exporter.ParseClaudeAIExport(r, onConversation, func(string, error) {})
 }
 
 // Timestamp constants for test data.

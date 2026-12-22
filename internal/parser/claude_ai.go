@@ -55,10 +55,13 @@ type claudeAIBlock struct {
 // and a type assertion.
 type ClaudeAIExportParser interface {
 	// ParseClaudeAIExport streams a Claude.ai conversations.json export and
-	// calls onConversation for each non-empty conversation.
+	// calls onConversation for each non-empty conversation. A conversation
+	// that cannot be converted goes to onUnreadable with its session ID, and
+	// parsing continues with the next one.
 	ParseClaudeAIExport(
 		r io.Reader,
 		onConversation func(ParseResult) error,
+		onUnreadable func(sessionID string, err error),
 	) error
 }
 
@@ -70,10 +73,11 @@ type claudeAIAttachment struct {
 
 // ParseClaudeAIExport streams a Claude.ai conversations.json
 // export and calls onConversation for each non-empty
-// conversation.
+// conversation, or onUnreadable for one it cannot convert.
 func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
 	onConversation func(ParseResult) error,
+	onUnreadable func(sessionID string, err error),
 ) error {
 	dec := jsontext.NewDecoder(r)
 
@@ -97,10 +101,11 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 
 		result, err := convertClaudeAIConversation(conv)
 		if err != nil {
-			return fmt.Errorf(
-				"converting conversation %s: %w",
-				conv.UUID, err,
+			onUnreadable(
+				claudeAISessionID(conv.UUID),
+				fmt.Errorf("converting conversation: %w", err),
 			)
+			continue
 		}
 
 		if err := onConversation(result); err != nil {
@@ -294,6 +299,8 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 	return path, nil
 }
 
+func claudeAISessionID(uuid string) string { return "claude-ai:" + uuid }
+
 func convertClaudeAIConversation(
 	conv claudeAIConversation,
 ) (ParseResult, error) {
@@ -344,7 +351,7 @@ func convertClaudeAIConversation(
 
 	return ParseResult{
 		Session: ParsedSession{
-			ID:               "claude-ai:" + conv.UUID,
+			ID:               claudeAISessionID(conv.UUID),
 			Project:          "claude.ai",
 			Machine:          "local",
 			Agent:            AgentClaudeAI,

@@ -73,7 +73,8 @@ header, and select **Import conversations**.
 When the import finishes, the dialog shows a summary such as "5 conversations
 processed", with separate counts for new and updated conversations below it,
 plus unchanged and error counts when they are nonzero. The session list
-refreshes automatically.
+refreshes automatically. A Claude.ai conversation with an unreadable date counts
+as an error, and the rest of the export still imports.
 
 ## Sync Claude.ai chats
 

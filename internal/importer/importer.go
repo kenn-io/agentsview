@@ -136,8 +136,9 @@ func cleanupContext(ctx context.Context) context.Context {
 // has fewer messages than the archive, which is refused unless
 // opts lists the session for replacement (see ImportOptions).
 // User-renamed display names are preserved. Excluded (deleted)
-// sessions are counted as skipped. Refused conversations are
-// counted as errors and listed in Refusals with a reason.
+// sessions are counted as skipped. Refused and unreadable
+// conversations are counted as errors and listed in Refusals
+// with a reason; the rest of the export still imports.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
 	store db.Store,
@@ -180,6 +181,9 @@ func ImportClaudeAIWithOptions(
 		stats.record(result.Session.ID, status, err)
 		cb.progress(stats)
 		return nil
+	}, func(sessionID string, err error) {
+		stats.record(sessionID, importNew, err)
+		cb.progress(stats)
 	})
 
 	retErr = err
