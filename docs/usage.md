@@ -1516,9 +1516,7 @@ including any content your archive settings exclude. Resync doesn't read these
 files. Database rows follow the selected archive content policy.
 
 Uploading a file with no Claude Code messages, such as an empty file or a Codex
-session, returns `400 Bad Request` and saves nothing. If a session with the same
-name is already in the archive, it stays unchanged, even with
-`allow_shorter=true`.
+session, returns `400 Bad Request` and saves nothing.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
