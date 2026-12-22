@@ -89,7 +89,7 @@ func parseOptions(args []string) (options, error) {
 	flags.BoolVar(&o.race, "race", false, "Build the tests with the race detector")
 	flags.StringVar(&o.tags, "tags", "", "Go build tags")
 	flags.DurationVar(&o.timeout, "timeout", 20*time.Minute, "Time limit for each batch of tests")
-	flags.IntVar(&o.workers, "p", 0, "Number of test processes to run at once (default: twice the CPUs, or the CPUs with -race)")
+	flags.IntVar(&o.workers, "p", runtime.GOMAXPROCS(0), "Number of test processes to run at once")
 	flags.Uint64Var(&o.shuffle, "shuffle", rand.Uint64N(1<<62), "Seed for the test order")
 	if err := flags.Parse(args); err != nil {
 		return o, err
@@ -98,16 +98,8 @@ func parseOptions(args []string) (options, error) {
 	if len(o.packages) == 0 {
 		return o, errors.New("name at least one package")
 	}
-	if o.workers < 0 {
-		return o, errors.New("-p must not be negative")
-	}
-	if o.workers == 0 {
-		// Tests that wait for a child process or a timer leave a CPU free for
-		// another batch. Race binaries need several times the memory.
-		o.workers = runtime.GOMAXPROCS(0)
-		if !o.race {
-			o.workers *= 2
-		}
+	if o.workers < 1 {
+		return o, errors.New("-p must be positive")
 	}
 	return o, nil
 }

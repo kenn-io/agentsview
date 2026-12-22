@@ -164,11 +164,10 @@ func TestParseOptionsChoosesWorkers(t *testing.T) {
 		args []string
 		want int
 	}{
-		{"default", nil, 6},
-		{"zero", []string{"-p", "0"}, 6},
+		// More processes than CPUs made CI slower and tests miss their deadlines.
+		{"default", nil, 3},
 		{"race", []string{"-race"}, 3},
 		{"explicit", []string{"-p", "5"}, 5},
-		{"explicit with race", []string{"-race", "-p", "5"}, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, err := parseOptions(append(tc.args, "./a"))
@@ -176,6 +175,8 @@ func TestParseOptionsChoosesWorkers(t *testing.T) {
 			assert.Equal(t, tc.want, o.workers)
 		})
 	}
-	_, err := parseOptions([]string{"-p", "-1", "./a"})
-	require.Error(t, err)
+	for _, invalid := range []string{"0", "-1"} {
+		_, err := parseOptions([]string{"-p", invalid, "./a"})
+		require.Error(t, err)
+	}
 }
