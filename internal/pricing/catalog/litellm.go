@@ -174,18 +174,23 @@ func ParseLiteLLMPricing(
 	return prices, nil
 }
 
+func claudeFastMultiplier(raw jsontext.Value) (int64, bool) {
+	var entry struct {
+		Fast jsontext.Value `json:"fast"`
+	}
+	if json.Unmarshal(raw, &entry) != nil || entry.Fast.Kind() != '0' {
+		return 0, false
+	}
+	multiplier, err := money.ParseScaledDecimal(string(entry.Fast), 6)
+	return multiplier, err == nil && multiplier > 0
+}
+
 func parsePriorityPricing(model string, fields map[string]jsontext.Value, p ModelPricing) (ModelPricing, bool, error) {
 	var provider string
 	openAI := json.Unmarshal(fields["litellm_provider"], &provider) == nil && provider == "openai"
 	if provider == "anthropic" {
-		var entry struct {
-			Fast jsontext.Value `json:"fast"`
-		}
-		if json.Unmarshal(fields["provider_specific_entry"], &entry) != nil || entry.Fast.Kind() != '0' {
-			return ModelPricing{}, false, nil
-		}
-		multiplier, err := money.ParseScaledDecimal(string(entry.Fast), 6)
-		if err != nil || multiplier <= 0 {
+		multiplier, ok := claudeFastMultiplier(fields["provider_specific_entry"])
+		if !ok {
 			return ModelPricing{}, false, nil
 		}
 		p.ModelPattern = PriorityPattern(model)
