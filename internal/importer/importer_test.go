@@ -2940,3 +2940,13 @@ func TestChatGPTLegacyFencedImages(t *testing.T) {
 		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
 	})
 }
+
+func TestSameTurnEmptySystemChange(t *testing.T) {
+	old := db.Message{SessionID: "chatgpt:legacy", Role: "user"}
+	incoming := old
+	incoming.IsSystem = true
+	assert.True(t, sameTurn(old, incoming))
+	assert.False(t, sameTurn(incoming, old))
+	old.SessionID, incoming.SessionID = "other", "other"
+	assert.False(t, sameTurn(old, incoming))
+}

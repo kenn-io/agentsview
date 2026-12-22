@@ -797,8 +797,8 @@ func storedFormMessages(store db.Store, msgs []db.Message) []db.Message {
 // sameTurn reports whether two stored rows hold the same turn of the conversation.
 func sameTurn(a, b db.Message) bool {
 	// Older ChatGPT imports stored hidden instructions as empty user turns.
-	emptyUser := a.Role == "user" && a.Content == "" && b.Content == ""
-	return a.Ordinal == b.Ordinal && a.Role == b.Role && (a.IsSystem == b.IsSystem || emptyUser) && a.Timestamp == b.Timestamp
+	legacy := !a.IsSystem && b.IsSystem && a.Role == "user" && a.Content == "" && b.Content == "" && strings.HasPrefix(a.SessionID, "chatgpt:") && a.SessionID == b.SessionID
+	return a.Ordinal == b.Ordinal && a.Role == b.Role && (a.IsSystem == b.IsSystem || legacy) && a.Timestamp == b.Timestamp
 }
 
 func sameMessages(existing, incoming []db.Message) bool {
