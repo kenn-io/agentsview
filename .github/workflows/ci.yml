@@ -522,7 +522,7 @@ jobs:
 
       # Only the Linux frontend job generates the API client with this tool.
       - name: Warm the API client generator
-        if: runner.os == 'Linux' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: go tool -n oapi-codegen
         env:
           CGO_ENABLED: "1"
