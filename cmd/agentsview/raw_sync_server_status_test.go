@@ -26,6 +26,7 @@ func TestRawSyncServerStatusJSON(t *testing.T) {
 	acceptedB := time.Date(2026, 9, 18, 9, 0, 0, 0, time.UTC)
 	completedB := acceptedB.Add(20 * time.Minute)
 	status := rawsync.Status{
+		DerivationEnabled: new(false),
 		SourceHeads: []rawsync.SourceHeadStatus{
 			{
 				DeviceID:             "device-a",
@@ -63,7 +64,7 @@ func TestRawSyncServerStatusJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(output), &got))
 	assert.ElementsMatch(t, []string{
 		"source_heads", "parse_jobs", "active_device_count", "devices", "uploads",
-		"pipeline_depth", "last_parse_latency_seconds",
+		"pipeline_depth", "last_parse_latency_seconds", "derivation_enabled",
 	}, mapKeys(got))
 	assert.InDelta(t, 9.0, got["pipeline_depth"], 0)
 	assert.InDelta(t, 2.0, got["last_parse_latency_seconds"], 0)
