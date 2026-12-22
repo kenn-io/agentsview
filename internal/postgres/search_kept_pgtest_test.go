@@ -475,7 +475,7 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
 	selection := "search-keys|" + searchKeySlot(f)
-	payload, ok := first.trendsDisk.Get(selection, "1")
+	payload, ok := first.trendsDisk.Get(selection, "2")
 	require.True(t, ok)
 	var keyFile string
 	require.NoError(t, filepath.WalkDir(cacheDir, func(path string, entry fs.DirEntry, err error) error {
@@ -491,12 +491,12 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	}))
 	require.NotEmpty(t, keyFile)
 	require.NoError(t, os.Remove(keyFile))
-	_, ok = first.trendsDisk.Get(selection, "1")
+	_, ok = first.trendsDisk.Get(selection, "2")
 	require.False(t, ok)
 	got, err := first.Search(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, page, got)
-	_, ok = first.trendsDisk.Get(selection, "1")
+	_, ok = first.trendsDisk.Get(selection, "2")
 	require.True(t, ok)
 
 	s, trace := openTracedSearchStore(t, url, syncer.schema, cache)
