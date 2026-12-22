@@ -361,6 +361,9 @@ func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {
 // Each step acquires the writer lock for its own work and releases it between
 // steps so other writers can interleave between passes.
 func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
+	if err := db.ensureClaudeFastPricing(ctx); err != nil {
+		return err
+	}
 	if !db.deferredMaintenancePending.Load() {
 		return nil
 	}

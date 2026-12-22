@@ -1938,3 +1938,16 @@ func TestExportSessionsFieldsRejectsConflicts(t *testing.T) {
 		assert.Empty(t, stdout)
 	}
 }
+
+func TestMergeExportSessionsStandardRateEstimate(t *testing.T) {
+	standard := export.EffectiveModelRate{PricedModel: "opus"}
+	estimate := standard
+	estimate.StandardRateEstimate = true
+	got := mergeExportSessionsModelProvenanceInPlace(
+		export.ModelPricingProvenance{Resolutions: []export.EffectiveModelRate{standard}},
+		export.ModelPricingProvenance{Resolutions: []export.EffectiveModelRate{estimate}},
+	)
+	require.Len(t, got.Resolutions, 2)
+	assert.False(t, got.Resolutions[0].StandardRateEstimate)
+	assert.True(t, got.Resolutions[1].StandardRateEstimate)
+}

@@ -3438,7 +3438,10 @@ func extractClaudeTokenFields(msg *ParsedMessage, line string) {
 	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
 	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())
 
-	usageResult := gjson.Get(line, "message.usage")
+	extractClaudeUsage(msg, gjson.Get(line, "message.usage"))
+}
+
+func extractClaudeUsage(msg *ParsedMessage, usageResult gjson.Result) {
 	if usageResult.Exists() {
 		if usageResult.Get("speed").String() == "fast" {
 			msg.ProviderID = pricing.AnthropicFastProviderID

@@ -281,7 +281,8 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 		return pricedModel, lookup, nil
 	}
 	if providerID == pricingpkg.OpenAIPriorityProviderID || providerID == pricingpkg.AnthropicFastProviderID {
-		return pricedModel, r.withPriorityTier(lookup, pricedModel, providerID), nil
+		adjusted, err := r.withPriorityTier(lookup, pricedModel, providerID)
+		return pricedModel, adjusted, err
 	}
 	policy, ok := pricingpkg.BillingPolicyFor(providerID)
 	if !ok {
@@ -298,64 +299,43 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 
 const anthropicStandardEstimate = "anthropic-fast@standard"
 
-func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, providerID string) PricingLookup {
-	pattern, rates, ok := r.priorityRow(pricedModel)
-	if !ok {
+func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, providerID string) (PricingLookup, error) {
+	base := r.Lookup(pricedModel)
+	pattern := catalog.PriorityPattern(base.Pattern)
+	rates, ok := r.byModel[pattern]
+	if !base.OK || !ok {
 		if providerID == pricingpkg.AnthropicFastProviderID {
 			lookup.Adjustment = anthropicStandardEstimate
 		}
-		return lookup
+		return lookup, nil
 	}
-	lookup.Rates = rates
-	lookup.Rates.Bands = slices.Clone(rates.Bands)
+	if providerID == pricingpkg.AnthropicFastProviderID {
+		if base.Rates.InputPerMTok.Microdollars <= 0 {
+			lookup.Adjustment = anthropicStandardEstimate
+			return lookup, nil
+		}
+		scaled, err := scaleModelRates(lookup.Rates, rates.InputPerMTok.Microdollars, base.Rates.InputPerMTok.Microdollars)
+		if err != nil {
+			return PricingLookup{}, err
+		}
+		lookup.Rates = scaled
+	} else {
+		lookup.Rates = rates
+		lookup.Rates.Bands = slices.Clone(rates.Bands)
+	}
 	lookup.Pattern = pattern
 	lookup.Adjustment = providerID
-	return lookup
-}
-
-// priorityRow returns the LiteLLM priority row and rates for a model.
-func (r *PricingResolver) priorityRow(model string) (string, ModelRates, bool) {
-	base := r.Lookup(model)
-	pattern := catalog.PriorityPattern(base.Pattern)
-	if rates, ok := r.byModel[pattern]; base.OK && ok {
-		return pattern, rates, true
-	}
-	return "", ModelRates{}, false
+	return lookup, nil
 }
 
 func scaleModelRates(r ModelRates, numerator, denominator int64) (ModelRates, error) {
-	scale := func(v money.Money) (money.Money, error) { return money.ScaleRatio(v, numerator, denominator) }
-	var err error
-	if r.InputPerMTok, err = scale(r.InputPerMTok); err != nil {
+	if err := money.ScaleRates(numerator, denominator, &r.InputPerMTok, &r.OutputPerMTok, &r.CacheWritePerMTok, &r.CacheWrite1hPerMTok, &r.CacheReadPerMTok); err != nil {
 		return ModelRates{}, err
 	}
-	if r.OutputPerMTok, err = scale(r.OutputPerMTok); err != nil {
-		return ModelRates{}, err
-	}
-	if r.CacheWritePerMTok, err = scale(r.CacheWritePerMTok); err != nil {
-		return ModelRates{}, err
-	}
-	if r.CacheWrite1hPerMTok, err = scale(r.CacheWrite1hPerMTok); err != nil {
-		return ModelRates{}, err
-	}
-	if r.CacheReadPerMTok, err = scale(r.CacheReadPerMTok); err != nil {
-		return ModelRates{}, err
-	}
-	r.Bands = append([]PricingBand(nil), r.Bands...)
+	r.Bands = slices.Clone(r.Bands)
 	for i := range r.Bands {
-		if r.Bands[i].InputPerMTok, err = scale(r.Bands[i].InputPerMTok); err != nil {
-			return ModelRates{}, err
-		}
-		if r.Bands[i].OutputPerMTok, err = scale(r.Bands[i].OutputPerMTok); err != nil {
-			return ModelRates{}, err
-		}
-		if r.Bands[i].CacheWritePerMTok, err = scale(r.Bands[i].CacheWritePerMTok); err != nil {
-			return ModelRates{}, err
-		}
-		if r.Bands[i].CacheWrite1hPerMTok, err = scale(r.Bands[i].CacheWrite1hPerMTok); err != nil {
-			return ModelRates{}, err
-		}
-		if r.Bands[i].CacheReadPerMTok, err = scale(r.Bands[i].CacheReadPerMTok); err != nil {
+		b := &r.Bands[i]
+		if err := money.ScaleRates(numerator, denominator, &b.InputPerMTok, &b.OutputPerMTok, &b.CacheWritePerMTok, &b.CacheWrite1hPerMTok, &b.CacheReadPerMTok); err != nil {
 			return ModelRates{}, err
 		}
 	}

@@ -356,6 +356,9 @@ func (db *DB) GetSessionUsageRows(
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	if err := db.ensureClaudeFastPricing(ctx); err != nil {
+		return nil, err
+	}
 	pricing, err := db.loadPricingMap(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading pricing: %w", err)

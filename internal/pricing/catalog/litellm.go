@@ -190,22 +190,12 @@ func parsePriorityPricing(model string, fields map[string]jsontext.Value, p Mode
 		}
 		p.ModelPattern = PriorityPattern(model)
 		p.Bands = slices.Clone(p.Bands)
-		scale := func(rates ...*money.Money) error {
-			for _, rate := range rates {
-				scaled, err := money.ScaleRatio(*rate, multiplier, 1_000_000)
-				if err != nil {
-					return err
-				}
-				*rate = scaled
-			}
-			return nil
-		}
-		if err := scale(&p.InputPerMTok, &p.OutputPerMTok, &p.CacheCreationPerMTok, &p.CacheCreation1hPerMTok, &p.CacheReadPerMTok); err != nil {
+		if err := money.ScaleRates(multiplier, 1_000_000, &p.InputPerMTok, &p.OutputPerMTok, &p.CacheCreationPerMTok, &p.CacheCreation1hPerMTok, &p.CacheReadPerMTok); err != nil {
 			return ModelPricing{}, false, err
 		}
 		for i := range p.Bands {
 			b := &p.Bands[i]
-			if err := scale(&b.InputPerMTok, &b.OutputPerMTok, &b.CacheCreationPerMTok, &b.CacheCreation1hPerMTok, &b.CacheReadPerMTok); err != nil {
+			if err := money.ScaleRates(multiplier, 1_000_000, &b.InputPerMTok, &b.OutputPerMTok, &b.CacheCreationPerMTok, &b.CacheCreation1hPerMTok, &b.CacheReadPerMTok); err != nil {
 				return ModelPricing{}, false, err
 			}
 		}

@@ -147,6 +147,9 @@ func (db *DB) sharedUsageWindow(ctx context.Context, key string, filter UsageFil
 }
 
 func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind usageQueryKind, cursor, journal bool, report func(string)) (usagePreparedWindow, error) {
+	if err := db.ensureClaudeFastPricing(ctx); err != nil {
+		return usagePreparedWindow{}, err
+	}
 	if db.usageCache.usageWindowObserver.beforePrepare != nil {
 		db.usageCache.usageWindowObserver.beforePrepare(ctx)
 	}
@@ -688,5 +691,8 @@ func (db *DB) GetUsageMatchingSessionCount(
 func (db *DB) GetSessionUsage(
 	ctx context.Context, sessionID string, includeBreakdown bool,
 ) (*SessionUsage, error) {
+	if err := db.ensureClaudeFastPricing(ctx); err != nil {
+		return nil, err
+	}
 	return db.getSessionUsageLegacy(ctx, sessionID, includeBreakdown)
 }

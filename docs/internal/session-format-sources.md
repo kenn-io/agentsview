@@ -878,6 +878,8 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Usage and cost:** Claude-style input, output, cache-creation, and cache-read
   tokens are persisted in each assistant message's API usage object.
+  The [API client](https://github.com/Gitlawb/openclaude/blob/1ddb7d68399a2cd5028d4c5f487676f941879eae/src/services/api/claude.ts#L3266)
+  preserves `usage.speed` for fast mode billing.
   Agentsview derives money from its pricing catalog; no provider-reported cost
   is consumed.
 

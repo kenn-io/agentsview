@@ -21,7 +21,7 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		return *s.TranscriptRevision
 	}
 	before := map[string]string{}
-	for _, agent := range []string{"claude", "cowork", "qoder", "icodemate", "pi"} {
+	for _, agent := range []string{"claude", "cowork", "qoder", "icodemate", "openclaude", "pi"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
 		var msgs []Message
 		for i, speed := range []string{"fast", "standard", "fast"} {
@@ -41,6 +41,13 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, next.Close()) })
 		d = next
+		if pass == 0 {
+			assert.Equal(t, before["claude"], revision("claude"))
+			_, err := d.GetDailyUsage(ctx, UsageFilter{Timezone: "UTC"})
+			require.NoError(t, err)
+		}
+		assert.False(t, d.claudeFastPending.Load())
+		require.NoError(t, d.RunDeferredMaintenance(ctx))
 		for agent, rev := range before {
 			rows, err := d.GetAllMessages(ctx, agent)
 			require.NoError(t, err)

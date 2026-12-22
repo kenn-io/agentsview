@@ -246,3 +246,20 @@ func TestResolveClaudeFast(t *testing.T) {
 		assert.Equal(t, tc.adjustment, lookup.Adjustment)
 	}
 }
+
+func TestClaudeFastScalesHistoricalRates(t *testing.T) {
+	resolver := NewPricingResolver([]EffectivePricingRow{
+		{ModelPattern: "opus", Rates: ModelRates{InputPerMTok: money.MustParseDollars("4")}},
+		{ModelPattern: "opus@priority", Rates: ModelRates{InputPerMTok: money.MustParseDollars("8")}},
+	})
+	historical := PricingLookup{OK: true, Rates: ModelRates{
+		InputPerMTok: money.MustParseDollars("5"),
+		Bands: []PricingBand{{OutputPerMTok: money.MustParseDollars("30")}},
+	}}
+	got, err := resolver.withPriorityTier(historical, "opus", pricingpkg.AnthropicFastProviderID)
+	require.NoError(t, err)
+	assert.Equal(t, money.MustParseDollars("10"), got.Rates.InputPerMTok)
+	require.Len(t, got.Rates.Bands, 1)
+	assert.Equal(t, money.MustParseDollars("60"), got.Rates.Bands[0].OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("30"), historical.Rates.Bands[0].OutputPerMTok)
+}

@@ -778,10 +778,9 @@ authoritative, and fixed web-search fees stay at their published face value.
 
 ### Claude fast mode billing
 
-When a request records `usage.speed: "fast"`, AgentsView multiplies the model's
-input, output, and cache rates by LiteLLM's current fast multiplier, whatever
-the session date. A custom price applies unchanged to fast and standard
-requests.
+When a request records `usage.speed: "fast"`, AgentsView applies LiteLLM's
+current fast multiplier to the input, output, and cache rates in effect on
+the request date. A custom price applies unchanged to fast and standard requests.
 
 If LiteLLM has no fast multiplier for a model, its fast requests use standard
 rates, so the estimate can be too low. `agentsview report usage daily` lists
