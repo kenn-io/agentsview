@@ -253,7 +253,6 @@ func parseGeminiMessage(
 	if msgType != "user" && msgType != "gemini" {
 		return ParsedMessage{}, false
 	}
-
 	role := RoleUser
 	if msgType == "gemini" {
 		role = RoleAssistant
@@ -272,6 +271,7 @@ func parseGeminiMessage(
 	parsed := ParsedMessage{
 		Ordinal:       ordinal,
 		Role:          role,
+		SourceUUID:    msg.Get("id").Str,
 		Content:       content,
 		Timestamp:     parseTimestamp(msg.Get("timestamp").Str),
 		HasThinking:   hasThinking,
