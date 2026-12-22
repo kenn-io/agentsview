@@ -33,7 +33,7 @@ vi.mock("./lib/feature-flags.js", () => ({
 }));
 // @ts-ignore
 import App from "./App.svelte";
-import { findUserPromptOrdinal } from "./lib/utils/display-items.js";
+import { buildDisplayItems, findUserPromptOrdinal } from "./lib/utils/display-items.js";
 import { msg } from "./lib/utils/test-messages.js";
 import { requestUrl } from "./lib/test-support/request-url.js";
 
@@ -1782,7 +1782,7 @@ function message(ordinal: number, role: Message["role"], isSystem = false) {
   return {
     kind: "message" as const,
     ordinals: [ordinal],
-    message: { ordinal, role, is_system: isSystem } as Message,
+    message: { ordinal, role, content: "", is_system: isSystem } as Message,
   };
 }
 
@@ -1793,6 +1793,17 @@ describe("findUserPromptOrdinal", () => {
     { kind: "tool-group" as const, ordinals: [3], messages: [], timestamp: "" },
     message(4, "user"),
   ];
+
+  it("skips shell output and tool results stored on the user role, as the prompt picker does", () => {
+    const shell = buildDisplayItems([
+      msg({ ordinal: 0, role: "user", content: "<bash-input>pwd</bash-input>" }),
+      msg({ ordinal: 1, role: "user", content: "<bash-stdout>/demo</bash-stdout>" }),
+      msg({ ordinal: 2, role: "user", source_subtype: "tool_result", content: "output" }),
+      msg({ ordinal: 3, role: "user", content: "Explain the output." }),
+    ]);
+    expect(findUserPromptOrdinal(shell, 0, 1, true)).toBe(3);
+    expect(findUserPromptOrdinal(shell, 3, -1, true)).toBe(0);
+  });
 
   it("moves among visible user messages in chronological order", () => {
     expect(findUserPromptOrdinal(items, 1, 1, true)).toBe(4);
@@ -1810,7 +1821,7 @@ describe("findUserPromptOrdinal", () => {
       kind: "message" as const,
       ordinals: [5, 6],
       skill: { id: 5, ordinal: 5, role: "user", is_system: true } as Message,
-      message: { id: 6, ordinal: 6, role: "user", is_system: false } as Message,
+      message: { id: 6, ordinal: 6, role: "user", content: "", is_system: false } as Message,
     };
     const withSkill = [message(1, "user"), merged, message(9, "user")];
     expect(findUserPromptOrdinal(withSkill, 6, 1, true)).toBe(9);
@@ -1845,7 +1856,7 @@ describe("findUserPromptOrdinal", () => {
 
   it("stops on each empty prompt inside an empty group", () => {
     const empty = (ordinal: number, role: Message["role"]) =>
-      ({ ordinal, role, is_system: false }) as Message;
+      ({ ordinal, role, content: "", is_system: false }) as Message;
     const group = {
       kind: "empty-group" as const,
       ordinals: [2, 3, 4],
