@@ -303,6 +303,19 @@ func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
 	assert.Equal(t, "`config.py` in `c:\\src\\config.py`", text)
 }
 
+func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
+	text, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"value":"Read ","name":42}`),
+		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
+		[]byte(`{"value":" and "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"name":{},"path":"/src/b.py"}}`),
+		[]byte(`{"kind":"toolInvocationSerialized","name":42,"toolId":"copilot_readFile","toolCallId":"read"}`),
+	})
+	assert.Equal(t, "Read `/src/a.py` and `/src/b.py`", text)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "copilot_readFile", calls[0].ToolName)
+}
+
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
 	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),

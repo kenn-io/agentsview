@@ -90,7 +90,7 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
-	Name              string         `json:"name,omitempty"`
+	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Value             string         `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
@@ -119,10 +119,10 @@ type vscodeCopilotInvocationMsg struct {
 }
 
 type vscodeCopilotInlineReference struct {
-	FSPath   string `json:"fsPath"`
-	Path     string `json:"path"`
-	External string `json:"external"`
-	Name     string `json:"name"`
+	FSPath   string         `json:"fsPath"`
+	Path     string         `json:"path"`
+	External string         `json:"external"`
+	Name     jsontext.Value `json:"name"`
 	URI      struct {
 		Path string `json:"path"`
 	} `json:"uri"`
@@ -508,12 +508,20 @@ func (c *vscodeCodeContext) consume(text string) {
 	}
 }
 
+func vscodeReferenceName(raw jsontext.Value) string {
+	var name string
+	if raw.Kind() == '"' {
+		_ = json.Unmarshal(raw, &name)
+	}
+	return name
+}
+
 func extractVSCodeInlineReference(item vscodeCopilotResponseItem, inCode bool) string {
 	var ref vscodeCopilotInlineReference
 	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	label := cmp.Or(item.Name, ref.Name)
+	label := cmp.Or(vscodeReferenceName(item.Name), vscodeReferenceName(ref.Name))
 	if label == "" && ref.URI.Path != "" {
 		label = path.Base(ref.URI.Path)
 	}
