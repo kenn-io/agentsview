@@ -146,6 +146,57 @@ func TestImportChatGPTRecoverVoiceRows(t *testing.T) {
 	}
 }
 
+// The recovered reply moves the photo and the typed reply down one row.
+func TestChatGPTRecoverVoiceKeepsImageAndModel(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	const image = "file_0000000000000000000000000000abcd"
+	voice := strings.NewReplacer(
+		`"multimodal_text","text":"Question"`, `"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Question"}]`,
+		`"multimodal_text","text":"Answer"`, `"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Answer"}]`,
+		`"content_type":"text","parts":["Photo"]`, `"content_type":"multimodal_text","parts":["Photo",{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+image+`"}]`,
+	).Replace(chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "multimodal_text", "Question"},
+		chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"},
+		chatGPTNodeSpec{"user", "text", "Photo"},
+		chatGPTNodeSpec{"assistant", "text", "Nice"},
+	))
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.d.SetToolResultImages(config.ToolResultImagesKeep)
+			photo := filepath.Join(f.dir, image+".dat")
+			require.NoError(t, os.WriteFile(photo, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+			old := strings.ReplaceAll(voice, "audio_transcription", "unread")
+			head, tail, _ := strings.CutLast(old, `"metadata":{}`)
+			f.write(t, head+`"metadata":{"model_slug":"gpt-4o"}`+tail)
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, before, 3)
+			require.Contains(t, before[1].Content, "asset://")
+			require.Equal(t, "gpt-4o", before[2].Model)
+
+			require.NoError(t, os.Remove(photo))
+			if mode == "import" {
+				f.write(t, voice)
+				stats := f.importWith(t, f.d)
+				assert.Empty(t, stats.Refusals)
+				assert.Equal(t, 1, stats.Updated)
+			} else {
+				details := 0
+				_, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(voice, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+			}
+			after, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Question", "Answer", before[1].Content, "Nice"}, messageContents(after))
+			if mode == "sync" {
+				assert.Equal(t, "gpt-4o", after[3].Model)
+			}
+		})
+	}
+}
+
 func TestImportChatGPTRecoverVoiceKeepsCodeResultInTrash(t *testing.T) {
 	const id = "chatgpt:cg-1"
 	chain := []chatGPTNodeSpec{

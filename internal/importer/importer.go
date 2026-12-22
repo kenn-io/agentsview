@@ -471,6 +471,12 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
+	if result.ChatGPTUnvoiced != nil {
+		// Recovering voice replies replaces the stored rows, so carry over
+		// images this export no longer includes.
+		keepChatGPTImages(result.Messages, archived)
+		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
+	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
 	msgs := identityMessages(s.ID, aligned.Messages)
@@ -478,7 +484,8 @@ func upsertChatGPTConversation(
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
-	if restoresChatGPTVoice(store, result, archived, canonical) {
+	// Sync replaces rows that diverge itself.
+	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
 		return replaceSyncedConversation(ctx, store, result, identityMessages(s.ID, result.Messages), true)
 	}
 	if len(canonical) < len(archived) {
@@ -573,10 +580,8 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// In usage-only storage, an empty answer can otherwise be mistaken for an
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
-	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
-			return result
-		}
+	if startsWithArchived(archived, filtered) {
+		return result
 	}
 	usageOnly := storeArchiveContent(store).UsageOnly()
 	aligned := make([]parser.ParsedMessage, 0, len(result.Messages))

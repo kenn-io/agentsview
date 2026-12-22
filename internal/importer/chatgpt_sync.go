@@ -347,10 +347,33 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 }
 
 func keepArchivedChatGPTModels(msgs, archived []db.Message) {
-	for _, row := range archived {
-		if row.Model != "" && row.Ordinal >= 0 && row.Ordinal < len(msgs) && sameTurn(row, msgs[row.Ordinal]) {
-			msgs[row.Ordinal].Model = row.Model
+	find := archivedChatGPTTurns(archived)
+	for i := range msgs {
+		if row, ok := find(msgs[i].Ordinal, msgs[i].Role, msgs[i].Timestamp); ok && row.Model != "" && row.IsSystem == msgs[i].IsSystem {
+			msgs[i].Model = row.Model
 		}
+	}
+}
+
+// archivedChatGPTTurns finds the archived row for a turn. Voice replies that
+// earlier imports omitted move later turns, so a row that isn't at the same
+// position is matched by its role and time.
+func archivedChatGPTTurns(archived []db.Message) func(ordinal int, role, timestamp string) (db.Message, bool) {
+	type turn struct{ role, timestamp string }
+	byOrdinal := make(map[int]db.Message, len(archived))
+	byTurn := make(map[turn]db.Message, len(archived))
+	for _, row := range archived {
+		byOrdinal[row.Ordinal] = row
+		if row.Timestamp != "" {
+			byTurn[turn{row.Role, row.Timestamp}] = row
+		}
+	}
+	return func(ordinal int, role, timestamp string) (db.Message, bool) {
+		if row, ok := byOrdinal[ordinal]; ok && row.Role == role && row.Timestamp == timestamp {
+			return row, true
+		}
+		row, ok := byTurn[turn{role, timestamp}]
+		return row, ok
 	}
 }
 
@@ -395,22 +418,18 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 var chatGPTImageLink = regexp.MustCompile(`!\[image\]\(asset://[^)]*\)`)
 
 func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
-	byOrdinal := make(map[int]db.Message, len(archived))
-	for _, message := range archived {
-		byOrdinal[message.Ordinal] = message
-	}
+	find := archivedChatGPTTurns(archived)
 	for i := range incoming {
 		message := &incoming[i]
 		clean := db.SanitizeUTF8(message.Content)
 		message.ContentLength -= len(message.Content) - len(clean)
 		message.Content = clean
-		stored, ok := byOrdinal[message.Ordinal]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
 		// Generated images can change without changing the assistant text.
 		// Only retain uploads on the same user turn.
-		if !ok || message.Role != parser.RoleUser || stored.Role != string(message.Role) ||
+		if !ok || message.Role != parser.RoleUser ||
 			message.Timestamp.IsZero() || stored.SourceUUID != "" && stored.SourceUUID != message.SourceUUID ||
 			stored.SourceParentUUID != "" && stored.SourceParentUUID != message.SourceParentUUID ||
-			stored.Timestamp != message.Timestamp.UTC().Format(time.RFC3339Nano) ||
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
