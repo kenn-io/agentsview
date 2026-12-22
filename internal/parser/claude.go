@@ -3695,7 +3695,7 @@ func isClaudeLocalCommand(content string) bool {
 	// Skill prompts put command-message first and expect a reply.
 	return strings.HasPrefix(text, "<command-name>") && isCommandEnvelope(text) ||
 		strings.HasPrefix(text, "<bash-input>") && strings.HasSuffix(text, "</bash-input>") ||
-		strings.HasPrefix(text, "<bash-stdout>") && strings.HasSuffix(text, "</bash-stdout>") ||
+		strings.HasPrefix(text, "<bash-stdout>") && (strings.HasSuffix(text, "</bash-stdout>") || strings.HasSuffix(text, "</bash-stderr>")) ||
 		strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>")
 }
 

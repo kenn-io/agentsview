@@ -878,6 +878,7 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 		{" <system-reminder>note</system-reminder> " + exit, SourceSubtypeLocalCommand},
 		{"<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", ""},
 		{"<bash-input>git status</bash-input>", SourceSubtypeLocalCommand},
+		{"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>", SourceSubtypeLocalCommand},
 		{"<bash-stdout>clean</bash-stdout>", SourceSubtypeLocalCommand},
 		{"<bash-stderr>failed</bash-stderr>", SourceSubtypeLocalCommand},
 		{"<ide_opened_file>main.go</ide_opened_file>" + exit, SourceSubtypeLocalCommand},

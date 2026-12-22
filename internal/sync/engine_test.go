@@ -13023,6 +13023,9 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 			if tc.tail != "" {
 				b.AddClaudeUser(stamp, tc.tail)
 			}
+			if tc.name == "bash" {
+				b.AddClaudeUser(stamp, "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>")
+			}
 			dbtest.WriteTestFile(t, path, []byte(b.String()))
 			if tc.split {
 				require.NoError(t, fx.engine.SyncSingleSession("commands"))
