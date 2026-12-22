@@ -699,7 +699,11 @@ func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
 	pg, store := newRawIngestTestStore(t)
 	limits := rawsync.DefaultManifestLimits()
 	sourceKey := rawIngestIncompressibleText(t, 1, 4096, sourceKeyAlphabet)
-	entryPath := rawIngestIncompressibleText(t, 2, limits.MaxPathBytes, entryPathAlphabet)
+	entryPath := []byte(rawIngestIncompressibleText(t, 2, limits.MaxPathBytes, entryPathAlphabet))
+	// Keep the full path at the byte limit with portable component lengths.
+	for i := 240; i < len(entryPath); i += 241 {
+		entryPath[i] = '/'
+	}
 	object := rawIngestObject(t, "a", 7)
 	commit := func(identity rawsync.AuthIdentity, captureID, parent string) rawsync.CommitResult {
 		t.Helper()
@@ -714,7 +718,7 @@ func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
 			CapturedAt:            rawIngestCapturedAt(),
 			Kind:                  rawsync.ManifestSnapshot,
 			Entries: []rawsync.Entry{{
-				Path:    entryPath,
+				Path:    string(entryPath),
 				Type:    "file",
 				Length:  object.Length,
 				Objects: []rawsync.ObjectRef{object},
@@ -745,14 +749,14 @@ func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
 		WHERE m.manifest_id = $1`, first.ManifestID,
 	).Scan(&storedSourceKey, &storedPath))
 	assert.Equal(t, sourceKey, storedSourceKey)
-	assert.Equal(t, entryPath, storedPath)
+	assert.Equal(t, string(entryPath), storedPath)
 }
 
 const (
 	sourceKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
 		"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
 	entryPathAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
-		"!\"#$%&'()*+,-;<=>?@[]^_`{|}~"
+		"!#$%&'()+,-;=@[]^_`{}~"
 )
 
 // rawIngestIncompressibleText returns deterministic pseudo-random text that
