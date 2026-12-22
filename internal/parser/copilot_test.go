@@ -237,13 +237,22 @@ func TestParseCopilotSession_ApplyPatch(t *testing.T) {
 		`{"type":"session.start","data":{"sessionId":"patch"}}`,
 		`{"type":"user.message","data":{"content":"Update files"}}`,
 		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"a","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** Delete File: b.go\n*** End Patch"},{"toolCallId":"b","name":"apply_patch","arguments":"invalid"}]}}`,
+		`{"type":"tool.execution_start","data":{"toolCallId":"a"}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"a","success":false,"error":{"message":"denied"}}}`,
 	)
-	_, msgs := parseAndValidateHelper(t, path, "m", 2)
+	_, msgs := parseAndValidateHelper(t, path, "m", 3)
 	calls := msgs[1].ToolCalls
 	require.Len(t, calls, 3)
 	for i, want := range []string{"a.go", "b.go", ""} {
 		assert.Equal(t, want, calls[i].FilePath)
 	}
+	for _, call := range calls[:2] {
+		require.Len(t, call.ResultEvents, 2)
+		assert.Equal(t, "started", call.ResultEvents[0].Status)
+		assert.Equal(t, "errored", call.ResultEvents[1].Status)
+		assert.Equal(t, "denied", call.ResultEvents[1].Content)
+	}
+	assert.Empty(t, calls[2].ResultEvents)
 	assert.Equal(t, "b", calls[2].ToolUseID)
 }
 

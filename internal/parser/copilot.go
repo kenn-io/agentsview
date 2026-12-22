@@ -358,8 +358,8 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 	if trigger != "user-invoked" && parentID != "" {
 		if toolCallID, ok := b.skillCompleteEvents[parentID]; ok {
 			delete(b.skillCompleteEvents, parentID)
-			if call := b.findToolCall(toolCallID); call != nil && call.SkillName == "" {
-				call.SkillName = name
+			if calls := b.findToolCalls(toolCallID); len(calls) > 0 && calls[0].SkillName == "" {
+				calls[0].SkillName = name
 			}
 			return
 		}
@@ -391,15 +391,21 @@ func copilotResultText(result gjson.Result) string {
 	return result.Raw
 }
 
-func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall {
+func (b *copilotSessionBuilder) findToolCalls(toolCallID string) []*ParsedToolCall {
 	if toolCallID == "" {
 		return nil
 	}
 	for i := range slices.Backward(b.messages) {
-		for j := range b.messages[i].ToolCalls {
-			if b.messages[i].ToolCalls[j].ToolUseID == toolCallID {
-				return &b.messages[i].ToolCalls[j]
+		// One patch request produces a call for each file.
+		var matches []*ParsedToolCall
+		calls := b.messages[i].ToolCalls
+		for j := range calls {
+			if calls[j].ToolUseID == toolCallID {
+				matches = append(matches, &calls[j])
 			}
+		}
+		if len(matches) > 0 {
+			return matches
 		}
 	}
 	return nil
@@ -408,18 +414,21 @@ func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall 
 func (b *copilotSessionBuilder) appendToolExecutionEvent(
 	toolCallID, status, content string, ts time.Time,
 ) *ParsedToolCall {
-	call := b.findToolCall(toolCallID)
-	if call == nil {
+	calls := b.findToolCalls(toolCallID)
+	if len(calls) == 0 {
 		return nil
 	}
-	call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
+	event := ParsedToolResultEvent{
 		ToolUseID: toolCallID,
 		Source:    "tool_execution",
 		Status:    status,
 		Content:   content,
 		Timestamp: ts,
-	})
-	return call
+	}
+	for _, call := range calls {
+		call.ResultEvents = append(call.ResultEvents, event)
+	}
+	return calls[0]
 }
 
 func (b *copilotSessionBuilder) handleAssistantReasoning() {

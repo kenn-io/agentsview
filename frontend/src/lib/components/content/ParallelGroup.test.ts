@@ -24,6 +24,18 @@ afterEach(() => {
 });
 
 describe("ParallelGroup", () => {
+  it("renders both files from one patch request", async () => {
+    const component = mount(ParallelGroup, {
+      target: document.body,
+      props: {
+        toolCalls: [makeToolCall("patch"), { ...makeToolCall("patch"), call_index: 1 }],
+      },
+    });
+    await tick();
+    expect(document.querySelectorAll(".tool-block")).toHaveLength(2);
+    await unmount(component);
+  });
+
   it("shows only known timing rows", async () => {
     const callTimingByID = new Map<string, CallTiming>([
       [

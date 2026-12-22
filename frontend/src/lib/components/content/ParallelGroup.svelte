@@ -38,7 +38,7 @@
     {/if}
   </div>
   <div class="pg-members">
-    {#each toolCalls as toolCall, i (toolCall.tool_use_id || `idx:${i}`)}
+    {#each toolCalls as toolCall, i (`${toolCall.tool_use_id}:${i}`)}
       {@const ct = callTimingByID?.get(toolCall.tool_use_id ?? "")}
       {@const dur = ct?.duration_ms != null ? formatDuration(ct.duration_ms) : undefined}
       <ToolBlock {sessionId} {ordinal}

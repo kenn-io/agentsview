@@ -9,6 +9,30 @@ afterEach(() => {
 });
 
 describe("CallGroup measured timing", () => {
+  it("renders both files from one patch request", async () => {
+    const component = mount(CallGroup, {
+      target: document.body,
+      props: {
+        calls: ["a.go", "b.go"].map((input_preview, call_index) => ({
+          call_index,
+          tool_use_id: "patch",
+          tool_name: "apply_patch",
+          category: "Edit",
+          duration_ms: 2000,
+          is_parallel: true,
+          input_preview,
+        })),
+        barScalePct: () => 40,
+        onCallClick: vi.fn(),
+        onSubagentExpand: vi.fn(),
+        expandedSubagentIds: new Set<string>(),
+      },
+    });
+    await tick();
+    expect(document.querySelectorAll(".cd")).toHaveLength(2);
+    await unmount(component);
+  });
+
   it.each([false, true])("keeps parallel durations separate when live=%s", async (isLive) => {
     const calls: CallTiming[] = [
       {
