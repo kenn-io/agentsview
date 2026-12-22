@@ -717,8 +717,8 @@ const activityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
 const activityExprSQLite = "CAST(strftime('%s', " +
 	activityCoalesceSQLite + ") AS INTEGER)"
 
-const sidebarActivityExprSQLiteS = "COALESCE(" +
-	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)"
+var sidebarActivityExprSQLiteS = sqliteInstant("COALESCE(" +
+	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)")
 
 func sidebarStarredRootCTE(enabled bool) string {
 	if !enabled {
@@ -967,11 +967,7 @@ func (db *DB) GetSidebarSessionIndex(
 			INSTR(COALESCE(first_message, ''), '<teammate-message') > 0
 		FROM sessions
 		WHERE ` + where + `
-		ORDER BY COALESCE(
-			NULLIF(ended_at, ''),
-			NULLIF(started_at, ''),
-			created_at
-		) DESC, id DESC`
+		ORDER BY ` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC`
 
 	rows, err := db.getReader().QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1059,7 +1055,7 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 	cursorWhere := ""
 	if f.Cursor != "" {
 		cursorWhere = "WHERE (activity, id) < (" +
-			pageBuilder.Add(cur.EndedAt) + ", " +
+			sqliteInstant(pageBuilder.Add(cur.EndedAt)) + ", " +
 			pageBuilder.Add(cur.ID) + ")"
 	}
 	query := `
@@ -1113,10 +1109,10 @@ func sidebarRecentWhere(f SessionFilter) string {
 // Stale parent-index statistics can make SQLite scan all children once per
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
-	activity := SQLiteQueryDialect().cursorActivityExpr
+	activity := sqliteInstant(activityCoalesceSQLite)
 	bound, recentBound, rootBound := "", "", ""
 	if f.Cursor != "" {
-		bound = "bound(activity, id) AS (SELECT ?, ?),"
+		bound = "bound(activity, id) AS (SELECT " + sqliteInstant("?") + ", ?),"
 		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
 		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
 	}

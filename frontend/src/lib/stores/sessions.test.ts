@@ -4206,6 +4206,13 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
 }
 
 describe("buildSessionGroups", () => {
+  it("orders groups within a millisecond", () => {
+    const early = makeSession({ id: "early", ended_at: "2026-06-01T12:00:00.1231Z" });
+    const late = makeSession({ id: "late", ended_at: "2026-06-01T12:00:00.1234Z" });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+  });
+
   it("orders variable-width fractions by instant within and across groups", () => {
     const early = makeSession({
       id: "early",

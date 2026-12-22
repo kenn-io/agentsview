@@ -345,12 +345,12 @@ function statusSortKey(group: SessionGroup): number {
   return 6;
 }
 
-function groupFreshness(group: SessionGroup): number {
+function groupFreshness(group: SessionGroup): string {
   // The freshest activity across any member of the group. A
   // subagent child's recent write counts as the group's
   // freshness so a parent waiting on a running child is sorted
   // by the child's activity.
-  let best = -Infinity;
+  let best = "";
   for (const s of group.sessions) {
     const k = recencyKey(s);
     if (k > best) best = k;
