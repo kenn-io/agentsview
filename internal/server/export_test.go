@@ -463,12 +463,59 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 
 	assertContainsAll(t, out, []string{
 		"Fixing it.",
-		`<details class="tool-block tool-call"><summary>[Edit: cart.py]</summary>`,
+		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>`,
 		`<span class="diff-del">-discount=None`,
 		`<span class="diff-add">+discount=&lt;0&gt;</span>`,
+		`<div class="tool-section">Arguments</div>`,
 		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
+			`<div class="tool-section">Arguments</div>` +
+			`<pre><code>{&#34;command&#34;:&#34;pytest -q&#34;}</code></pre>` +
 			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
 	})
+}
+
+func TestGenerateExportHTML_MessageTextNeverPlacesToolOutput(t *testing.T) {
+	t.Parallel()
+	content := "[Read the docs](https://example.com) first:\n```\n[Bash]\n$ rm x\n```\n" +
+		"[Find: foo]\n[Bash]\n$ ls"
+	msgs := []db.Message{{
+		Role: "assistant", Content: content, HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "find", Category: "Read", ResultContent: "found foo"},
+			{ToolName: "Bash", Category: "Bash", ResultContent: "listing"},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content)+
+		`<details class="tool-block tool-call"><summary>[find]</summary>`+
+		`<div class="tool-section">Output</div><pre><code>found foo</code></pre></details>`+
+		`<details class="tool-block tool-call"><summary>[Bash]</summary>`+
+		`<div class="tool-section">Output</div><pre><code>listing</code></pre></details></div>`)
+}
+
+func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
+	t.Parallel()
+	lines := strings.Repeat("line\\n", 300)
+	long := strings.Repeat("x", 500)
+	msgs := []db.Message{{
+		Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{
+				ToolName: "Write", Category: "Write",
+				InputJSON: `{"file_path":"a.txt","content":"` + lines + `last-written-line"}`,
+			},
+			{
+				ToolName: "mcp__notes__save", Category: "Other",
+				InputJSON: `{"body":"` + long + `end-of-body"}`,
+			},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assertContainsAll(t, out, []string{"last-written-line", long + "end-of-body"})
 }
 
 func TestGenerateExportHTML_ThinkingOnlyClass(t *testing.T) {

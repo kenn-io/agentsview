@@ -395,8 +395,8 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
   font-size: 12px; color: var(--text-secondary);
 }
 .tool-call summary { cursor: pointer; }
-.message-content .tool-call pre { max-height: 400px; overflow: auto; }
-.tool-section { margin-top: 6px; font-weight: 600; }
+.message-content .tool-call pre { max-height: 400px; overflow: auto; white-space: pre-wrap; }
+.tool-section { margin-top: 16px; font-weight: 600; }
 .diff-add { color: #34d399; }
 .diff-del { color: #fb7185; }
 .diff-hunk { color: #9ca3af; }
@@ -676,10 +676,9 @@ func generateExportHTML(
 		if label != "" {
 			role = label
 			contentHTML = html.EscapeString(content)
-		} else if len(m.ToolCalls) > 0 {
-			contentHTML = formatToolMessageForExport(m)
 		} else {
-			contentHTML = formatContentForExport(content)
+			contentHTML = formatContentForExport(content) +
+				formatToolCallsForExport(m.ToolCalls)
 		}
 
 		data.Messages[i] = exportMessage{
@@ -856,54 +855,43 @@ func formatContentForExport(text string) string {
 	return s
 }
 
-// formatToolMessageForExport renders a message's tool calls where its labels
-// sit, from the same segments as the Markdown export.
-func formatToolMessageForExport(m db.Message) string {
+// formatToolCallsForExport renders one collapsed block per stored call. Each
+// block is built from its call alone, never from the message text.
+func formatToolCallsForExport(calls []db.ToolCall) string {
 	var b strings.Builder
-	for _, seg := range parseMarkdownSegments(m) {
-		switch seg.Type {
-		case markdownSegmentThinking:
-			fmt.Fprintf(&b, `<div class="thinking-block"><div class="thinking-label">Thinking</div>%s</div>`,
-				formatContentForExport(seg.Content))
-		case markdownSegmentCode:
-			fmt.Fprintf(&b, "<pre><code>%s</code></pre>", html.EscapeString(seg.Content))
-		case markdownSegmentSkill:
-			b.WriteString(formatContentForExport("[Skill: " + seg.Label + "]\n" + seg.Content))
-		case markdownSegmentTool:
-			writeExportToolCall(&b, seg)
-		default:
-			b.WriteString(formatContentForExport(seg.Content))
-		}
+	for _, tc := range calls {
+		writeExportToolCall(&b, tc)
 	}
 	return b.String()
 }
 
-func writeExportToolCall(b *strings.Builder, seg markdownSegment) {
-	header := seg.Header
-	if header == "" {
-		name, _ := markdownToolIdentity(seg)
-		header = "[" + name + "]"
-	}
-	tc := seg.ToolCall
-	if tc == nil {
-		fmt.Fprintf(b, `<div class="tool-block">%s</div>`,
-			html.EscapeString(strings.TrimSpace(header+"\n"+seg.Content)))
-		return
+func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
+	diff := EditDiff(tc.Category, tc.InputJSON, "", nil)
+	shown := diff
+	if shown == "" {
+		shown = markdownToolBody(markdownSegment{ToolCall: &tc})
 	}
 
-	diff := EditDiff(tc.Category, tc.InputJSON, "", nil)
-	input := cmp.Or(diff, markdownToolBody(seg), tc.InputJSON)
-	// A header without arguments says nothing while collapsed.
-	if !strings.Contains(header, ":") {
-		first, _, _ := strings.Cut(input, "\n")
-		header += " " + stringutil.TruncateRunes(first, 100, "…")
+	// The summary names the call's file, else the first line of its input.
+	var params map[string]any
+	_ = json.Unmarshal([]byte(tc.InputJSON), &params)
+	detail := firstString(params, "file_path", "path")
+	if detail == "" {
+		detail, _, _ = strings.Cut(cmp.Or(shown, tc.InputJSON), "\n")
 	}
+	summary := strings.TrimSpace("[" + tc.ToolName + "] " +
+		stringutil.TruncateRunes(detail, 100, "…"))
 	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>`,
-		html.EscapeString(header))
+		html.EscapeString(summary))
+
 	if diff != "" {
 		writeExportDiff(b, diff)
 	} else {
-		writeExportToolText(b, input)
+		writeExportToolText(b, shown)
+	}
+	if tc.InputJSON != "" && tc.InputJSON != shown {
+		b.WriteString(`<div class="tool-section">Arguments</div>`)
+		writeExportToolText(b, tc.InputJSON)
 	}
 	if tc.ResultContent != "" {
 		b.WriteString(`<div class="tool-section">Output</div>`)

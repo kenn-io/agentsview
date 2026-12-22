@@ -40,7 +40,6 @@ type markdownSegment struct {
 	Type     markdownSegmentType
 	Content  string
 	Label    string
-	Header   string // the tool label as the message text spells it
 	ToolName string
 	ToolCall *db.ToolCall
 }
@@ -832,7 +831,6 @@ func extractLegacyToolMatches(
 			Segment: markdownSegment{
 				Type:     markdownSegmentTool,
 				Label:    label,
-				Header:   text[start : start+loc[1]],
 				ToolName: normalized,
 				Content:  strings.TrimSpace(text[contentStart:end]),
 			},
