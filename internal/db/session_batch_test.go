@@ -349,7 +349,7 @@ func extendTestRevision(t *testing.T, d *DB, id string) string {
 
 func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 	const messagesQuery = `SELECT * FROM messages WHERE session_id = ? ORDER BY ordinal`
-	const untouchedQuery = `SELECT * FROM messages WHERE session_id = ? AND ordinal != 0 ORDER BY ordinal`
+	const untouchedQuery = `SELECT * FROM messages WHERE session_id = ? AND ordinal IN (1, 3) ORDER BY ordinal`
 	stored := []string{"cut short", "kept text", "", "same text"}
 	candidates := []string{"cut short and finished with quillword", "other text", "filled in", "same text"}
 	seed := func(t *testing.T, d *DB, id string) {
@@ -378,7 +378,7 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		}
 	}
 
-	t.Run("extends only strict prefixes", func(t *testing.T) {
+	t.Run("extends strict prefixes and fills blanks", func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
 		const id = "extend"
@@ -402,8 +402,9 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		require.Equal(t, candidates[0], after[0].Content)
 		require.Equal(t, len(candidates[0]), after[0].ContentLength)
 		require.Equal(t, "appended reply", after[4].Content)
-		require.Equal(t, untouched, fillTestSnapshot(t, d, untouchedQuery, id)[:3],
-			"non-prefix, empty and equal rows must stay byte-identical")
+		require.Equal(t, candidates[2], after[2].Content)
+		require.Equal(t, untouched, fillTestSnapshot(t, d, untouchedQuery, id),
+			"non-prefix and equal rows must stay byte-identical")
 		require.NotEqual(t, revBefore, extendTestRevision(t, d, id))
 
 		pins, err := d.ListPinnedMessages(ctx, id, "")
@@ -716,4 +717,35 @@ func TestUsageOnlyBatchWritesClearExistingFriction(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestCompleteLateReply(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "late"
+	m := asstMsg(id, 0, "")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	write()
+	m.Content, m.ContentLength = "answer", 6
+	m.HasToolUse = true
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a", ResultEvents: []ToolResultEvent{{Content: "done"}}}}
+	m.TokenUsage = []byte(`{"output_tokens":25}`)
+	m.OutputTokens, m.HasOutputTokens = 25, true
+	write()
+	write()
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "answer", rows[0].Content)
+	assert.True(t, rows[0].HasToolUse)
+	assert.Equal(t, []storedUsageCounters{{25, 0}}, readStoredUsageCounters(t, d, id))
+	require.Len(t, rows[0].ToolCalls, 1)
+	require.Len(t, rows[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)
 }
