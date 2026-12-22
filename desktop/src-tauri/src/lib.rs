@@ -1095,6 +1095,8 @@ const WEBVIEW_LIFECYCLE: &str = "
     window.addEventListener('pageshow', () => window.__AGENTSVIEW_LEAVING__ = false);
 ";
 
+const NAVIGATION_CANCELED: &str = "window.__AGENTSVIEW_LEAVING__ = false";
+
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
         // An older desktop can load a newer daemon's UI. Advertise the settings
@@ -1114,6 +1116,9 @@ fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlug
             if is_allowed_navigation_url(url, backend_port) {
                 return true;
             }
+            // WebView2 can fire beforeunload without a matching pageshow
+            // when we cancel navigation and keep the current page.
+            let _ = webview.eval(NAVIGATION_CANCELED);
             if is_allowed_external_open_url(url) {
                 if let Err(err) = webview
                     .app_handle()
@@ -7165,6 +7170,12 @@ agentsview running at http://127.0.0.1:18082
                 window.dispatchEvent(new Event('beforeunload'));
                 await check();
                 assert.equal(location.href, 'session');
+                {NAVIGATION_CANCELED};
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+
+                location.href = 'session';
+                window.dispatchEvent(new Event('beforeunload'));
                 window.dispatchEvent(new Event('pageshow'));
                 await check();
                 assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
