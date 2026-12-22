@@ -849,13 +849,15 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 }
 
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(240, 241)
+	assert.ElementsMatch(t, db.ScopedDataVersionProviders(239, 240), scope)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 		db.ScopedDataVersionProviders(239, 240))
-	scope := db.ScopedDataVersionProviders(163, 164)
+	waitScope := db.ScopedDataVersionProviders(163, 164)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
-		scope)
+		waitScope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
@@ -867,7 +869,7 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	source := filepath.Join(root, "rollout-"+id+".jsonl")
 	body := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-10-08T12:00:00Z"),
-		testjsonl.CodexMsgJSON("user", "wait for the script", "2026-10-08T12:00:01Z"),
+		testjsonl.CodexMsgJSON("user", "# AGENTS.md cleanup\nwait for the script", "2026-10-08T12:00:01Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("wait", "call_wait", map[string]any{
 			"cell_id": "6", "yield_time_ms": 30000, "max_tokens": 5000,
 		}, "2026-10-08T12:00:02Z"),
@@ -879,10 +881,10 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Simulate the previous parser, which dropped code-mode wait results.
+	// Simulate older parsers dropping the prompt and the wait result.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(
-			"DELETE FROM tool_result_events; UPDATE tool_calls SET result_content='', result_content_length=0; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d",
+			"DELETE FROM messages WHERE role='user'; DELETE FROM tool_result_events; UPDATE tool_calls SET result_content='', result_content_length=0; UPDATE sessions SET data_version=%d; PRAGMA user_version=%d",
 			version-1, version-1,
 		))
 		return err
@@ -898,6 +900,8 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 
 	messages, err := database.GetAllMessages(ctx, sessionID)
 	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "# AGENTS.md cleanup\nwait for the script", messages[0].Content)
 	var resultContent string
 	for _, message := range messages {
 		for _, call := range message.ToolCalls {

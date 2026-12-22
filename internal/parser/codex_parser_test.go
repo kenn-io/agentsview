@@ -4583,3 +4583,25 @@ func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
 	assert.Equal(t, 500, msgs[1].OutputTokens)
 	assert.Empty(t, msgs[2].TokenUsage)
 }
+
+func TestCodexImportedAgentsHeading(t *testing.T) {
+	lines := []string{testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly)}
+	for i, turn := range [][2]string{
+		{"List the docs.", "README.md and AGENTS.md."},
+		{"# AGENTS.md cleanup\nKeep both files and update the setup steps.", "I will keep both files."},
+	} {
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-%d"}}`, i+1),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"user_message","message":%q}}`, turn[0]),
+			testjsonl.CodexMsgJSON("user", turn[0], tsEarlyS1),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"agent_message","message":%q}}`, turn[1]),
+			testjsonl.CodexMsgJSON("assistant", turn[1], tsLate),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-%d"}}`, i+1),
+		)
+	}
+	sess, msgs := runCodexParserTest(t, "test.jsonl", testjsonl.JoinJSONL(lines...), false)
+	require.NotNil(t, sess)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "# AGENTS.md cleanup\nKeep both files and update the setup steps.", msgs[2].Content)
+}

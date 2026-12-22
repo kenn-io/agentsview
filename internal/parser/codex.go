@@ -3464,9 +3464,17 @@ func IsIncrementalFullParseFallback(err error) bool {
 		errors.Is(err, ErrClaudeIncrementalNeedsFullParse)
 }
 
+func hasCodexAgentsHeader(content string) bool {
+	heading, body, _ := strings.Cut(content, "\n")
+	// Older sessions use a bare heading without an instructions tag.
+	return strings.TrimSuffix(heading, "\r") == "# AGENTS.md" ||
+		(strings.HasPrefix(heading, "# AGENTS.md instructions") &&
+			strings.HasPrefix(strings.TrimSpace(body), "<INSTRUCTIONS>"))
+}
+
 func isCodexSystemMessage(content string) bool {
 	trimmed := strings.TrimSpace(content)
-	return strings.HasPrefix(content, "# AGENTS.md") ||
+	return hasCodexAgentsHeader(content) ||
 		strings.HasPrefix(content, "<environment_context>") ||
 		strings.HasPrefix(content, "<INSTRUCTIONS>") ||
 		isCodexTurnAbortedMessage(content) ||
@@ -3510,7 +3518,7 @@ func stripCodexSystemPrefix(content string) string {
 		trimmed := strings.TrimLeft(content, "\r\n")
 		var closeTag string
 		switch {
-		case strings.HasPrefix(trimmed, "# AGENTS.md"):
+		case hasCodexAgentsHeader(trimmed):
 			closeTag = "</INSTRUCTIONS>"
 		case strings.HasPrefix(trimmed, "<environment_context>"):
 			closeTag = "</environment_context>"
