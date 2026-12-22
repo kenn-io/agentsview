@@ -143,9 +143,9 @@ func TestParseQwenSession_CoalescesToolCallOnlyAssistants(t *testing.T) {
 
 	assert.Empty(t, a.TokenUsage)
 	assert.Equal(t, []ParsedUsageEvent{
-		{SessionID: sess.ID, MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:55Z", InputTokens: 100, OutputTokens: 10},
-		{SessionID: sess.ID, MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "other", OccurredAt: "2026-05-15T10:26:56Z", InputTokens: 150, CacheReadInputTokens: 50, OutputTokens: 20},
-		{SessionID: sess.ID, MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:57Z", InputTokens: 220, CacheReadInputTokens: 80, OutputTokens: 15},
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:55Z", InputTokens: 100, OutputTokens: 10},
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "other", OccurredAt: "2026-05-15T10:26:56Z", InputTokens: 150, CacheReadInputTokens: 50, OutputTokens: 20},
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:57Z", InputTokens: 220, CacheReadInputTokens: 80, OutputTokens: 15},
 	}, sess.UsageEvents)
 
 	// Tool calls from each iteration aggregate onto the coalesced turn.

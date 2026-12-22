@@ -1136,6 +1136,7 @@ func accumulateCacheTotals(
 			SELECT session_id, model, provider_id, token_usage, timestamp, ordinal, 0 AS event_id
 			FROM messages
 			WHERE session_id IN ` + ph + ` AND token_usage != ''
+				AND model != '' AND model != '<synthetic>'
 			UNION ALL
 			SELECT session_id, model, provider_id,
 			json_object('input_tokens', input_tokens, 'output_tokens', output_tokens,
@@ -1143,8 +1144,8 @@ func accumulateCacheTotals(
 				occurred_at, message_ordinal, id
 			FROM usage_events
 			WHERE session_id IN ` + ph + ` AND source = 'qwen'
+				AND model != '' AND model != '<synthetic>'
 		)
-		WHERE model NOT IN ('', '<synthetic>')
 		ORDER BY session_id, ordinal, event_id`
 	sqlRows, err := reader.QueryContext(ctx, q, append(args, args...)...)
 	if err != nil {

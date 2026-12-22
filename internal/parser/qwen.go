@@ -219,9 +219,6 @@ func parseQwenSession(
 			Mtime: info.ModTime().UnixNano(),
 		},
 	}
-	for i := range sess.UsageEvents {
-		sess.UsageEvents[i].SessionID = sess.ID
-	}
 	accumulateMessageTokenUsage(sess, messages)
 	return sess, messages, nil
 }
