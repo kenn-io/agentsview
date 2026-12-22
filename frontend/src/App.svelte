@@ -198,9 +198,13 @@
   $effect(() => {
     const ordinal = ui.pendingScrollOrdinal;
     const loading = messages.loading;
+    const loadedSession = messages.sessionId;
     const thinkingVisible = ui.isBlockVisible("thinking");
     untrack(() => {
       if (ordinal === null || ordinal === LAST_MESSAGE || loading || !messageListRef) return;
+      // A jump into another session is queued before that session loads.
+      const target = ui.pendingScrollSession;
+      if (target !== null && target !== loadedSession) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
       if (
