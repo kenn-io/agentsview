@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -345,6 +346,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 	}
 	// Recompute on copies so window-specific attribution never enters the memo.
 	var peers, rootPeers []string
+	rootFacts := sessionStatsFactsByID{}
 	for _, id := range ids {
 		if !shared[id] {
 			continue
@@ -352,6 +354,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		peers = append(peers, id)
 		if roots[id] {
 			rootPeers = append(rootPeers, id)
+			rootFacts[id] = &sessionStatsFacts{models: map[string]int64{}}
 		}
 		f := *facts.session(id)
 		f.models = map[string]int64{}
@@ -362,6 +365,8 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 	if err != nil {
 		return err
 	}
+	// Daily Usage counts a copied reply at its earliest time.
+	slices.SortStableFunc(rows, func(a, b usageScanRow) int { return cmp.Compare(a.ts, b.ts) })
 	if err := accumulateStatsUsage(rows, peers, facts, resolver, memo); err != nil {
 		return err
 	}
@@ -369,10 +374,6 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		return nil
 	}
 	// A subagent may own the response for model mix, but not root economics.
-	rootFacts := sessionStatsFactsByID{}
-	for _, id := range rootPeers {
-		rootFacts[id] = &sessionStatsFacts{models: map[string]int64{}}
-	}
 	rows = slices.DeleteFunc(rows, func(r usageScanRow) bool { return !roots[r.sessionID] })
 	if err := accumulateStatsUsage(rows, rootPeers, rootFacts, resolver, memo); err != nil {
 		return err

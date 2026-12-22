@@ -2000,6 +2000,10 @@ func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
 				msg := Message{SessionID: id, Role: "assistant", Timestamp: ts, Model: "test-model", OutputTokens: 200, TokenUsage: jsontext.Value(`{"output_tokens":200}`)}
 				if tc.agent == "pi" {
 					msg.SourceUUID = "reply"
+					if id == "fork" {
+						msg.OutputTokens = 300
+						msg.TokenUsage = jsontext.Value(`{"output_tokens":300}`)
+					}
 				} else {
 					msg.ClaudeMessageID = "response"
 					msg.ClaudeRequestID = "request"
