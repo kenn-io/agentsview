@@ -1671,7 +1671,7 @@ const SearchRebuildReason = "AgentsView is rebuilding its search index, which ca
 
 // ErrSearchRebuilding means search will work again once the pending index
 // rebuild finishes.
-var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes.")
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes")
 
 // FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
 func (db *DB) FTSUnavailableError(fallback error) error {
@@ -1679,6 +1679,19 @@ func (db *DB) FTSUnavailableError(fallback error) error {
 		return ErrSearchRebuilding
 	}
 	return fallback
+}
+
+func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicate, order string, args []any) {
+	if len(q.literals) != 0 {
+		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
+		predicate, args = q.where("COALESCE(m.dialogue_text, m.content)", "m.id", words)
+		if match := q.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, db.getReader()) {
+			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ? UNION ALL " + words + ")"
+			args = append(args, match, q.match)
+		}
+		return "messages m", predicate, "julianday((SELECT COALESCE(ended_at, started_at) FROM sessions WHERE id = m.session_id)) DESC, m.session_id, ", args
+	}
+	return q.table + " JOIN messages m ON m.id = " + q.table + ".rowid", q.table + ".content MATCH ?", q.table + ".rank, ", []any{q.match}
 }
 
 // searchContentFTS uses messages_fts for fast tokenized matching over
@@ -1727,6 +1740,7 @@ func (db *DB) searchContentFTS(
 	} else {
 		expr = nil
 	}
+	from, predicate, order, matchArgs := ftsQuery.contentSQL(ctx, db)
 	// Select the full content (not FTS snippet()) so the snippet is built in Go
 	// and secret redaction sees whole secrets rather than a pre-truncated window.
 	query := fmt.Sprintf(`
@@ -1734,14 +1748,12 @@ func (db *DB) searchContentFTS(
 			s.transcript_revision, 'message', m.role, '',
 			m.ordinal, COALESCE(m.timestamp,'') AS ts, COALESCE(m.dialogue_text, m.content) AS snippet,
 			%s AS term_hits, 0
-		FROM messages_fts
-		JOIN messages m ON m.id = messages_fts.rowid
-		JOIN sessions s ON s.id = m.session_id
-		WHERE messages_fts.content MATCH ? AND %s AND m.%s
-		ORDER BY rank ASC, m.ordinal ASC, m.id ASC
-		LIMIT ? OFFSET ?`, termHits, sysPred, scope)
+		FROM %s JOIN sessions s ON s.id = m.session_id
+		WHERE %s AND %s AND m.%s
+		ORDER BY %sm.ordinal ASC, m.id ASC
+		LIMIT ? OFFSET ?`, termHits, from, predicate, sysPred, scope, order)
 	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
-	args = append(args, ftsQuery.match)
+	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
 	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, func(body, hits string) string {
@@ -2548,22 +2560,20 @@ func (db *DB) fetchHybridFTSBatch(
 		return nil, err
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
+	from, predicate, order, args := ftsQuery.contentSQL(ctx, db)
+	snippet := "''" // SemanticSnippet locates literal terms in the full message.
+	if len(ftsQuery.literals) == 0 {
+		snippet = "snippet(" + ftsQuery.table + ", 0, '', '', '...', 32)"
+	}
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal,
-		       snippet(messages_fts, 0, '', '', '...', 32) AS snip
-		FROM messages_fts f JOIN messages m ON m.id = f.rowid
-		WHERE f.content MATCH ? AND m.role IN ('user','assistant')
-		  AND m.is_system = 0 AND %s
-		  AND m.%s
-		ORDER BY f.rank, m.id LIMIT ? OFFSET ?`,
-		SystemPrefixSQL("m.content", "m.role"), scope)
-	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
-
-	args := []any{ftsQuery.match}
+		SELECT m.session_id, m.ordinal, %s FROM %s
+		WHERE %s AND m.role IN ('user','assistant')
+		  AND m.is_system = 0 AND %s AND m.%s
+		ORDER BY %sm.id LIMIT ? OFFSET ?`,
+		snippet, from, predicate, SystemPrefixSQL("m.content", "m.role"), scope, order)
 	args = append(args, scopeArgs...)
-	args = append(args, k, offset)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.getReader().QueryContext(ctx, query, append(args, k, offset)...)
 	if err != nil {
 		return nil, classifyFTSError(fmt.Errorf("hybrid search fts leg: %w", err))
 	}
@@ -2574,6 +2584,9 @@ func (db *DB) fetchHybridFTSBatch(
 		var hit hybridDisplay
 		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
+		}
+		if len(ftsQuery.literals) > 0 {
+			hit.snippet = ftsQuery.snippetTerm
 		}
 		hits = append(hits, hit)
 	}

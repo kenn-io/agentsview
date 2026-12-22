@@ -886,7 +886,7 @@ func TestSessionSearchRebuilding(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes."}`))
+		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes"}`))
 	}))
 	t.Cleanup(ts.Close)
 	var stdout, stderr bytes.Buffer
