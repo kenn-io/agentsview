@@ -344,14 +344,15 @@ func TestMergeExportSessionsPricingTreatsOnlyComputedNoModelPagesAsNeutral(
 
 func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T) {
 	t.Parallel()
+	pattern := "kimi-k3"
 	base := &export.PricingBlock{
 		CostSource: export.CostSourceComputed,
 		Models: map[string]export.ModelPricingProvenance{
 			"kimi-for-coding": {
 				CostSource: export.CostSourceComputed,
 				Resolutions: []export.EffectiveModelRate{{
-					PricedModel: "kimi-k3",
-					CostSource:  export.CostSourceComputed,
+					PricedModel: "kimi-k3", MatchedPattern: &pattern,
+					CostSource: export.CostSourceComputed,
 				}},
 			},
 		},
@@ -367,8 +368,13 @@ func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T
 						CostSource:  export.CostSourceComputed,
 					},
 					{
-						PricedModel: "kimi-k3",
-						CostSource:  export.CostSourceReported,
+						PricedModel: "kimi-k3", MatchedPattern: &pattern,
+						CostSource: export.CostSourceReported,
+					},
+					{
+						PricedModel: "kimi-k3", MatchedPattern: &pattern,
+						CostSource:           export.CostSourceComputed,
+						StandardRateEstimate: true,
 					},
 				},
 			},
@@ -380,14 +386,17 @@ func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T
 	require.Contains(t, got.Models, "kimi-for-coding")
 	provenance := got.Models["kimi-for-coding"]
 	assert.Equal(t, export.CostSourceMixed, provenance.CostSource)
-	require.Len(t, provenance.Resolutions, 2)
+	require.Len(t, provenance.Resolutions, 3)
 	assert.Equal(t, "kimi-k3", provenance.Resolutions[0].PricedModel)
 	assert.Equal(t, export.CostSourceMixed,
 		provenance.Resolutions[0].CostSource)
 	assert.Equal(t, "moonshot/kimi-k2.6",
-		provenance.Resolutions[1].PricedModel)
+		provenance.Resolutions[2].PricedModel)
 	assert.Equal(t, export.CostSourceComputed,
-		provenance.Resolutions[1].CostSource)
+		provenance.Resolutions[2].CostSource)
+	assert.False(t, provenance.Resolutions[0].StandardRateEstimate)
+	assert.Equal(t, "kimi-k3", provenance.Resolutions[1].PricedModel)
+	assert.True(t, provenance.Resolutions[1].StandardRateEstimate)
 }
 
 func TestMergeExportSessionsModelRateSumsPricingApplications(t *testing.T) {
@@ -1937,17 +1946,4 @@ func TestExportSessionsFieldsRejectsConflicts(t *testing.T) {
 		require.ErrorContains(t, err, tc.want, tc.args)
 		assert.Empty(t, stdout)
 	}
-}
-
-func TestMergeExportSessionsStandardRateEstimate(t *testing.T) {
-	standard := export.EffectiveModelRate{PricedModel: "opus"}
-	estimate := standard
-	estimate.StandardRateEstimate = true
-	got := mergeExportSessionsModelProvenanceInPlace(
-		export.ModelPricingProvenance{Resolutions: []export.EffectiveModelRate{standard}},
-		export.ModelPricingProvenance{Resolutions: []export.EffectiveModelRate{estimate}},
-	)
-	require.Len(t, got.Resolutions, 2)
-	assert.False(t, got.Resolutions[0].StandardRateEstimate)
-	assert.True(t, got.Resolutions[1].StandardRateEstimate)
 }

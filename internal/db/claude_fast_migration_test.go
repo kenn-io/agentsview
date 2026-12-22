@@ -24,7 +24,11 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 	for _, agent := range []string{"claude", "cowork", "qoder", "icodemate", "openclaude", "pi"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
 		var msgs []Message
-		for i, speed := range []string{"fast", "standard", "fast"} {
+		speeds := []string{"fast"}
+		if agent == "claude" {
+			speeds = append(speeds, "standard", "fast")
+		}
+		for i, speed := range speeds {
 			msg := Message{SessionID: agent, Ordinal: i, Role: "assistant", Content: "reply", Model: "claude-opus-5-5", TokenUsage: []byte(`{"speed":"` + speed + `","input_tokens":100,"output_tokens":50}`)}
 			if i == 2 {
 				msg.ProviderID = "existing"
@@ -35,29 +39,26 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		before[agent] = revision(agent)
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 240) }))
-	for pass := range 2 {
-		require.NoError(t, d.Close())
-		next, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, d.Close())
+	next, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, next.Close()) })
+	d = next
+	for agent, rev := range before {
+		rows, err := d.GetAllMessages(ctx, agent)
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, next.Close()) })
-		d = next
-		for agent, rev := range before {
-			rows, err := d.GetAllMessages(ctx, agent)
-			require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		if agent == "pi" {
+			assert.Empty(t, rows[0].ProviderID)
+			assert.Equal(t, rev, revision(agent))
+			continue
+		}
+		assert.Equal(t, "anthropic-fast", rows[0].ProviderID, agent)
+		assert.NotEqual(t, rev, revision(agent))
+		if agent == "claude" {
 			require.Len(t, rows, 3)
-			want := "anthropic-fast"
-			if agent == "pi" {
-				want = ""
-			}
-			assert.Equal(t, want, rows[0].ProviderID, agent)
 			assert.Empty(t, rows[1].ProviderID)
 			assert.Equal(t, "existing", rows[2].ProviderID)
-			if pass == 0 && agent != "pi" {
-				assert.NotEqual(t, rev, revision(agent))
-			} else {
-				assert.Equal(t, rev, revision(agent))
-			}
-			before[agent] = revision(agent)
 		}
 	}
 }

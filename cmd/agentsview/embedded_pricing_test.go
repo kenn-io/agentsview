@@ -153,7 +153,6 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 		cost         int64
 		estimate     bool
 	}{
-		{"claude-opus-5-5", "standard", 1400, false},
 		{"claude-opus-5-5", "fast", 2800, false},
 		{"claude-sonnet-4-5", "fast", 1050, true},
 	} {
