@@ -356,8 +356,7 @@ func TestCodexForkAppendDropsInheritedUsage(t *testing.T) {
 // Once the parent arrives, that count stays uncounted, while a later count
 // the child produced keeps its usage even after the source loses it.
 func TestCodexForkRecoveredParentDropsInheritedUsage(t *testing.T) {
-	const parent = "11111111-1111-4111-8111-111111111111"
-	const child = "22222222-2222-4222-8222-222222222222"
+	const parent, child = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	const ts = "2026-09-01T10:00:00Z"
 	count := `{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"input_tokens":100,"output_tokens":17,"total_tokens":117}}}}`
 	own := `{"timestamp":"2026-09-01T10:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":5},"total_token_usage":{"input_tokens":120,"output_tokens":22,"total_tokens":142}}}}`
@@ -370,6 +369,7 @@ func TestCodexForkRecoveredParentDropsInheritedUsage(t *testing.T) {
 		want  int
 	}{
 		{"unanswered", unanswered, 0},
+		{"child count on reused line", append(slices.Clone(unanswered[:3]), own), 5},
 		{"child usage outlives truncation", append(slices.Clone(unanswered), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "next-turn", ts), testjsonl.CodexMsgJSON("user", "again", ts), own), 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

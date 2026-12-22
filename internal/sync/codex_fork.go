@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // Keep local reconciliation metadata out of immutable hosted ingest payloads.
@@ -464,9 +465,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if !retainMessage {
 			continue
 		}
-		// A usage-only row saved before the parent was readable holds the
-		// count this parse dropped as copied parent usage.
-		if info.InheritedUsageLine > 0 && old.Origin.Line == info.InheritedUsageLine && m.Content == "" && len(m.ToolCalls) == 0 {
+		if matchesInheritedUsage(info.InheritedUsage, old, m) {
 			continue
 		}
 		// Remove only records positively identified as inherited replay. Source
@@ -754,4 +753,15 @@ func codexForkSummaryParticipant(event db.ToolResultEvent, index int) db.CodexFo
 		EventIndex: index, AgentID: event.AgentID, Source: event.Source,
 		Status: event.Status, Timestamp: event.Timestamp, ContentLength: event.ContentLength,
 	}
+}
+
+func matchesInheritedUsage(dropped *parser.ParsedMessage, old db.CodexForkMessage, m db.Message) bool {
+	if dropped == nil || old.Origin != dropped.CodexOrigin || m.Timestamp != timeutil.Format(dropped.Timestamp) || m.Content != "" || len(m.ToolCalls) != 0 {
+		return false
+	}
+	usage := m.TokenUsage
+	if old.Provisional && old.PendingUsage != nil {
+		usage = old.PendingUsage.TokenUsage
+	}
+	return slices.Equal(usage, dropped.TokenUsage)
 }

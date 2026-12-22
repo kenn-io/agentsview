@@ -85,7 +85,7 @@ type codexSessionBuilder struct {
 	parentHistory               codexParentHistory
 	usageHistory                codexParentHistory
 	usageThread                 string
-	inheritedUsageLine          int
+	inheritedUsage              *ParsedMessage
 	historyEndByte              int64
 	historyEndOrdinal           int
 	firstMessage                string
@@ -1166,14 +1166,14 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 			b.unattachedTokenUsage = true
 			return
 		}
-		// No row in this turn can take the usage, for example after
-		// encrypted-only reasoning or a compaction request. Keep it as a
-		// hidden usage-only row instead of dropping it.
+		// Keep unattached child usage on a hidden row.
 		if info != "" && b.inheritedTokenCount(info) {
-			b.inheritedUsageLine = b.sourceLine
+			b.inheritedUsage = b.unattachedUsage(raw)
 			return
 		}
-		b.appendUsageOnlyMessage(raw)
+		if msg, ok := usageOnlyMessage(*b.unattachedUsage(raw)); ok {
+			b.sink.AppendMessage(msg)
+		}
 		return
 	}
 	msg := ParsedMessage{}
@@ -1258,9 +1258,7 @@ func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
 	return false
 }
 
-// appendUsageOnlyMessage appends the hidden row that carries token usage no
-// assistant message in the current turn can take.
-func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
+func (b *codexSessionBuilder) unattachedUsage(raw string) *ParsedMessage {
 	msg := ParsedMessage{
 		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 		Timestamp:       b.sourceTimestamp,
@@ -1269,9 +1267,7 @@ func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
 		ProviderID:      b.serviceTierProviderID,
 	}
 	applyCodexTokenUsage(&msg, raw)
-	if msg, ok := usageOnlyMessage(msg); ok {
-		b.sink.AppendMessage(msg)
-	}
+	return &msg
 }
 
 func (b *codexSessionBuilder) handleCollabAgentSpawnEnd(
@@ -3187,7 +3183,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	if b.forkGate.lineagePositive {
-		sess.CodexFork = &CodexForkInfo{ParentID: b.forkGate.parentSessionID, Resolved: b.forkGate.resolvedOnce, ParentTurns: b.parentHistory.turnIDs, TurnContexts: b.sourceTurnContexts, InheritedUsageLine: b.inheritedUsageLine}
+		sess.CodexFork = &CodexForkInfo{ParentID: b.forkGate.parentSessionID, Resolved: b.forkGate.resolvedOnce, ParentTurns: b.parentHistory.turnIDs, TurnContexts: b.sourceTurnContexts, InheritedUsage: b.inheritedUsage}
 	}
 	if err := accumulateMessageTokenUsageContext(ctx, sess, msgs); err != nil {
 		return nil, nil, codexCursorState{}, false, nil, "", "", err
