@@ -1,7 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -807,10 +807,10 @@ returns `503` with a JSON body that has an `error` field set to
 for local archives but can be tight for large shared datasets.
 
 Long-running routes are exempt from this deadline. They include session and
-content search, session statistics, usage summaries, comparisons, and top
-sessions, activity report sessions, Kata status, single-session sync, archive
-maintenance, friction reviews, and conversation export. Cancelling a search
-request stops its search. A reverse proxy may impose its own timeout.
+content search, session statistics, usage summaries, hourly usage, comparisons,
+and top sessions, activity report sessions, Kata status, single-session sync,
+archive maintenance, friction reviews, and conversation export. Cancelling a
+search request stops its search. A reverse proxy may impose its own timeout.
 
 To raise the deadline, pass `--write-timeout` with a Go duration. Both the local
 SQLite server and the PostgreSQL read server accept this flag:

@@ -330,6 +330,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `assets_max_mb` | Maximum size in MiB of the image files in `assets/` (default `0`, disabled). When exceeded, AgentsView deletes images whose newest referencing message is oldest until usage reaches 90% of the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. Restart after changing. See [image storage](/docs/data/#ingest-time-image-offload). |
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
+| `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
 | `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
@@ -2885,9 +2886,11 @@ You can read digests, findings, and recurring patterns on the **Friction Log**
 page (`/friction`), with
 [`agentsview friction`](/docs/commands/#agentsview-friction), through the
 `/api/v1/friction` routes, or with the `get_friction_digest` and
-`list_friction_patterns` [MCP tools](/docs/mcp/). Run `agentsview friction run`
-to build missing days on demand. Because findings are heuristics, check the
-session before acting on one.
+`list_friction_patterns` [MCP tools](/docs/mcp/). Error groups are available
+through `agentsview friction groups`, `GET /api/v1/friction/groups`, and the
+`list_friction_error_groups` MCP tool. Run `agentsview friction run` to build
+missing days on demand. Because findings are heuristics, check the session
+before acting on one.
 
 To record a failure outside an agent session, run
 `agentsview diagnostics append` or call `POST /api/v1/diagnostics`. Friction
