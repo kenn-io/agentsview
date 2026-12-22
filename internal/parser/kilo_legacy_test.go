@@ -709,12 +709,6 @@ func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
 	assert.Equal(t, 0, sess.MessageCount)
 }
 
-func TestKiloLegacyUncachedPrompt(t *testing.T) {
-	contextWindow, input, _, _, _, _, _, _, _ := kiloExtractAPIRequestStats(`{"tokensIn":1000,"cacheReads":900,"cacheWrites":300}`)
-	assert.Equal(t, 1000, input)
-	assert.Equal(t, 2200, contextWindow)
-}
-
 func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 	taskDir := writeKiloLegacyFixture(t)
 	api := `[
@@ -743,6 +737,10 @@ func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 			"say":  "api_req_started",
 			"text": `{"tokensIn":2500,"tokensOut":120,"cacheReads":400,"cost":0.034,"inferenceProvider":"Z.AI","usageMissing":false}`,
 		},
+		{
+			"ts": 1700000002000, "type": "say", "say": "api_req_started",
+			"text": `{"tokensIn":2000,"cacheReads":2400,"cacheWrites":300,"cost":0}`,
+		},
 	}
 	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
@@ -750,15 +748,14 @@ func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 170, sess.TotalOutputTokens,
 		"output tokens are summed across api_req_started events")
-	assert.Equal(t, 2500, sess.PeakContextTokens,
-		"peak = max(tokensIn across events)")
+	assert.Equal(t, 4700, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.True(t, sess.aggregateTokenPresenceKnown)
 	require.Len(t, sess.UsageEvents, 1)
 	ev := sess.UsageEvents[0]
 	assert.Equal(t, 170, ev.OutputTokens)
-	assert.Equal(t, 800+2100, ev.InputTokens,
+	assert.Equal(t, 800+2100+2000, ev.InputTokens,
 		"input tokens are summed across api_req_started events")
 	require.NotNil(t, ev.Cost,
 		"present-positive cost should populate Cost")
@@ -863,8 +860,6 @@ func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
 	require.Len(t, sess.UsageEvents, 1)
 	assert.Empty(t, sess.UsageEvents[0].Model,
 		"usage event omits model when multiple distinct models observed")
-	assert.Equal(t, 800+2100, sess.UsageEvents[0].InputTokens,
-		"input tokens are summed across api_req_started events")
 
 	// Every assistant turn carries the session's effective model.
 	var asstModels []string

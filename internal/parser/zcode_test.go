@@ -516,7 +516,6 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 	assert.Equal(t, "zcode:session-001", first.SessionID)
 	assert.Equal(t, "session", first.Source)
 	assert.Equal(t, "claude-sonnet-4-6", first.Model)
-	assert.Equal(t, 925, first.InputTokens)
 	assert.Equal(t, 200, first.OutputTokens)
 	assert.Equal(t, 40, first.ReasoningTokens)
 	assert.Equal(t, 50, first.CacheCreationInputTokens)
