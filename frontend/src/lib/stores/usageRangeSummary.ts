@@ -38,6 +38,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;
@@ -46,8 +47,9 @@ export function summaryForDateRange(
       projectTotals.set(item.project_key, total);
     }
 
+    for (const model of day.unpricedModels ?? []) unpriced.add(model);
     for (const item of day.modelBreakdowns ?? []) {
-      if (item.unpriced) unpriced.add(item.modelName);
+      if (item.unpriced && !day.unpricedModels) unpriced.add(item.modelName);
       const total = modelTotals.get(item.modelName) ?? {
         model: item.modelName,
         inputTokens: 0,
@@ -73,6 +75,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;
@@ -95,6 +98,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;

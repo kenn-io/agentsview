@@ -1707,7 +1707,7 @@ func dailyUsageAmounts(
 			inputTok, cacheCrTok, cacheRdTok,
 		)
 	}
-	unpriced = priced.Reported == 0 && !priced.lookup.OK
+	unpriced = priced.Reported == 0 && !priced.lookup.OK && HasUsageTokens(inputTok, outputTok, int(fact.ReasoningTokens), cacheCrTok, cacheRdTok)
 	cost = priced.Cost
 	savings = priced.Savings
 	return
@@ -1856,6 +1856,8 @@ WHERE id IN (` + strings.Join(placeholders, ",") + `)`
 
 // DailyUsageEntry holds token counts and cost for one day.
 type DailyUsageEntry struct {
+	// Preserve original names when model breakdowns are grouped.
+	UnpricedModels      []string           `json:"unpricedModels,omitempty"`
 	Date                string             `json:"date"`
 	InputTokens         int                `json:"inputTokens"`
 	OutputTokens        int                `json:"outputTokens"`
@@ -1896,7 +1898,7 @@ func (e DailyUsageEntry) MarshalJSON() ([]byte, error) {
 
 // ModelBreakdown holds per-model token and cost breakdown.
 type ModelBreakdown struct {
-	Unpriced            bool        `json:"unpriced,omitempty"`
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ModelName           string      `json:"modelName"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -1907,6 +1909,7 @@ type ModelBreakdown struct {
 
 // ProjectBreakdown is the per-project slice of a day's usage.
 type ProjectBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -1918,6 +1921,7 @@ type ProjectBreakdown struct {
 
 // AgentBreakdown is the per-agent slice of a day's usage.
 type AgentBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -1938,6 +1942,7 @@ type MachineBreakdown struct {
 
 // BranchBreakdown is keyed by the raw (project, branch) pair.
 type BranchBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -2532,8 +2537,8 @@ func (db *DB) getDailyUsageLegacy(
 		b.CacheCr += cacheCrTok
 		b.CacheRd += cacheRdTok
 
-		if missing && (r.reasoningTokens != 0 || inputTok != 0 || outputTok != 0 || cacheCrTok != 0 || cacheRdTok != 0) {
-			unpriced.Add(r.sessionID, key.date, key.model)
+		if missing {
+			unpriced.Add(r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {
@@ -2743,6 +2748,7 @@ func (db *DB) getDailyUsageLegacy(
 			return DailyUsageResult{}, err
 		}
 		projectRows := DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+		namesWithoutPrices := unpriced.Mark(daily)
 		SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 		daily = projectRows.Daily
 		sessionCounts = projectRows.SessionCounts
@@ -2756,7 +2762,7 @@ func (db *DB) getDailyUsageLegacy(
 			Pricing:        &pricingBlock,
 			Projects:       export.ProjectMapForWire(projects),
 			Daily:          daily,
-			UnpricedModels: unpriced.Mark(daily),
+			UnpricedModels: namesWithoutPrices,
 			Totals:         totals,
 			SessionCounts:  sessionCounts,
 		}, nil
@@ -2987,6 +2993,7 @@ func (db *DB) getDailyUsageLegacy(
 		return DailyUsageResult{}, err
 	}
 	projectRows := DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+	namesWithoutPrices := unpriced.Mark(daily)
 	SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 	daily = projectRows.Daily
 	sessionCounts = projectRows.SessionCounts
@@ -3000,7 +3007,7 @@ func (db *DB) getDailyUsageLegacy(
 		Pricing:        &pricingBlock,
 		Projects:       export.ProjectMapForWire(projects),
 		Daily:          daily,
-		UnpricedModels: unpriced.Mark(daily),
+		UnpricedModels: namesWithoutPrices,
 		Totals:         totals,
 		SessionCounts:  sessionCounts,
 	}, nil
@@ -3008,6 +3015,7 @@ func (db *DB) getDailyUsageLegacy(
 
 // TopSessionEntry is one row in the "top sessions by cost" result.
 type TopSessionEntry struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Machine             string      `json:"machine,omitempty"`
 	GroupKey            string      `json:"groupKey,omitempty"`
 	SessionName         string      `json:"-"`
@@ -3087,6 +3095,7 @@ func GroupTopSessions(entries []TopSessionEntry, limit int, sortBy string, token
 }
 
 func addTopSessionTotals(dst *TopSessionEntry, src TopSessionEntry) error {
+	dst.Unpriced = dst.Unpriced || src.Unpriced
 	dst.InputTokens += src.InputTokens
 	dst.OutputTokens += src.OutputTokens
 	dst.CacheCreationTokens += src.CacheCreationTokens
@@ -3188,6 +3197,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 	loc := f.Location()
 
 	type sessAccum struct {
+		unpriced          bool
 		inputTokens       int
 		outputTokens      int
 		cacheCreateTokens int
@@ -3228,7 +3238,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, _, priceErr := dailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, missing, priceErr := dailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}
@@ -3239,6 +3249,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			accum[r.sessionID] = sa
 			order = append(order, r.sessionID)
 		}
+		sa.unpriced = sa.unpriced || missing
 		sa.inputTokens += inputTok
 		sa.outputTokens += outputTok
 		sa.cacheCreateTokens += cacheCrTok
@@ -3265,6 +3276,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			continue
 		}
 		result = append(result, TopSessionEntry{
+			Unpriced:            sa.unpriced && sa.authoritativeCost == nil,
 			SessionID:           id,
 			DisplayName:         id,
 			InputTokens:         sa.inputTokens,
@@ -3988,32 +4000,57 @@ func MirrorPricingRows(
 
 // UnpricedUsage tracks missing rates until session totals are known.
 // Drop sessions with a reported total before marking the daily rows.
-type UnpricedUsage map[string]map[unpricedDayModel]struct{}
-type unpricedDayModel struct{ date, model string }
+type UnpricedUsage map[string]map[unpricedBucket]struct{}
+type unpricedBucket struct {
+	date, model, project, agent, branch string
+	attributed                          bool
+}
 
-func (u UnpricedUsage) Add(session, date, model string) {
+func (u UnpricedUsage) Add(session, date, model, project, agent, branch string, attributed bool) {
 	if u[session] == nil {
-		u[session] = make(map[unpricedDayModel]struct{})
+		u[session] = make(map[unpricedBucket]struct{})
 	}
-	u[session][unpricedDayModel{date, model}] = struct{}{}
+	u[session][unpricedBucket{date, model, project, agent, branch, attributed}] = struct{}{}
 }
 
 func (u UnpricedUsage) Mark(daily []DailyUsageEntry) []string {
 	if len(u) == 0 {
 		return nil
 	}
-	rows := map[unpricedDayModel]bool{}
+	type row struct{ date, name string }
+	type branch struct{ date, project, name string }
+	models, projects, agents := map[row]bool{}, map[row]bool{}, map[row]bool{}
+	branches := map[branch]bool{}
 	names := map[string]bool{}
 	for _, session := range u {
-		for key := range session {
-			rows[key] = true
-			names[key.model] = true
+		for k := range session {
+			names[k.model] = true
+			models[row{k.date, k.model}] = true
+			projects[row{k.date, k.project}] = true
+			agents[row{k.date, k.agent}] = true
+			if k.attributed {
+				branches[branch{k.date, k.project, k.branch}] = true
+			}
 		}
 	}
-	for _, day := range daily {
-		for i, row := range day.ModelBreakdowns {
-			day.ModelBreakdowns[i].Unpriced = rows[unpricedDayModel{day.Date, row.ModelName}]
+	for _, d := range daily {
+		for i, b := range d.ModelBreakdowns {
+			d.ModelBreakdowns[i].Unpriced = models[row{d.Date, b.ModelName}]
+		}
+		for i, b := range d.ProjectBreakdowns {
+			d.ProjectBreakdowns[i].Unpriced = projects[row{d.Date, b.Project}]
+		}
+		for i, b := range d.AgentBreakdowns {
+			d.AgentBreakdowns[i].Unpriced = agents[row{d.Date, b.Agent}]
+		}
+		for i, b := range d.BranchBreakdowns {
+			d.BranchBreakdowns[i].Unpriced = branches[branch{d.Date, b.Project, b.Branch}]
 		}
 	}
 	return SortedKeys(names)
+}
+
+// HasUsageTokens excludes cost-only rows and web-search fees.
+func HasUsageTokens[T int | int64](input, output, reasoning, write, read T) bool {
+	return input != 0 || output != 0 || reasoning != 0 || write != 0 || read != 0
 }

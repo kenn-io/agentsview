@@ -2499,6 +2499,14 @@ func TestUnpricedUsageOutput(t *testing.T) {
 	assert.Regexp(t, `TOTAL.*unpriced: custom`, out.String())
 	assert.Regexp(t, `custom.*n/a`, out.String())
 	assert.Regexp(t, `free.*\$0.00`, out.String())
+	raw, err := json.Marshal(usageDailyDocument{DailyUsageResult: result})
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(raw), `"unpriced":true`))
+	assert.NotContains(t, string(raw), `"unpriced":false`)
+	result.Daily[0].ModelBreakdowns = result.Daily[0].ModelBreakdowns[:1]
+	out.Reset()
+	require.NoError(t, printDailyTable(&out, result, false))
+	assert.Regexp(t, `2026-05-20.*n/a`, out.String())
 	for agent, want := range map[string]string{"": "$0.00 today (unpriced: custom)", "claude": "$0.00 today (claude; unpriced: custom)"} {
 		out.Reset()
 		require.NoError(t, printUsageStatusline(&out, result, agent))

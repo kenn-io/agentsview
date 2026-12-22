@@ -305,6 +305,7 @@ func mergeResolvedProjectLabels(raw string, resolved []string) []string {
 
 // ProjectTotal holds range-wide token and cost totals per project.
 type ProjectTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -330,6 +331,7 @@ type ModelTotal struct {
 
 // AgentTotal holds range-wide token and cost totals per agent.
 type AgentTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -340,6 +342,7 @@ type AgentTotal struct {
 
 // BranchTotal holds range-wide token and cost totals per (project, branch).
 type BranchTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -651,6 +654,7 @@ func foldProjectTotals(daily []db.DailyUsageEntry) ([]ProjectTotal, error) {
 				}
 				m[pb.ProjectKey] = pt
 			}
+			pt.Unpriced = pt.Unpriced || pb.Unpriced
 			pt.InputTokens += pb.InputTokens
 			pt.OutputTokens += pb.OutputTokens
 			pt.CacheCreationTokens += pb.CacheCreationTokens
@@ -734,6 +738,7 @@ func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentT
 				entry = &AgentTotal{Agent: ab.Agent}
 				m[ab.Agent] = entry
 			}
+			entry.Unpriced = entry.Unpriced || ab.Unpriced
 			entry.InputTokens += ab.InputTokens
 			entry.OutputTokens += ab.OutputTokens
 			entry.CacheCreationTokens += ab.CacheCreationTokens
@@ -774,6 +779,7 @@ func foldBranchTotals(daily []db.DailyUsageEntry) ([]BranchTotal, error) {
 				}
 				m[k] = bt
 			}
+			bt.Unpriced = bt.Unpriced || bb.Unpriced
 			bt.InputTokens += bb.InputTokens
 			bt.OutputTokens += bb.OutputTokens
 			bt.CacheCreationTokens += bb.CacheCreationTokens

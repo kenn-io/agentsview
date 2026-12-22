@@ -32630,6 +32630,7 @@ type DBAgentBreakdown struct {
 	Cost                MoneyMoney `json:"cost"`
 	InputTokens         int64      `json:"inputTokens"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBAgentBreakdown) Validate() error {
@@ -32657,6 +32658,7 @@ type DBBranchBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBBranchBreakdown) Validate() error {
@@ -33205,6 +33207,7 @@ type DBProjectBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBProjectBreakdown) Validate() error {

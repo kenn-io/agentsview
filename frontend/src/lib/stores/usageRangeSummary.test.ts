@@ -176,3 +176,23 @@ it("lists only unpriced models in the selection", () => {
   );
   expect(summaryForDateRange(source, "2024-01-02", "2024-01-03").unpricedModels).toEqual(["b"]);
 });
+
+it("keeps raw names and unpriced attribution in a grouped selection", () => {
+  const source = window();
+  const row = { ...tokens(1, 0), cost: { microdollars: 0 }, unpriced: true };
+  source.daily = [
+    day({
+      date: "2024-01-02",
+      unpricedModels: ["custom"],
+      modelBreakdowns: [{ ...row, modelName: "group" }],
+      projectBreakdowns: [{ ...row, project_key: "p", project: "project" }],
+      agentBreakdowns: [{ ...row, agent: "agent" }],
+      branchBreakdowns: [{ ...row, project_key: "p", project: "project", branch: "main" }],
+    }),
+  ];
+  const result = summaryForDateRange(source, "2024-01-02", "2024-01-02");
+  expect(result.unpricedModels).toEqual(["custom"]);
+  expect(result.projectTotals[0]?.unpriced).toBe(true);
+  expect(result.agentTotals[0]?.unpriced).toBe(true);
+  expect(result.branchTotals[0]?.unpriced).toBe(true);
+});

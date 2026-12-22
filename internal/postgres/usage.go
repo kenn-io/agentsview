@@ -1110,7 +1110,7 @@ func pgDailyUsageAmounts(
 		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing pg cache savings for model %q: %w", r.model, err)
 	}
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !reported.Valid && !lookup.OK, nil
+	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !reported.Valid && !lookup.OK && db.HasUsageTokens(inputTok, outputTok, reasoningTok, cacheCrTok, cacheRdTok), nil
 }
 
 func pgDailyUsageRowFact(r pgDailyUsageScanRow) usagefacts.Fact {
@@ -1802,8 +1802,8 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		b.cacheCr += cacheCrTok
 		b.cacheRd += cacheRdTok
 
-		if missing && (r.reasoningTokens != 0 || inputTok != 0 || outputTok != 0 || cacheCrTok != 0 || cacheRdTok != 0) {
-			unpriced.Add(r.sessionID, key.date, key.model)
+		if missing {
+			unpriced.Add(r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {
@@ -2034,6 +2034,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			return db.DailyUsageResult{}, err
 		}
 		projectRows := db.DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+		namesWithoutPrices := unpriced.Mark(daily)
 		db.SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 		daily = projectRows.Daily
 		sessionCounts = projectRows.SessionCounts
@@ -2047,7 +2048,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			Pricing:        &pricingBlock,
 			Projects:       export.ProjectMapForWire(projects),
 			Daily:          daily,
-			UnpricedModels: unpriced.Mark(daily),
+			UnpricedModels: namesWithoutPrices,
 			Totals:         totals,
 			SessionCounts:  sessionCounts,
 		}, nil
@@ -2270,6 +2271,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		return db.DailyUsageResult{}, err
 	}
 	projectRows := db.DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+	namesWithoutPrices := unpriced.Mark(daily)
 	db.SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 	daily = projectRows.Daily
 	sessionCounts = projectRows.SessionCounts
@@ -2283,7 +2285,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		Pricing:        &pricingBlock,
 		Projects:       export.ProjectMapForWire(projects),
 		Daily:          daily,
-		UnpricedModels: unpriced.Mark(daily),
+		UnpricedModels: namesWithoutPrices,
 		Totals:         totals,
 		SessionCounts:  sessionCounts,
 	}
@@ -2454,6 +2456,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 
 	loc := f.Location()
 	type sessAccum struct {
+		unpriced          bool
 		inputTokens       int
 		outputTokens      int
 		cacheCreateTokens int
@@ -2494,7 +2497,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, _, priceErr := pgDailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, missing, priceErr := pgDailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}
@@ -2505,6 +2508,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 			accum[r.sessionID] = sa
 			order = append(order, r.sessionID)
 		}
+		sa.unpriced = sa.unpriced || missing
 		sa.inputTokens += inputTok
 		sa.outputTokens += outputTok
 		sa.cacheCreateTokens += cacheCrTok
@@ -2531,6 +2535,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 			continue
 		}
 		result = append(result, db.TopSessionEntry{
+			Unpriced:  sa.unpriced && sa.authoritativeCost == nil,
 			SessionID: id, DisplayName: id,
 			Project: sa.entry.Project, Agent: sa.entry.Agent,
 			GroupKey: sa.entry.GroupKey, SessionName: sa.entry.SessionName, Machine: sa.entry.Machine,

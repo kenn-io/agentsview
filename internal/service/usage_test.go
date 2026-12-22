@@ -1333,7 +1333,7 @@ func TestUsageModelGroups(t *testing.T) {
 		req := service.UsageRequest{From: "2024-06-01", To: "2024-06-01", IncludeOneShot: true, GroupModels: true}
 		grouped, err := be.UsageSummary(t.Context(), req)
 		require.NoError(t, err)
-		assert.Contains(t, grouped.UnpricedModels, "custom")
+		assert.Contains(t, grouped.UnpricedModels, "other")
 		req.GroupModels = false
 		raw, err := be.UsageSummary(t.Context(), req)
 		require.NoError(t, err)

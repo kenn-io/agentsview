@@ -234,9 +234,8 @@ func priceUsageFactWithMemo(
 			return usagePriceResult{}, fmt.Errorf("pricing usage row for model %q: %w", model, err)
 		}
 		switch {
-		case reported != nil && !copilot && usageFactHasNoBillableUsage(input.Fact):
-			// A cost-only evidence row the catalog price beat charges nothing
-			// and is not a priced request.
+		case usageFactHasNoBillableUsage(input.Fact):
+		// Empty rows must not turn reported tokens in the same group into computed usage.
 		case input.Fact.RequestScoped:
 			result.ComputedRequest = 1
 			if result.BandThreshold == nil {

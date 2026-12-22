@@ -1198,8 +1198,7 @@ func chUsageAggregateResolvedCost(
 		reportedModel, canonicalModel, pricingTimestamp,
 	)
 	var err error
-	hasBillableTokens := billableInput != 0 || billableOutput != 0 ||
-		billableReasoning != 0 || billableCacheCr != 0 || billableCacheRd != 0
+	hasBillableTokens := db.HasUsageTokens(billableInput, billableOutput, billableReasoning, billableCacheCr, billableCacheRd)
 	hasComputedUsage := hasBillableTokens || billableWebSearchRequests > 0
 	if !hasReportedCost &&
 		explicitCost == 0 &&
@@ -1809,7 +1808,7 @@ func chPricedUsageGroupCost(
 			fmt.Errorf("pricing clickhouse usage for model %q: %w", r.Model, err)
 	}
 	computed := r.Kind == chUsagePriceKindRequest || r.Kind == chUsagePriceKindAggregate
-	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && (r.InputTok != 0 || r.OutputTok != 0 || r.CacheCr != 0 || r.CacheRd != 0 || r.BillableReason != 0), nil
+	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && db.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableReason, r.CacheCr, r.CacheRd), nil
 }
 
 func chUsageGroupCost(
@@ -1833,7 +1832,7 @@ func chUsageGroupCost(
 		db.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
 		pricing,
 	)
-	return cost, savings, !priced && (r.BillableInput != 0 || r.BillableOutput != 0 || r.BillableReason != 0 || r.BillableCacheCr != 0 || r.BillableCacheRd != 0), err
+	return cost, savings, !priced && db.HasUsageTokens(r.BillableInput, r.BillableOutput, r.BillableReason, r.BillableCacheCr, r.BillableCacheRd), err
 }
 
 // chCustomPricedModels returns the (model, price_model) pairs of contexts the
@@ -2022,7 +2021,7 @@ func (s *Store) dailyUsageForCatalog(
 		b.cacheCr += r.CacheCr
 		b.cacheRd += r.CacheRd
 		if missing {
-			unpriced.Add(r.SessionID, key.date, key.model)
+			unpriced.Add(r.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 		sc := sessionCosts[r.SessionID]
 		if sc.estimated == nil {
@@ -2639,13 +2638,12 @@ func (s *Store) topSessionsForCatalog(
 				}}
 				bySession[r.SessionID] = a
 			}
-			var cost money.Money
-			var priceErr error
-			cost, _, _, priceErr = chUsageGroupCost(
+			cost, _, missing, priceErr := chUsageGroupCost(
 				r, priceContexts, catalog.digest, rateResolver)
 			if priceErr != nil {
 				return priceErr
 			}
+			a.row.Unpriced = a.row.Unpriced || missing
 			a.row.InputTokens += r.InputTok
 			a.row.OutputTokens += r.OutputTok
 			a.row.CacheCreationTokens += r.CacheCr
@@ -2668,6 +2666,7 @@ func (s *Store) topSessionsForCatalog(
 	for _, a := range bySession {
 		a.row.TotalTokens = a.tokens
 		if a.authoritativeCost != nil {
+			a.row.Unpriced = false
 			a.row.Cost = *a.authoritativeCost
 		} else {
 			a.row.Cost = a.cost

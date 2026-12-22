@@ -136,8 +136,8 @@ func (db *DB) assembleDailyUsageFacts(
 		if err != nil {
 			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
 		}
-		if missing && (group.ReasoningTokens != 0 || group.InputTokens != 0 || group.OutputTokens != 0 || group.CacheCreationTokens != 0 || group.CacheReadTokens != 0) {
-			unpriced.Add(group.SessionID, key.date, key.model)
+		if missing && group.hasTokens() {
+			unpriced.Add(group.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 	}
 
@@ -187,6 +187,7 @@ func (db *DB) assembleDailyUsageFacts(
 		return DailyUsageResult{}, err
 	}
 	projectRows := DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+	namesWithoutPrices := unpriced.Mark(daily)
 	SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 	pricingBlock, err := resolver.BuildBlock()
 	if err != nil {
@@ -197,7 +198,7 @@ func (db *DB) assembleDailyUsageFacts(
 		Pricing:        &pricingBlock,
 		Projects:       export.ProjectMapForWire(projects),
 		Daily:          projectRows.Daily,
-		UnpricedModels: unpriced.Mark(projectRows.Daily),
+		UnpricedModels: namesWithoutPrices,
 		Totals:         totals,
 		SessionCounts:  projectRows.SessionCounts,
 	}
@@ -478,4 +479,8 @@ func usageDailyBranchBreakdowns(
 	}
 	SortBranchBreakdowns(result)
 	return result
+}
+
+func (g usageFactsGroup) hasTokens() bool {
+	return HasUsageTokens(g.InputTokens, g.OutputTokens, g.ReasoningTokens, g.CacheCreationTokens, g.CacheReadTokens)
 }

@@ -231,6 +231,7 @@ func AssertRecordedCostUsage(t *testing.T, store db.Store) {
 	require.NoError(t, err, "top sessions")
 	costs := map[string]int64{}
 	for _, row := range top {
+		assert.Equal(t, row.SessionID == "rc-zero", row.Unpriced, row.SessionID)
 		costs[row.SessionID] = row.Cost.Microdollars
 	}
 	for _, want := range RecordedCostCases {

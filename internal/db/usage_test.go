@@ -6081,17 +6081,34 @@ func TestDailyUnpricedSessionCosts(t *testing.T) {
 			event.CostStatus = ""
 			event.InputTokens = 0
 		}
-		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{event}))
+		events := []UsageEvent{event}
+		if id == "copilot:reported" {
+			events = append(events, UsageEvent{Source: event.Source, Model: event.Model, OccurredAt: event.OccurredAt, DedupKey: "empty"})
+		}
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, events))
 	}
-	f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC"}
+	f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true, BranchBreakdowns: true}
 	result, err := d.GetDailyUsage(ctx, f)
 	require.NoError(t, err)
 	assert.Empty(t, result.UnpricedModels)
+	legacy, err := d.getDailyUsageLegacy(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
 	f.Model = "custom-unknown"
 	result, err = d.GetDailyUsage(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
 	require.Len(t, result.Daily, 1)
 	require.Len(t, result.Daily[0].ModelBreakdowns, 1)
-	assert.True(t, result.Daily[0].ModelBreakdowns[0].Unpriced)
+	day := result.Daily[0]
+	assert.True(t, day.ModelBreakdowns[0].Unpriced)
+	assert.True(t, day.AgentBreakdowns[0].Unpriced)
+	assert.True(t, day.ProjectBreakdowns[0].Unpriced)
+	assert.True(t, day.BranchBreakdowns[0].Unpriced)
+	top, err := d.GetTopSessionsByCost(ctx, f, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, top)
+	for _, row := range top {
+		assert.Equal(t, row.SessionID == "copilot:total", row.Unpriced, row.SessionID)
+	}
 }

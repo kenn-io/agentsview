@@ -433,6 +433,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -680,6 +682,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1176,6 +1180,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -1232,6 +1238,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1778,6 +1786,10 @@ components:
           type: array
         totalCost:
           $ref: "#/components/schemas/MoneyMoney"
+        unpricedModels:
+          items:
+            type: string
+          type: array
       required:
         - date
         - inputTokens
@@ -2476,6 +2488,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -4971,6 +4985,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - sessionId
         - displayName
@@ -6629,6 +6645,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project

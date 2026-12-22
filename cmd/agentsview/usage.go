@@ -834,13 +834,26 @@ func printDailyTable(
 
 	for _, day := range result.Daily {
 		models := joinModels(day.ModelsUsed)
+		cost := fmtCost(day.TotalCost)
+		if day.TotalCost.Microdollars == 0 && len(day.ModelBreakdowns) > 0 {
+			allUnpriced := true
+			for _, mb := range day.ModelBreakdowns {
+				if !mb.Unpriced {
+					allUnpriced = false
+					break
+				}
+			}
+			if allUnpriced {
+				cost = "n/a"
+			}
+		}
 		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
 			day.Date,
 			day.InputTokens,
 			day.OutputTokens,
 			day.CacheCreationTokens,
 			day.CacheReadTokens,
-			fmtCost(day.TotalCost),
+			cost,
 			models,
 		)
 

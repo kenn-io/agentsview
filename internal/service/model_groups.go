@@ -74,8 +74,10 @@ func (g ModelGroups) GroupDaily(daily []db.DailyUsageEntry) error {
 		rows := slices.Clone(day.ModelBreakdowns)
 		unpriced := map[string]bool{}
 		for j := range rows {
-			rows[j].ModelName = g.Name(rows[j].ModelName)
+			name := rows[j].ModelName
+			rows[j].ModelName = g.Name(name)
 			if rows[j].Unpriced {
+				day.UnpricedModels = append(day.UnpricedModels, name)
 				unpriced[rows[j].ModelName] = true
 			}
 		}

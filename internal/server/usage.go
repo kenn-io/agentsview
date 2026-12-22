@@ -18,6 +18,7 @@ type Comparison struct {
 
 // ProjectTotal holds range-wide token and cost totals per project.
 type ProjectTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -42,6 +43,7 @@ type ModelTotal struct {
 
 // AgentTotal holds range-wide token and cost totals per agent.
 type AgentTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -52,6 +54,7 @@ type AgentTotal struct {
 
 // BranchTotal holds range-wide token and cost totals per (project, branch).
 type BranchTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -172,6 +175,7 @@ func projectTotalsFromService(in []service.ProjectTotal) []ProjectTotal {
 	out := make([]ProjectTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, ProjectTotal{
+			Unpriced:            total.Unpriced,
 			ProjectKey:          total.ProjectKey,
 			Project:             total.Project,
 			InputTokens:         total.InputTokens,
@@ -204,6 +208,7 @@ func agentTotalsFromService(in []service.AgentTotal) []AgentTotal {
 	out := make([]AgentTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, AgentTotal{
+			Unpriced:            total.Unpriced,
 			Agent:               total.Agent,
 			InputTokens:         total.InputTokens,
 			OutputTokens:        total.OutputTokens,
@@ -219,6 +224,7 @@ func branchTotalsFromService(in []service.BranchTotal) []BranchTotal {
 	out := make([]BranchTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, BranchTotal{
+			Unpriced:            total.Unpriced,
 			ProjectKey:          total.ProjectKey,
 			Project:             total.Project,
 			Branch:              total.Branch,
