@@ -388,6 +388,7 @@ describe("registerShortcuts", () => {
     });
 
     it("uses session navigation after a sidebar control interaction", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       sidebar.id = "session-sidebar";
@@ -408,6 +409,23 @@ describe("registerShortcuts", () => {
       expect(navigateSessions).toHaveBeenCalledWith(1);
       expect(navigateMessage).not.toHaveBeenCalled();
     });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard after sidebar interaction and closing a session",
+      (key) => {
+        const navigateSessions = vi.fn();
+        const list = mountSessionList(navigateSessions);
+        list.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        sessions.activeSessionId = "s1";
+        fireKey("Escape");
+        expect(sessions.activeSessionId).toBeNull();
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateSessions).not.toHaveBeenCalled();
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
 
     it("keeps arrow navigation within the starred-only list", () => {
       const list = mountSessionList();

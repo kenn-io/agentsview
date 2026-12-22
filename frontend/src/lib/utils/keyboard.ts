@@ -186,7 +186,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
         getSessionListElement(),
         lastArrowInteraction,
       );
-      if (target === "none" || (target === "message" && !sessions.activeSessionId)) return;
+      if (target === "none" || !sessions.activeSessionId) return;
       e.preventDefault();
       const delta = e.key === "ArrowDown" ? 1 : -1;
       if (target === "sessionList") navigateRegisteredSessionList(delta);
