@@ -34,11 +34,11 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 		{"date", date}, {"date-from", from}, {"date-to", to},
 	} {
 		if f.value != "" && !timeutil.IsValidDate(f.value) {
-			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use YYYY-MM-DD")
+			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
 		}
 	}
 	if activeSince != "" && !timeutil.IsValidTimestamp(activeSince) {
-		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp")
+		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
 	}
 	for _, f := range []struct {
 		flag, value string
@@ -49,11 +49,11 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 	} {
 		values := db.CSVFilterValues(f.value)
 		if f.value != "" && len(values) == 0 {
-			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use "+strings.Join(f.allowed, ", "))
+			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use one or more of "+strings.Join(f.allowed, ", "))
 		}
 		for _, value := range values {
 			if !slices.Contains(f.allowed, value) {
-				return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use "+strings.Join(f.allowed, ", "))
+				return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use one or more of "+strings.Join(f.allowed, ", "))
 			}
 		}
 	}
