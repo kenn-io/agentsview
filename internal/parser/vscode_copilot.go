@@ -118,16 +118,14 @@ type vscodeCopilotInvocationMsg struct {
 	Value string `json:"value"`
 }
 
-type vscodeCopilotURI struct {
+type vscodeCopilotInlineReference struct {
 	FSPath   string `json:"fsPath"`
 	Path     string `json:"path"`
 	External string `json:"external"`
-}
-
-type vscodeCopilotInlineReference struct {
-	vscodeCopilotURI
-	Name string           `json:"name"`
-	URI  vscodeCopilotURI `json:"uri"`
+	Name     string `json:"name"`
+	URI      struct {
+		Path string `json:"path"`
+	} `json:"uri"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -491,31 +489,19 @@ func parseVSCodeCopilotResponse(
 }
 
 func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
-	if item.Name != "" {
-		return item.Name
-	}
 	var ref vscodeCopilotInlineReference
 	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	if ref.Name != "" {
-		return ref.Name
+	label := cmp.Or(item.Name, ref.Name)
+	if label == "" && ref.URI.Path != "" {
+		label = path.Base(ref.URI.Path)
 	}
-	if ref.URI != (vscodeCopilotURI{}) {
-		return ref.URI.displayPath(true)
+	label = cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
+	if label == "" {
+		return ""
 	}
-	return ref.vscodeCopilotURI.displayPath(false)
-}
-
-func (uri vscodeCopilotURI) displayPath(location bool) string {
-	if strings.HasPrefix(uri.External, "https://") || strings.HasPrefix(uri.External, "http://") {
-		return uri.External
-	}
-	name := cmp.Or(uri.FSPath, uri.Path, strings.TrimPrefix(uri.External, "file://"))
-	if !location || name == "" {
-		return name
-	}
-	return path.Base(cmp.Or(uri.Path, name))
+	return "`" + label + "`"
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to
