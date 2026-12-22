@@ -541,23 +541,33 @@ func upsertChatGPTConversation(
 }
 
 // Older imports kept blank voice prompts and dropped the intervening
-// replies. Match every saved prompt by source ID before restoring the chat.
+// replies. Preserve saved turns in order, including any typed exchanges.
 func restoresBlankChatGPTConversation(archived, incoming []db.Message) bool {
-	if len(archived) == 0 {
+	if len(incoming) <= len(archived) {
 		return false
 	}
-	for _, row := range archived {
-		for len(incoming) > 0 && incoming[0].Role == "assistant" {
-			incoming = incoming[1:]
+	filled := false
+	for _, next := range incoming {
+		if len(archived) == 0 {
+			break
 		}
-		if row.Role != "user" || row.Content != "" || row.ContentLength != 0 || row.SourceUUID == "" ||
-			len(incoming) == 0 || incoming[0].Role != "user" || incoming[0].Content == "" ||
-			incoming[0].SourceUUID != row.SourceUUID || incoming[0].Timestamp != row.Timestamp {
+		row := archived[0]
+		blank := row.Content == "" && row.ContentLength == 0 && !row.HasToolUse && len(row.ToolCalls) == 0
+		sameText := row.Content == next.Content && row.ContentLength == next.ContentLength
+		if row.Role != next.Role || row.IsSystem != next.IsSystem || row.Timestamp != next.Timestamp ||
+			(row.SourceUUID != "" && row.SourceUUID != next.SourceUUID) ||
+			!blank && (!sameText || !sameToolCalls(row.ToolCalls, next.ToolCalls)) {
+			if next.Role == "assistant" {
+				continue
+			}
 			return false
 		}
-		incoming = incoming[1:]
+		if blank && row.Role == "user" && next.Content != "" {
+			filled = true
+		}
+		archived = archived[1:]
 	}
-	return true
+	return filled && len(archived) == 0
 }
 
 // alignChatGPTLegacyReplies restores omitted rows that match the archive.

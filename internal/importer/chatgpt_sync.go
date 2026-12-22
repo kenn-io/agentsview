@@ -63,10 +63,7 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
 	// Refetch chats cached before voice transcripts were readable.
-	if session != nil && session.FirstMessage == nil {
-		marker += ":voice"
-	}
-	return browserFreshness(marker, session)
+	return browserFreshness(marker+":voice", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.

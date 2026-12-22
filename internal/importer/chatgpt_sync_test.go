@@ -42,12 +42,24 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 
 func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
 	const id = "chatgpt:" + chatGPTSyncID
-	blank := chatGPTChainConvID(chatGPTSyncID, chatGPTNodeSpec{"user", "text", ""})
+	blank := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Typed"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "user_editable_context", ""},
+		chatGPTNodeSpec{"user", "multimodal_text", ""},
+	)
+	detail := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Typed"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "user_editable_context", ""},
+		chatGPTNodeSpec{"user", "multimodal_text", "Question"},
+		chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"},
+	)
 	voice := strings.NewReplacer(
-		`"parts":["Question"]`, `"parts":[{"content_type":"audio_transcription","text":"Question","direction":"in"}]`,
-		`"parts":["Answer"]`, `"parts":[{"content_type":"audio_transcription","text":"Answer","direction":"out"}]`,
-		`"content_type":"text"`, `"content_type":"multimodal_text"`,
-	).Replace(chatGPTSyncDetail(1, false, "Question"))
+		`"text":"Question"`, `"parts":[{"content_type":"audio_transcription","text":"Question","direction":"in"}]`,
+		`"text":"Answer"`, `"parts":[{"content_type":"audio_transcription","text":"Answer","direction":"out"}]`,
+		`"update_time":1706745710.0`, `"update_time":1`,
+	).Replace(strings.Trim(detail, "[]"))
 
 	for _, mode := range []string{"import", "sync"} {
 		t.Run(mode, func(t *testing.T) {
@@ -66,9 +78,25 @@ func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
 			}
 			rows, err := f.d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"Question", "Answer"}, messageContents(rows))
+			assert.Equal(t, []string{"Typed", "Reply", "", "Question", "Answer"}, messageContents(rows))
 		})
 	}
+}
+
+func TestChatGPTRecoverVoiceWithoutSourceIDs(t *testing.T) {
+	saved := []db.Message{{Role: "user"}, {Role: "assistant", Content: "Later", Timestamp: "3"}}
+	export := []db.Message{
+		{Role: "user", SourceUUID: "prompt", Content: "Question"},
+		{Role: "assistant", Content: "Answer", Timestamp: "2"},
+		saved[1],
+	}
+	assert.True(t, restoresBlankChatGPTConversation(saved, export))
+	assert.False(t, restoresBlankChatGPTConversation(saved, export[:2]))
+	saved[0].SourceUUID = "different"
+	assert.False(t, restoresBlankChatGPTConversation(saved, export))
+	saved[0].SourceUUID = "prompt"
+	export[0].Content = ""
+	assert.False(t, restoresBlankChatGPTConversation(saved, export))
 }
 
 func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
