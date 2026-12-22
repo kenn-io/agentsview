@@ -2279,22 +2279,23 @@ fixtures retain this field; missing identities remain source-local.
   linked subagents.
 
 - **Resumed charges:** `data.totalNanoAiu` on `session.shutdown` is cumulative
-  and covers work up to that event's position in the file. Without store rows
-  or receipts, and when the latest charged shutdown has model rows, a parent
-  reply with output or an uncharged shutdown's token rows after it turn the
-  single `copilot-reported` cost into one `exact` cost per covered token row,
-  with source `copilot-settled`. Each charged shutdown's rows get the increase
-  over the previous charge. Earlier totals are capped at later ones, so the
-  rows add up to the latest total. `data.modelMetrics.<model>.totalNanoAiu` is
-  cumulative too, so each increase is split by the growth in each model's
-  total. A row without that field is weighted by its input, output, cache-read,
-  and cache-write tokens instead. When every weight is zero, the split is even.
-  Later replies and later uncharged shutdowns keep catalog estimates. If the latest charged shutdown has no
-  usable model rows, its total stays as the single `copilot-reported` cost,
-  which suppresses catalog estimates for the whole session, later usage
-  included. A later subagent reply alone leaves the parent's
-  `copilot-reported` cost in place. With store rows or receipts, later replies
-  never settle or drop the charge; the next charged shutdown includes them.
+  and covers work up to that event's position in the file. Without store rows or
+  receipts, and when the latest charged shutdown has model rows, a parent reply
+  with output or an uncharged shutdown's token rows after it turn the single
+  `copilot-reported` cost into one `exact` cost per covered token row, with
+  source `copilot-settled`. Each charged shutdown's rows get the increase over
+  the previous charge. Earlier totals are capped at later ones, so the rows add
+  up to the latest total. `data.modelMetrics.<model>.totalNanoAiu` is cumulative
+  too, so each increase is split by the growth in each model's total. A row
+  without that field is weighted by its input, output, cache-read, and
+  cache-write tokens instead. When every weight is zero, the split is even.
+  Later replies and later uncharged shutdowns keep catalog estimates. If the
+  latest charged shutdown has no usable model rows, its total stays as the
+  single `copilot-reported` cost, which suppresses catalog estimates for the
+  whole session, later usage included. A later subagent reply alone leaves the
+  parent's `copilot-reported` cost in place. With store rows or receipts, later
+  replies never settle or drop the charge; the next charged shutdown includes
+  them.
   Verified 2026-12-22 against the generated types in the published
   [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
   (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`
