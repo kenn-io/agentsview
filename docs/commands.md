@@ -588,6 +588,35 @@ links recorded earlier.
 
 ______________________________________________________________________
 
+### `agentsview file history`
+
+List recorded tool calls on one file across projects and synced machines,
+without a Git checkout or access to the file:
+
+```bash
+agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
+```
+
+Each call shows its archived diff with secrets redacted, plus an outcome:
+`errored` when the tool failed, was cancelled, or was denied, `content` when
+it returned output, `empty` when it finished with no output, and `unknown`
+when the archive holds no result it can judge. `--writes-only` keeps edit and
+write calls that didn't fail, including `unknown` ones, and the JSON
+`edit_count` counts the same calls. A call without an `errored` outcome is still
+only a recorded attempt; it doesn't prove the file changed. Shell commands
+that mention a path without recording a file path aren't listed.
+
+A relative path argument resolves against the current working directory.
+Paths are matched lexically without following symlinks. Recorded relative
+paths resolve against their session's working directory, which can change
+when the session resumes, so earlier calls may resolve under the later
+directory. Use `--limit` and `--offset` to page through calls. Each page reads
+the archive again, so a call recorded between pages can make the next page
+repeat or skip an entry.
+The command reads the local archive, so it works while the server is stopped.
+
+______________________________________________________________________
+
 ### `agentsview daemon`
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,

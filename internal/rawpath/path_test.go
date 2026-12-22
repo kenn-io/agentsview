@@ -24,3 +24,19 @@ func TestClaimEntryRejectionLeavesClaimsUnchanged(t *testing.T) {
 	assert.Equal(t, wantFiles, files)
 	assert.Equal(t, wantDirs, dirs)
 }
+
+func TestValidatePortablePaths(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{
+		"sessions/a<b.jsonl", "sessions/a>b.jsonl", `sessions/a"b.jsonl`,
+		"sessions/a|b.jsonl", "sessions/a?b.jsonl", "sessions/a*b.jsonl",
+		"sessions/CON .jsonl", "sessions/nul   .txt", "com1 .d/session.jsonl", "LPT9  .log",
+		"sessions/COM¹.log", "sessions/a\u0085b", "sessions//file", "sessions/../file",
+	} {
+		require.ErrorIs(t, Validate(bad, DefaultMaxBytes), ErrInvalid, bad)
+	}
+	for _, good := range []string{"sessions/my file .jsonl", "sessions/console.jsonl", "sessions/com10.jsonl"} {
+		require.NoError(t, Validate(good, DefaultMaxBytes), good)
+	}
+}

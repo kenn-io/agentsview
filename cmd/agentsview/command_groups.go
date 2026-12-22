@@ -78,6 +78,7 @@ func groupCommands(root *cobra.Command) {
 				"archive; building or activating one may update local derived data.", groupData,
 			"agentsview index embeddings list\nagentsview index embeddings build --help"),
 	)
+	root.AddCommand(newFileCommand())
 	source := directCLICommand(root, "source")
 	cursor := newCommandDomain("cursor", "Ingest Cursor admin usage",
 		"Import usage events from the configured Cursor admin API.", "",
