@@ -1535,3 +1535,13 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
 }
+
+func TestMarkdownToolFallbackEditNonStringFields(t *testing.T) {
+	cases := []struct{ input, want string }{
+		{`{"old_string":5}`, "old_string: 5"},
+		{`{"old_string":"red","new_string":5}`, "new_string: 5\nold_string: red"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: tc.input}))
+	}
+}
