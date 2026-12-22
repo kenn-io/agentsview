@@ -233,6 +233,9 @@ func (t *toolset) toolResultContinuation(ctx context.Context, in toolCallsIn) (*
 	if cursor.SessionID != detail.ID {
 		return nil, toolCallsOut{}, errors.New("invalid result_cursor")
 	}
+	if cursor.Event != nil && cursor.Version == 1 {
+		return nil, toolCallsOut{}, fmt.Errorf("%w: result changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
+	}
 	zero := 0
 	page, err := t.svc.Messages(ctx, detail.ID, service.MessageFilter{Around: &cursor.Ordinal, Before: &zero, After: &zero})
 	if err != nil {
@@ -302,20 +305,23 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
-func firstResultPage(base toolResultCursor, event *int, text string, maxChars int) (string, bool, string) {
+func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
 	page, cut := truncate(text, maxChars)
 	if !cut {
 		return page, false, ""
 	}
-	base.Event = event
-	base.Digest = textDigest(text)
+	if event != nil {
+		base.Version = 2
+		base.Event = &event.EventIndex
+	}
+	base.Digest = resultDigest(text, event)
 	base.Offset = utf8.RuneCountInString(page)
 	return page, true, encodeToolResultCursor(base)
 }
 
 func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) toolResultEventOut {
 	out := toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
-	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev.EventIndex, secrets.RedactJSON(ev.Content), maxChars)
+	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
 	return out
 }
 
@@ -324,16 +330,18 @@ func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int)
 func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.ToolCall, maxChars int) (toolCallOut, error) {
 	call := toolCallOut{Ordinal: cursor.Ordinal, ToolName: tc.ToolName, ResultLength: tc.ResultContentLength}
 	text, event := secrets.RedactJSON(tc.ResultContent), toolResultEventOut{}
+	var selected *db.ToolResultEvent
 	if cursor.Event != nil {
 		i := slices.IndexFunc(tc.ResultEvents, func(ev db.ToolResultEvent) bool { return ev.EventIndex == *cursor.Event })
 		if i < 0 {
 			return call, fmt.Errorf("%w: cited result event no longer exists", service.ErrSourceChanged)
 		}
 		ev := tc.ResultEvents[i]
+		selected = &ev
 		text = secrets.RedactJSON(ev.Content)
 		event = toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
 	}
-	if !bytes.Equal(cursor.Digest, textDigest(text)) {
+	if !bytes.Equal(cursor.Digest, resultDigest(text, selected)) {
 		return call, fmt.Errorf("%w: result changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
 	}
 	runes := []rune(text)
@@ -376,9 +384,13 @@ type toolResultCursor struct {
 	Offset    int    `json:"p"`
 }
 
-func textDigest(text string) []byte {
-	sum := sha256.Sum256([]byte(text))
-	return sum[:]
+func resultDigest(text string, ev *db.ToolResultEvent) []byte {
+	h := sha256.New()
+	if ev != nil {
+		fmt.Fprintf(h, "%q", []string{ev.AgentID, ev.SubagentSessionID})
+	}
+	h.Write([]byte(text))
+	return h.Sum(nil)
 }
 
 func encodeToolResultCursor(cursor toolResultCursor) string {
@@ -392,7 +404,7 @@ func decodeToolResultCursor(raw string) (toolResultCursor, error) {
 		return toolResultCursor{}, errors.New("invalid result_cursor")
 	}
 	var cursor toolResultCursor
-	if err := json.Unmarshal(payload, &cursor); err != nil || cursor.Version != toolResultCursorVersion || cursor.SessionID == "" || len(cursor.Digest) != sha256.Size || cursor.Ordinal < 0 || cursor.Position < 0 || (cursor.Event != nil && *cursor.Event < 0) || cursor.Offset <= 0 {
+	if err := json.Unmarshal(payload, &cursor); err != nil || (cursor.Version != 1 && (cursor.Version != 2 || cursor.Event == nil)) || cursor.SessionID == "" || len(cursor.Digest) != sha256.Size || cursor.Ordinal < 0 || cursor.Position < 0 || (cursor.Event != nil && *cursor.Event < 0) || cursor.Offset <= 0 {
 		return toolResultCursor{}, errors.New("invalid result_cursor")
 	}
 	return cursor, nil
