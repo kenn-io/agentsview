@@ -3970,7 +3970,7 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestCopilotResumedUpgradeReparsesInPlace(t *testing.T) {
-	checkCopilotUpgrade(t, "resumed", 240, 10100)
+	checkCopilotUpgrade(t, "resumed", 241, 10100)
 }
 
 func checkCopilotUpgrade(t *testing.T, name string, version, output int) {

@@ -2307,9 +2307,10 @@ fixtures retain this field; missing identities remain source-local.
   shutdown output plus replies after the last shutdown with usable model rows.
   Each such shutdown covers all earlier parent and subagent replies. For a
   normalized model with no output in its rows, the `data.outputTokens` of
-  replies since the previous such shutdown fill one row. These rows belong to the parent, so subagent sessions
-  don't count the covered output again. Data version 241 reparses available
-  Copilot CLI sources in place for these totals and resumed charges.
+  replies since the previous such shutdown fill one row. These rows belong to the
+  parent, so subagent sessions don't count the covered output again. Data version
+  242 reparses available Copilot CLI sources in place for these totals and
+  resumed charges.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
@@ -4175,7 +4176,7 @@ schemas keep their existing ordering behavior.
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
   writes `isError` on each `toolResult`. The
   [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
-  stores it under `message`. Data version 241 reparses the Pi family so
+  stores it under `message`. Data version 242 reparses the Pi family so
   explicit success or failure takes precedence over text in tool output.
   Results without a flag keep content-based detection.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
