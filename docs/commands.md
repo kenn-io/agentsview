@@ -2152,7 +2152,7 @@ agentsview report stats [flags]
 | `--format`            | `human` | Output format: `human` or `json`                                      |
 | `--json`              | `false` | Alias for `--format json`                                             |
 | `--since`             | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
-| `--until`             |         | End of window as `YYYY-MM-DD`                                         |
+| `--until`             |         | End of window; a `YYYY-MM-DD` date includes that whole UTC day        |
 | `--agent`             | `all`   | Restrict to one agent or use `all`                                    |
 | `--include-project`   |         | Repeatable project allowlist                                          |
 | `--exclude-project`   |         | Repeatable project blocklist                                          |
@@ -2160,6 +2160,9 @@ agentsview report stats [flags]
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
 | `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+
+`--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
+an exact end.
 
 **Examples:**
 
