@@ -163,5 +163,6 @@ func sqliteSnapshotDSN(path string, readOnly bool) string {
 
 func sqliteSourceDamaged(err error) bool {
 	e, ok := errors.AsType[sqlite3.Error](err)
-	return ok && (e.Code == sqlite3.ErrCorrupt || e.Code == sqlite3.ErrNotADB)
+	return ok && (e.Code == sqlite3.ErrCorrupt || e.Code == sqlite3.ErrNotADB ||
+		(e.Code == sqlite3.ErrError && e.Error() == "unsupported file format"))
 }

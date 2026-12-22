@@ -1767,24 +1767,29 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555552"
 	primary := filepath.Join(root, "conversations", id+".db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
-	conversation, err := sql.Open("sqlite3", primary)
+	conversation, err := sql.Open(sqliteSnapshotDriverName, primary)
 	require.NoError(t, err)
 	_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY)`)
 	require.NoError(t, err)
 	require.NoError(t, conversation.Close())
 	bad := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
 	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0600))
+	unsupported := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555553.db")
+	data, err := os.ReadFile(primary)
+	require.NoError(t, err)
+	data[47] = 5 // SQLite supports schema formats 1 through 4.
+	require.NoError(t, os.WriteFile(unsupported, data, 0o600))
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	store, _ := openCapturerTestStore(t, 1<<20)
 	capturer := New(store)
-	var statuses []Status
+	statuses := make(map[string]Status)
 	complete, err := provider.(parser.StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source parser.SourceRef) error {
 		result, err := capturer.Capture(t.Context(), provider, source)
-		statuses = append(statuses, result.Status)
+		statuses[source.Key] = result.Status
 		return err
 	})
 	require.NoError(t, err)
 	assert.True(t, complete)
-	assert.Equal(t, []Status{StatusRejected, StatusCaptured}, statuses)
+	assert.Equal(t, map[string]Status{bad: StatusRejected, unsupported: StatusRejected, primary: StatusCaptured}, statuses)
 }

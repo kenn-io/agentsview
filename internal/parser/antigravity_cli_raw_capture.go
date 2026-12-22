@@ -104,7 +104,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 		if !rawCapturePathWithin(root, resolved) {
 			return RawCapturePlan{}, rawCaptureOmittedSourceError{local + " leaves the instance root"}
 		}
-		if !info.Mode().IsRegular() {
+		if !info.Mode().IsRegular() || (local == summaries+"-wal" && info.Size() == 0) {
 			continue
 		}
 		if len(plan.Entries) == maxEntries {

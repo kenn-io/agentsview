@@ -31,11 +31,14 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, complete)
 	require.Len(t, sources, 2) // Prefer the migrated conversation and retain the implicit source.
+	wal := filepath.Join(root, AntigravitySummariesDBName+"-wal")
+	require.NoError(t, os.WriteFile(wal, nil, 0o600))
 	for _, source := range sources {
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
 		require.True(t, supported)
 		assert.Contains(t, plan.Entries, RawCaptureEntry{Path: AntigravitySummariesDBName, LocalPath: filepath.Join(root, AntigravitySummariesDBName)})
+		assert.NotContains(t, plan.Entries, RawCaptureEntry{Path: AntigravitySummariesDBName + "-wal", LocalPath: wal})
 		if source.Key == primary {
 			assert.Equal(t, "conversations/"+id+".db", plan.SnapshotPath)
 		}

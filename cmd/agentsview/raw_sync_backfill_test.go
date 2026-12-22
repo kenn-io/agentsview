@@ -9,12 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -411,49 +408,7 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 	_, err = conn.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); INSERT INTO steps VALUES (0, 1, X'00')`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	var mu sync.Mutex
-	var committed rawsync.Manifest
-	var object rawsync.ObjectRef
-	server := newRawSyncStatusTestServerWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.URL.Path {
-		case "/api/v1/raw-sync/tokens":
-			writeRawSyncToken(w, r, 1)
-		case "/api/v1/raw-sync/objects/missing":
-			var request struct {
-				Objects []rawsync.ObjectRef `json:"objects"`
-			}
-			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
-			writeRawSyncJSON(w, map[string]any{"missing": request.Objects})
-		case "/api/v1/raw-sync/uploads":
-			var request struct {
-				Object rawsync.ObjectRef `json:"object"`
-			}
-			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
-			object = request.Object
-			writeRawSyncJSON(w, map[string]any{"upload_id": "upload-a", "object": object, "offset": 0, "complete": false})
-		case "/api/v1/raw-sync/uploads/upload-a":
-			var err error
-			var uploaded []byte
-			uploaded, err = io.ReadAll(r.Body)
-			assert.NoError(t, err)
-			w.Header().Set("Upload-Offset", strconv.Itoa(len(uploaded)))
-			w.Header().Set("Upload-Complete", "true")
-			writeRawSyncJSON(w, map[string]any{"upload_id": "upload-a", "object": object, "offset": len(uploaded), "complete": true})
-		case "/api/v1/raw-sync/manifests":
-			assert.NoError(t, json.NewDecoder(r.Body).Decode(&committed))
-			writeRawSyncJSON(w, map[string]any{"manifest_id": strings.Repeat("a", 64), "receipt": strings.Repeat("b", 64), "generation": 1, "created": true})
-		default:
-			http.NotFound(w, r)
-		}
-	})
+	server, hub := newStubRawSyncHub(t, "device-a", "credential-value")
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(fmt.Sprintf("antigravity_cli_dirs = [%q]\n", root)), 0o600))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
@@ -464,8 +419,10 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.True(t, progress.Complete)
 	assert.Equal(t, int64(1), progress.Acknowledged)
-	mu.Lock()
-	defer mu.Unlock()
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	require.Len(t, hub.manifests, 1)
+	committed := hub.manifests[0]
 	assert.Equal(t, parser.AgentAntigravityCLI, committed.Provider)
 	resolvedPrimary, err := filepath.EvalSymlinks(primary)
 	require.NoError(t, err)
