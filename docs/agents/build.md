@@ -54,15 +54,19 @@ Keep the explicit architecture labels for Linux ARM64 and macOS desktop builds.
 Merge group jobs run on `namespace-profile-linux-4cpu`, so a shortage of
 GitHub-hosted runners cannot stall the queue. Other events stay on
 GitHub-hosted runners because Namespace costs more. Give each job that runs on
-`merge_group` the shared `*linux-runner` value in `ci.yml`. Pull request checks
-do not exercise the Namespace path, so test a change to it with a manual run
-from a throwaway branch that replaces `merge_group` with `workflow_dispatch` in
+`merge_group` the shared `*linux-runner` value in `ci.yml`. The 4-CPU profile
+has 8 GB of memory, which is too little for `lint (golangci)`, so that job uses
+`namespace-profile-linux-8cpu`. The `internal/rawderive` sandbox tests run on
+Namespace but skip on `ubuntu-latest`, where kernel isolation is unavailable, so
+a sandbox failure can first appear in the merge queue. Pull request checks do
+not exercise the Namespace path, so test a change to it with a manual run from a
+throwaway branch that replaces `merge_group` with `workflow_dispatch` in
 `ci.yml`.
 
 The other exceptions are the seconds-long `CI gate`, `changes`, and
 `Sibling pins on main` jobs. They run on the Namespace profile
 `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue.
-Both profiles use Namespace's
+These profiles use Namespace's
 [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels),
 which disables workload access to Namespace features and APIs; GitHub fork
 approvals, token permissions, and secrets remain separate controls.

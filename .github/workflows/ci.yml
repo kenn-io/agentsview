@@ -102,7 +102,8 @@ jobs:
     if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     # Merge groups use Namespace so the queue does not wait for GitHub-hosted
     # runners; see docs/agents/build.md#ci-runner-policy.
-    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
+    # golangci-lint runs out of memory on the 8 GB 4-CPU profile.
+    runs-on: ${{ github.event_name == 'merge_group' && (matrix.linter == 'golangci' && 'namespace-profile-linux-8cpu' || 'namespace-profile-linux-4cpu') || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -178,7 +179,7 @@ jobs:
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
     if: &frontend-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) }}
-    runs-on: *linux-runner
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
