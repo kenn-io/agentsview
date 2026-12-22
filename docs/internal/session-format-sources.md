@@ -4973,6 +4973,10 @@ schemas keep their existing ordering behavior.
 
 ## Kimi CLI (`kimi`)
 
+- **Legacy prompts:**
+  [TurnBegin and SteerInput](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  both carry `user_input` as a string or a list of content parts.
+
 - **Format:** Session directories containing `wire.jsonl`, with both current and
   legacy wire layouts.
 

@@ -164,19 +164,28 @@
           if (!seen && current) sessions.loadChildSessions(id);
         });
         sessionTiming.load(id);
-        pins.loadForSession(id);
       } else {
         sessionActivity.clear();
         sessionTiming.reset();
         messages.clear();
         sessions.childSessions = new Map();
         sync.unwatchSession();
-        pins.clearSession();
       }
     });
     return () => {
       current = false;
     };
+  });
+
+  $effect(() => {
+    if (router.route !== "sessions") return;
+    const id = sessions.activeSessionId;
+    // A replacement transcript can reuse a pinned row ID for a different reply.
+    if (!id) {
+      pins.clearSession();
+    } else if (messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
+      void pins.loadForSession(id);
+    }
   });
 
   const LAST_MESSAGE = -1;
