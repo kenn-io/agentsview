@@ -180,6 +180,73 @@ func TestFormatDateShort(t *testing.T) {
 	}
 }
 
+func TestFormatContentForExport_FencedCode(t *testing.T) {
+	t.Parallel()
+	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
+	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
+	assert.Equal(t, want, formatContentForExport(input))
+}
+
+func TestFormatContentForExport_UnclosedFence(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ input, want string }{
+		{"```js\nconst greeting = `Welcome ${name}`;\n", "<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\n"},
+		{"- item\n  ```js\n  `value`\n- next", "- item\n  <pre><code>`value`\n</code></pre>\n- next"},
+		{"> ```js\n> `value`\n\nafter", "&gt; <pre><code>`value`\n</code></pre>\n\nafter"},
+	} {
+		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+	}
+}
+
+func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
+	t.Parallel()
+	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
+	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
+	assert.Equal(t, want, formatContentForExport(input))
+}
+
+func TestFormatContentForExport_FenceVariants(t *testing.T) {
+	t.Parallel()
+	for _, fence := range []string{"```c++", "```objective-c", "```js title", "````js", "~~~js"} {
+		delim := fence[:3]
+		if strings.HasPrefix(fence, "````") {
+			delim = "````"
+		}
+		for _, newline := range []string{"\n", "\r\n"} {
+			input := fence + newline + "`value`" + newline + delim
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
+		}
+	}
+}
+
+func TestFormatContentForExport_FenceContents(t *testing.T) {
+	t.Parallel()
+	for _, newline := range []string{"\n", "\r\n"} {
+		for _, fence := range []string{"```", "````", "~~~"} {
+			t.Run(fence+newline, func(t *testing.T) {
+				t.Parallel()
+				body := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
+				want := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
+				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" "))
+			})
+		}
+	}
+}
+
+func TestFormatContentForExport_ParsedFences(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ input, want string }{
+		{"`````js\n````\n`````", "<pre><code>````\n</code></pre>"},
+		{"~~~~~js\n~~~\n~~~~~", "<pre><code>~~~\n</code></pre>"},
+		{"Type ``` then press Enter\n\n```\nhello\n```", "Type ``` then press Enter\n\n<pre><code>hello\n</code></pre>"},
+		{"<details>\n```\nx\n```\n</details>", "&lt;details&gt;\n<pre><code>x\n</code></pre>\n&lt;/details&gt;"},
+		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div><pre><code>x\n[/Thinking]\n</code></pre></div>"},
+		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
+	} {
+		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+	}
+}
+
 func TestFormatContentForExport_Escaping(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -1517,4 +1584,20 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 	require.NotNil(t, client.Transport)
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
 		"github API clients must not share the package default transport")
+}
+
+func TestMarkdownToolFallbackEditLines(t *testing.T) {
+	cases := []struct{ old, new, want string }{
+		{"red\n", "", "@@ -1,1 +0,0 @@\n-red"},
+		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},
+		{"\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"},
+		{"}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"},
+	}
+	for _, tc := range cases {
+		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
+	}
 }

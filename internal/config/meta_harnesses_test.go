@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,78 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestDefault_OrcaAntigravityHomes(t *testing.T) {
+	home := canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ORCA_USER_DATA_PATH", "")
+	t.Setenv("ORCA_USER_DATA", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("APPDATA", filepath.Join(home, "Roaming"))
+	desktop := filepath.Join(home, ".config", "orca")
+	switch runtime.GOOS {
+	case "darwin":
+		desktop = filepath.Join(home, "Library", "Application Support", "orca")
+	case "windows":
+		desktop = filepath.Join(home, "Roaming", "orca")
+	}
+	cfg, err := Default()
+	require.NoError(t, err)
+	dirs := cfg.ResolveDirs(parser.AgentAntigravity)
+	assert.Contains(t, dirs, filepath.Join(home, ".gemini", "antigravity"))
+	assert.Contains(t, dirs, filepath.Join(home, ".gemini", "antigravity-ide"))
+	assert.False(t, cfg.IsUserConfigured(parser.AgentAntigravity))
+
+	provider, ok := parser.NewProvider(parser.AgentAntigravity, parser.ProviderConfig{Roots: dirs})
+	require.True(t, ok)
+	plan, err := provider.WatchPlan(t.Context())
+	require.NoError(t, err)
+	container := filepath.Join(desktop, "agy-sessions")
+	var watched []string
+	for _, root := range plan.Roots {
+		if root.Recursive {
+			watched = append(watched, root.Path)
+		}
+	}
+	assert.Contains(t, watched, container, "watch for the first chat before Orca creates its folder")
+
+	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	chat := filepath.Join(container, "0123456789abcdef0123456789abcdef", "conversations", id+".db")
+	shared := filepath.Join(home, ".orca", "antigravity-chat", "antigravity-acp", "brain",
+		"bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", ".system_generated", "logs", "transcript.jsonl")
+	for _, path := range []string{chat, shared} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+	}
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+	assert.ElementsMatch(t, []string{chat, shared}, []string{sources[0].DisplayPath, sources[1].DisplayPath})
+}
+
+func TestOrcaAntigravityOverrides(t *testing.T) {
+	home := canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ANTIGRAVITY_DIR", "")
+	t.Setenv("ORCA_USER_DATA_PATH", filepath.Join(home, "custom"))
+	t.Setenv("ORCA_USER_DATA", filepath.Join(home, "custom"))
+	cfg, err := Default()
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(home, ".gemini", "antigravity"),
+		filepath.Join(home, ".gemini", "antigravity-ide"),
+		filepath.Join(home, "custom", "agy-sessions"),
+		filepath.Join(home, "custom", "antigravity-chat", "antigravity-acp"),
+	}, cfg.ResolveDirs(parser.AgentAntigravity))
+
+	custom := filepath.Join(home, "other")
+	cfg = loadMinimalWithConfig(t, map[string]any{"antigravity_dirs": []string{custom}})
+	assert.Equal(t, []string{custom}, cfg.ResolveDirs(parser.AgentAntigravity))
+	t.Setenv("ANTIGRAVITY_DIR", filepath.Join(home, "env"))
+	cfg.loadEnv()
+	assert.Equal(t, []string{filepath.Join(home, "env")}, cfg.ResolveDirs(parser.AgentAntigravity))
+}
 
 func TestDefault_IncludesAntigravityCLIMetaHarnessContainer(t *testing.T) {
 	home := canonicalTempDir(t)

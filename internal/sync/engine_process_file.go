@@ -636,7 +636,7 @@ func (e *Engine) processProviderFile(
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
 	if storageStateOK &&
 		e.openCodeStorageSessionFresh(file.Path, storageState) &&
-		!e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
+		e.providerFreshDigestSourceCurrentInDB(ctx, file.Agent, e.effectiveSourcePath(file.Path)) {
 		return processResult{skip: true}, true
 	}
 
@@ -1281,7 +1281,7 @@ func (e *Engine) processProviderFile(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
 		if storageStateOK {
-			e.promoteOpenCodeStorageSession(file.Path, storageState, storageSnap)
+			e.promoteOpenCodeStorageSession(file.Path, storageState, fingerprint.Hash, storageSnap)
 		}
 		return processResult{
 			skip:      true,
@@ -1776,7 +1776,7 @@ func (e *Engine) processProviderFile(
 	}
 	if storageStateOK {
 		e.stageOpenCodeStorageTrust(
-			&res, file.Path, storageState, storageSnap,
+			&res, file.Path, storageState, fingerprint.Hash, storageSnap,
 			parsedCount, outcome.ResultSetComplete,
 		)
 	}

@@ -1,0 +1,9 @@
+{
+  "version": 239,
+  "digest": "a51ce7c4da64d90e62890fdb6ebbe95bc6983916fb998362594a9c01efb49b85",
+  "providers": {
+    "codex": {
+      "2026/12/21/rollout-2026-12-21T00-00-00-12345678-1234-4234-8234-123456789abc.jsonl": "67bbc89734a50c6377fb483de6aea72b1e5507f2cfbdcba9b031c3ed57e809fd"
+    }
+  }
+}

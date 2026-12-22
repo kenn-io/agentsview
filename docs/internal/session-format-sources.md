@@ -1091,9 +1091,23 @@ fixtures retain this field; missing identities remain source-local.
   `targets` arguments as code-mode polls and stores their output as normal
   tool results. Subagent waits keep their existing `status` handling,
   including empty timeout statuses. They add no result event when `status` is
-  absent. Synthetic coverage in `TestParseCodexSession_FunctionCalls` and
+  absent, except when the output is plain text. Synthetic coverage in
+  `TestParseCodexSession_FunctionCalls` and
   `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
   an in-place reparse for Codex at data version 164.
+
+- **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
+  refuses a `spawn_agent` call or aborts a `wait_agent` call,
+  `function_call_output.output` can be plain text giving the reason instead of
+  a JSON object, as
+  [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
+  normal tool result with no status or agent link. JSON results keep their
+  existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
+  Open Interpreter sources in place. The corpus uses synthetic text.
+  `TestParseCodexSession_FunctionCalls` covers the stored results, and
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` checks which agents
+  version 240 reparses.
 
 - **Code-mode waits (checked 2026-11-03 at
   `b34808060a51e98b8cb3dcf77824703757737cda`):** The pinned
@@ -4128,7 +4142,7 @@ schemas keep their existing ordering behavior.
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
   writes `isError` on each `toolResult`. The
   [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
-  stores it under `message`. Data version 239 reparses the Pi family so
+  stores it under `message`. Data version 241 reparses the Pi family so
   explicit success or failure takes precedence over text in tool output.
   Results without a flag keep content-based detection.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
@@ -4785,10 +4799,15 @@ schemas keep their existing ordering behavior.
     and keeps across every representation, including generation migrations.
 
 - **Usage and cost:** Each model response and summarizing compaction can persist
-  disjoint input, output, cache-read, cache-write, and reasoning token counts.
-  Assistant provenance, request headers, and compaction summaries carry model
-  IDs. Harness persists no USD amount; Agentsview prices recognized models
-  from its catalog.
+  input, output, cache-read, cache-write, and reasoning token counts.
+  [Uncached input, cache reads, and cache writes are separate buckets](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/llm/src/types.ts#L177-L180).
+  Per the producer,
+  [reasoning is a subset of output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L23-L24),
+  and the producer's usage normalizer
+  [rejects reasoning greater than output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L88-L90),
+  so adding reasoning to output counts it twice. Assistant provenance,
+  request headers, and compaction summaries carry model IDs. Harness persists
+  no USD amount; Agentsview prices recognized models from its catalog.
 
 - **Agentsview:** `internal/parser/deepseek_harness.go`,
   `internal/parser/deepseek_harness_format.go`, and
@@ -6159,6 +6178,25 @@ schemas keep their existing ordering behavior.
   [Antigravity format notes](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/docs/providers/antigravity.md)
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/antigravity.ts).
+
+- **Orca homes (checked 2026-12-21):** Orca 1.4.214 resolves its
+  [desktop profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/cli/runtime/profile/metadata.ts#L72-L102)
+  and
+  [headless profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/orcad/host-runtime/orcad-app-paths.ts#L17-L24)
+  separately. Its
+  [session store](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-store.ts#L129-L144)
+  runs `agy acp` with a per-chat `--app-data-dir` under
+  [`agy-sessions`](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/agy-stranded-login.ts#L239-L240).
+  Its
+  [history scanner](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/ai-vault/discovery/ai-vault-scan-roots.ts#L96-L98)
+  includes the
+  [shared ACP home](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-chat-home.ts)
+  and the
+  [Windows cross-drive fallback](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-slot-lookup.ts#L72-L89).
+  AgentsView uses the Antigravity IDE provider for these homes, matching the
+  [reported imports](https://github.com/kenn-io/agentsview/issues/4032) and
+  preserving their session IDs. Orca's source establishes the directory layout
+  only.
 
 - **Usage and cost:** Decoded generation metadata or sidecars provide uncached
   input, output (including thinking), cache-read, and model data. There is no

@@ -241,9 +241,10 @@ func TestArtifactObjectStoreAcceptsCanonicalManifestBeyondDefaultPolicy(t *testi
 	identity, err := NewAuthIdentity("tenant-a", "device-a")
 	require.NoError(t, err)
 	manifest := validManifest()
-	manifest.Entries[0].Path = strings.Repeat("p", DefaultManifestLimits().MaxPathBytes+1)
 	limits := DefaultManifestLimits()
 	limits.MaxPathBytes++
+	dir := strings.Repeat("p", 255) + "/"
+	manifest.Entries[0].Path = strings.Repeat(dir, limits.MaxPathBytes/len(dir)) + strings.Repeat("p", limits.MaxPathBytes%len(dir))
 	canonical, err := ValidateAndCanonicalize(identity, manifest, limits)
 	require.NoError(t, err)
 

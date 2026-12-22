@@ -330,6 +330,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `assets_max_mb` | Maximum size in MiB of the image files in `assets/` (default `0`, disabled). When exceeded, AgentsView deletes images whose newest referencing message is oldest until usage reaches 90% of the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. Restart after changing. See [image storage](/docs/data/#ingest-time-image-offload). |
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
+| `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
 | `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
@@ -826,7 +827,7 @@ keeps the default directories.
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | No default; opt in with `AIDER_DIR` or `agents.aider.dirs`                                                                                                       | `.aider.chat.history.md` Markdown history files                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/`                                                                                                                                    | Historical local JSON thread files                                                                                                                            |
-| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`                                                                                                           | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
+| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, and Orca's Antigravity homes (see below)                                                                  | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
 | Antigravity CLI       | `~/.gemini/antigravity-cli/`, `~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME/userdata/providers/antigravity/`)                                        | SQLite `conversations/<uuid>.db`, `<uuid>.trajectory.json` sidecars, or encrypted `.pb` files plus `brain/` and `history.jsonl`                               |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                            | Codex-format JSONL per session                                                                                                                                |
 | Augure Desktop 3 beta | (platform-specific, see below)                                                                                                                                   | Hermes-format `state.db` and `sessions/` transcripts                                                                                                          |
@@ -1368,6 +1369,40 @@ receiving new sessions after Kilo rebuilt the extension on OpenCode (public beta
 2026-03-10, GA 2026-04-02). The `kilo-legacy` agent stays frozen at that legacy
 format and only archives older sessions, while newer Kilo VS Code activity shows
 up under `kilo`.
+
+**Orca and Antigravity IDE homes.** AgentsView automatically finds Orca's
+Antigravity chats alongside your regular Antigravity sessions. It watches
+`agy-sessions/` for new chats, including the first one, and reads older chats
+from `antigravity-chat/antigravity-acp/` under the same Orca data folder.
+
+| Orca installation | Default data folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/orca/` |
+| Linux | `$XDG_CONFIG_HOME/orca/` or `~/.config/orca/` |
+| Windows | `%APPDATA%\orca\` |
+| Headless server | `$XDG_DATA_HOME/Orca/` or `~/.orca/` |
+
+An absolute `ORCA_USER_DATA_PATH` overrides the desktop folder. An absolute
+`ORCA_USER_DATA` overrides the server folder. On Windows, when the Orca data
+folder is on another drive, AgentsView also checks `~/.gemini/sessions/`.
+
+Orca can copy login files into these homes. AgentsView excludes automatically
+discovered Orca folders from raw remote sync. Explicitly listing a folder
+makes its entire contents eligible for remote sync.
+
+To choose which homes to scan, set `agents.antigravity.dirs` (formerly
+`antigravity_dirs`) or `ANTIGRAVITY_DIR`. Either replaces all defaults,
+including Orca. For example, to scan only a custom set of per-chat homes:
+
+```toml
+agents.antigravity.dirs = ["~/custom/agy-sessions"]
+```
+
+AgentsView reads each child folder that holds `conversations/` or `brain/`,
+one level deep. If the configured folder holds either one itself, AgentsView
+treats it as a single home and skips its children. For other parent folders
+that were empty at startup, restart AgentsView after the first home appears
+to watch new chats.
 
 **Antigravity CLI meta-harness containers.** Meta-harnesses such as T3 Code run
 `agy acp` with isolated per-instance directories beneath a shared container
@@ -2851,9 +2886,11 @@ You can read digests, findings, and recurring patterns on the **Friction Log**
 page (`/friction`), with
 [`agentsview friction`](/docs/commands/#agentsview-friction), through the
 `/api/v1/friction` routes, or with the `get_friction_digest` and
-`list_friction_patterns` [MCP tools](/docs/mcp/). Run `agentsview friction run`
-to build missing days on demand. Because findings are heuristics, check the
-session before acting on one.
+`list_friction_patterns` [MCP tools](/docs/mcp/). Error groups are available
+through `agentsview friction groups`, `GET /api/v1/friction/groups`, and the
+`list_friction_error_groups` MCP tool. Run `agentsview friction run` to build
+missing days on demand. Because findings are heuristics, check the session
+before acting on one.
 
 To record a failure outside an agent session, run
 `agentsview diagnostics append` or call `POST /api/v1/diagnostics`. Friction

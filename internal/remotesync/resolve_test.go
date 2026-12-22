@@ -403,6 +403,92 @@ func TestResolveTargetsIncludesFlatCustomHermesRoot(t *testing.T) {
 	assert.Empty(t, targets.ExtraFiles)
 }
 
+func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_DATA_DIR", filepath.Join(home, "data"))
+	t.Setenv("ANTIGRAVITY_DIR", "")
+	t.Setenv("ORCA_USER_DATA_PATH", filepath.Join(home, "orca"))
+	t.Setenv("ORCA_USER_DATA", filepath.Join(home, "orca"))
+	standard := filepath.Join(home, ".gemini", "antigravity")
+	chats := filepath.Join(home, "orca", "agy-sessions")
+	shared := filepath.Join(home, "orca", "antigravity-chat", "antigravity-acp")
+	for _, dir := range []string{standard, chats, shared} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.Contains(t, cfg.ResolveDirs(parser.AgentAntigravity), chats)
+	targets := resolveTargetsForTest(t, cfg)
+	assert.Equal(t, []string{standard}, targets.Dirs[parser.AgentAntigravity])
+
+	t.Run("explicit sources", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		chat := filepath.Join(chats, "one")
+		require.NoError(t, os.MkdirAll(chat, 0o700))
+		for _, root := range []string{chats, chat} {
+			data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", root)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+			selected, err := config.LoadMinimal()
+			require.NoError(t, err)
+			got := resolveTargetsForTest(t, selected)
+			assert.ElementsMatch(t, []string{standard, root}, got.Dirs[parser.AgentAntigravity])
+		}
+	})
+
+	t.Run("default alias", func(t *testing.T) {
+		if err := os.Symlink(shared, filepath.Join(home, ".gemini", "antigravity-ide")); err != nil {
+			t.Skipf("cannot create directory symlink: %v", err)
+		}
+		aliased, err := config.LoadMinimal()
+		require.NoError(t, err)
+		got := resolveTargetsForTest(t, aliased)
+		assert.Equal(t, []string{standard}, got.Dirs[parser.AgentAntigravity])
+	})
+
+	t.Run("overlapping roots", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		one, two := filepath.Join(chats, "one"), filepath.Join(chats, "two")
+		require.NoError(t, os.MkdirAll(one, 0o700))
+		require.NoError(t, os.MkdirAll(two, 0o700))
+		t.Setenv("HOME", dataDir)
+		t.Setenv("USERPROFILE", dataDir)
+		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, ".gemini"), 0o700))
+		if err := os.Symlink(two, filepath.Join(dataDir, ".gemini", "antigravity-ide")); err != nil && runtime.GOOS != "windows" {
+			require.NoError(t, err)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(one, "selected.txt"), []byte("selected chat"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(two, "login.json"), []byte("private sibling"), 0o600))
+		data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", one)
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+		selected, err := config.LoadMinimal()
+		require.NoError(t, err)
+		selected.AgentDirs = map[parser.AgentType][]string{
+			parser.AgentAntigravity: selected.ResolveDirs(parser.AgentAntigravity),
+			parser.AgentCopilot:     {filepath.Dir(chats)},
+		}
+		got := resolveTargetsForTest(t, selected)
+		require.Contains(t, got.Dirs[parser.AgentCopilot], filepath.Dir(chats))
+		assert.Equal(t, []string{one}, got.Dirs[parser.AgentAntigravity])
+		_, allowed := remotesync.SelectAllowedFiles(got, []string{filepath.Join(two, "login.json")})
+		assert.False(t, allowed)
+		var buf bytes.Buffer
+		require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, got))
+		assert.True(t, bytes.Contains(buf.Bytes(), []byte("selected chat")))
+		assert.False(t, bytes.Contains(buf.Bytes(), []byte("private sibling")))
+	})
+
+	t.Setenv("ANTIGRAVITY_DIR", chats)
+	cfg, err = config.LoadMinimal()
+	require.NoError(t, err)
+	targets = resolveTargetsForTest(t, cfg)
+	assert.Equal(t, []string{chats}, targets.Dirs[parser.AgentAntigravity])
+}
+
 func TestResolveTargetsExpandsAntigravityCLIMetaHarnessContainer(t *testing.T) {
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	acpA := filepath.Join(container, "inst-a", "antigravity-acp")

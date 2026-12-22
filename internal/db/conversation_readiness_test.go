@@ -18,7 +18,7 @@ type readinessConnector struct {
 	reads atomic.Int64
 }
 
-func (c *readinessConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+func (c *readinessConnector) Driver() driver.Driver { return archiveSQLiteDriver }
 
 func (c *readinessConnector) Connect(_ context.Context) (driver.Conn, error) {
 	conn, err := c.Driver().Open(c.dsn)

@@ -1380,6 +1380,9 @@ type Config struct {
 	// directories. Single-dir agents store a one-element
 	// slice; unconfigured agents use nil.
 	AgentDirs map[parser.AgentType][]string `json:"-" toml:"-"`
+	// Orca copies login files into chat homes. Only explicitly configured
+	// homes may be offered for whole-directory remote sync.
+	LocalOrcaDirs []string `json:"-" toml:"-"`
 
 	// WorktreeMappings contains validated local project rules from config.toml.
 	WorktreeMappings []worktree.Rule `json:"-" toml:"worktree_mappings,omitempty"`
@@ -1725,6 +1728,7 @@ func Default() (Config, error) {
 	agentDirs := make(map[parser.AgentType][]string)
 	agentDirSource := make(map[parser.AgentType]dirSource)
 	defaultAgentDirs := make(map[parser.AgentType][]string)
+	var localOrcaDirs []string
 	for _, def := range parser.Registry {
 		dirs := make([]string, 0, len(def.DefaultDirs))
 		root := ""
@@ -1776,7 +1780,11 @@ func Default() (Config, error) {
 			)
 		}
 		if root == "" {
-			dirs = append(dirs, resolveMetaHarnessDefaultDirs(def.Type, home)...)
+			extra := resolveMetaHarnessDefaultDirs(def.Type, home)
+			if def.Type == parser.AgentAntigravity {
+				localOrcaDirs = extra
+			}
+			dirs = append(dirs, extra...)
 		}
 		agentDirs[def.Type] = dirs
 		defaultAgentDirs[def.Type] = slices.Clone(dirs)
@@ -1794,6 +1802,7 @@ func Default() (Config, error) {
 		WriteTimeout:                   30 * time.Second,
 		LocalMachineName:               hostname,
 		AgentDirs:                      agentDirs,
+		LocalOrcaDirs:                  localOrcaDirs,
 		agentDirSource:                 agentDirSource,
 		defaultAgentDirs:               defaultAgentDirs,
 		envAgentDirs:                   make(map[parser.AgentType][]string),
@@ -3394,6 +3403,7 @@ func (c *Config) resolveSessionSources() error {
 	}
 
 	resolved := make([]SessionSource, 0)
+	var localOrcaDirs []string
 	rootsByAgent := make(map[parser.AgentType]map[string]rootState, len(c.AgentDirs))
 	metadata := make(map[parser.AgentType]map[string][]string)
 	recordMetadata := func(agent parser.AgentType, canonical, metadataDir string) {
@@ -3426,11 +3436,18 @@ func (c *Config) resolveSessionSources() error {
 					"resolve %s session source %q: %w", def.Type, value, err,
 				)
 			}
-			if existing, ok := seen[key]; ok {
-				recordMetadata(def.Type, existing.dir, metadataDir)
-				continue
+			existing, duplicate := seen[key]
+			if duplicate {
+				value = existing.dir
+			}
+			if def.Type == parser.AgentAntigravity && !c.IsUserConfigured(def.Type) &&
+				slices.Contains(c.LocalOrcaDirs, rawDir) {
+				localOrcaDirs = append(localOrcaDirs, value)
 			}
 			recordMetadata(def.Type, value, metadataDir)
+			if duplicate {
+				continue
+			}
 			seen[key] = rootState{
 				dir:     value,
 				machine: c.LocalSessionMachine(),
@@ -3588,6 +3605,10 @@ func (c *Config) resolveSessionSources() error {
 			c.AgentDirs[agent] = append(c.AgentDirs[agent], dir)
 		}
 		recordMetadata(agent, dir, metadataDir)
+		if agent == parser.AgentAntigravity {
+			// An explicit source can also be a default discovered through an alias.
+			localOrcaDirs = slices.DeleteFunc(localOrcaDirs, func(root string) bool { return root == dir })
+		}
 		c.agentDirSource[agent] = dirFile
 		resolved = append(resolved, SessionSource{
 			Agent: agent, Dir: dir, Machine: machine, Identities: identities,
@@ -3628,6 +3649,7 @@ func (c *Config) resolveSessionSources() error {
 		sourceMachines[agent] = machines
 	}
 	c.SessionSources = resolved
+	c.LocalOrcaDirs = localOrcaDirs
 	c.SourceMachines = sourceMachines
 	c.SourceIdentities = sourceIdentities
 	c.ProviderMetadata = metadata

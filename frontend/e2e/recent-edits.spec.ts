@@ -381,6 +381,36 @@ test.describe("Recent Edits feed", () => {
     expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
   });
 
+  test("a stale edit never selects the plain text that took its place", async ({ page }) => {
+    // Only the saved list is stale. The real fixture has plain text at 0 and the Edit at 1.
+    const file = {
+      ...fileRow("project-edits", "/src/server/handler.go", 1),
+      last_session_id: FIXTURE_SESSION_ID,
+      calls: [
+        {
+          session_id: FIXTURE_SESSION_ID,
+          ordinal: 0,
+          call_index: 0,
+          tool_name: "Edit",
+          tool_use_id: "tu_edit_handler",
+          call_fingerprint: "00000000",
+          category: "Edit",
+        },
+      ],
+    };
+    await page.route(
+      "**/api/v1/recent-edits?*",
+      (route) => route.fulfill({ json: { files: [file], has_more: false } }),
+      { times: 1 },
+    );
+    await page.goto("/recent-edits");
+    await page.locator(".re-file-row").filter({ hasText: "handler.go" }).first().click();
+    await page.locator(".re-edit").first().click();
+    await expect(page.getByText("This edit has changed.")).toBeVisible();
+    await expect(page).toHaveURL(/\/recent-edits$/);
+    await expect(page.locator(".message-list-scroll")).toHaveCount(0);
+  });
+
   test("expand file row and jump to session transcript", async ({ page }) => {
     // Navigate to Recent Edits via its TopBar tab.
     await clickNavTab(page, "Recent Edits");

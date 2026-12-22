@@ -3893,6 +3893,10 @@ func BuildVelocityResponseFromSessions(sessionIDs []string, sessionMap map[strin
 	for _, sid := range sessionIDs {
 		info := sessionMap[sid]
 		velocity := velocities[sid]
+		// Gemini Apps does not supply reply timestamps.
+		if info.Agent == "gemini-apps" {
+			velocity.FirstResponse = nil
+		}
 		if velocity.Messages < 2 {
 			continue
 		}

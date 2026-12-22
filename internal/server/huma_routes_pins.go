@@ -30,7 +30,7 @@ type pinsResponse struct {
 
 type pinMessageInput struct {
 	ID        string `path:"id" required:"true" doc:"Session ID"`
-	MessageID int64  `path:"messageId" required:"true" doc:"Message ordinal"`
+	MessageID int64  `path:"messageId" required:"true" doc:"Message ID, from the message's id field"`
 	Body      pinRequest
 }
 

@@ -1365,6 +1365,7 @@
   "recent_edits_truncated": "showing latest {shown} of {total}",
   "recent_edits_load_more": "Load more",
   "recent_edits_refresh": "Reload list",
+  "recent_edits_changed": "This edit has changed.",
   "recent_edits_search_placeholder": "Filter by file path",
   "recent_edits_clear_search": "Clear file-path search",
   "recent_edits_col_project": "Project",

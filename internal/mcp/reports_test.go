@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -45,6 +46,11 @@ func newReportClient(t *testing.T, n int) *mcp.ClientSession {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	seedReportSessions(t, d, n)
+	return newReportClientForDB(t, d)
+}
+
+func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
+	t.Helper()
 	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
 	st, ct := newInMemoryPair(t, srv)
 	t.Cleanup(func() {
@@ -150,6 +156,48 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	assert.True(t, res.IsError)
 }
 
+func TestServer_SkillUsage(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	msg := toolCallMsg("session", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
+	dbtest.SeedSessionWithMessages(t, d, "session", "app", []db.Message{msg}, func(s *db.Session) { s.StartedAt = new(msg.Timestamp) })
+	ct := newReportClientForDB(t, d)
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, map[string]any{
+		"from": "2024-06-01", "to": "2024-06-01", "project": "app", "include_one_shot": true, "granularity": "day",
+	}))
+	require.NoError(t, err)
+	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
+	assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
+}
+
+func TestServer_CommitLinks(t *testing.T) {
+	const raw = "12345678-1234-4321-8765-123456789abc"
+	const sha = "abc1234567890123456789012345678901234567"
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "codex:"+raw, "app", func(s *db.Session) { s.Agent = "codex" })
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/app", "https://github.com/example/app.git", []gitlog.TrailerCommit{{
+		SHA: sha, Branch: "main", Subject: "Fix parser", CommittedAt: "2024-06-01T10:00:00Z", Sessions: []string{"codex:" + raw},
+	}})
+	require.NoError(t, err)
+	ct := newReportClientForDB(t, d)
+
+	// A raw UUID resolves to the stored codex: session.
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": raw}))
+	require.NoError(t, err)
+	commits := decodeStructured[db.SessionCommitList](t, res).Commits
+	require.Len(t, commits, 1)
+	assert.Equal(t, sha, commits[0].SHA)
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": "missing"}))
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+
+	// The origin reaches the archive: another repository matches nothing.
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetCommitSessions, map[string]any{
+		"shas": []string{"abc1234"}, "origin": "github.com/example/other",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, []db.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[db.CommitSessionList](t, res).Commits)
+}
+
 func TestServer_TermTrends(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	const start = "2024-06-03T09:00:00Z"
@@ -164,12 +212,7 @@ func TestServer_TermTrends(t *testing.T) {
 	reply := dbtest.AsstMsg("s1", 1, "two seams")
 	reply.Timestamp = start
 	dbtest.SeedMessages(t, d, user, reply)
-	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
-	st, ct := newInMemoryPair(t, srv)
-	t.Cleanup(func() {
-		require.NoError(t, ct.Close())
-		require.NoError(t, st.Wait())
-	})
+	ct := newReportClientForDB(t, d)
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetTermTrends, map[string]any{
 		"terms": []string{"seam"}, "from": "2024-06-01", "to": "2024-06-09", "granularity": "day",

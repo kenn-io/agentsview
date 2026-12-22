@@ -26,7 +26,8 @@ func isCodexPatchOutput(agent, tool, source string) bool {
 	return agent == "codex" && tool == "apply_patch" && source == "custom_tool_call_output"
 }
 
-func codexPatchFailed(text string) bool {
+// CodexPatchFailed reports a failure in a Codex apply_patch result.
+func CodexPatchFailed(text string) bool {
 	if strings.HasPrefix(text, "apply_patch verification failed: ") {
 		return true
 	}

@@ -58,7 +58,7 @@ func searchKeySlot(f db.SearchFilter) string {
 
 func (s *Store) keepSearchKeys(f db.SearchFilter) {
 	slot := searchKeySlot(f)
-	s.trendsDisk.Keep("search-keys|"+slot, "1", func() ([]byte, error) {
+	s.trendsDisk.Keep("search-keys|"+slot, "2", func() ([]byte, error) {
 		entries, ok := s.runtimeState().searchKept.Get(slot, "search")
 		if !ok {
 			return nil, errors.New("search keys absent")
@@ -78,7 +78,7 @@ func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) 
 	after := int64(math.MaxInt64)
 	if ok {
 		entry = entries[0]
-	} else if data, found := s.trendsDisk.Get("search-keys|"+slot, "1"); found {
+	} else if data, found := s.trendsDisk.Get("search-keys|"+slot, "2"); found {
 		var saved pgSearchEntry
 		if json.Unmarshal(data, &saved) == nil {
 			entry, ok = saved, true
@@ -128,7 +128,7 @@ func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) 
 		memo.Put(slot, "search", []pgSearchEntry{updated})
 		if (!reusable || through != entry.Revision) && s.trendsDisk.Enabled() {
 			if data, err := json.Marshal(updated); err == nil {
-				s.trendsDisk.Put("search-keys|"+slot, "1", data)
+				s.trendsDisk.Put("search-keys|"+slot, "2", data)
 			}
 		}
 	}

@@ -69,7 +69,7 @@ func TestCommitLinksAmbiguityAndValidation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	for _, invalid := range [][]string{{"short"}, {"ggggggg"}, make([]string, MaxCommitSHAs+1)} {
+	for _, invalid := range [][]string{{}, {"short"}, {"ggggggg"}, make([]string, MaxCommitSHAs+1)} {
 		for i := range invalid {
 			if invalid[i] == "" {
 				invalid[i] = "abc1234"

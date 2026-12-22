@@ -36,6 +36,9 @@ for that file. Older edits appear as a "showing latest N of M" summary. Each
 edit shows the tool, the session it ran in, and when it happened. Select an edit
 to open that session and scroll to the message that made the change.
 
+If the edit changed after the list loaded, a notice appears instead. Select
+**Reload list** and choose the edit again.
+
 ## Filter and page
 
 Enter any part of a directory or filename in **Filter by file path**. The
