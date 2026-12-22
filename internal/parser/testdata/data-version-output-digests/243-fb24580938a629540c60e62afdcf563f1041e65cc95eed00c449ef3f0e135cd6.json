@@ -1,7 +1,7 @@
 {
   "version": 243,
   "bump": true,
-  "digest": "732815291ede10f22d616e0b20193db4cdef25c8d4c5e270488fde99e821570d",
+  "digest": "fb24580938a629540c60e62afdcf563f1041e65cc95eed00c449ef3f0e135cd6",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -89,7 +89,6 @@
       "account-key/thread-a.jsonl.zstd": "32ebbfc31cd4b33482ce3afd70c35cbebe832f5b8de802173f407e6f857bb9a2"
     },
     "commandcode": {
-      "project/fork.jsonl": "c74a339b7cdc8906cc0f8712ca3c275d2247b1282e701b9ec87cda6af2feb4f3",
       "project/sess_123.jsonl": "d8cee2adaa56aba8d6025447f101fc193612a057b1f25bf16381fbca746448aa"
     },
     "copilot": {
@@ -246,10 +245,9 @@
       "project/11111111-1111-4111-8111-111111111111.jsonl": "292f5eac8bd2018162668147be924c14bce41bd5ed437f8bc0c93bad14716bcf"
     },
     "openhands": {
-      "086c7ecf6cb746b69fbcb900358d1247": "d47d051566ae5b0bc3e3edea9cf3f72fae2b21905056a653d2e1078654543076"
+      "086c7ecf6cb746b69fbcb900358d1247": "b7ff5b4041a9b98172667d26ce72738f6c6207211e67ab504bbb3604a251def7"
     },
     "pi": {
-      "encoded-cwd/fork.jsonl": "1b6e384ec14aaf1311e0f9f09700a9b076750aa1f71ed52bf54d2e03af64f0b9",
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"

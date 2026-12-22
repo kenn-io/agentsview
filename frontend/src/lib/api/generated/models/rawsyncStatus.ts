@@ -8,6 +8,7 @@ import type { RawsyncUploadStatusSummary } from "./rawsyncUploadStatusSummary.ts
 
 export interface RawsyncStatus {
   active_device_count: number;
+  derivation_enabled?: boolean;
   devices: RawsyncDeviceStatus[];
   parse_jobs: RawsyncParseJobCounts;
   source_heads: RawsyncSourceHeadStatus[];

@@ -4347,7 +4347,7 @@ schemas keep their existing ordering behavior.
   its only record. A parent that appears or disappears later doesn't trigger a
   reparse of the fork. When the parent is readable but outside the configured
   Pi folders, the copied messages aren't counted until that folder is added.
-  Other Pi-family agents are unaffected. Data version 243 reparses existing Pi
+  Other Pi-family agents are unaffected. Data version 244 reparses existing Pi
   sessions.
 
 ## Prime Agent (`prime-agent`)
@@ -4661,7 +4661,7 @@ schemas keep their existing ordering behavior.
   to the header parent path. In a session with a parent, it treats messages at
   or before the later of the header timestamp and sidecar `forkedAt` as copied:
   it stores them with `source_type = 'inherited'` and no usage. Messages
-  without a timestamp count as the fork's own. Data version 243 reparses
+  without a timestamp count as the fork's own. Data version 244 reparses
   existing sessions.
 - **Agentsview:** `internal/parser/commandcode.go` and
   `internal/parser/commandcode_provider.go`.
