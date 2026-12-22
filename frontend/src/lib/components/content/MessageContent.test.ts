@@ -215,6 +215,29 @@ describe("MessageContent", () => {
     expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("labels shell command output as tool output, not the user's prompt", async () => {
+    const target = document.createElement("div");
+    components.push(
+      mount(MessageContent, {
+        target,
+        props: {
+          message: message({
+            role: "user",
+            is_system: true,
+            source_subtype: "tool_result",
+            content: "<bash-stdout>tree is clean</bash-stdout>",
+          }),
+        },
+      }),
+    );
+    await tick();
+
+    expect(target.querySelector(".role-label")?.textContent).toBe("Tool output");
+    expect(target.querySelector(".role-icon")?.textContent).toBe("T");
+    expect(target.querySelector(".message.is-user")).toBeNull();
+    expect(target.textContent).toContain("tree is clean");
+  });
+
   it("labels attached output and shows its text by the tool filter", async () => {
     const show = async () => {
       const target = document.createElement("div");

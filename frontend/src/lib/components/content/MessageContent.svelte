@@ -3,7 +3,7 @@
 import type { DbMessage as Message } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming, DbTurnTiming as TurnTiming } from "../../api/generated/index.js";
   import { parseMessageContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
-  import { IMAGE_UNAVAILABLE, isSkillInvocationMessage, splitUserImageLines } from "../../utils/messages.js";
+  import { IMAGE_UNAVAILABLE, isShellOutputMessage, isSkillInvocationMessage, splitUserImageLines } from "../../utils/messages.js";
   import { formatTimestamp, formatTokenUsage } from "../../utils/format.js";
   import { formatDuration } from "../../utils/duration.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
@@ -85,9 +85,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // Embedded subagents have their own ordinal namespace and are never searched here.
   let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
-  let isUser = $derived(message.role === "user");
+  let isUser = $derived(message.role === "user" && !isShellOutputMessage(message));
   // Text the agent program attached to a prompt, such as an @-mentioned file.
-  let isToolOutput = $derived(message.role === "tool");
+  let isToolOutput = $derived(message.role === "tool" || isShellOutputMessage(message));
   let mainModel = $derived(!isSubagentContext && messagesStore.sessionId === message.session_id
     ? messagesStore.displayMainModel : "");
   // Compare and show group names, so two gateway keys for one model do not
@@ -160,7 +160,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   function blockVisible(type: BlockType): boolean { return revealed || ui.isBlockVisible(type); }
   let showText = $derived(blockVisible(
-    isSkillInvocation ? "system" : isUser ? "user" : isToolOutput ? "tool" : "assistant",
+    isSkillInvocation ? "system" : message.role === "user" ? "user" : isToolOutput ? "tool" : "assistant",
   ));
   let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
   let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");

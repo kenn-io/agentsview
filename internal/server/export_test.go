@@ -675,11 +675,14 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 
 func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
 	t.Parallel()
-	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{
-		{Ordinal: 0, Role: "tool", Content: "file body"},
-	})
-	assert.Contains(t, out, `<div class="message tool`)
-	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+	for _, msg := range []db.Message{
+		{Role: "tool", Content: "file body"},
+		{Role: "user", IsSystem: true, SourceSubtype: "tool_result", Content: "clean"},
+	} {
+		out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
+		assert.Contains(t, out, `<div class="message tool`)
+		assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+	}
 }
 
 func TestFocusedExportOrdinals(t *testing.T) {

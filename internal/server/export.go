@@ -661,8 +661,8 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
-		if m.Role == "tool" {
-			roleClass, role = m.Role, "Tool output"
+		if m.Role == "tool" || isExportShellOutput(m) {
+			roleClass, role = "tool", "Tool output"
 		}
 		var contentHTML string
 		content := exportMessageContent(m)

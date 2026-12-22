@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isShellOutputMessage } from "../../utils/messages.js";
   import { untrack } from "svelte";
   import { Button, EmptyState, VirtualList } from "@kenn-io/kit-ui";
   import { messages } from "../../stores/messages.svelte.js";
@@ -35,8 +36,8 @@
       {#snippet row(result)}
         {#if result.kind === "group"}
           <div class="result-group">
-            <span>{result.group.message.role === "user" ? m.message_content_role_user()
-              : result.group.message.role === "tool" ? m.message_content_role_tool()
+            <span>{result.group.message.role === "tool" || isShellOutputMessage(result.group.message) ? m.message_content_role_tool()
+              : result.group.message.role === "user" ? m.message_content_role_user()
               : m.message_content_role_assistant()}</span>
             <time>{formatTimestamp(result.group.message.timestamp, ui.alwaysShowYear)}</time>
             <span class="result-count">{m.session_find_results_group_count({ count: result.group.count })}</span>
