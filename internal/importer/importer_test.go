@@ -2854,3 +2854,41 @@ func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
 	assert.Equal(t, "Use Example Synth.\n"+code, rows[1].Content)
 	assert.Equal(t, "Thanks", rows[2].Content)
 }
+
+func TestChatGPTLegacyFencedImages(t *testing.T) {
+	at := time.Unix(1706745600, 0).UTC()
+	stored := db.Message{Role: "user", Timestamp: at.Format(time.RFC3339Nano), Content: "![image](asset://photo)\n```\n\"text\"\n```"}
+	stored.ContentLength = len(stored.Content)
+	in := stored
+	in.Content = "[image unavailable]\n```\n“text”\n```"
+	in.ContentLength = len(in.Content)
+	t.Run("file", func(t *testing.T) {
+		completed, ok := compareSyncedPrefix([]db.Message{stored}, []db.Message{in}, false)
+		require.True(t, ok)
+		assert.Empty(t, completed)
+	})
+	t.Run("sync", func(t *testing.T) {
+		content := in.Content + "\nMore"
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: content, ContentLength: len(content)}}
+		keepChatGPTImages(msgs, []db.Message{stored})
+		assert.Equal(t, stored.Content+"\nMore", msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+	})
+}
+
+func TestChatGPTLegacyFencedTool(t *testing.T) {
+	const answer = `Use <Entity category="software" value="Example Synth"/>.`
+	const code = "```\n“text”\n```"
+	chat := strings.NewReplacer(
+		`"current_node":"n2"`, `"current_node":"n3"`,
+		`"children":[]`, `"children":["n3"]`,
+		`"mapping":{`, `"mapping":{"n3":{"id":"n3","parent":"n2","children":[],"message":{
+			"id":"m3","author":{"role":"tool"},"create_time":1706745670.0,
+			"content":{"content_type":"multimodal_text","parts":[`+strconv.Quote(code)+`]},"status":"finished_successfully"}},`,
+	).Replace(chatGPTMarkupConv(strconv.Quote(answer)))
+	result, err := parser.ParseChatGPTConversation([]byte(chat[1 : len(chat)-1]))
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 2)
+	assert.Equal(t, "Use Example Synth.\n\n"+code, result.Messages[1].Content)
+	assert.Equal(t, answer+"\n\n```\n\"text\"\n```", result.Messages[1].PriorContent)
+}

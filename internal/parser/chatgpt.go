@@ -4,6 +4,7 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -339,7 +340,7 @@ func buildChatGPTMessages(
 
 		case "tool":
 			attachToolToAssistant(
-				&msgs, lastAsstID, msg, content,
+				&msgs, lastAsstID, msg, content, prior,
 			)
 		}
 	}
@@ -373,7 +374,7 @@ func attachToolToAssistant(
 	msgs *[]ParsedMessage,
 	asstIdx int,
 	msg *chatGPTMessage,
-	content string,
+	content, prior string,
 ) {
 	if asstIdx < 0 || asstIdx >= len(*msgs) {
 		return
@@ -417,7 +418,7 @@ func attachToolToAssistant(
 			asst.Content += content
 			asst.ContentLength = len(asst.Content)
 			if asst.PriorContent != "" {
-				asst.PriorContent += "\n\n" + content
+				asst.PriorContent += "\n\n" + cmp.Or(prior, content)
 			}
 		}
 	}

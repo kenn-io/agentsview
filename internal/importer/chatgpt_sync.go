@@ -413,11 +413,19 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			continue
 		}
 		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		if comparison == message.Content || db.IsTextExtension(comparison, message.Content) {
-			message.Content = stored.Content + message.Content[len(comparison):]
+		if suffix, matched := chatGPTImageSuffix(message.Content, comparison); matched {
+			message.Content = stored.Content + suffix
 			message.ContentLength = len(message.Content)
 		}
 	}
+}
+
+// Older archives normalized quotes inside fences, which changes byte offsets.
+func chatGPTImageSuffix(content, prefix string) (string, bool) {
+	if suffix, ok := strings.CutPrefix(content, prefix); ok {
+		return suffix, true
+	}
+	return strings.CutPrefix(parser.NormalizeUnicode(content), prefix)
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
