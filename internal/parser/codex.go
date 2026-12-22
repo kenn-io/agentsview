@@ -675,7 +675,6 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	b.sink.AppendMessage(msg)
 	if shellRecord != "" {
 		output := attachedText(msg, shellRecord)
-		output.Role, output.IsSystem = RoleUser, true
 		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
 		b.sink.AppendMessage(output)
 	}

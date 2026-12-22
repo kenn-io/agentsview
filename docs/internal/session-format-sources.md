@@ -177,7 +177,7 @@ carry no header and count as typed.
   string content that opens with `<bash-stdout>`, followed by a
   `<bash-stderr>` block, and no `isMeta`. When the whole record is a stdout
   block, a stderr block, or stdout followed by stderr, Agentsview stores it as
-  a hidden system row with `source_subtype` `tool_result`, outside prompt
+  a searchable tool row with `source_subtype` `tool_result`, outside prompt
   counts and first messages. The command stays a prompt, and so does a message
   that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
   parser, but their transcripts were not checked for this record. Data version
@@ -923,7 +923,7 @@ fixtures retain this field; missing identities remain source-local.
   An interrupted review writes the same pair with a fixed notice. Agentsview
   splits a complete shell record in two: the command, stored as `!<command>`,
   counts as a prompt and can be the first message, and the full record follows
-  as a hidden system row with `source_subtype` `tool_result`, which does not
+  as a searchable tool row with `source_subtype` `tool_result`, which does not
   count. It keeps a complete `<user_action>` record as a hidden system row
   outside prompt counts and first messages. A message that only quotes an
   opening tag stays a prompt. Shapes come from the producer source and

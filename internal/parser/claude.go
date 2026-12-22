@@ -3812,7 +3812,7 @@ func classifyClaudeUserText(msg *ParsedMessage) {
 	_, stdout := wrappedText(text, "bash-stdout")
 	_, stderr := wrappedText(text, "bash-stderr")
 	if stdout || stderr {
-		msg.IsSystem = true
+		msg.Role, msg.IsSystem = RoleTool, false
 		msg.SourceSubtype = SourceSubtypeToolResult
 	} else if isHarnessMessage(msg.Content) {
 		msg.SourceSubtype = SourceSubtypeHarnessMessage
