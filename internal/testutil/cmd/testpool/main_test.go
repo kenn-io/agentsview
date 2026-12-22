@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -153,4 +154,28 @@ func TestInterleaveAlternatesPackages(t *testing.T) {
 		got = append(got, b.pkg.ImportPath+b.tests[0])
 	}
 	assert.Equal(t, []string{"slow1", "fast1", "slow2", "slow3"}, got)
+}
+
+func TestParseOptionsChoosesWorkers(t *testing.T) {
+	previous := runtime.GOMAXPROCS(3)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	for _, tc := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"default", nil, 6},
+		{"zero", []string{"-p", "0"}, 6},
+		{"race", []string{"-race"}, 3},
+		{"explicit", []string{"-p", "5"}, 5},
+		{"explicit with race", []string{"-race", "-p", "5"}, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := parseOptions(append(tc.args, "./a"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, o.workers)
+		})
+	}
+	_, err := parseOptions([]string{"-p", "-1", "./a"})
+	require.Error(t, err)
 }
