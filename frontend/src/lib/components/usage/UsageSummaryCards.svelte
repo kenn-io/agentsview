@@ -153,6 +153,15 @@
     });
   });
 
+  const unpricedModels = $derived(usage.summary?.unpricedModels ?? []);
+
+  function costSub(): string {
+    const excluded = unpricedModels.length
+      ? m.usage_summary_excludes_unpriced({ models: unpricedModels.join(", ") })
+      : "";
+    return [vsPrior, excluded].filter(Boolean).join(" · ");
+  }
+
   // Saved totals stay readable beside the error when the exact refresh fails.
   const hideValues = $derived(!!usage.errors.summary && !usage.catchingUp);
 
@@ -193,6 +202,7 @@
     label: () => string;
     value: () => string;
     sub?: () => string;
+    subLines?: 1 | 2;
     featured?: boolean;
     note?: () => { prefix?: string; action: string; title: string; onAction: () => void } | undefined;
     /** Context counts (projects, models, days) read one step quieter. */
@@ -262,7 +272,8 @@
       {
         label: () => m.usage_summary_total_cost(),
         value: () => formatMoney(usage.summary?.totals.totalCost ?? ZERO_MONEY),
-        sub: () => vsPrior ?? "",
+        sub: costSub,
+        subLines: unpricedModels.length ? 2 : 1,
         note: hiddenNote,
         featured: true,
       },
@@ -335,6 +346,7 @@
       value={card.value()}
       label={card.label()}
       sub={card.sub?.() ?? ""}
+      subLines={card.subLines}
       tier={card.featured ? "lead" : card.context ? "context" : "standard"}
       featured={card.featured}
       note={card.note?.()}

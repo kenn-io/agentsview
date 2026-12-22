@@ -402,4 +402,31 @@ describe("UsageSummaryCards", () => {
     expect(refresh).toHaveBeenCalledExactlyOnceWith({ preserveTimeRange: true });
     refresh.mockRestore();
   });
+
+  it.each([
+    { comparison: false, expected: "Excludes unpriced: my-model, other-model" },
+    { comparison: true, expected: "+200% vs prior · Excludes unpriced: my-model, other-model" },
+  ])(
+    "names unpriced models under Total Cost (comparison: $comparison)",
+    async ({ comparison, expected }) => {
+      const data = summary();
+      data.unpricedModels = ["my-model", "other-model"];
+      data.totals.totalCost = testMoney(3);
+      if (comparison) {
+        data.comparison = {
+          priorFrom: "2026-06-30",
+          priorTo: "2026-06-30",
+          priorTotalCost: testMoney(1),
+          deltaPct: 0,
+        };
+      }
+      usage.summary = data;
+
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+
+      expect(cardSub("Total Cost")).toBe(expected);
+      expect(cardFor("Total Cost")?.closest(".stat-card")?.classList).toContain("sub-two-lines");
+    },
+  );
 });

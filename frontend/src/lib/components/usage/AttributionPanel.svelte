@@ -54,8 +54,8 @@
     style: SeriesStyle;
     swatch: string;
     pct: number;
-    // Billed only as plan usage: no tokens or cost to show.
-    planOnly: boolean;
+    // Shown in place of the amount, with no share or bar.
+    placeholder?: string;
     selectable: boolean;
   }
 
@@ -131,20 +131,28 @@
           : p.cost.microdollars,
       }));
     } else if (groupBy === "model") {
-      items = s!.modelTotals.map((m) => ({
-        id: m.model,
-        label: m.model,
-        value: isTokenMode
-          ? sumSelectedTokens(m, usage.selectedTokenTypes)
-          : m.cost.microdollars,
+      const unpriced = new Set(s!.unpricedModels);
+      items = s!.modelTotals.map((total) => {
         // In cost mode a tokenless row with a reported cost keeps its cost:
         // another agent can report only a dollar total under the same model
         // name. Token mode has no tokens to show for that row either way.
-        planOnly:
-          (m.planOnlySessions ?? 0) > 0 &&
-          m.inputTokens + m.outputTokens + m.cacheCreationTokens + m.cacheReadTokens === 0 &&
-          (isTokenMode || m.cost.microdollars === 0),
-      }));
+        const planOnly =
+          (total.planOnlySessions ?? 0) > 0 &&
+          total.inputTokens + total.outputTokens + total.cacheCreationTokens + total.cacheReadTokens === 0 &&
+          (isTokenMode || total.cost.microdollars === 0);
+        return {
+          id: total.model,
+          label: total.model,
+          value: isTokenMode
+            ? sumSelectedTokens(total, usage.selectedTokenTypes)
+            : total.cost.microdollars,
+          placeholder: planOnly
+            ? m.plan_usage_title()
+            : !isTokenMode && total.cost.microdollars === 0 && unpriced.has(total.model)
+              ? m.usage_unpriced()
+              : undefined,
+        };
+      });
     } else if (groupBy === "branch") {
       items = s!.branchTotals.map((b) => ({
         id: branchFilterToken(b.project_key, b.branch),
@@ -214,7 +222,6 @@
         value,
         ...styleFields(undefined),
         pct: total > 0 ? value / total : 0,
-        planOnly: false,
         selectable: false,
       },
       ...aggregates.filter((row) => row.id === UNATTRIBUTED_ID),
@@ -225,7 +232,7 @@
     id: string;
     label: string;
     value: number;
-    planOnly?: boolean;
+    placeholder?: string;
     selectable?: boolean;
   }
 
@@ -263,7 +270,7 @@
         zoomedProject ? styleMap.get(zoomedProject.key) : styleMap.get(d.id),
       ),
       pct: total > 0 ? d.value / total : 0,
-      planOnly: d.planOnly ?? false,
+      placeholder: d.placeholder,
       selectable: d.selectable ?? true,
     }));
   });
@@ -342,11 +349,8 @@
 </script>
 
 {#snippet rowValue(row: Row)}
-  {row.planOnly
-    ? m.plan_usage_title()
-    : isTokenMode
-      ? formatCount(row.value)
-      : formatMoney(moneyFromMicrodollars(row.value))}
+  {row.placeholder ??
+    (isTokenMode ? formatCount(row.value) : formatMoney(moneyFromMicrodollars(row.value)))}
 {/snippet}
 
 {#snippet railRowBody(row: Row, i: number)}
@@ -371,12 +375,12 @@
   <div class="list-bar-track">
     <div
       class="list-bar-fill"
-      style="width: {row.planOnly ? 0 : Math.max(row.pct * 100, 1)}%;
+      style="width: {row.placeholder ? 0 : Math.max(row.pct * 100, 1)}%;
              background: {row.swatch};"
     ></div>
   </div>
   <span class="list-pct">
-    {row.planOnly ? "" : `${(row.pct * 100).toFixed(1)}%`}
+    {row.placeholder ? "" : `${(row.pct * 100).toFixed(1)}%`}
   </span>
   <span class="list-cost">{@render rowValue(row)}</span>
 {/snippet}

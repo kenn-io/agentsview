@@ -1048,3 +1048,35 @@ describe("AttributionPanel branch mode", () => {
     await unmount(component);
   });
 });
+
+describe("AttributionPanel unpriced models", () => {
+  it.each([
+    ["list", ".list-row", ".list-cost"],
+    ["treemap", ".rail-row", ".rail-cost"],
+  ] as const)(
+    "reads Unpriced only for a zero-cost listed model in the %s view",
+    async (view, rowSelector, costSelector) => {
+      const summary = summaryWithModels();
+      summary.modelTotals[1]!.cost = testMoney(0);
+      summary.modelTotals.push({ ...summary.modelTotals[1]!, model: "free-model" });
+      // gpt-5.6-sol is listed too: some of its cost is known, so it keeps it.
+      summary.unpricedModels = ["claude-opus-5", "gpt-5.6-sol"];
+      usage.summary = summary;
+      usage.toggles.attribution.groupBy = "model";
+      usage.toggles.attribution.view = view;
+      const component = mountPanel();
+      await tick();
+
+      const amounts = [...document.querySelectorAll(rowSelector)].map((row) =>
+        row.querySelector(costSelector)!.textContent!.trim(),
+      );
+      expect(amounts).toEqual([formatMoney(testMoney(8)), "Unpriced", formatMoney(testMoney(0))]);
+      if (view === "list") {
+        const unpriced = document.querySelectorAll(rowSelector)[1]!;
+        expect(unpriced.querySelector(".list-pct")!.textContent!.trim()).toBe("");
+        expect(unpriced.querySelector<HTMLElement>(".list-bar-fill")!.style.width).toBe("0%");
+      }
+      await unmount(component);
+    },
+  );
+});
