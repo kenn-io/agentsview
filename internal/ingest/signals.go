@@ -301,7 +301,30 @@ func ScanSecretsFromMessages(
 	_ db.Session, messages []db.Message,
 	scan func(string) []secrets.Match,
 ) (findings []db.SecretFinding, definiteCount int) {
-	items := secretScanItems(messages)
+	type scanItem struct {
+		sessionID, location   string
+		ordinal               int
+		callIndex, eventIndex *int
+		content               string
+	}
+	var items []scanItem
+	for _, message := range messages {
+		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
+		for callIndex, call := range message.ToolCalls {
+			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
+			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			if len(call.ResultEvents) > 0 {
+				for eventIndex, event := range call.ResultEvents {
+					items = append(items, scanItem{
+						message.SessionID, "tool_result_event", message.Ordinal,
+						&resolvedCallIndex, &eventIndex, event.Content,
+					})
+				}
+			} else {
+				items = append(items, scanItem{message.SessionID, "tool_result", message.Ordinal, &resolvedCallIndex, nil, call.ResultContent})
+			}
+		}
+	}
 	matches := make([][]secrets.Match, len(items))
 	forEachLarge(len(items), func(i int) int { return len(items[i].content) }, func(i int) {
 		matches[i] = scan(items[i].content)
@@ -325,55 +348,6 @@ func ScanSecretsFromMessages(
 		}
 	}
 	return findings, definiteCount
-}
-
-type secretScanItem struct {
-	sessionID, location   string
-	ordinal               int
-	callIndex, eventIndex *int
-	content               string
-}
-
-// secretScanItems lists the text to scan. A patch stored once per file repeats
-// its call ID, input, and results, so each repeated field is listed once.
-func secretScanItems(messages []db.Message) []secretScanItem {
-	var items []secretScanItem
-	for _, message := range messages {
-		items = append(items, secretScanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
-		type field struct {
-			toolUseID, toolName, input, location, content string
-			eventIndex                                    int
-		}
-		seen := make(map[field]bool)
-		for callIndex, call := range message.ToolCalls {
-			for _, item := range toolCallScanItems(message, callIndex, call) {
-				key := field{call.ToolUseID, call.ToolName, call.InputJSON, item.location, item.content, 0}
-				if item.eventIndex != nil {
-					key.eventIndex = *item.eventIndex
-				}
-				if call.ToolUseID == "" || !seen[key] {
-					seen[key] = true
-					items = append(items, item)
-				}
-			}
-		}
-	}
-	return items
-}
-
-func toolCallScanItems(message db.Message, callIndex int, call db.ToolCall) []secretScanItem {
-	index := db.ResolvedToolCallIndex(callIndex, call)
-	items := []secretScanItem{{message.SessionID, "tool_input", message.Ordinal, &index, nil, call.InputJSON}}
-	for eventIndex, event := range call.ResultEvents {
-		items = append(items, secretScanItem{
-			message.SessionID, "tool_result_event", message.Ordinal,
-			&index, &eventIndex, event.Content,
-		})
-	}
-	if len(call.ResultEvents) == 0 {
-		items = append(items, secretScanItem{message.SessionID, "tool_result", message.Ordinal, &index, nil, call.ResultContent})
-	}
-	return items
 }
 
 // ExtractHeuristicMessages builds prompt-quality analyzer inputs.

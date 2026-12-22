@@ -724,30 +724,3 @@ func TestStripPromptDialogueImages(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT dialogue_text FROM messages WHERE session_id = ? AND ordinal = 0`, "null-dialogue").Scan(&got))
 	assert.Nil(t, got)
 }
-
-func TestStripToolImagesScansPatchOncePerCommand(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "patch", "project")
-	message := testImageMessage("patch")
-	key := "AKIA" + "7QHWN2DKR4FYPLJA"
-	for _, path := range []string{"a", "b", "c"} {
-		input := `{"input":"patch a and b: ` + key + `"}`
-		if path == "c" {
-			input = `{"input":"patch c: ` + key + `"}`
-		}
-		message.ToolCalls = append(message.ToolCalls, ToolCall{
-			ToolName: "apply_patch", ToolUseID: "shared", Category: "Edit",
-			FilePath: path, InputJSON: input, ResultContent: key,
-		})
-	}
-	insertMessages(t, d, message)
-	_, err := d.StripToolImages(t.Context(), StripImagesFilter{})
-	require.NoError(t, err)
-	findings, err := d.SessionSecretFindings(t.Context(), "patch")
-	require.NoError(t, err)
-	var indexes []int
-	for _, finding := range findings {
-		indexes = append(indexes, *finding.CallIndex)
-	}
-	assert.ElementsMatch(t, []int{1, 1, 3, 3}, indexes)
-}

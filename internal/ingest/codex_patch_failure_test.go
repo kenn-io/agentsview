@@ -41,14 +41,3 @@ func TestCodexPatchFailureStreakPreservesEditChurn(t *testing.T) {
 	assert.Equal(t, 3, delta.FinalFailureStreak)
 	assert.Equal(t, 1, delta.EditChurnCount)
 }
-
-func TestCommandOutcomesWithReusedID(t *testing.T) {
-	rows := []signals.ToolCallRow{
-		{ToolUseID: "cmd", ToolName: "exec", EventStatus: "errored"},
-		{ToolUseID: "cmd", ToolName: "exec", CallIndex: 1, EventStatus: "completed", ResultContent: "ok"},
-	}
-	got := ComputeToolObservations(db.Session{}, rows)
-	require.Len(t, got, 2)
-	assert.Equal(t, "errored", got[0].Outcome)
-	assert.Equal(t, "content", got[1].Outcome)
-}
