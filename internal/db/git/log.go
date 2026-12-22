@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -174,6 +175,22 @@ func parseNumstatCount(s string) (int, error) {
 // without needing a full ^...$ on the whole header.
 func authorEmailPattern(email string) string {
 	return "<" + regexp.QuoteMeta(email) + ">"
+}
+
+// CommonDir returns the directory shared by linked worktrees, or "" on failure.
+func CommonDir(ctx context.Context, repo string) string {
+	ctx, cancel := context.WithTimeout(ctx, gitDiscoveryTimeout)
+	defer cancel()
+	runner := gitcmd.New()
+	out, err := runner.Output(ctx, repo, "rev-parse", "--git-common-dir")
+	dir := strings.TrimSuffix(string(out), "\n")
+	if err != nil || dir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(dir) {
+		return filepath.Join(repo, dir)
+	}
+	return filepath.Clean(dir)
 }
 
 // AuthorEmail returns `git config user.email` run from inside the repo,

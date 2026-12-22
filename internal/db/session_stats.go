@@ -1561,6 +1561,8 @@ func (db *DB) computeOutcomeStats(
 	out := &StatsOutcomeStats{}
 	contributed := false
 	seen := make(map[string]struct{})
+	type logKey struct{ dir, email string }
+	walked := make(map[logKey]bool)
 	for _, checkouts := range repos {
 		counted := false
 		for _, repo := range checkouts {
@@ -1571,27 +1573,33 @@ func (db *DB) computeOutcomeStats(
 				})
 				continue
 			}
-			logRes, err := git.AggregateLogCached(
-				ctx, cache, repo, email, since, until, time.Hour, seen,
-			)
-			if err != nil {
-				// Per-repo failures are logged but don't abort
-				// aggregation across other repos. Report the skipped checkout
-				// so callers know its commits are missing from the totals.
-				log.Printf(
-					"computeOutcomeStats: repo=%s op=log err=%v",
-					repo, err,
+			key := logKey{git.CommonDir(ctx, repo), email}
+			if !walked[key] {
+				logRes, err := git.AggregateLogCached(
+					ctx, cache, repo, email, since, until, time.Hour, seen,
 				)
-				out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
-					Repo: repo, Op: "log", Reason: err.Error(),
-				})
-				continue
+				if err != nil {
+					// Per-repo failures are logged but don't abort
+					// aggregation across other repos. Report the skipped checkout
+					// so callers know its commits are missing from the totals.
+					log.Printf(
+						"computeOutcomeStats: repo=%s op=log err=%v",
+						repo, err,
+					)
+					out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
+						Repo: repo, Op: "log", Reason: err.Error(),
+					})
+					continue
+				}
+				contributed = true
+				out.Commits += logRes.Commits
+				out.LOCAdded += logRes.LOCAdded
+				out.LOCRemoved += logRes.LOCRemoved
+				out.FilesChanged += logRes.FilesChanged
+				if key.dir != "" {
+					walked[key] = true
+				}
 			}
-			contributed = true
-			out.Commits += logRes.Commits
-			out.LOCAdded += logRes.LOCAdded
-			out.LOCRemoved += logRes.LOCRemoved
-			out.FilesChanged += logRes.FilesChanged
 
 			if counted {
 				continue

@@ -3257,7 +3257,11 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 			}
 			var entries int
 			require.NoError(t, d.rawReader().QueryRow("SELECT count(*) FROM git_cache").Scan(&entries))
-			assert.Equal(t, 2, entries, "each checkout caches its own branch log")
+			wantLogs := 2
+			if tc.linked {
+				wantLogs = 1
+			}
+			assert.Equal(t, wantLogs, entries, "one branch log per clone")
 		})
 	}
 }
