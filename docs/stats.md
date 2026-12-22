@@ -29,7 +29,8 @@ The command gathers several categories of data:
 - **Tool, model, and agent mix.** Top tool categories, plus token and session
   mix by model and agent.
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
-  input across every agent whose messages record token usage.
+  input across every agent whose messages record token usage. Totals include
+  subagent sessions; the per-session hit-ratio histogram doesn't.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
