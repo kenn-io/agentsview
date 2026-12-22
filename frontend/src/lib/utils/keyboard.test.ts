@@ -316,6 +316,11 @@ describe("registerShortcuts", () => {
       }
     });
 
+    it.each(["ArrowDown", "ArrowUp"])("leaves %s to the dashboard when no session is open", (key) => {
+      expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+      expect(navigateMessage).not.toHaveBeenCalled();
+    });
+
     function mountSessionList(
       navigate = (delta: number) =>
         sessions.navigateSession(
@@ -345,6 +350,7 @@ describe("registerShortcuts", () => {
     });
 
     it("switches panes after deliberate pointer interaction, not hover", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const list = mountSessionList(navigateSessions);
       const row = document.createElement("button");
@@ -440,6 +446,7 @@ describe("registerShortcuts", () => {
     });
 
     it("keeps message fallback and native vetoes", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
@@ -450,7 +457,7 @@ describe("registerShortcuts", () => {
       input.focus();
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledTimes(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
 
     it("does not route arrows from a dialog through the message fallback", () => {
@@ -469,6 +476,7 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when the component disconnects", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.remove();
       fireKey("ArrowDown");
@@ -476,6 +484,7 @@ describe("registerShortcuts", () => {
     });
 
     it("routes arrows to messages after mobile auto-close hides the sidebar", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       document.body.appendChild(sidebar);
@@ -491,13 +500,14 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when registration is unregistered", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       detachSessionList?.();
       detachSessionList = undefined;
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledWith(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
   });
 
