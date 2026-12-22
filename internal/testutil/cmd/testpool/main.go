@@ -208,9 +208,11 @@ var topLevelTest = regexp.MustCompile(`^(Test|Example|Fuzz)`)
 func listTests(ctx context.Context, pkg *testPackage, env []string) ([]string, error) {
 	cmd := consolewindow.CommandContext(ctx, pkg.binary, "-test.list="+topLevelTest.String())
 	cmd.Dir, cmd.Env = pkg.Dir, env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("list tests in %s: %w", pkg.ImportPath, err)
+		return nil, fmt.Errorf("list tests in %s: %w\n%s", pkg.ImportPath, err, stderr.String())
 	}
 	var tests []string
 	for line := range strings.Lines(string(output)) {

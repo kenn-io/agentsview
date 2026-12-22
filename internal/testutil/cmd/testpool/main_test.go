@@ -59,6 +59,73 @@ func TestPoolRunsEveryTestInSeparateBatches(t *testing.T) {
 	assert.Equal(t, "pass", events[len(events)-1].Action)
 }
 
+// The two tests finish only if each sees the other's process while both run.
+func TestPoolRunsBatchesAtTheSameTime(t *testing.T) {
+	t.Setenv("RENDEZVOUS", t.TempDir())
+	events, err := runFixture(t, `package fixture
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func meet(t *testing.T, self, other string) {
+	dir := os.Getenv("RENDEZVOUS")
+	if err := os.Mkdir(filepath.Join(dir, self+strconv.Itoa(os.Getpid())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		found, _ := filepath.Glob(filepath.Join(dir, other+"*"))
+		if len(found) == 1 {
+			if filepath.Base(found[0]) == other+strconv.Itoa(os.Getpid()) {
+				t.Fatal("both tests ran in one process")
+			}
+			return
+		}
+	}
+	t.Fatal(other + " did not run at the same time")
+}
+
+func TestLeft(t *testing.T)  { meet(t, "left", "right") }
+func TestRight(t *testing.T) { meet(t, "right", "left") }
+`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"run", "pass"}, actions(events, "TestLeft"))
+	assert.Equal(t, []string{"run", "pass"}, actions(events, "TestRight"))
+}
+
+func TestPoolFailsWhenABatchSkipsItsTests(t *testing.T) {
+	events, err := runFixture(t, `package fixture
+
+import (
+	"flag"
+	"os"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if flag.Lookup("test.list").Value.String() == "" {
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestNeverRuns(t *testing.T) {}
+`)
+	require.Error(t, err)
+	assert.Equal(t, "fail", events[len(events)-1].Action)
+	assert.Contains(t, events[len(events)-2].Output, "TestNeverRuns did not run")
+}
+
+func TestPoolReportsWhyListingFailed(t *testing.T) {
+	_, err := runFixture(t, "package fixture\n\nimport \"testing\"\n\nfunc init() { panic(\"broken init\") }\n\nfunc TestFine(t *testing.T) {}\n")
+	require.ErrorContains(t, err, "broken init")
+}
+
 func TestPoolReportsFailures(t *testing.T) {
 	for name, body := range map[string]string{
 		"failed test":           `t.Error("broken")`,
