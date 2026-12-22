@@ -30,7 +30,8 @@ The command gathers several categories of data:
   mix by model and agent.
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
   input across every agent whose messages record token usage. Totals include
-  subagent sessions; the per-session hit-ratio histogram doesn't.
+  subagent sessions and count a response stored in both parent and subagent
+  once; the per-session hit-ratio histogram omits subagents.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
@@ -52,21 +53,23 @@ The command gathers several categories of data:
 By default, `agentsview report stats` excludes one-shot sessions (one user
 message or fewer) and automated sessions. Pass `--include-one-shot` to add
 one-shot sessions back, and pass `--include-automated` to add automated
-sessions back.
+sessions back. Non-automated one-shot subagents count toward totals and mixes
+either way.
 
 Since 0.25.0, stats reporting uses each session's stored `is_automated` value
 as the authority for human versus automation scope. That classification drives
 session totals, archetypes, the `scope_human` distributions, and the
 human-scoped `agent_portfolio` fields (`by_sessions_human`,
 `by_messages_human`, `by_tokens_human`, and `primary_human`). `scope_all`
-includes every session the command includes in the selected window.
+includes every session the command includes in the selected window except
+subagents.
 
 For the `user_messages.scope_human` distribution only, AgentsView omits
 sessions with fewer than two user messages from that distribution's mean and
 buckets because the human bucket set starts at two user messages. When those
-sessions are included, which by default requires `--include-one-shot`, they
-still contribute to `scope_all` and to the session totals according to their
-`is_automated` value.
+sessions, other than subagents, are included, which by default requires
+`--include-one-shot`, they still contribute to `scope_all` and to the session
+totals according to their `is_automated` value.
 
 ## Usage
 
@@ -92,7 +95,7 @@ agentsview report stats --agent claude --include-project my-app
 | `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                         |
 | `--include-project`         |         | Repeatable project allowlist                                                                                     |
 | `--exclude-project`         |         | Repeatable project blocklist                                                                                     |
-| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default                                                         |
+| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default except for subagents                                    |
 | `--include-automated`       | `false` | Include automated sessions, which are excluded by default                                                        |
 | `--include-git-outcomes`    | `false` | Include git-derived outcome stats (commits, lines, files)                                                        |
 | `--include-github-outcomes` | `false` | Include GitHub pull-request counts; implies `--include-git-outcomes`                                             |
