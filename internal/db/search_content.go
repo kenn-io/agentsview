@@ -729,7 +729,7 @@ func substringUnion(
 			args = append(args, eventArgs...)
 		}
 	}
-	if hasSource(f, "messages") && (f.Mode == "" || f.Mode == "substring") {
+	if f.MessageRowPredicate() != "" && (f.Mode == "" || f.Mode == "substring") {
 		branches = append(branches, promptImageSearchBranch(f, scope, "c.text LIKE ? ESCAPE '\\'", false))
 		args = append(args, like)
 		args = append(args, scopeArgs...)
@@ -1436,7 +1436,7 @@ func regexCandidateRows(
 		args = append(args, scopeArgs...)
 		args = append(args, eventArgs...)
 	}
-	if hasSource(f, "messages") {
+	if f.MessageRowPredicate() != "" {
 		branches = append(branches, promptImageSearchBranch(f, scope, prefilterClause("c.text"), true))
 		args = append(args, scopeArgs...)
 	}
@@ -3013,7 +3013,7 @@ func promptImageSearchBranch(f ContentSearchFilter, scope, predicate string, reg
 	if f.ExcludeSystem {
 		system = "m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
-	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,COALESCE(m.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,7 AS src,m.id AS row_id%s
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,`+MessageLocationSQL+` AS location,m.role AS role,'' AS tool_name,m.ordinal,COALESCE(m.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,7 AS src,m.id AS row_id%s
  FROM messages m JOIN sessions s ON s.id=m.session_id JOIN image_text_occurrences o ON o.message_id=m.id AND o.session_id=m.session_id JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1
- WHERE %s AND m.%s AND %s`, body, extra, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), system)
+ WHERE `+f.MessageRowPredicate()+` AND %s AND m.%s AND %s`, body, extra, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), system)
 }

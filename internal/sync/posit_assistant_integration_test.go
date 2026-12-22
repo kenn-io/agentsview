@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func writeSyncPositAssistantFile(t *testing.T, path, content string) {
+func writeSyncFixtureFile(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
@@ -32,8 +32,8 @@ func TestSyncPositAssistantSidecarAppendResyncsWithoutWatchEvents(t *testing.T) 
 	convPath := filepath.Join(convDir, "conversation.json")
 	lmPath := filepath.Join(convDir, "lm-messages.jsonl")
 
-	writeSyncPositAssistantFile(t, wsPath, `{"path":"/work/acme-app"}`)
-	writeSyncPositAssistantFile(t, convPath, `{
+	writeSyncFixtureFile(t, wsPath, `{"path":"/work/acme-app"}`)
+	writeSyncFixtureFile(t, convPath, `{
 		"schemaVersion": "3",
 		"root": {"id": "`+convID+`",
 			"timestamp": 1735689600000, "metadata": {"kind": "main"}},
@@ -43,7 +43,7 @@ func TestSyncPositAssistantSidecarAppendResyncsWithoutWatchEvents(t *testing.T) 
 		],
 		"files": []
 	}`)
-	writeSyncPositAssistantFile(t, lmPath,
+	writeSyncFixtureFile(t, lmPath,
 		`{"id":0,"message":{"role":"user","content":"Inspect the auth flow."}}`+"\n"+
 			`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"Looking."}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689601000,"modelId":"claude-sonnet-4-6","providerId":"anthropic","usage":{"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":100}}}}}}`+"\n")
 
@@ -64,7 +64,7 @@ func TestSyncPositAssistantSidecarAppendResyncsWithoutWatchEvents(t *testing.T) 
 
 	// Sidecar-only change: no other file is touched, so the session resyncs
 	// only if the sidecar participates in the provider fingerprint.
-	writeSyncPositAssistantFile(t,
+	writeSyncFixtureFile(t,
 		filepath.Join(convDir, "usage-events.jsonl"),
 		`{"type":"usage","kind":"keepalive","timestamp":1735693200000,"anchorMessageId":"n1","providerId":"anthropic","modelId":"claude-sonnet-4-6","inputTokens":2,"outputTokens":1,"totalTokens":24642,"cacheReadTokens":24639,"cacheWriteTokens":0}`+"\n")
 

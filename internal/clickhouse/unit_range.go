@@ -18,7 +18,7 @@ const (
 )
 
 func clickhouseEmbeddableUserSQL(alias string) string {
-	return fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = false AND %[2]s",
+	return db.DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = false AND %[2]s",
 		alias, db.ClickHouseSystemPrefixSQL(alias+".content", alias+".role"))
 }
 
@@ -101,8 +101,8 @@ func (s *Store) loadExtentMessages(
 	}
 	rows, err := s.queryContext(ctx, `
 		SELECT session_id, ordinal, role, is_system, is_sidechain, content
-		FROM messages
-		WHERE session_id IN (`+strings.Join(placeholders, ",")+`)
+		FROM messages m
+		WHERE `+db.DialoguePredicate("m")+` AND session_id IN (`+strings.Join(placeholders, ",")+`)
 		ORDER BY session_id, ordinal`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse run-extent messages: %w", err)
@@ -287,7 +287,7 @@ func (s *Store) lookupAnchorMetaChunk(
 		SELECT r.session_id, r.ordinal,
 			s.relationship_type, COALESCE(s.parent_session_id, ''), s.machine, COALESCE(s.display_name, s.session_name),
 			m.role, m.is_sidechain, m.is_system,
-			if(m.is_system = false AND ` +
+			if(m.is_system = false AND ` + db.DialoguePredicate("m") + " AND " +
 		db.ClickHouseSystemPrefixSQL("m.content", "m.role") +
 		`, true, false)
 		FROM refs r

@@ -15,7 +15,7 @@ const outputSession = "standalone-output"
 func SeedToolOutput(t *testing.T, d *db.DB) {
 	t.Helper()
 	const id = outputSession
-	const prompt = "amber ![image](data:image/png;base64,iVBORw0KGgpzaGFyZWQ=)"
+	const image = "![image](data:image/png;base64,iVBORw0KGgpzaGFyZWQ=)"
 	SeedSession(t, d, id, id, func(s *db.Session) {
 		s.UserMessageCount = 2
 		s.MessageCount = 5
@@ -23,14 +23,14 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 		s.EndedAt = new("2026-06-01T00:01:00Z")
 	})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
-		{SessionID: id, Ordinal: 0, Role: "user", Content: prompt},
+		{SessionID: id, Ordinal: 0, Role: "user", Content: "amber " + image},
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "violet zircon", SourceSubtype: parser.SourceSubtypeToolResult},
-		{SessionID: id, Ordinal: 2, Role: "user", Content: "violet cobalt", SourceSubtype: parser.SourceSubtypeToolResult},
+		{SessionID: id, Ordinal: 2, Role: "user", Content: "violet cobalt " + image, SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 3, Role: "assistant", Content: "approved"},
 		{SessionID: id, Ordinal: 4, Role: "assistant", Content: "hidden", DialogueText: new(""), SourceSubtype: parser.SourceSubtypeToolResult},
 	}))
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
-	images := db.MarkdownAssetImages(prompt)
+	images := db.MarkdownAssetImages(image)
 	require.Len(t, images, 1)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
@@ -95,7 +95,10 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 			f.Sources = messages
 			assert.Len(t, search(f), 1)
 			f.Sources = results
-			assert.Empty(t, search(f))
+			hits := search(f)
+			require.Len(t, hits, 1)
+			assert.Equal(t, 2, hits[0].Ordinal)
+			assert.Equal(t, "tool_result", hits[0].Location)
 			if mode == "regex" {
 				f.Pattern = "^$"
 				assert.Empty(t, search(f))

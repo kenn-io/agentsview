@@ -211,7 +211,7 @@ func (s *Store) searchContentSubstringPG(
 			return db.ContentSearchPage{}, err
 		}
 		branches = append(branches, branch)
-		if pgHasSource(f, "messages") && (f.Mode == "" || f.Mode == "substring") {
+		if f.Mode == "" || f.Mode == "substring" {
 			predicate := fmt.Sprintf("it.text ILIKE %s ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
 			branches = append(branches, pgPromptImageBranch(f, predicate, "snippet", ""))
 		}
@@ -607,8 +607,7 @@ func (s *Store) pgRegexCandidateRows(
 	var branches []string
 	if f.MessageRowPredicate() != "" {
 		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
-	}
-	if pgHasSource(f, "messages") {
+
 		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
 	if pgHasSource(f, "thinking") {
@@ -1009,7 +1008,7 @@ func pgPromptImageBranch(f db.ContentSearchFilter, predicate, body, extra string
 	if f.ExcludeSystem {
 		system = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
-	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,`+db.MessageLocationSQL+` AS location,m.role AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id JOIN scoped sc ON sc.id=m.session_id
- WHERE it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
+ WHERE `+f.MessageRowPredicate()+` AND it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }
