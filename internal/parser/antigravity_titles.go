@@ -162,9 +162,15 @@ func AntigravityCLISessionRoot(path string) (string, bool) {
 	return "", false
 }
 
-// AntigravityCLITitleStoreOwner reports whether store is the
+// AntigravityTitleStoreOwner reports whether store is the
 // conversation_summaries.db of root or of an instance beneath root.
-func AntigravityCLITitleStoreOwner(root, store string) bool {
+func AntigravityTitleStoreOwner(agent AgentType, root, store string) bool {
+	spec := antigravityContainerSpec
+	if agent == AgentAntigravityCLI {
+		spec = antigravityCLIContainerSpec
+	} else if agent != AgentAntigravity {
+		return false
+	}
 	cleanRoot := filepath.Clean(root)
 	cleanStore := filepath.Clean(store)
 	if filepath.Base(cleanStore) != AntigravitySummariesDBName {
@@ -173,7 +179,7 @@ func AntigravityCLITitleStoreOwner(root, store string) bool {
 	if samePath(filepath.Dir(cleanStore), cleanRoot) {
 		return true
 	}
-	instanceRoot, ok := antigravityCLIContainerSpec.InstanceRootForPath(cleanRoot, cleanStore)
+	instanceRoot, ok := spec.InstanceRootForPath(cleanRoot, cleanStore)
 	return ok && samePath(filepath.Dir(cleanStore), instanceRoot)
 }
 
@@ -192,10 +198,7 @@ func AntigravityAnnotationTitleStore(agent AgentType, configuredRoot, path strin
 		return "", "", false
 	}
 	store = filepath.Join(leafRoot, AntigravitySummariesDBName)
-	if agent == AgentAntigravity && samePath(leafRoot, filepath.Clean(configuredRoot)) {
-		return store, id, true
-	}
-	if agent == AgentAntigravityCLI && AntigravityCLITitleStoreOwner(configuredRoot, store) {
+	if AntigravityTitleStoreOwner(agent, configuredRoot, store) {
 		return store, id, true
 	}
 	return "", "", false

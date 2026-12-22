@@ -505,6 +505,7 @@ func (hs RemoteSync) prepare(
 	if err := validateTargetSetPaths(targets); err != nil {
 		return nil, err
 	}
+	logRemoteTargets(hs.Host, targets)
 	if err := serialize(ctx, func() error { return hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID) }); err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
@@ -603,6 +604,17 @@ func (hs RemoteSync) prepare(
 		return nil, err
 	}
 	return prepared, nil
+}
+
+// logRemoteTargets records roots advertised by the remote before transfer.
+func logRemoteTargets(host string, targets TargetSet) {
+	if len(targets.Dirs) == 0 {
+		log.Printf("remote sync: host=%s no agent roots advertised", host)
+		return
+	}
+	for _, agent := range slices.Sorted(maps.Keys(targets.Dirs)) {
+		log.Printf("remote sync: host=%s agent=%s advertised roots=%q", host, agent, targets.Dirs[agent])
+	}
 }
 
 // logRemotePhase records how long one preparation phase took for host.
@@ -1510,13 +1522,13 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			roots := []string{root}
+			expand := parser.ExpandAntigravityRoot
 			if agent == parser.AgentAntigravityCLI {
-				var expandErr error
-				roots, expandErr = parser.ExpandAntigravityCLIRoot(root)
-				if expandErr != nil {
-					return false, expandErr
-				}
+				expand = parser.ExpandAntigravityCLIRoot
+			}
+			roots, err := expand(root)
+			if err != nil {
+				return false, err
 			}
 			for _, leaf := range roots {
 				store := filepath.Join(leaf, parser.AntigravitySummariesDBName)

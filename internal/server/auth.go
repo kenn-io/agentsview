@@ -139,8 +139,7 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 				}
 				if errors.Is(err, rawsync.ErrUnauthorized) ||
 					errors.Is(err, rawsync.ErrInvalid) {
-					setCORSOnAuthError(w, r)
-					http.Error(w, "Unauthorized", http.StatusUnauthorized)
+					writeAuthUnauthorized(w, r)
 					return
 				}
 				// Clients retry 500s as transient; the log is the only place
@@ -206,13 +205,11 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 		} else if qt := r.URL.Query().Get("token"); qt != "" && isSSEPath(r.URL.Path) {
 			provided = qt
 		} else {
-			setCORSOnAuthError(w, r)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			writeAuthUnauthorized(w, r)
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
-			setCORSOnAuthError(w, r)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			writeAuthUnauthorized(w, r)
 			return
 		}
 
@@ -316,6 +313,17 @@ func isRawSyncUploadPath(path string) bool {
 	}
 	remainder, ok := strings.CutPrefix(path, "/api/v1/raw-sync/uploads/")
 	return ok && remainder != "" && !strings.Contains(remainder, "/")
+}
+
+const rawSyncUnauthorizedMessage = "Unauthorized: check the device ID and credential"
+
+func writeAuthUnauthorized(w http.ResponseWriter, r *http.Request) {
+	setCORSOnAuthError(w, r)
+	if strings.HasPrefix(r.URL.Path, "/api/v1/raw-sync/") {
+		writeJSON(w, http.StatusUnauthorized, apiResponseError{Code: "unauthorized", Message: rawSyncUnauthorizedMessage})
+		return
+	}
+	http.Error(w, "Unauthorized", http.StatusUnauthorized)
 }
 
 // setCORSOnAuthError adds CORS headers to 401 responses so

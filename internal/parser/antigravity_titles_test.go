@@ -102,7 +102,7 @@ func TestAntigravityCLISessionRoot(t *testing.T) {
 	}
 }
 
-func TestAntigravityCLITitleStoreOwner(t *testing.T) {
+func TestAntigravityTitleStoreOwner(t *testing.T) {
 	base := t.TempDir()
 	direct := filepath.Join(base, "direct")
 	require.NoError(t, os.MkdirAll(filepath.Join(direct, "conversations"), 0o755))
@@ -112,50 +112,61 @@ func TestAntigravityCLITitleStoreOwner(t *testing.T) {
 
 	tests := []struct {
 		name  string
+		agent AgentType
 		root  string
 		store string
 		want  bool
 	}{
 		{
 			name:  "direct root store",
+			agent: AgentAntigravityCLI,
 			root:  direct,
 			store: filepath.Join(direct, AntigravitySummariesDBName),
 			want:  true,
 		},
 		{
 			name:  "nested instance store",
+			agent: AgentAntigravityCLI,
 			root:  container,
 			store: filepath.Join(container, "abc123", "antigravity-acp", AntigravitySummariesDBName),
 			want:  true,
 		},
 		{
 			name:  "single profile store",
+			agent: AgentAntigravityCLI,
 			root:  singleProfile,
 			store: filepath.Join(singleProfile, "antigravity-acp", AntigravitySummariesDBName),
 			want:  true,
 		},
 		{
 			name:  "direct instance container store",
+			agent: AgentAntigravityCLI,
 			root:  directContainer,
 			store: filepath.Join(directContainer, "work", AntigravitySummariesDBName),
 			want:  true,
 		},
 		{
 			name:  "nested scratch file rejected",
+			agent: AgentAntigravityCLI,
 			root:  container,
 			store: filepath.Join(container, "abc123", "antigravity-acp", "brain", "id", "scratch", AntigravitySummariesDBName),
 			want:  false,
 		},
 		{
 			name:  "unrelated filename rejected",
+			agent: AgentAntigravityCLI,
 			root:  direct,
 			store: filepath.Join(direct, "other.db"),
 			want:  false,
 		},
+		{name: "IDE nested home", agent: AgentAntigravity, root: container, store: filepath.Join(container, "home", AntigravitySummariesDBName), want: true},
+		{name: "IDE direct root", agent: AgentAntigravity, root: direct, store: filepath.Join(direct, AntigravitySummariesDBName), want: true},
+		{name: "IDE scratch", agent: AgentAntigravity, root: container, store: filepath.Join(container, "home", "brain", "scratch", AntigravitySummariesDBName)},
+		{name: "other agent", agent: AgentClaude, root: direct, store: filepath.Join(direct, AntigravitySummariesDBName)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, AntigravityCLITitleStoreOwner(tc.root, tc.store))
+			assert.Equal(t, tc.want, AntigravityTitleStoreOwner(tc.agent, tc.root, tc.store))
 		})
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/httpretry"
 )
 
 // ErrContextOverflow reports a prompt the server rejected as too large for
@@ -368,14 +369,9 @@ func (c *Client) distillWithRecovery(
 		if attempt+1 >= maxAttempts {
 			break
 		}
-		delay, parseErr := httputil.ParseRetryAfter(transient.retryAfter)
-		if errors.Is(parseErr, httputil.ErrRetryAfterRange) {
-			delay = maxRetryDelay
-		} else if parseErr != nil {
-			delay = c.retryBackoff() << attempt
-		}
-		if delay > maxRetryDelay {
-			delay = maxRetryDelay
+		delay, ok := httpretry.ParseRetryAfter(transient.retryAfter, time.Now(), maxRetryDelay)
+		if !ok {
+			delay = min(c.retryBackoff()<<attempt, maxRetryDelay)
 		}
 		timer := time.NewTimer(delay)
 		select {

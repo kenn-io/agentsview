@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -144,7 +145,7 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 	const files = `[{"project":"proj","file_path":"a.go","last_session_id":"s1",
 		"last_activity_at":"2024-06-01T10:00:00Z","call_count":21,"session_count":2,
-		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit"}],
+		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit","call_fingerprint":"12345678"}],
 		"calls_truncated":true}]`
 	const body = `{"files":` + files + `,"has_more":false}`
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -981,6 +982,43 @@ func TestGetToolCalls_ReturnsStoredSummary(t *testing.T) {
 	assert.Equal(t, "completed", out.ToolCalls[2].ResultEvents[1].Status)
 }
 
+func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "versions", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg("versions", 0, db.ToolCall{ToolUseID: "one", ToolName: "wait_agent", ResultContent: "long summary", ResultEvents: []db.ToolResultEvent{{AgentID: "agent", Content: "long event"}}}))
+	_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", IncludeResults: true, MaxResultChars: 4})
+	require.NoError(t, err)
+	require.Len(t, first.ToolCalls, 1)
+	require.Len(t, first.ToolCalls[0].ResultEvents, 1)
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		version int
+	}{
+		{"summary", first.ToolCalls[0].ResultCursor, 1},
+		{"event", first.ToolCalls[0].ResultEvents[0].ResultCursor, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := decodeToolResultCursor(tc.raw)
+			require.NoError(t, err)
+			assert.Equal(t, tc.version, cursor.Version)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: tc.raw})
+			require.NoError(t, err)
+			cursor.Version = 1
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			if tc.name == "event" {
+				require.ErrorIs(t, err, service.ErrSourceChanged)
+				require.ErrorContains(t, err, "restart from get_tool_calls with include_results")
+			} else {
+				require.NoError(t, err)
+			}
+			cursor.Version = 3
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			require.ErrorContains(t, err, "invalid result_cursor")
+		})
+	}
+}
+
 func TestGetToolCalls_EventCursorRejectsReplacement(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "event-cursor", "proj")
@@ -1033,6 +1071,39 @@ func TestGetToolCalls_EventCursorRejectsReplacement(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "event-cursor", []db.Message{call}))
 	_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "event-cursor", ResultCursor: cursor})
 	require.ErrorIs(t, err, service.ErrSourceChanged)
+}
+
+func TestGetToolCalls_EventCursorReindexedIdenticalResults(t *testing.T) {
+	for _, ids := range [][4]string{{"agent-a", "agent-b", "", ""}, {"agent-\xff", "agent-\xfe", "", ""}, {"agent-a", "agent-a", "child-a", "child-b"}} {
+		t.Run(fmt.Sprintf("%q", ids), func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "reindexed", "proj")
+			call := toolCallMsg("reindexed", 0, db.ToolCall{ToolUseID: "one", ToolName: "wait_agent", ResultContent: "summary", ResultEvents: []db.ToolResultEvent{
+				{AgentID: ids[0], SubagentSessionID: ids[2], Source: "tool_result", Content: "identical result"},
+				{AgentID: ids[1], SubagentSessionID: ids[3], Source: "tool_result", Content: "identical result"},
+			}})
+			dbtest.SeedMessages(t, d, call)
+			_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", IncludeResults: true, MaxResultChars: 4})
+			require.NoError(t, err)
+			require.Len(t, first.ToolCalls[0].ResultEvents, 2)
+			cursor := first.ToolCalls[0].ResultEvents[0].ResultCursor
+			require.NotEmpty(t, cursor)
+			dbtest.SeedMessages(t, d, dbtest.AsstMsg("reindexed", 1, "later"))
+			_, next, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
+			require.NoError(t, err)
+			assert.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+			assert.Equal(t, ids[2], next.ToolCalls[0].ResultEvents[0].SubagentSessionID)
+			call.ToolCalls[0].ResultEvents[0], call.ToolCalls[0].ResultEvents[1] = call.ToolCalls[0].ResultEvents[1], call.ToolCalls[0].ResultEvents[0]
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "reindexed", []db.Message{call, dbtest.AsstMsg("reindexed", 1, "later")}))
+			_, next, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
+			if err == nil {
+				require.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+				require.Equal(t, ids[2], next.ToolCalls[0].ResultEvents[0].SubagentSessionID)
+			} else {
+				require.ErrorIs(t, err, service.ErrSourceChanged)
+			}
+		})
+	}
 }
 
 func TestGetToolCalls_DefaultResultPageIsSmall(t *testing.T) {
@@ -1149,4 +1220,29 @@ func TestGetToolCalls_ResumedCursorFitsLargerPages(t *testing.T) {
 			assert.Equal(t, text, recovered.String())
 		})
 	}
+}
+
+func TestRedactToolInputRepositorySecretContext(t *testing.T) {
+	const repo = "octo-org-20261207/sample-service"
+	for _, text := range []string{`{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`, `{"password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, `{"password":"{\"remote\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}"}`} {
+		got, partial := redactToolInput(text, 1000)
+		assert.False(t, partial)
+		assert.NotContains(t, got, repo)
+	}
+	for _, text := range []string{`{"repository":"octo-org-20261207/sample-service"}`, `{"remote":"git@example.invalid:octo-org-20261207/sample-service.git"}`} {
+		got, partial := redactToolInput(text, 1000)
+		assert.False(t, partial)
+		assert.Contains(t, got, repo)
+	}
+}
+
+func TestGetToolCalls_MasksRepositoryInPassword(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "repo-secret", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg("repo-secret", 0, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: `{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`}))
+	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "repo-secret", MaxInputChars: 10000})
+	require.NoError(t, err)
+	require.Len(t, out.ToolCalls, 1)
+	require.NotNil(t, out.ToolCalls[0].Input)
+	assert.NotContains(t, *out.ToolCalls[0].Input, "octo-org-20261207/sample-service")
 }

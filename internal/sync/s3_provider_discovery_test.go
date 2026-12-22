@@ -103,7 +103,8 @@ func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {
 	})
 	t.Cleanup(e.Close)
 
-	files, failures, permDenials := e.discoverProviderSources(t.Context(), nil, nil)
+	files, failures, permDenials, discoveryErr := e.discoverProviderSources(t.Context(), nil, nil)
+	require.NoError(t, discoveryErr)
 	require.Empty(t, failures)
 	require.Empty(t, permDenials)
 	require.Len(t, files, 1)

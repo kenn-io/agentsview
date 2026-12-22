@@ -141,9 +141,18 @@
       !supportsLocalDateSearch(sync.serverVersion.api_version),
   );
 
+  // A Full text search with more matches than it loaded ends in a row that
+  // loads the next page. It is a grid row after the results, so selection
+  // reaches it by arrow keys or the pointer like any result.
+  function isMoreRowShown(): boolean {
+    return showSearchResults && areResultsListed() && searchStore.next > 0;
+  }
+  let hasMore = $derived(isMoreRowShown());
+  let moreIndex = $derived(searchStore.results.length);
+
   let totalItems = $derived(
     showSearchResults
-      ? (searchStore.isSearching ? 0 : searchStore.results.length)
+      ? (searchStore.isSearching ? 0 : searchStore.results.length + (hasMore ? 1 : 0))
       : recentSessions.length,
   );
 
@@ -216,10 +225,19 @@
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       selectedIndex = Math.max(0, Math.min(selectedIndex + 1, totalItems - 1));
+      // The more row has one cell. A copy-cell column carried onto it would
+      // return, once its rows load, on the first new result's copy cell.
+      if (isMoreRowShown() && selectedIndex === moreIndex) selectedColumn = 0;
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       selectedIndex = Math.max(selectedIndex - 1, 0);
-    } else if (e.key === "ArrowRight" && activeColumn === 0 && showSearchResults && listed) {
+    } else if (
+      e.key === "ArrowRight" &&
+      activeColumn === 0 &&
+      showSearchResults &&
+      listed &&
+      selectedIndex < searchStore.results.length
+    ) {
       // Only past the end of the text, so the caret still moves within it.
       const input = e.currentTarget as HTMLInputElement;
       const end = input.value.length;
@@ -260,9 +278,21 @@
     }
   }
 
+  // Selects the more row's single cell before loading, so a click without a
+  // hover still lands on the first new result's open cell.
+  function loadMore() {
+    selectedIndex = moreIndex;
+    selectedColumn = 0;
+    void searchStore.loadMore();
+  }
+
   function selectCurrent() {
     if (showSearchResults && searchStore.isSearching) return;
     if (showSearchResults) {
+      if (isMoreRowShown() && selectedIndex === moreIndex) {
+        loadMore();
+        return;
+      }
       const result = searchStore.results[selectedIndex];
       if (result) {
         selectSearchResult(result);
@@ -467,7 +497,9 @@
     <!-- Always mounted and outside the busy results, so screen readers
          announce "Searching..." when the text appears. -->
     <div class="kit-sr-only palette-search-status" role="status">
-      {showSearchResults && searchStore.isSearching ? m.command_palette_searching() : ""}
+      {showSearchResults && (searchStore.isSearching || searchStore.isLoadingMore)
+        ? m.command_palette_searching()
+        : ""}
     </div>
 
     <div
@@ -596,6 +628,35 @@
                 </div>
               </div>
             {/each}
+            {#if hasMore}
+              {@const moreSelected = selectedIndex === moreIndex}
+              <div class="palette-row" role="row">
+                <button
+                  type="button"
+                  role="gridcell"
+                  id={cellId(moreIndex, 0)}
+                  tabindex="-1"
+                  class="palette-item palette-more"
+                  class:selected={moreSelected}
+                  aria-selected={moreSelected}
+                  aria-disabled={searchStore.isLoadingMore}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={loadMore}
+                  onmouseenter={() => {
+                    selectedIndex = moreIndex;
+                    selectedColumn = 0;
+                  }}
+                >
+                  {#if searchStore.isLoadingMore}
+                    {m.command_palette_searching()}
+                  {:else if searchStore.moreFailed}
+                    {m.command_palette_search_failed()}
+                  {:else}
+                    {m.command_palette_show_more()}
+                  {/if}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
       {:else}
@@ -786,6 +847,11 @@
 
   .palette-item.has-copy {
     padding-right: calc(14px + var(--palette-id-width) + var(--space-4));
+  }
+
+  .palette-more {
+    font-size: 12.5px;
+    color: var(--text-secondary);
   }
 
 :global(:root.dark) .item-snippet :global(mark) {

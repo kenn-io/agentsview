@@ -6,8 +6,18 @@ The wrapper does not reimplement the web app. Instead, it:
 
 1. Builds the existing Go `agentsview` binary.
 1. Packages it as a Tauri sidecar.
-1. Starts it with `serve --background --host 127.0.0.1` on a local port.
+1. Starts it with `serve --background --host 127.0.0.1 --port 0` so the system
+   can choose a free port.
 1. Loads the local URL in a native webview.
+1. Restores your remote server or your choice to use the local server before
+   loading sessions. Desktop saves the address and token in
+   `remote-settings.json` in the app configuration directory. The file
+   contains the token in plain text and is readable only by its owner on Unix.
+
+Desktop saves the theme, contrast, sidebar width and grouping, message layout,
+reading width, and up to 500 sessions' read markers in `ui-preferences.json` in
+the same directory. It batches updates during scrolling and resizing. Other
+browser preferences still belong to the current address and port.
 
 On macOS and Windows, the same desktop process also provides a system tray item
 for showing the AgentsView window, opening logs, checking for updates, and
@@ -37,21 +47,24 @@ It builds `agentsview` and copies it to
 
 The app checks
 `https://github.com/kenn-io/agentsview/releases/download/updater/latest.json`
-for new versions. It installs an update only when the update's signature
-matches the public key in `plugins.updater.pubkey` in
-`src-tauri/tauri.conf.json`. That key belongs to the AgentsView release
-pipeline. Set `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn off update checks.
+for new versions. It installs an update only when the update's signature matches
+the public key in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. That
+key belongs to the AgentsView release pipeline. Set
+`disable_update_check = true` in `config.toml` to turn off automatic checks.
+`AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides that: `0` turns them off, any other
+value turns them on, and an empty value counts as unset. **Check for Updates**
+in the app menu always works.
 
-A build that publishes its own updates passes its public key and its own
-update manifest URL at build time. The manifest must list updates signed with
-the matching private key:
+A build that publishes its own updates passes its public key and its own update
+manifest URL at build time. The manifest must list updates signed with the
+matching private key:
 
 ```bash
 bun run tauri build --config '{"plugins":{"updater":{"pubkey":"<base64 key>","endpoints":["https://example.com/latest.json"]}}}'
 ```
 
-The build stops with an error if the key is missing or is not a minisign
-public key, because that updater would refuse every update.
+The build stops with an error if the key is missing or is not a minisign public
+key, because that updater would refuse every update.
 
 ## Deep Links
 
@@ -86,8 +99,8 @@ link, or (on macOS) standard reopen gestures: clicking the Dock icon or
 activating the app with no visible windows. The tray menu provides Show
 AgentsView, Open Logs Folder, Check for Updates, and Quit; Quit is the only
 explicit way to exit. Both platforms share one status-item setup path and one
-close-handler path, with a platform-specific icon: the monochrome template
-asset on macOS and Tauri's packaged default window icon on Windows.
+close-handler path, with a platform-specific icon: the monochrome template asset
+on macOS and Tauri's packaged default window icon on Windows.
 
 Tray and close-to-tray setup failures are logged and do not abort the desktop
 wrapper; close interception is registered only after tray creation succeeds, so
@@ -117,11 +130,11 @@ probing is skipped by default.
 Optional escape hatch:
 
 - Add overrides in `~/.agentsview/desktop.env`:
-  - Example: `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`
-  - Example: `ANTHROPIC_API_KEY=...`
+    - Example: `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`
+    - Example: `ANTHROPIC_API_KEY=...`
 - Windows WSL bridge example:
-  - `CODEX_SESSIONS_DIR=wsl:Ubuntu:/home/me/.codex/sessions` (becomes
-    `\\wsl.localhost\Ubuntu\home\me\.codex\sessions` in desktop wrapper env)
+    - `CODEX_SESSIONS_DIR=wsl:Ubuntu:/home/me/.codex/sessions` (becomes
+      `\\wsl.localhost\Ubuntu\home\me\.codex\sessions` in desktop wrapper env)
 - On Windows, this file resolves to `%USERPROFILE%\\.agentsview\\desktop.env`.
 - Force a custom PATH with `AGENTSVIEW_DESKTOP_PATH`.
 - Skip login-shell env loading with `AGENTSVIEW_DESKTOP_SKIP_LOGIN_SHELL_ENV=1`.

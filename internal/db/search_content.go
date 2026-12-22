@@ -17,6 +17,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // DefaultContentSearchLimit and MaxContentSearchLimit bound result pages.
@@ -552,7 +553,7 @@ func (db *DB) searchContentWordsOrSubstring(ctx context.Context, f ContentSearch
 }
 
 func (db *DB) searchContentLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	matches, err := searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
+	matches, err := searchWithSubstringCandidates(ctx, db, f, [][]string{{f.Pattern}},
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			matches, _, err := exactContentRows(ctx, tx, f, candidates, 0)
 			return matches, err
@@ -1123,10 +1124,36 @@ func (db *DB) searchContentRegex(
 		defer release()
 	}
 
-	literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
-	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
+	groups := requiredLiteralGroups(f.Pattern)
+	texts := make([][]string, len(groups))
+	for i := range groups {
+		groups[i] = regexBodyLiterals(re, groups[i])
+		texts[i] = regexLiteralTexts(groups[i])
+	}
+	var probe func(*sql.Tx) ([]ContentMatch, bool, error)
+	// A common alternative can fill a page in recent sessions, while listing
+	// its candidates across the whole archive can be much more expensive.
+	// If the first batch doesn't fill the page, use the index as usual.
+	if _, ok := substringIndexGroupsQuery(texts); len(texts) > 1 && ok && f.SessionID == "" {
+		probe = func(tx *sql.Tx) ([]ContentMatch, bool, error) {
+			sessions, err := newContentSessions(ctx, tx, f)
+			if err != nil {
+				return nil, false, err
+			}
+			page := regexPage{f: f, re: re}
+			err = walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, args []any) (bool, error) {
+				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, substringCandidateFilters{})
+				if err != nil {
+					return true, err
+				}
+				return true, page.read(rows)
+			})
+			return page.out, len(page.out) > f.Limit, err
+		}
+	}
+	out, err := searchWithSubstringProbe(ctx, db, f, texts, probe,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, tx, f, re, literals, candidates)
+			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1142,12 +1169,12 @@ func (db *DB) searchContentRegex(
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
 func (db *DB) regexSearchRows(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
 	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
-		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
+		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -1231,10 +1258,9 @@ func (p *regexPage) read(rows *sql.Rows) error {
 // sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
 // candidates lists.
 func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	literals = capRegexLiterals(literals)
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
@@ -1243,24 +1269,40 @@ func regexCandidateRows(
 	var args []any
 
 	addLiterals := func() {
-		for _, literal := range literals {
-			args = append(args, literal.Text)
+		for _, group := range groups {
+			for _, literal := range capRegexLiterals(group) {
+				args = append(args, literal.Text)
+			}
 		}
 	}
 	prefilterClause := func(col string) string {
-		if len(literals) == 0 {
-			return col + " IS NOT NULL"
-		}
-		conditions := make([]string, 0, len(literals))
-		for _, literal := range literals {
-			column := col
-			if literal.Fold {
-				column = "lower(" + col + ")"
+		for _, group := range groups {
+			if len(group) == 0 {
+				return col + " IS NOT NULL"
 			}
-			conditions = append(conditions, "instr("+column+", ?) > 0")
+		}
+		var alternatives []string
+		for _, group := range groups {
+			var conditions []string
+			for _, literal := range capRegexLiterals(group) {
+				column := col
+				if literal.Fold {
+					column = "lower(" + col + ")"
+				}
+				conditions = append(conditions, "instr("+column+", ?) > 0")
+			}
+			clause := strings.Join(conditions, " AND ")
+			if len(groups) > 1 {
+				clause = "(" + clause + ")"
+			}
+			alternatives = append(alternatives, clause)
 		}
 		addLiterals()
-		return strings.Join(conditions, " AND ")
+		clause := strings.Join(alternatives, " OR ")
+		if len(groups) > 1 {
+			clause = "(" + clause + ")"
+		}
+		return clause
 	}
 
 	sysPred := "1=1"
@@ -1457,54 +1499,8 @@ const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring,
 // fall back to the start of the body if case-folding cannot locate it) and
 // windows it.
 func (f ContentSearchFilter) substringSnippet(body string) string {
-	start, end, _ := CaseInsensitiveSpan(body, f.Pattern)
+	start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
 	return f.BuildSnippet(body, start, end)
-}
-
-// CaseInsensitiveSpan returns the byte range [start, end) that the first
-// case-insensitive occurrence of sub covers in s, and whether one exists;
-// a miss reports the start of s so callers can window from there.
-//
-// Both offsets index s directly: the search walks s rune by rune instead of
-// searching strings.ToLower(s), whose byte length can differ from s — the
-// Kelvin sign U+212A lowercases from three bytes to one, U+023A lowercases
-// from two bytes to three — which would shift the offset and, when ToLower
-// grows the prefix, push it past len(s) so the caller's slice panics.
-//
-// end comes from s for the same reason it cannot come from sub: those same
-// mappings make the matched bytes shorter or longer than sub, so start +
-// len(sub) can land inside a rune of s or past the end of the match. Snippet
-// windowing relies on the span being rune-aligned (see SnippetBounds, which
-// snaps only the padding edges), so every backend derives the end here.
-func CaseInsensitiveSpan(s, sub string) (int, int, bool) {
-	if sub == "" {
-		return 0, 0, true
-	}
-	for i := range s {
-		if end, ok := foldPrefixEnd(s, i, sub); ok {
-			return i, end, true
-		}
-	}
-	return 0, 0, false
-}
-
-// foldPrefixEnd reports whether s[i:] begins with sub under simple Unicode
-// lower-case folding and, when it does, the offset in s just past the match.
-// The two strings are compared rune by rune so a case mapping that changes
-// UTF-8 byte length cannot desynchronize the cursors, which is also what
-// leaves the returned end on a rune boundary of s.
-func foldPrefixEnd(s string, i int, sub string) (int, bool) {
-	for _, want := range sub {
-		if i >= len(s) {
-			return 0, false
-		}
-		got, size := utf8.DecodeRuneInString(s[i:])
-		if got != want && unicode.ToLower(got) != unicode.ToLower(want) {
-			return 0, false
-		}
-		i += size
-	}
-	return i, true
 }
 
 const maxRegexSQLLiterals = 8
@@ -1558,48 +1554,95 @@ type RegexText struct {
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
 func requiredLiterals(pattern string) []RegexText {
-	// regexp.Compile has already validated the pattern.
-	re, _ := syntax.Parse(pattern, syntax.Perl)
-	var literals []RegexText
-	var visit func(*syntax.Regexp)
-	visit = func(re *syntax.Regexp) {
-		switch re.Op {
-		case syntax.OpLiteral:
-			var run []rune
-			fold := re.Flags&syntax.FoldCase != 0
-			flush := func() {
-				if len(run) > 0 {
-					text := string(run)
-					if fold {
-						text = strings.ToLower(text)
-					}
-					literals = append(literals, RegexText{Text: text, Fold: fold})
-				}
-				run = nil
+	return regexLiteralGroups(pattern, false)[0]
+}
+
+const maxRegexAlternatives = 8
+
+func regexLiteralRuns(re *syntax.Regexp) []RegexText {
+	var out []RegexText
+	var run []rune
+	fold := re.Flags&syntax.FoldCase != 0
+	flush := func() {
+		if len(run) > 0 {
+			text := string(run)
+			if fold {
+				text = strings.ToLower(text)
 			}
-			for _, r := range re.Rune {
-				if r == 0 || r == utf8.RuneError || (fold && (r > 127 || r == 'K' || r == 'k' || r == 'S' || r == 's')) {
-					flush()
-				} else {
-					run = append(run, r)
-				}
-			}
+			out = append(out, RegexText{Text: text, Fold: fold})
+		}
+		run = nil
+	}
+	for _, r := range re.Rune {
+		if r == 0 || r == utf8.RuneError || (fold && (r > 127 || r == 'K' || r == 'k' || r == 'S' || r == 's')) {
 			flush()
-		case syntax.OpCapture, syntax.OpPlus:
-			visit(re.Sub[0])
-		case syntax.OpRepeat:
-			if re.Min > 0 {
-				visit(re.Sub[0])
-			}
-		case syntax.OpConcat:
-			for _, sub := range re.Sub {
-				visit(sub)
-			}
-		default:
+		} else {
+			run = append(run, r)
 		}
 	}
-	visit(re)
-	return literals
+	flush()
+	return out
+}
+
+func requiredLiteralGroups(pattern string) [][]RegexText {
+	return regexLiteralGroups(pattern, true)
+}
+
+func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
+	re, _ := syntax.Parse(pattern, syntax.Perl)
+	var visit func(*syntax.Regexp) [][]RegexText
+	visit = func(re *syntax.Regexp) [][]RegexText {
+		empty := [][]RegexText{nil}
+		switch re.Op {
+		case syntax.OpLiteral:
+			return [][]RegexText{regexLiteralRuns(re)}
+		case syntax.OpCapture, syntax.OpPlus:
+			return visit(re.Sub[0])
+		case syntax.OpRepeat:
+			if re.Min > 0 {
+				return visit(re.Sub[0])
+			}
+		case syntax.OpAlternate:
+			if !alternatives {
+				return empty
+			}
+			var result [][]RegexText
+			for _, sub := range re.Sub {
+				part := visit(sub)
+				for _, group := range part {
+					if len(group) == 0 {
+						return empty
+					}
+				}
+				if len(result)+len(part) > maxRegexAlternatives {
+					return empty
+				}
+				result = append(result, part...)
+			}
+			return result
+		case syntax.OpConcat:
+			result := empty
+			for _, sub := range re.Sub {
+				part := visit(sub)
+				if len(result)*len(part) > maxRegexAlternatives {
+					continue
+				}
+				var product [][]RegexText
+				for _, a := range result {
+					for _, b := range part {
+						group := append([]RegexText(nil), a...)
+						product = append(product, append(group, b...))
+					}
+				}
+				result = product
+			}
+			return result
+		default:
+			return empty
+		}
+		return empty
+	}
+	return visit(re)
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.
@@ -1709,7 +1752,7 @@ func (db *DB) searchContentFTS(
 func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
 	start, end := FTSSnippetRange(f.Pattern, body)
 	if start == end && segmentedTerm != "" {
-		start, end, _ = CaseInsensitiveSpan(body, segmentedTerm)
+		start, end, _ = stringutil.CaseInsensitiveSpan(body, segmentedTerm)
 	}
 	return f.BuildSnippet(body, start, end)
 }
@@ -1740,7 +1783,7 @@ func FTSSnippetRange(pattern, body string) (int, int) {
 		return 0, 0
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool {
-		_, _, ok := CaseInsensitiveSpan(body, t.Term)
+		_, _, ok := stringutil.CaseInsensitiveSpan(body, t.Term)
 		return ok
 	})
 	if start, end, ok := firstFTSTermSpan(body, matched); ok {
@@ -1786,7 +1829,7 @@ func sqliteFTSTermHitsSQL(expr *FTSExpr) (string, []any) {
 // ftsPhraseSpan locates the de-quoted raw pattern in body.
 func ftsPhraseSpan(pattern, body string) (int, int, bool) {
 	if phrase := strings.Trim(pattern, "\""); phrase != "" {
-		return CaseInsensitiveSpan(body, phrase)
+		return stringutil.CaseInsensitiveSpan(body, phrase)
 	}
 	return 0, 0, false
 }
@@ -1818,11 +1861,11 @@ func firstFTSTermSpan(body string, terms []*FTSExpr) (int, int, bool) {
 // ftsTermSpan locates term in body, falling back to its first word so a phrase
 // the engine matched across punctuation still centers near the match.
 func ftsTermSpan(body, term string) (int, int, bool) {
-	if start, end, ok := CaseInsensitiveSpan(body, term); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, term); ok {
 		return start, end, true
 	}
 	if word := firstField(term); word != "" && word != term {
-		return CaseInsensitiveSpan(body, word)
+		return stringutil.CaseInsensitiveSpan(body, word)
 	}
 	return 0, 0, false
 }
@@ -1837,7 +1880,7 @@ func ftsTokenStartSpan(body, word string) (int, int, bool) {
 	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 	found, foundStart, foundEnd := false, 0, 0
 	for off := 0; off < len(body); {
-		start, end, ok := CaseInsensitiveSpan(body[off:], word)
+		start, end, ok := stringutil.CaseInsensitiveSpan(body[off:], word)
 		if !ok {
 			break
 		}

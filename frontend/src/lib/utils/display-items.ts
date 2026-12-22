@@ -1,6 +1,6 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
 import { isToolOnly } from "./content-parser.js";
-import { isSkillInvocationMessage } from "./messages.js";
+import { isPromptMessage, isSkillInvocationMessage } from "./messages.js";
 
 export interface MessageItem {
   kind: "message";
@@ -141,7 +141,7 @@ export function findUserPromptOrdinal(
         return [
           {
             ordinal: primaryOrdinal(item),
-            prompt: item.message.role === "user" && !item.message.is_system,
+            prompt: isPromptMessage(item.message),
           },
         ];
       case "tool-group":
@@ -149,7 +149,7 @@ export function findUserPromptOrdinal(
       case "empty-group":
         return item.messages.map((message) => ({
           ordinal: message.ordinal,
-          prompt: message.role === "user",
+          prompt: isPromptMessage(message),
         }));
     }
   });

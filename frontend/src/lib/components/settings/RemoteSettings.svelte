@@ -3,24 +3,16 @@
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import {
-    ApiError,
-    getServerUrl,
-    setServerUrl,
-    getAuthToken,
-    setAuthToken,
-    isRemoteConnection,
-  } from "../../api/runtime.js";
+  import { ApiError, getServerUrl, isRemoteConnection } from "../../api/runtime.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
 
   let serverUrl: string = $state(getServerUrl());
-  let tokenInput: string = $state(getAuthToken());
+  let tokenInput = $state("");
   let testing: boolean = $state(false);
-  let saving: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
-  let saveMsg: string | null = $state(null);
   let authError: string | null = $state(null);
   let remoteToggling: boolean = $state(false);
   let pendingRequireAuth: boolean = $state(settings.requireAuth);
@@ -38,7 +30,7 @@
     const signal = versionRead.begin();
     testResults = [];
     try {
-      const base = serverUrl.replace(/\/+$/, "");
+      const base = serverUrl.trim().replace(/\/+$/, "");
       const headers: Record<string, string> = {};
       if (tokenInput.trim()) {
         headers["Authorization"] = `Bearer ${tokenInput.trim()}`;
@@ -74,21 +66,8 @@
   onDestroy(() => versionRead.cancel());
 
   function handleConnect() {
-    if (!serverUrl.trim()) return;
-    const url = serverUrl.replace(/\/+$/, "");
-    setServerUrl(url);
-    setAuthToken(tokenInput.trim());
-    saveMsg = m.settings_remote_connected_reloading();
-    setTimeout(() => window.location.reload(), 500);
-  }
-
-  function handleDisconnect() {
-    // Clear the remote token before clearing the URL, so the
-    // scoped key resolves to the remote server's token.
-    setAuthToken("");
-    setServerUrl("");
-    saveMsg = m.settings_remote_disconnected_reloading();
-    setTimeout(() => window.location.reload(), 500);
+    const url = serverUrl.trim().replace(/\/+$/, "");
+    if (url) void remoteChange.connect(url, tokenInput.trim());
   }
 
   async function handleToggleRemote(requireAuth: boolean) {
@@ -171,7 +150,12 @@
         <code class="info-value">{getServerUrl()}</code>
       </div>
       <div class="actions control-offset">
-        <Button tone="danger" surface="solid" onclick={handleDisconnect}>
+        <Button
+          tone="danger"
+          surface="solid"
+          disabled={remoteChange.pending}
+          onclick={remoteChange.reset}
+        >
           {m.settings_remote_disconnect()}
         </Button>
       </div>
@@ -212,7 +196,7 @@
         <Button
           tone="info"
           surface="solid"
-          disabled={saving || !serverUrl.trim()}
+          disabled={remoteChange.pending || !serverUrl.trim()}
           onclick={handleConnect}
         >
           {m.settings_remote_connect()}
@@ -224,10 +208,6 @@
           {result.message}
         </p>
       {/each}
-
-      {#if saveMsg}
-        <p class="msg success control-offset">{saveMsg}</p>
-      {/if}
     {/if}
   </div>
 </div>

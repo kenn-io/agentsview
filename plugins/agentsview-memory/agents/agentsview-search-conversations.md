@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.4 hash:ee445f73fbdb71c41f8af084baf481464eda1bbc3389d95b68a79aaebcc85df1 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.5 hash:eb97c5c3db619ce590513d1b0eb6db95e11ffccfdf57f85fee4eafd7d0aafa0a — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -31,7 +31,13 @@ decision.
    relevance signals, never as truth probabilities.
 3. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.
-4. Follow `next_from` or expand the message range when the relevant decision or
+4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
+   by full session ID, and search again if the read returns `source_changed`.
+   When a message carries `body_cursor`, read again with only the session ID
+   and that cursor until none comes back, then follow `next_from`.
+   When a truncated message has no `body_cursor`, reread it with
+   `max_chars_per_message` up to 20000 or say what stayed unread.
+   Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.
 5. Disclose explicit semantic errors. Use a lexical fallback only for an

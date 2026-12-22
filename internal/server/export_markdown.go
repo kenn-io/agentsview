@@ -489,45 +489,9 @@ func markdownToolFallback(tc *db.ToolCall) string {
 	if toolName == "Task" {
 		return ""
 	}
-	isEdit := toolName == "Edit" || stringValue(params["command"]) == "strReplace"
-	if isEdit {
-		if diff := stringValue(params["diff"]); diff != "" {
-			return capLines(diff, 200)
-		}
-		if patch := firstString(params, "patch", "patch_text", "patchText"); patch != "" {
-			return capLines(patch, 200)
-		}
-		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
-		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
-		if oldText != "" || newText != "" {
-			oldLines := strings.Split(oldText, "\n")
-			newLines := strings.Split(newText, "\n")
-			lines := []string{fmt.Sprintf("@@ -1,%d +1,%d @@", len(oldLines), len(newLines))}
-			for _, line := range oldLines {
-				lines = append(lines, "-"+line)
-			}
-			for _, line := range newLines {
-				lines = append(lines, "+"+line)
-			}
-			return capLines(strings.Join(lines, "\n"), 200)
-		}
-	}
-	if toolName == "Write" {
-		if text := stringValue(params["content"]); text != "" {
-			allLines := strings.Split(text, "\n")
-			show := allLines
-			if len(show) > 200 {
-				show = show[:200]
-			}
-			body := make([]string, 0, len(show)+1)
-			body = append(body, fmt.Sprintf("@@ -0,0 +1,%d @@", len(allLines)))
-			for _, line := range show {
-				body = append(body, "+"+line)
-			}
-			if len(show) != len(allLines) {
-				body = append(body, fmt.Sprintf("... (%d lines total)", len(allLines)))
-			}
-			return strings.Join(body, "\n")
+	if toolName == "Edit" || toolName == "Write" || stringValue(params["command"]) == "strReplace" {
+		if diff := EditDiff(toolName, tc.InputJSON, "", nil); diff != "" {
+			return diff
 		}
 	}
 	if toolName == "Read" {
@@ -560,6 +524,98 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		lines = append(lines, fmt.Sprintf("%s: %s", key, truncateMarkdownFallback(str, 200)))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// EditDiff renders an archived edit or write. Redaction precedes truncation.
+func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
+	var params map[string]any
+	err := json.Unmarshal([]byte(inputJSON), &params)
+	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
+		if diff := stringValue(params["diff"]); diff != "" {
+			if redact != nil {
+				diff = redact(diff)
+			}
+			return capLines(diff, 200)
+		}
+	}
+	patch := ""
+	if err != nil {
+		if strings.Contains(inputJSON, "*** Begin Patch") {
+			patch = inputJSON
+		}
+	} else if toolName != "Write" {
+		patch = firstString(params, "patch", "patch_text", "patchText")
+	}
+	if strings.Contains(patch, "*** Begin Patch") {
+		if filePath != "" {
+			patch = parser.ApplyPatchSection(patch, filePath)
+		}
+		if redact != nil {
+			patch = redact(patch)
+		}
+		return capLines(patch, 200)
+	}
+	if err != nil {
+		return ""
+	}
+	finish := func(text string) string {
+		if redact != nil {
+			text = redact(text)
+		}
+		return capLines(text, 200)
+	}
+	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
+		if patch != "" {
+			return finish(patch)
+		}
+		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
+		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
+		if oldText != "" || newText != "" {
+			var oldLines, newLines []string
+			for line := range strings.Lines(oldText) {
+				oldLines = append(oldLines, strings.TrimSuffix(line, "\n"))
+			}
+			for line := range strings.Lines(newText) {
+				newLines = append(newLines, strings.TrimSuffix(line, "\n"))
+			}
+			oldStart, newStart := 0, 0
+			if len(oldLines) > 0 {
+				oldStart = 1
+			}
+			if len(newLines) > 0 {
+				newStart = 1
+			}
+			lines := []string{fmt.Sprintf("@@ -%d,%d +%d,%d @@", oldStart, len(oldLines), newStart, len(newLines))}
+			for _, line := range oldLines {
+				lines = append(lines, "-"+line)
+			}
+			for _, line := range newLines {
+				lines = append(lines, "+"+line)
+			}
+			return finish(strings.Join(lines, "\n"))
+		}
+	}
+	if toolName == "Write" {
+		if text := stringValue(params["content"]); text != "" {
+			if redact != nil {
+				text = redact(text)
+			}
+			allLines := strings.Split(text, "\n")
+			show := allLines
+			if len(show) > 200 {
+				show = show[:200]
+			}
+			body := []string{fmt.Sprintf("@@ -0,0 +1,%d @@", len(allLines))}
+			for _, line := range show {
+				body = append(body, "+"+line)
+			}
+			if len(show) != len(allLines) {
+				body = append(body, fmt.Sprintf("... (%d lines total)", len(allLines)))
+			}
+			return strings.Join(body, "\n")
+		}
+	}
+	return ""
 }
 
 func stringValue(v any) string {

@@ -223,6 +223,7 @@ func TestAntigravitySummaryStoreChangedPathSyncRefreshesMetadata(t *testing.T) {
 	cases := map[string]testCase{
 		"app and IDE":   {agent: parser.AgentAntigravity, write: writeIDE},
 		"CLI":           {agent: parser.AgentAntigravityCLI, write: writeCLI},
+		"IDE container": {agent: parser.AgentAntigravity, container: true, write: writeIDE},
 		"CLI container": {agent: parser.AgentAntigravityCLI, container: true, write: writeCLI},
 	}
 
@@ -233,7 +234,9 @@ func TestAntigravitySummaryStoreChangedPathSyncRefreshesMetadata(t *testing.T) {
 				base := t.TempDir()
 				configuredRoot := base
 				sessionRoot := base
-				if tc.container {
+				if tc.container && tc.agent == parser.AgentAntigravity {
+					sessionRoot = filepath.Join(base, "home")
+				} else if tc.container {
 					configuredRoot = filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
 					sessionRoot = filepath.Join(configuredRoot, "inst-a", "antigravity-acp")
 				}

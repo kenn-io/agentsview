@@ -2041,3 +2041,55 @@ func TestBoundSnippet(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchExactPhraseTieBeforePagination(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 32 {
+		id := fmt.Sprintf("phrase-%02d", i)
+		insertSession(t, d, id, "proj")
+		if i < 31 {
+			insertMessages(t, d, userMsg(id, 11, "Replace violet with amber."))
+		}
+		if i >= 30 {
+			insertMessages(t, d, userMsg(id, 31, "Replace amber with violet."))
+		}
+	}
+	origMaxSessions := searchRankWalkMaxSessions
+	t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
+	d.readOnly = true
+	for _, max := range []int{origMaxSessions, 0} {
+		searchRankWalkMaxSessions = max
+		page, err := d.Search(t.Context(), SearchFilter{Query: "Replace amber with violet", Limit: 30})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 30)
+		found := map[string]int{}
+		for _, result := range page.Results {
+			found[result.SessionID] = result.Ordinal
+		}
+		assert.Equal(t, 31, found["phrase-30"])
+		assert.Equal(t, 31, found["phrase-31"])
+		assert.Contains(t, []string{"phrase-30", "phrase-31"}, page.Results[0].SessionID)
+		assert.Contains(t, []string{"phrase-30", "phrase-31"}, page.Results[1].SessionID)
+	}
+}
+
+func TestSearchExactPhraseUnicodeTie(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "unicode", "proj")
+	insertMessages(t, d,
+		userMsg("unicode", 11, "ÉTÉ violet amber"),
+		userMsg("unicode", 31, "ÉTÉ amber violet"),
+	)
+	original := searchRankWalkMaxSessions
+	t.Cleanup(func() { searchRankWalkMaxSessions = original })
+	d.readOnly = true
+	for _, max := range []int{original, 0} {
+		searchRankWalkMaxSessions = max
+		page, err := d.Search(t.Context(), SearchFilter{Query: "été amber violet", Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, 31, page.Results[0].Ordinal)
+	}
+}

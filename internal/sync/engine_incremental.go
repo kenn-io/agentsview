@@ -559,6 +559,25 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{forceReplace: true, fullParseReason: "rewritten in place"}, false
 	}
 
+	// An accepted Claude checkpoint already verified the tail at the stored
+	// offset. Without one (including the first growth after a full parse),
+	// split the usual bootstrap hash at that offset. A longer rewrite can
+	// leave just a newline there, which the append parser would skip.
+	if agent == parser.AgentClaude && checkpoint == nil {
+		storedHash, ok := e.db.GetSessionFileHash(ctx, inc.ID)
+		if !ok || storedHash == "" {
+			return processResult{forceReplace: true, fullParseReason: "missing source hash"}, false
+		}
+		state, prefixHash, err := codexResumeHashFn(file.Path, 0, inc.FileSize, nil)
+		if err != nil {
+			return processResult{forceReplace: true, fullParseReason: "cannot verify stored prefix"}, false
+		}
+		if prefixHash != storedHash {
+			return processResult{forceReplace: true, fullParseReason: "rewritten in place"}, false
+		}
+		hashState = state
+	}
+
 	// Persist the same effective file_mtime a full parse would store. Codex
 	// folds in session_index.jsonl (parser.CodexEffectiveMtime),
 	// exactly as ParseCodexSession sets File.Mtime; a full sync of the same
@@ -672,7 +691,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// providerSingleSessionFresh can compare the stored hash against the
 	// on-disk bytes and catch a same-size, same-mtime, same-inode in-place
 	// rewrite that the size/mtime/identity skip signals cannot see.
-	if fullHash != "" {
+	if hashState != nil {
 		// The stored fingerprint must cover only the committed safe prefix,
 		// not an unfinished partial tail at EOF. Resume the hash state
 		// through newOffset (the last complete record) rather than trusting
@@ -688,18 +707,12 @@ func (e *Engine) tryIncrementalJSONL(
 			resumeOK = true
 		} else {
 			log.Printf(
-				"resuming codex hash for %s at %d: %v",
-				file.Path, newOffset, hashErr,
+				"resuming %s hash for %s at %d: %v",
+				agent, file.Path, newOffset, hashErr,
 			)
 			incHash = fullHash
 		}
-	} else if agent == parser.AgentClaude && e.pathRewriter == nil {
-		if state, hash, err := codexResumeHashFn(file.Path, 0, newOffset, nil); err == nil {
-			incHash = hash
-			hashState = state
-			resumeOK = true
-		}
-	} else if isCodexFormatAgent(agent) || agent == parser.AgentClaude {
+	} else if isCodexFormatAgent(agent) {
 		if hash, err := ComputeFileHashPrefix(file.Path, newOffset); err == nil {
 			incHash = hash
 		}
@@ -714,7 +727,8 @@ func (e *Engine) tryIncrementalJSONL(
 	// keeps the previous checkpoint: its offset now disagrees with the
 	// committed file size, so the next gate rejects the stale state instead
 	// of resuming at a newer offset and omitting bytes.
-	if (agent == parser.AgentClaude || checkpoint != nil && len(cursor) > 0) && hashState != nil && resumeOK {
+	if resumeOK && e.pathRewriter == nil &&
+		(agent == parser.AgentClaude || checkpoint != nil && len(cursor) > 0) {
 		if agent == parser.AgentClaude {
 			cursor = []byte{}
 		}

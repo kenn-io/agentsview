@@ -30,7 +30,8 @@ import (
 // covered on the watcher path by invalidating trust for a session whenever
 // a changed-path event resolves to it, so an event-signaled change always
 // re-verifies by content. Trust is in-memory only: a restart re-verifies
-// every session once, mirroring the shared-SQLite container gate.
+// every session once, mirroring the shared-SQLite container gate. On unwatched
+// roots, same-size rewrites with restored mtime wait for resync.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -131,7 +132,18 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	return ok && trusted == state
 }
 
-// promoteOpenCodeStorageSession records a stat signature that was captured
+// promoteOpenCodeStorageSession records the stat signature only for
+// sessions whose fingerprint IDs cover the directories the signature walks.
+func (e *Engine) promoteOpenCodeStorageSession(
+	path, state, hash string, snap storageTrustSnapshot,
+) {
+	if path == "" || !parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
+		return
+	}
+	e.trustOpenCodeStorageSession(path, state, snap)
+}
+
+// trustOpenCodeStorageSession records a stat signature that was captured
 // before a parse whose outcome the archive has since absorbed (results
 // dropped as already stored, or confirmed written). The
 // capture-before-parse ordering makes overlapping writes safe: a write
@@ -141,7 +153,7 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 // landing between capture and promotion (a watcher event classified while
 // a full sync was mid-pass) bumps the session's generation, so the stale
 // promotion is dropped and the next pass re-verifies by content.
-func (e *Engine) promoteOpenCodeStorageSession(
+func (e *Engine) trustOpenCodeStorageSession(
 	path, state string, snap storageTrustSnapshot,
 ) {
 	if path == "" || state == "" {
@@ -168,7 +180,7 @@ func (e *Engine) promoteOpenCodeStorageSession(
 // re-verifies by content.
 func (e *Engine) stageOpenCodeStorageTrust(
 	res *processResult,
-	path, state string,
+	path, state, hash string,
 	snap storageTrustSnapshot,
 	parsedCount int,
 	resultSetComplete bool,
@@ -178,11 +190,11 @@ func (e *Engine) stageOpenCodeStorageTrust(
 		len(res.excludedSessionIDs) == 0 &&
 		res.retrySessionIDs == nil
 	if clean && len(res.results) == 0 {
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.promoteOpenCodeStorageSession(path, state, hash, snap)
 		return
 	}
 	e.dropOpenCodeStorageTrust(path)
-	if clean {
+	if clean && parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		res.storageTrustPath = path
 		res.storageTrustState = state
 		res.storageTrustSnap = snap
@@ -203,7 +215,7 @@ func (e *Engine) promoteOpenCodeStorageTrustAfterWrite(
 		return
 	}
 	for _, pw := range batch {
-		e.promoteOpenCodeStorageSession(
+		e.trustOpenCodeStorageSession(
 			pw.storageTrustPath, pw.storageTrustState, pw.storageTrustSnap,
 		)
 	}
