@@ -450,7 +450,7 @@ func TestGenerateInsight_RejectsInvalidTimezone(t *testing.T) {
 		t.Run(zone, func(t *testing.T) {
 			te := setupWithServerOpts(t, []server.Option{
 				server.WithGenerateFunc(func(_ context.Context, agent, _ string) (insight.Result, error) {
-					t.Error("generator called with invalid timezone")
+					assert.Fail(t, "generator called with invalid timezone")
 					return insight.Result{Agent: agent, Content: "daily report"}, nil
 				}),
 			})
