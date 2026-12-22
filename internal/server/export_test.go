@@ -702,6 +702,15 @@ func TestFocusedExportOrdinals(t *testing.T) {
 			want: []int{0, 3, 4},
 		},
 		{
+			name: "keeps shell command output",
+			msgs: []db.Message{
+				exportUserMsg(0),
+				{Ordinal: 1, Role: "user", IsSystem: true, SourceSubtype: "tool_result"},
+				exportAssistantMsg(2, "answer"),
+			},
+			want: []int{0, 1, 2},
+		},
+		{
 			name: "attached output never replaces or becomes the answer",
 			msgs: []db.Message{
 				exportUserMsg(0),

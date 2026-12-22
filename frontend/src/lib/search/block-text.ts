@@ -3,7 +3,7 @@ import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/genera
 import { LRUCache } from "../utils/cache.js";
 import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isShellOutputMessage, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -67,7 +67,7 @@ export function collectSearchBlocks(
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
   if (message.is_compact_boundary) return blocks;
-  if (message.is_system) {
+  if (message.is_system && !isShellOutputMessage(message)) {
     if (delegationSubtype(message) === "peer_message") {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
