@@ -214,8 +214,9 @@ func sessionStartHookOptions() agenthook.InstallOptions {
 		ReplaceMoved:           true,
 		AdoptMatchingArguments: true,
 		Hooks: []agenthook.Hook{{
-			Event:   agenthook.EventSessionStart,
-			Timeout: 10 * time.Second,
+			Event:         agenthook.EventSessionStart,
+			Timeout:       10 * time.Second,
+			StatusMessage: "AgentsView memory",
 		}},
 	}
 }
