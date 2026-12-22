@@ -85,3 +85,37 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncShortenedGeminiTranscript(t *testing.T) {
+	t.Parallel()
+	const initial = `{"sessionId":"late","projectHash":"abcdef1234567890","startTime":"2026-01-01T00:00:00Z","kind":"main"}
+{"id":"m1","type":"user","content":[{"text":"hello"}]}
+`
+	const thinking = initial + `{"id":"m2","type":"gemini","thoughts":[{"subject":"thinking","description":"working"}],"content":""}
+`
+	const complete = thinking + `{"id":"m2","type":"gemini","content":"updated answer"}
+`
+	for name, shortened := range map[string]string{"missing reply": initial, "missing completion": thinking} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := filepath.Join(root, "tmp/abcdef1234567890/chats/session-001.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			t.Cleanup(engine.Close)
+			for _, content := range []string{complete, shortened, shortened + "\n"} {
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				engine.SyncAll(t.Context(), nil)
+				msgs, err := database.GetAllMessages(t.Context(), "gemini:late")
+				require.NoError(t, err)
+				require.Len(t, msgs, 2)
+				require.Contains(t, msgs[1].Content, "updated answer")
+				session, err := database.GetSessionFull(t.Context(), "gemini:late")
+				require.NoError(t, err)
+				require.NotNil(t, session.FileSize)
+				require.Equal(t, int64(len(complete)), *session.FileSize)
+			}
+		})
+	}
+}

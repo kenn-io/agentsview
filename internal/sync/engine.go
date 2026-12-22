@@ -12834,7 +12834,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			if !e.disableSignalRecompute && ctx.Err() != nil {
 				return outcome
 			}
-			werr = e.writeMessages(ctx, s.ID, msgs)
+			werr = e.appendFullParse(ctx, s, msgs, pw.sess.Agent)
 		}
 		if werr != nil {
 			if ctx.Err() != nil {
@@ -13338,13 +13338,13 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey {
-		store := e.historyStore()
-		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+	if candidate.Parsed.Session.KeepStoredGroupKey || revisesEarlierMessages(agent) {
+		stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
+			retainAcceptedSize(&candidate.Session, stored, agent)
 			prior = &ingest.PriorSession{Session: *stored}
 		}
 	}
@@ -13535,6 +13535,13 @@ func (e *Engine) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
+}
+
+func retainAcceptedSize(incoming, stored *db.Session, agent parser.AgentType) {
+	if revisesEarlierMessages(agent) && incoming.MessageCount <= stored.MessageCount &&
+		incoming.FileSize != nil && stored.FileSize != nil && *incoming.FileSize < *stored.FileSize {
+		incoming.FileSize = stored.FileSize
+	}
 }
 
 // revisesEarlierMessages reports whether an agent's later records change
@@ -13819,9 +13826,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				prepNanos:  prepNanos,
 			}
 		}
-		replaceMessages := shouldReplaceFullParseMessages(
-			pw, forceReplace, false, false,
-		)
+		replaceMessages := shouldReplaceFullParseMessages(pw, forceReplace, false, false)
 		update := prepared.Signals
 		findings := prepared.Findings
 		var scanNanos int64
@@ -13892,6 +13897,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SkipSignalUpdates:            e.disableSignalRecompute,
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
+				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
 				ReplaceIfStale:               true,
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
@@ -14126,6 +14132,17 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	)
 }
 
+func (e *Engine) appendFullParse(ctx context.Context, s db.Session, msgs []db.Message, agent parser.AgentType) error {
+	if !revisesEarlierMessages(agent) {
+		return e.writeMessages(ctx, s.ID, msgs)
+	}
+	_, err := e.db.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: s, Messages: msgs, CompleteStoredRows: true,
+		ToolResultImages: &e.toolResultImages, ResultsFiltered: true, SkipSignalUpdates: true,
+	}})
+	return err
+}
+
 func shouldReplaceFullParseMessages(
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
@@ -14149,7 +14166,6 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentAntigravityCLI ||
 		pw.sess.Agent == parser.AgentQwenPaw ||
 		pw.sess.Agent == parser.AgentCortex ||
-		revisesEarlierMessages(pw.sess.Agent) ||
 		// Vibe pairs later tool-result carrier records back to an
 		// earlier assistant tool call. An incremental append would
 		// only add the new ordinals and leave the existing tool call's
