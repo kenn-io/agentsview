@@ -7,7 +7,7 @@ import { ignoreShortcut } from "../search/find-input.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
-import { downloadExport } from "../api/client.js";
+import { exportActiveSession } from "./session-export.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
 import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
 import { copyToClipboard } from "./clipboard.js";
@@ -208,13 +208,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       o: () => ui.toggleSort(),
       l: () => ui.cycleLayout(),
       r: () => sync.triggerSync(),
-      e: () => {
-        if (sessions.activeSessionId) {
-          void downloadExport(sessions.activeSessionId).catch((error) => {
-            console.error("Export failed:", error);
-          });
-        }
-      },
+      e: exportActiveSession,
       p: () => {
         const id = sessions.activeSessionId;
         if (id) {
