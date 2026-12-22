@@ -42,10 +42,15 @@ Startup signal backfill holds the sync lock for one session at a time.
   interval. The floor still applies, so with nobody watching the retry waits
   for the background interval, and with a client connected it runs at that
   client's pace without a new file event.
-- A local session watch stream checks its own file every 500 ms and syncs
-  it on the first check and when its modification time changes. The 1.5 s
-  database poll still catches changes from other processes and checks for
-  sidecar updates.
+- A local session watch stream stats the session's main source path every 500 ms
+  and syncs it on the first check and when its modification time changes. This
+  check misses replies written to a sibling file, as Cline and Roo Code do,
+  and does nothing for database-backed sessions, whose `db#id` paths can't be
+  statted. The 1.5 s database poll covers both: it picks up syncs from the
+  archive watcher and other processes, and compares `Engine.SourceMtime`,
+  which includes those siblings and database sessions. If that value changes
+  and the database hasn't caught up after 5 s (`SyncFallbackDelay`), the
+  stream syncs the session itself.
 - An archive read flushes the pending set through `Watcher.FlushPending` before
   it is served, so a reader never waits out the background interval. It also
   runs one live-activity poll, unless one ran in the last 30 seconds, because

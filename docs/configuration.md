@@ -295,11 +295,15 @@ interval. Three things pull changes in sooner:
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
 
-When a local session has its own file, a watch stream starts syncing that
-file within about half a second of a write. Other sessions keep their usual
-interval. Polling of live agent activity and of roots that
-cannot be watched follows the same rule: its usual pace while someone is
-watching, and the background interval otherwise. Because a read does not poll
+A watch stream checks a local session's main file every half second and starts
+syncing when that file changes. It doesn't check other files that often. Cline
+and Roo Code write replies to a separate file, and some agents keep sessions in
+a shared database. Those replies sync at the usual interval, or after about
+seven seconds if the stream's slower check notices the change first.
+
+Polling of live agent activity and of roots that cannot be watched runs at its
+usual pace while someone is watching, and at the background interval otherwise.
+Because a read does not poll
 roots that cannot be watched, their sessions can lag by up to one background
 interval. To sync at `sync_interval` all the time, set
 `background_sync_interval` to `"0s"` in **Settings > Sync**.
