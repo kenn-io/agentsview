@@ -143,10 +143,9 @@ The latest release is
 
 **Bug fixes**
 
-- Claude fast mode requests now use fast prices, including in archived
-  sessions. Daily reports flag models priced at standard rates when fast
-  prices are unavailable.
-
+- Claude fast mode requests now cost what fast mode charges, including in
+  sessions already in your archive. If a model has no fast price, the daily
+  report names it and uses its standard price.
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar

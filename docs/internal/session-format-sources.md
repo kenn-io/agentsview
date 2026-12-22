@@ -104,9 +104,11 @@ standard thresholds where LiteLLM has no matching priority band. Data version
 identity.
 
 [Anthropic fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing)
-identifies fast requests by `usage.speed`. For Anthropic rows, LiteLLM's
-`provider_specific_entry.fast` multiplies all rates, including cache and band
-rates. Data version 241 recovers the billing tier from archived usage.
+requests record `usage.speed: "fast"`. For entries whose `litellm_provider` is
+`anthropic`, Agentsview multiplies every rate, including cache and band rates,
+by `provider_specific_entry.fast` and imports the result as a `<model>@priority`
+row. Data version 241 sets the billing identity from archived usage, without
+reparsing source files.
 
 Claude and Codex session artifacts provide normalized input, output,
 cache-creation, and cache-read token categories, but they do not supply this
