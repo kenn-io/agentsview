@@ -1491,7 +1491,7 @@ class SessionsStore {
     await this.load({ force: true });
   }
 
-  private get metadataParams(): MetadataParams {
+  get metadataParams(): MetadataParams {
     return {
       include_one_shot: this.filters.includeOneShot || undefined,
       include_automated: this.filters.includeAutomated || undefined,
