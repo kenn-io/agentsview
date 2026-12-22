@@ -210,6 +210,11 @@ function visibleParamLines(params: Params, excluded = new Set<string>()): string
   return lines;
 }
 
+function editLines(text: string): string[] {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return body === "" ? [] : body.split("\n");
+}
+
 /** Generate displayable content from input params when
  *  the regex-captured content is empty. */
 export function generateFallbackContent(toolName: string, params: Params): string | null {
@@ -250,8 +255,8 @@ export function generateFallbackContent(toolName: string, params: Params): strin
     if (oldStr != null || newStr != null) {
       const oldText = paramText(oldStr ?? "");
       const newText = paramText(newStr ?? "");
-      const oldLines = oldText.split("\n");
-      const newLines = newText.split("\n");
+      const oldLines = editLines(oldText);
+      const newLines = editLines(newText);
       lines.push(`@@ -1,${oldLines.length} +1,${newLines.length} @@`);
       for (const l of oldLines) lines.push(`-${l}`);
       for (const l of newLines) lines.push(`+${l}`);
@@ -345,8 +350,8 @@ function copyTextFor(name: string, params: Params): string | null {
     const oldStr = params.old_string ?? params.old_str ?? params.oldString ?? params.oldStr;
     const newStr = params.new_string ?? params.new_str ?? params.newString ?? params.newStr;
     if (oldStr != null || newStr != null) {
-      const oldLines = paramText(oldStr ?? "").split("\n");
-      const newLines = paramText(newStr ?? "").split("\n");
+      const oldLines = editLines(paramText(oldStr ?? ""));
+      const newLines = editLines(paramText(newStr ?? ""));
       return [
         `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
         ...oldLines.map((line) => `-${line}`),

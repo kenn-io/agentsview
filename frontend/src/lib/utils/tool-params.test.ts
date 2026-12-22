@@ -288,6 +288,23 @@ describe("extractToolParamMeta", () => {
 });
 
 describe("generateFallbackContent", () => {
+  it("renders and copies newline-terminated edits without extra lines", () => {
+    const params = { file_path: "a.txt", old_string: "red\n", new_string: "blue\n" };
+    const expected = "@@ -1,1 +1,1 @@\n-red\n+blue";
+    expect(generateFallbackContent("Edit", params)).toBe(expected);
+    expect(toolCopyText("Edit", "Edit", params)).toBe(expected);
+  });
+
+  it.each([
+    ["", "blue\n", "@@ -1,0 +1,1 @@\n+blue"],
+    ["red\n\n", "", "@@ -1,2 +1,0 @@\n-red\n-"],
+    ["", "", "@@ -1,0 +1,0 @@"],
+  ])("renders and copies edits with empty and blank lines", (old_string, new_string, expected) => {
+    const params = { old_string, new_string };
+    expect(generateFallbackContent("Edit", params)).toBe(expected);
+    expect(toolCopyText("Edit", "Edit", params)).toBe(expected);
+  });
+
   it("returns null for Task tool", () => {
     expect(generateFallbackContent("Task", { prompt: "do stuff" })).toBeNull();
   });
@@ -327,7 +344,7 @@ describe("generateFallbackContent", () => {
       old_string: "",
       new_string: "const x = 1;",
     });
-    expect(result).toBe("@@ -1,1 +1,1 @@\n-\n+const x = 1;");
+    expect(result).toBe("@@ -1,0 +1,1 @@\n+const x = 1;");
   });
 
   it("shows diff for Edit tool using opencode camelCase field names", () => {
