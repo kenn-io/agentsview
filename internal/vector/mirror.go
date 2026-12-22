@@ -75,17 +75,19 @@ type UnitSource interface {
 		fn func(db.EmbeddableUnit) error) (string, error)
 }
 
-// sessionJournalSource is implemented by *db.DB. Incremental refreshes use the
-// archive's session deletion journal to drop permanently deleted sessions and
-// rescan reinserted or repaired ones; other sources keep watermark-only refreshes.
+// sessionJournalSource lets refresh reconcile late writes, repairs, and hard
+// deletions that the end-time scan misses. Other sources use only their watermark.
 type sessionJournalSource interface {
 	GetDatabaseID(context.Context) (string, error)
+	UsageChangeRevision(context.Context) (int64, error)
+	LoadUsageChanges(context.Context, int64, int64) ([]string, error)
 	SessionDeletionPublicationRevision(context.Context) (int64, error)
 	LoadSessionDeletionChanges(context.Context, int64, int64) ([]string, error)
 	ScanEmbeddableUnitsForSession(context.Context, string, bool, []string, int, func(db.EmbeddableUnit) error) error
 }
 
 const (
+	sessionChangeCursorKey       = "session_change_revision"
 	sessionDeletionCursorKey     = "session_deletion_revision"
 	sessionDeletionDatabaseIDKey = "session_deletion_database_id"
 )
@@ -299,7 +301,7 @@ func (ix *Index) refresh(
 	}
 
 	journal, hasJournal := src.(sessionJournalSource)
-	var revision int64
+	var revision, changeRevision int64
 	var databaseID string
 	var changed []string
 	if hasJournal {
@@ -309,6 +311,34 @@ func (ix *Index) refresh(
 			return RefreshStats{}, err
 		}
 		hasJournal = databaseID != ""
+	}
+	if hasJournal {
+		// The usage journal records session inserts and transcript changes in
+		// archive write order, even for imports older than the end-time scan.
+		// Capture its head before scanning so concurrent writes stay pending.
+		var err error
+		changeRevision, err = journal.UsageChangeRevision(ctx)
+		if err != nil {
+			return RefreshStats{}, err
+		}
+		if !full {
+			cursor, _, err := ix.metaGet(ctx, sessionChangeCursorKey)
+			if err != nil {
+				return RefreshStats{}, err
+			}
+			stored, err := strconv.ParseInt(cursor, 10, 64)
+			if err != nil || stored < 0 || stored > changeRevision {
+				// Indexes built before this cursor can already have gaps.
+				full = true
+				changed = nil
+			} else {
+				ids, err := journal.LoadUsageChanges(ctx, stored, changeRevision)
+				if err != nil {
+					return RefreshStats{}, err
+				}
+				changed = append(changed, ids...)
+			}
+		}
 	}
 
 	since := ""
@@ -432,6 +462,9 @@ func (ix *Index) refresh(
 	}
 
 	if hasJournal {
+		if err := ix.metaSet(ctx, sessionChangeCursorKey, strconv.FormatInt(changeRevision, 10)); err != nil {
+			return RefreshStats{}, err
+		}
 		if err := ix.metaSet(ctx, sessionDeletionCursorKey, strconv.FormatInt(revision, 10)); err != nil {
 			return RefreshStats{}, err
 		}
