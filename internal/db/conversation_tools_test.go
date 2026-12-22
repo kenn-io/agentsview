@@ -75,6 +75,11 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-3", SkillName: "commit"},
 		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-4", SkillName: "  "},
 	)
+	msgs, err := d.GetAllMessages(t.Context(), "chat")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	msgs[0].DirectSkills = SkillInvocations{{SkillName: "review-change"}, {SkillName: "review-change"}}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 	// Sync pays nothing for the journal until the archive's first export.
 	var journaled int
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_tool_changes`).Scan(&journaled))
@@ -101,7 +106,7 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 			{Category: "Read", Calls: 1, Observed: 1, Errored: 0, Timed: 1, DurationMs: 20_000},
 			{Category: "Skill", Calls: 4, Observed: 0, Errored: 0, Timed: 0, DurationMs: 0},
 		},
-		Skills: []ConversationSkillUse{{Name: "commit", Calls: 1}, {Name: "review-change", Calls: 2}},
+		Skills: []ConversationSkillUse{{Name: "commit", Calls: 1}, {Name: "review-change", Calls: 4}},
 	}, *change.ToolSummary)
 	assert.Len(t, others, 2, "the two messages are still listed")
 

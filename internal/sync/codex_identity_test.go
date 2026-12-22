@@ -217,9 +217,16 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, owner)
 					assert.Equal(t, new("saved name"), owner.DisplayName)
-					stars, err := reopened.ListStarredSessionIDs(ctx)
+					storedStars, err := reopened.ListStarredSessionIDsForScope(ctx, nil, nil)
 					require.NoError(t, err)
-					assert.Equal(t, []string{a}, stars)
+					assert.Equal(t, []string{a}, storedStars, "the archive keeps the star even in Trash")
+					visibleStars, err := reopened.ListStarredSessionIDs(ctx)
+					require.NoError(t, err)
+					if name == "trashed" {
+						assert.Empty(t, visibleStars, "Trash is excluded from the visible star list")
+					} else {
+						assert.Equal(t, []string{a}, visibleStars)
+					}
 					assert.Equal(t, name == "trashed", reopened.IsSessionTrashed(ctx, a))
 					pinOwner := a
 					if name == "both_present" {

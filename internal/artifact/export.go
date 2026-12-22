@@ -814,6 +814,9 @@ func exportMessageSegmentsToStore(
 			segmentVersion = max(segmentVersion, messageSegmentDialogueVersion)
 		}
 		if messageHasRepositoryTouch(message) {
+			segmentVersion = max(segmentVersion, messageSegmentRepositoryVersion)
+		}
+		if len(message.DirectSkills) > 0 {
 			segmentVersion = messageSegmentFormatVersion
 		}
 		if _, err := io.MultiWriter(spool, hasher).Write(data); err != nil {

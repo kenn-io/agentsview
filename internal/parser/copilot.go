@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // Copilot JSONL event types.
@@ -30,6 +31,8 @@ const (
 	copilotEventSessionShutdown = "session.shutdown"
 	copilotEventUsageRecord     = "session.usage_record"
 	copilotEventSubagentStarted = "subagent.started"
+	copilotEventSkillInvoked    = "skill.invoked"
+	copilotEventSkillInvokedRef = "skill.invoked_ref"
 	copilotReportedCostSource   = "copilot-reported"
 	copilotUnownedStoreColumns  = "'', 0"
 )
@@ -40,13 +43,16 @@ var copilotUsageBasedPricingStartedAt = time.Date(
 
 type copilotRequest struct {
 	ParsedUsageEvent
-	agentID      string
-	nanoAIU      int64
-	unattributed bool
+	messagesBefore int
+	agentID        string
+	nanoAIU        int64
+	unattributed   bool
 }
 
 type copilotSessionBuilder struct {
+	pendingSkills            []SkillInvocation
 	children                 map[string]*copilotSessionBuilder
+	skillCompleteEvents      map[string]string
 	launchCallID             string
 	name                     string
 	nanoAIU                  int64
@@ -114,7 +120,9 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	case copilotEventToolStart:
 		b.handleToolStart(data, ts)
 	case copilotEventToolComplete:
-		b.handleToolComplete(data, ts)
+		b.handleToolComplete(gjson.Get(line, "id").Str, data, ts)
+	case copilotEventSkillInvoked, copilotEventSkillInvokedRef:
+		b.handleSkillInvoked(gjson.Get(line, "parentId").Str, data, ts)
 	case copilotEventAssistantReason:
 		b.handleAssistantReasoning()
 	case copilotEventModelChange:
@@ -128,7 +136,8 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			event.OccurredAt = timeString(ts, b.startedAt)
 			b.usageRecords = append(b.usageRecords, copilotRequest{
 				ParsedUsageEvent: event, agentID: agentID,
-				nanoAIU: data.Get("usage.copilotUsage.totalNanoAiu").Int(),
+				messagesBefore: len(b.messages),
+				nanoAIU:        data.Get("usage.copilotUsage.totalNanoAiu").Int(),
 			})
 			b.receiptAfterReportedCost = true
 		}
@@ -173,12 +182,14 @@ func (b *copilotSessionBuilder) handleUserMessage(
 	}
 
 	b.messages = append(b.messages, ParsedMessage{
+		DirectSkills:  b.pendingSkills,
 		Ordinal:       b.ordinal,
 		Role:          RoleUser,
 		Content:       content,
 		Timestamp:     ts,
 		ContentLength: len(content),
 	})
+	b.pendingSkills = nil
 	b.ordinal++
 }
 
@@ -211,11 +222,16 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 			if args.Type != gjson.String && args.Raw != "" {
 				inputJSON = args.Raw
 			}
+			skillName := ""
+			if name == "skill" {
+				skillName = strings.Clone(strings.TrimSpace(gjson.Get(inputJSON, "skill").Str))
+			}
 			toolCalls = append(toolCalls, ParsedToolCall{
 				ToolUseID: req.Get("toolCallId").Str,
 				ToolName:  name,
 				Category:  NormalizeToolCategory(name),
 				InputJSON: inputJSON,
+				SkillName: skillName,
 			})
 			return true
 		},
@@ -251,6 +267,7 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 	}
 
 	b.messages = append(b.messages, ParsedMessage{
+		DirectSkills:    b.pendingSkills,
 		Ordinal:         b.ordinal,
 		Role:            RoleAssistant,
 		Content:         displayContent,
@@ -263,6 +280,7 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 		OutputTokens:    outputTokens,
 		HasOutputTokens: hasOutputTokens,
 	})
+	b.pendingSkills = nil
 	b.ordinal++
 }
 
@@ -275,7 +293,7 @@ func (b *copilotSessionBuilder) handleToolStart(
 }
 
 func (b *copilotSessionBuilder) handleToolComplete(
-	data gjson.Result, ts time.Time,
+	eventID string, data gjson.Result, ts time.Time,
 ) {
 	toolCallID := data.Get("toolCallId").Str
 	if toolCallID == "" {
@@ -291,7 +309,13 @@ func (b *copilotSessionBuilder) handleToolComplete(
 	if success := data.Get("success"); success.Exists() && !success.Bool() {
 		status = "errored"
 	}
-	b.appendToolExecutionEvent(toolCallID, status, content, ts)
+	call := b.appendToolExecutionEvent(toolCallID, status, content, ts)
+	if call != nil && call.ToolName == "skill" && status == "completed" && eventID != "" {
+		if b.skillCompleteEvents == nil {
+			b.skillCompleteEvents = make(map[string]string)
+		}
+		b.skillCompleteEvents[strings.Clone(eventID)] = strings.Clone(toolCallID)
+	}
 	contentLen := len(content)
 
 	// Emit a tool-result-only user message for pairing.
@@ -308,28 +332,62 @@ func (b *copilotSessionBuilder) handleToolComplete(
 	b.ordinal++
 }
 
-func (b *copilotSessionBuilder) appendToolExecutionEvent(
-	toolCallID, status, content string, ts time.Time,
+func (b *copilotSessionBuilder) handleSkillInvoked(
+	parentID string, data gjson.Result, ts time.Time,
 ) {
-	if toolCallID == "" {
+	name := strings.Clone(strings.TrimSpace(data.Get("name").Str))
+	if name == "" {
 		return
 	}
-	for _, v := range slices.Backward(b.messages) {
-		for j := range v.ToolCalls {
-			call := &v.ToolCalls[j]
-			if call.ToolUseID != toolCallID {
-				continue
+	trigger := data.Get("trigger").Str
+	if trigger != "user-invoked" && parentID != "" {
+		if toolCallID, ok := b.skillCompleteEvents[parentID]; ok {
+			delete(b.skillCompleteEvents, parentID)
+			if call := b.findToolCall(toolCallID); call != nil && call.SkillName == "" {
+				call.SkillName = name
 			}
-			call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
-				ToolUseID: toolCallID,
-				Source:    "tool_execution",
-				Status:    status,
-				Content:   content,
-				Timestamp: ts,
-			})
 			return
 		}
 	}
+	// Agent-invoked skill events follow a skill tool call; do not fabricate a
+	// second invocation when no matching completion was recorded.
+	if trigger == "agent-invoked" {
+		return
+	}
+
+	// Slash commands precede the prompt (or the reply for a bare command).
+	b.pendingSkills = append(b.pendingSkills, SkillInvocation{SkillName: name, Timestamp: timeutil.Format(ts)})
+}
+
+func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall {
+	if toolCallID == "" {
+		return nil
+	}
+	for i := range slices.Backward(b.messages) {
+		for j := range b.messages[i].ToolCalls {
+			if b.messages[i].ToolCalls[j].ToolUseID == toolCallID {
+				return &b.messages[i].ToolCalls[j]
+			}
+		}
+	}
+	return nil
+}
+
+func (b *copilotSessionBuilder) appendToolExecutionEvent(
+	toolCallID, status, content string, ts time.Time,
+) *ParsedToolCall {
+	call := b.findToolCall(toolCallID)
+	if call == nil {
+		return nil
+	}
+	call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
+		ToolUseID: toolCallID,
+		Source:    "tool_execution",
+		Status:    status,
+		Content:   content,
+		Timestamp: ts,
+	})
+	return call
 }
 
 func (b *copilotSessionBuilder) handleAssistantReasoning() {
@@ -813,6 +871,9 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		owner.nanoAIU += request.nanoAIU
 		b.markUsageCoveredAt(parseTimestamp(request.OccurredAt))
 	}
+	if len(b.children) == 0 && requests[0].Source == "usage-record" {
+		b.coverReplyAfterReceipt(requests)
+	}
 	for _, event := range b.uncoveredShutdownUsage {
 		b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
 		b.usageEvents = append(b.usageEvents, event)
@@ -862,7 +923,35 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 	}
 }
 
+func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest) {
+	if b.usageCoveredAt.IsZero() {
+		return
+	}
+	for _, request := range slices.Backward(requests) {
+		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+			continue
+		}
+		replies := b.messages[min(request.messagesBefore, len(b.messages)):]
+		if i := slices.IndexFunc(replies, func(m ParsedMessage) bool { return m.Role == RoleUser || m.HasOutputTokens }); i >= 0 && replies[i].Role == RoleAssistant {
+			b.markUsageCoveredAt(replies[i].Timestamp)
+		}
+		return
+	}
+}
+
 func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {
+	// A log can end between the invocation and the next message. Keep
+	// its event time and reattach it on the next parse as the log grows.
+	if len(b.pendingSkills) > 0 {
+		for i := range slices.Backward(b.messages) {
+			m := &b.messages[i]
+			// Ingestion removes Copilot's empty tool-result messages after pairing.
+			if len(m.ToolResults) == 0 {
+				m.DirectSkills = append(m.DirectSkills, b.pendingSkills...)
+				break
+			}
+		}
+	}
 	userCount := 0
 	for _, m := range b.messages {
 		if m.Role == RoleUser && m.Content != "" {

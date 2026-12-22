@@ -1895,6 +1895,12 @@ func pgSkillsTrendGranularity(granularity string) string {
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	direct := &paramBuilder{}
+	where := buildAnalyticsWhereWithoutDate(f, direct, s.sessionDialect())
+	skillRows, err := db.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
+	if err != nil {
+		return db.SkillsAnalyticsResponse{}, err
+	}
 	pb := &paramBuilder{}
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project",
 		`, TRIM(tc.skill_name) AS skill_name, s.agent, s.project`,
@@ -1914,7 +1920,6 @@ func (s *Store) GetAnalyticsSkills(
 	}
 	defer rows.Close()
 
-	var skillRows []db.SkillAnalyticsRow
 	for rows.Next() {
 		var row db.SkillAnalyticsRow
 		var bucket, lastUsed *time.Time
@@ -2305,7 +2310,7 @@ func (s *Store) loadAnalyticsVelocity(
 				}
 			}
 		}
-		if firstUser != nil && firstAsst != nil {
+		if info.agent != "gemini-apps" && firstUser != nil && firstAsst != nil {
 			delta := firstAsst.ts.Sub(
 				firstUser.ts,
 			).Seconds()

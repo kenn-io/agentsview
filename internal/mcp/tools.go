@@ -548,31 +548,40 @@ func (t *toolset) sessionOverview(
 	// Tail of the conversation: how did it end? desc returns
 	// newest-first; collect the newest few then restore chronological
 	// order for display.
-	msgs, err := t.svc.Messages(ctx, detail.ID, service.MessageFilter{
-		Direction: "desc",
-		Limit:     overviewTailFetch,
-	})
-	if err != nil {
-		return nil, sessionOverviewOut{}, err
-	}
-	for _, m := range msgs.Messages {
-		if isSystemMessage(m) || !roleAllowed(m.Role, nil) {
-			continue
+	filter := service.MessageFilter{Direction: "desc", Limit: overviewTailFetch}
+	for {
+		msgs, err := t.svc.Messages(ctx, detail.ID, filter)
+		if err != nil {
+			return nil, sessionOverviewOut{}, err
 		}
-		content, cut := truncate(m.Content, overviewMaxChars)
-		out.LastMessages = append(out.LastMessages, overviewMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, Truncated: cut,
-		})
-		if len(out.LastMessages) == overviewLastMessages {
+		if filter.From == nil && len(msgs.Messages) > 0 {
+			out.LastMessageAt = msgs.Messages[0].Timestamp
+		}
+		for _, m := range msgs.Messages {
+			if isSystemMessage(m) || !roleAllowed(m.Role, nil) {
+				continue
+			}
+			content, cut := truncate(m.Content, overviewMaxChars)
+			out.LastMessages = append(out.LastMessages, overviewMessage{
+				Ordinal: m.Ordinal, Role: m.Role, Content: content, Truncated: cut,
+			})
+			if len(out.LastMessages) == overviewLastMessages {
+				break
+			}
+		}
+		if len(out.LastMessages) == overviewLastMessages || len(msgs.Messages) < filter.Limit {
 			break
 		}
+		last := msgs.Messages[len(msgs.Messages)-1].Ordinal
+		if last == 0 {
+			break
+		}
+		next := last - 1
+		filter.From = &next
 	}
 	for i, j := 0, len(out.LastMessages)-1; i < j; i, j = i+1, j-1 {
 		out.LastMessages[i], out.LastMessages[j] =
 			out.LastMessages[j], out.LastMessages[i]
-	}
-	if len(msgs.Messages) > 0 {
-		out.LastMessageAt = msgs.Messages[0].Timestamp
 	}
 	exited := false
 	if n := len(out.LastMessages); n > 0 {
@@ -582,7 +591,7 @@ func (t *toolset) sessionOverview(
 	}
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus),
-		cmp.Or(strval(detail.EndedAt), strval(detail.StartedAt)),
+		sessionActivity(detail.Session),
 		exited, replyState(detail.Session), t.clock(),
 	)
 	return nil, out, nil
@@ -693,7 +702,7 @@ type messageBodyCursor struct {
 	NextFrom       *int     `json:"n,omitempty"`
 	Roles          []string `json:"l,omitempty"`
 	TextMode       string   `json:"m,omitempty"` // Absent in stored-mode and legacy v2 cursors.
-	BodyHash       string   `json:"h,omitempty"` // Binds visible text independently of the transcript revision.
+	BodyHash       string   `json:"h,omitempty"` // Binds the cited text; legacy cursors without it bind the revision.
 }
 
 func messageBodyHash(text string) string {
@@ -773,9 +782,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 		Gap:        gap,
 		Truncated:  cut,
 	}
-	if mode == "visible" {
-		mo.bodyHash = messageBodyHash(text)
-	}
+	mo.bodyHash = messageBodyHash(text)
 	if cut {
 		mo.FullLength = utf8.RuneCountInString(text)
 	}
@@ -1103,10 +1110,18 @@ func (t *toolset) getMessageBodyContinuation(
 	}
 	in.SessionID = cursor.SessionID
 	zero := 0
+	// A cursor that carries the cited text's hash checks that text below, so
+	// messages appended to a running session leave it valid. A legacy cursor
+	// without the hash, or a request that names expected_revision, still
+	// requires the transcript revision the cursor was issued at.
+	expected := cursor.Revision
+	if cursor.BodyHash != "" && in.ExpectedRevision == "" {
+		expected = ""
+	}
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
 		IncludeDialogue: cursor.TextMode == "visible",
 		Around:          &cursor.Ordinal, Before: &zero, After: &zero,
-		ExpectedRevision: cursor.Revision, EvidenceSource: cursor.EvidenceSource,
+		ExpectedRevision: expected, EvidenceSource: cursor.EvidenceSource,
 	})
 	if err != nil {
 		return nil, getMessagesOut{}, err
@@ -1122,13 +1137,13 @@ func (t *toolset) getMessageBodyContinuation(
 	if !ok {
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited message is not available", service.ErrSourceChanged)
 	}
-	if cursor.TextMode == "visible" {
-		hash := messageBodyHash(text)
-		if cursor.BodyHash != "" && cursor.BodyHash != hash {
-			return nil, getMessagesOut{}, fmt.Errorf("%w: cited visible body changed", service.ErrSourceChanged)
-		}
-		cursor.BodyHash = hash
+	hash := messageBodyHash(text)
+	if cursor.BodyHash != "" && cursor.BodyHash != hash {
+		return nil, getMessagesOut{}, fmt.Errorf("%w: cited body changed", service.ErrSourceChanged)
 	}
+	cursor.BodyHash = hash
+	// The next cursor matches the revision this response reports.
+	cursor.Revision = cmp.Or(res.TranscriptRevision, cursor.Revision)
 	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
@@ -1163,10 +1178,11 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text."`
+	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
+	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result; requires a pattern or concepts."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
@@ -1352,6 +1368,9 @@ func (t *toolset) searchContent(
 	}
 	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
+		if len(in.Sources) > 0 {
+			return nil, searchContentOut{}, errors.New("sources requires a pattern or concepts")
+		}
 		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
 	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
@@ -1410,6 +1429,7 @@ func (t *toolset) searchContent(
 		Pattern:            pattern,
 		Concepts:           in.Concepts,
 		Mode:               mode,
+		Sources:            in.Sources,
 		KeywordFallback:    mode == "hybrid",
 		Scope:              scope,
 		Project:            in.Project,

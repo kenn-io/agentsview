@@ -1374,12 +1374,14 @@ func TestParseHermesSkillViewSetsSkillName(t *testing.T) {
 	t.Run("JSONL transcript", func(t *testing.T) {
 		content := strings.Join([]string{
 			`{"role":"session_meta","timestamp":"2026-04-03T15:00:00.000000"}`,
-			`{"role":"user","content":"Debug this","timestamp":"2026-04-03T15:00:01.000000"}`,
+			`{"role":"user","content":"[SYSTEM: The user has invoked the \"review\" skill.]\n\nThe user has provided the following instruction alongside the skill invocation: Debug this","timestamp":"2026-04-03T15:00:01.000000"}`,
 			`{"role":"assistant","content":"","tool_calls":[` + skillToolCall + `],"timestamp":"2026-04-03T15:00:02.000000"}`,
 		}, "\n")
 
 		_, msgs := runHermesJSONLTest(t, "", content)
 		require.Len(t, msgs, 2)
+		assert.Equal(t, "Debug this", msgs[0].Content)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
 		require.Len(t, msgs[1].ToolCalls, 1)
 		assert.Equal(t, skillName, msgs[1].ToolCalls[0].SkillName)
 	})
@@ -1881,7 +1883,7 @@ func TestParseHermesTimestamp(t *testing.T) {
 	}
 }
 
-// --- stripHermesSkillPrefix ---
+// --- parseHermesSkillPrefix ---
 
 func TestStripHermesSkillPrefix(t *testing.T) {
 	tests := []struct {
@@ -1924,7 +1926,7 @@ func TestStripHermesSkillPrefix(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := stripHermesSkillPrefix(tt.input)
+			got, _ := parseHermesSkillPrefix(tt.input)
 			assert.Equal(t, tt.want, got)
 		})
 	}

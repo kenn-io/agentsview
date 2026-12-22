@@ -195,7 +195,7 @@ func convertAgentTableMap(raw map[string]any) (bool, error) {
 
 func (c *Config) migrateAgentTables() error {
 	return c.withConfigLock(func() error {
-		data, err := os.ReadFile(c.configPath())
+		data, err := readSharedFile(c.configPath())
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -219,6 +219,7 @@ func (c *Config) migrateAgentTables() error {
 func (c *Config) AdoptSessionSources(src Config) {
 	c.DisabledAgents = slices.Clone(src.DisabledAgents)
 	c.AgentDirs = cloneAgentMap(src.AgentDirs, slices.Clone)
+	c.LocalOrcaDirs = slices.Clone(src.LocalOrcaDirs)
 	c.agentHomes = cloneAgentMap(src.agentHomes, slices.Clone)
 	c.fileAgentDirs = cloneAgentMap(src.fileAgentDirs, slices.Clone)
 	c.defaultAgentDirs = cloneAgentMap(src.defaultAgentDirs, slices.Clone)

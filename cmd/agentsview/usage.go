@@ -455,6 +455,7 @@ func ensureFreshData(
 			ScanProtectedPaths: appCfg.ScanProtectedPaths,
 			Machine:            appCfg.LocalSessionMachine(),
 			ArchiveContent:     appCfg.ArchiveContent,
+			NoTrailerScan:      appCfg.NoTrailerScan,
 		})
 		defer engine.Close()
 		fmt.Fprintln(os.Stderr,
@@ -495,6 +496,7 @@ func ensureFreshData(
 		ScanProtectedPaths: appCfg.ScanProtectedPaths,
 		Machine:            appCfg.LocalSessionMachine(),
 		ArchiveContent:     appCfg.ArchiveContent,
+		NoTrailerScan:      appCfg.NoTrailerScan,
 	})
 	defer engine.Close()
 

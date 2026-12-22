@@ -10,11 +10,13 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -847,6 +849,9 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 }
 
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+		db.ScopedDataVersionProviders(239, 240))
 	scope := db.ScopedDataVersionProviders(163, 164)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
@@ -1343,7 +1348,7 @@ func TestPiSkillExpansionUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(188))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1375,6 +1380,7 @@ review the auth module`
 	oldUser.SourceParentUUID = ""
 	oldAssistant := msgs[2]
 	oldAssistant.Ordinal = 1
+	oldAssistant.SourceParentUUID = oldUser.SourceUUID
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{oldUser, oldAssistant}))
 
 	// Pin the archived user prompt so the upgrade has a pin to carry over.
@@ -1388,7 +1394,7 @@ review the auth module`
 	require.NotZero(t, pinID)
 
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=187; PRAGMA user_version=187")
 		return err
 	}))
 	path := database.Path()
@@ -1423,14 +1429,20 @@ review the auth module`
 	assert.Equal(t, "system", skillRow.SourceType)
 	assert.Equal(t, "skill_invocation", skillRow.SourceSubtype)
 	assert.Equal(t, "[Skill: review]\nCheck the diff.\n[/Skill]", skillRow.Content)
-	assert.Equal(t, "entry-1:skill", skillRow.SourceUUID)
+	assert.Equal(t, "entry-1:skill@2026-11-01T10:00:01Z", skillRow.SourceUUID)
 	assert.Empty(t, skillRow.SourceParentUUID)
 	userRow := msgs[1]
 	assert.Equal(t, "user", userRow.Role)
 	assert.False(t, userRow.IsSystem)
 	assert.Equal(t, "review the auth module", userRow.Content)
-	assert.Equal(t, "entry-1", userRow.SourceUUID)
-	assert.Equal(t, "entry-1:skill", userRow.SourceParentUUID)
+	assert.Equal(t, "entry-1@2026-11-01T10:00:01Z", userRow.SourceUUID)
+	assert.Equal(t, skillRow.SourceUUID, userRow.SourceParentUUID)
+	skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-11-01", To: "2026-11-01"}, "day")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "review", skills.BySkill[0].SkillName)
+	assert.Equal(t, 1, skills.BySkill[0].CallCount)
+	assert.Empty(t, userRow.ToolCalls)
 	assert.Equal(t, "ok", msgs[2].Content)
 
 	// The pin on the original user message survives on the user row.
@@ -1686,6 +1698,298 @@ func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
 		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
 	}
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
+func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "skills.jsonl")
+	fullBody := strings.Join([]string{
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-up"}}`,
+		// User-invoked skill 8s before first prompt must leave ordinals unchanged.
+		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"name":"triage-mail","source":"custom","trigger":"user-invoked","content":"Body"}}`,
+		`{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:08Z","data":{"content":"Continue"}}`,
+		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:10Z","data":{"model":"gpt-5.4","outputTokens":8,"toolRequests":[{"toolCallId":"tc-s1","name":"skill","arguments":{"skill":"plan-check"}}]}}`,
+		`{"type":"tool.execution_start","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:10.100Z","data":{"toolCallId":"tc-s1","toolName":"skill"}}`,
+		`{"type":"tool.execution_complete","id":"e5","parentId":"e4","timestamp":"2026-12-02T10:00:10.200Z","data":{"toolCallId":"tc-s1","success":true,"result":{"content":"loaded"}}}`,
+		`{"type":"skill.invoked","id":"e5b","parentId":"e5","timestamp":"2026-12-02T10:00:10.250Z","data":{"name":"plan-check","source":"project","trigger":"agent-invoked","content":"Body"}}`,
+		`{"type":"skill.context_delivered_ref","id":"e5c","parentId":"e5b","timestamp":"2026-12-02T10:00:10.260Z","data":{"contentId":"cid-1","source":"skill-plan-check"}}`,
+		`{"type":"assistant.message","id":"e6","parentId":"e5c","timestamp":"2026-12-02T10:00:11Z","data":{"model":"gpt-5.4","outputTokens":5,"toolRequests":[{"toolCallId":"tc-task","name":"task"}]}}`,
+		`{"type":"subagent.started","agentId":"worker","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:11.100Z","data":{"toolCallId":"tc-task","model":"gpt-5.4"}}`,
+		`{"type":"assistant.message","agentId":"worker","id":"e8","parentId":"e7","timestamp":"2026-12-02T10:00:12Z","data":{"model":"gpt-5.4","outputTokens":4,"toolRequests":[{"toolCallId":"tc-c1","name":"skill","arguments":{"skill":"review-helper"}}]}}`,
+		`{"type":"tool.execution_complete","agentId":"worker","id":"e9","parentId":"e8","timestamp":"2026-12-02T10:00:12.100Z","data":{"toolCallId":"tc-c1","success":true,"result":{"content":"loaded"}}}`,
+		`{"type":"skill.invoked_ref","agentId":"worker","id":"e9b","parentId":"e9","timestamp":"2026-12-02T10:00:12.150Z","data":{"name":"review-helper","source":"plugin","trigger":"agent-invoked","contentId":"cid-2","contentLength":40}}`,
+		`{"type":"assistant.message","agentId":"worker","id":"e10","parentId":"e9b","timestamp":"2026-12-02T10:00:13Z","data":{"model":"gpt-5.4","outputTokens":3,"content":"Checked"}}`,
+		`{"type":"tool.execution_complete","id":"e11","parentId":"e10","timestamp":"2026-12-02T10:00:13.500Z","data":{"toolCallId":"tc-task","success":true,"result":"Checked"}}`,
+		`{"type":"user.message","id":"e12","parentId":"e11","timestamp":"2026-12-02T10:00:14Z","data":{"content":"Continue"}}`,
+		`{"type":"assistant.message","id":"e13","parentId":"e12","timestamp":"2026-12-02T10:00:16Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"Done"}}`,
+	}, "\n") + "\n"
+
+	dbtest.WriteTestFile(t, source, []byte(fullBody))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const parent = "copilot:skills-up"
+	const child = "copilot:skills-up:subagent:worker"
+	before, err := database.GetAllMessages(ctx, parent)
+	require.NoError(t, err)
+	var secondContinue db.Message
+	seenContinue := 0
+	for _, m := range before {
+		if m.Role == "user" && m.Content == "Continue" {
+			seenContinue++
+			if seenContinue == 2 {
+				secondContinue = m
+			}
+		}
+	}
+	require.NotZero(t, secondContinue.ID, "expected second Continue prompt")
+	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
+	require.NoError(t, err)
+
+	// Version 236 kept these messages and calls at the same ordinals,
+	// but lacked both skill facts. Leave the source fingerprint intact.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET direct_skills = ''`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 236`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 236`)
+		return err
+	}))
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	assert.Equal(t, 236, database.GetSessionDataVersion(ctx, parent))
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+
+	// Pin stays on the exact second "Continue" message.
+	pins, err := database.ListPinnedMessages(ctx, parent, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("Pinned second prompt"), pins[0].Note)
+	assert.Equal(t, secondContinue.Ordinal, pins[0].Ordinal)
+
+	// Skills analytics: root-only sees parent skills; IncludeSubagents adds child skill.
+	rootSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
+	require.NoError(t, err)
+	rootCounts := make(map[string]int, len(rootSkills.BySkill))
+	for _, s := range rootSkills.BySkill {
+		rootCounts[s.SkillName] = s.CallCount
+	}
+	assert.Equal(t, map[string]int{"plan-check": 1, "triage-mail": 1}, rootCounts)
+
+	allSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03", IncludeSubagents: true}, "day")
+	require.NoError(t, err)
+	allCounts := make(map[string]int, len(allSkills.BySkill))
+	for _, s := range allSkills.BySkill {
+		allCounts[s.SkillName] = s.CallCount
+	}
+	assert.Equal(t, map[string]int{"plan-check": 1, "review-helper": 1, "triage-mail": 1}, allCounts)
+
+	// Direct use at 10:00:00Z must NOT distort velocity (first response
+	// is 10:00:08Z -> 10:00:10Z = 2s, not 10s; 2 real tool calls in 8s active =
+	// 15.0 calls/min, not 22.5), activity report duration (8s, not 16s),
+	// timing tool counts, or hourly_utc.
+	vel, err := database.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
+	require.NoError(t, err)
+	assert.InDelta(t, 2.0, vel.Overall.FirstResponseSec.P50, 0.01)
+	assert.InDelta(t, 15.0, vel.Overall.ToolCallsPerActiveMin, 0.01)
+
+	actQuery, err := activity.ResolveQuery(activity.QueryInput{
+		Preset:   "day",
+		Date:     "2026-12-02",
+		Timezone: "UTC",
+	}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	actReport, err := database.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, actQuery)
+	require.NoError(t, err)
+	assert.InDelta(t, 8.0/60.0, actReport.Totals.ActiveMinutes, 0.001, "direct use before first prompt must not add 8s of activity")
+
+	timing, err := database.GetSessionTiming(ctx, parent)
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Equal(t, 2, timing.ToolCallCount, "only real skill + task calls count in timing")
+	require.Len(t, timing.PromptSkills, 1)
+	assert.Equal(t, new(0), timing.PromptSkills[0].PromptOrdinal)
+	assert.Equal(t, db.SkillInvocations{
+		{SkillName: "triage-mail", Timestamp: "2026-12-02T10:00:00Z"},
+		{SkillName: "plan-check", Timestamp: "2026-12-02T10:00:10Z", ToolCall: &parser.SkillToolCall{MessageOrdinal: 1, CallIndex: 0, ToolUseID: "tc-s1"}},
+	}, timing.PromptSkills[0].Skills)
+	byCat := make(map[string]int, len(timing.ByCategory))
+	for _, c := range timing.ByCategory {
+		byCat[c.Category] = c.CallCount
+	}
+	assert.Equal(t, map[string]int{"Task": 1, "Tool": 1}, byCat, "direct use must not inflate ByCategory")
+
+	stats, err := database.GetSessionStats(ctx, db.StatsFilter{
+		Since: "2026-12-02",
+		Until: "2026-12-03",
+		Agent: "copilot",
+	})
+	require.NoError(t, err)
+	require.Len(t, stats.Temporal.HourlyUTC, 1)
+	assert.Equal(t, 2, stats.Temporal.HourlyUTC[0].UserMessages, "direct use must not inflate hourly_utc user prompts")
+	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding direct uses")
+	assert.Equal(t, map[string]int{"Task": 1, "Tool": 2}, stats.ToolMix.ByCategory)
+
+	// Tool Usage excludes direct use (2 real calls on parent).
+	tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, tools.TotalCalls)
+
+	// Child session retains its identity and second sync is idempotent.
+	childSess, err := database.GetSessionFull(ctx, child)
+	require.NoError(t, err)
+	require.NotNil(t, childSess)
+	childTiming, err := database.GetSessionTiming(ctx, child)
+	require.NoError(t, err)
+	require.NotNil(t, childTiming)
+	require.Len(t, childTiming.PromptSkills, 1)
+	assert.Nil(t, childTiming.PromptSkills[0].PromptOrdinal)
+	require.Len(t, childTiming.PromptSkills[0].Skills, 1)
+	assert.Equal(t, "review-helper", childTiming.PromptSkills[0].Skills[0].SkillName)
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
+func TestCopilotStandaloneSkillCountsOneSkillZeroToolExecutions(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "slash-only.jsonl")
+	body := strings.Join([]string{
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"slash-only"}}`,
+		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","source":"custom","trigger":"user-invoked","content":"Body"}}`,
+		`{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"content":"Summarize inbox"}}`,
+		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"All clear."}}`,
+	}, "\n") + "\n"
+	dbtest.WriteTestFile(t, source, []byte(body))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "triage-mail", skills.BySkill[0].SkillName)
+	assert.Equal(t, 1, skills.BySkill[0].CallCount)
+
+	// Tool Usage (both cold and cached tools-parts), ToolMix, and Timing all report 0 executions.
+	for range 2 {
+		tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
+		require.NoError(t, err)
+		assert.Zero(t, tools.TotalCalls)
+		assert.Empty(t, tools.ByCategory)
+	}
+
+	stats, err := database.GetSessionStats(ctx, db.StatsFilter{Since: "2026-12-02", Until: "2026-12-03", Agent: "copilot"})
+	require.NoError(t, err)
+	assert.Zero(t, stats.ToolMix.TotalCalls)
+	assert.Empty(t, stats.ToolMix.ByCategory)
+
+	timing, err := database.GetSessionTiming(ctx, "copilot:slash-only")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Zero(t, timing.ToolCallCount)
+	assert.Empty(t, timing.ByCategory)
+
+	// ConversationToolSummary preserves the skill use while reporting 0 execution categories.
+	exported, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{ToolSummaries: true})
+	require.NoError(t, err)
+	var toolSummary *db.ConversationToolSummary
+	for _, change := range exported.Changes {
+		if change.SessionID == "copilot:slash-only" && change.ToolSummary != nil {
+			toolSummary = change.ToolSummary
+		}
+	}
+	require.NotNil(t, toolSummary)
+	assert.Empty(t, toolSummary.Categories)
+	assert.Equal(t, []db.ConversationSkillUse{{Name: "triage-mail", Calls: 1}}, toolSummary.Skills)
+}
+
+func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "live-skill.jsonl")
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
+	t.Cleanup(engine.Close)
+
+	stage1 := strings.Join([]string{
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"live-skill"}}`,
+		`{"type":"user.message","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"content":"Check plan"}}`,
+		`{"type":"assistant.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-1","name":"skill","arguments":{"skill":"plan-check"}},{"toolCallId":"tc-2","name":"skill","arguments":{"server":"mcp-srv","uri":"skill://docs/SKILL.md"}}]}}`,
+	}, "\n") + "\n"
+	stage2 := stage1 +
+		`{"type":"tool.execution_complete","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"toolCallId":"tc-1","success":true,"result":{"content":"loaded"}}}` + "\n" +
+		`{"type":"tool.execution_complete","id":"e3b","parentId":"e3","timestamp":"2026-12-02T10:00:03.050Z","data":{"toolCallId":"tc-2","success":true,"result":{"content":"loaded"}}}` + "\n"
+	stage3 := stage2 +
+		`{"type":"skill.invoked","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:03.100Z","data":{"name":"plan-check","trigger":"agent-invoked","content":"Body"}}` + "\n" +
+		`{"type":"skill.invoked","id":"e5","parentId":"e3b","timestamp":"2026-12-02T10:00:03.150Z","data":{"name":"mcp-docs","trigger":"agent-invoked","content":"Body"}}` + "\n"
+
+	skillCounts := func() map[string]int {
+		skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
+		require.NoError(t, err)
+		counts := make(map[string]int, len(skills.BySkill))
+		for _, s := range skills.BySkill {
+			counts[s.SkillName] = s.CallCount
+		}
+		return counts
+	}
+
+	dbtest.WriteTestFile(t, source, []byte(stage1))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"plan-check": 1}, skillCounts())
+
+	dbtest.WriteTestFile(t, source, []byte(stage2))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	msgs2, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	require.Len(t, msgs2[1].ToolCalls, 2)
+	require.Len(t, msgs2[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "completed", msgs2[1].ToolCalls[0].ResultEvents[0].Status)
+	assert.Equal(t, map[string]int{"plan-check": 1}, skillCounts())
+
+	dbtest.WriteTestFile(t, source, []byte(stage3))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"mcp-docs": 1, "plan-check": 1}, skillCounts())
+	msgs3, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	assert.Equal(t, "mcp-docs", msgs3[1].ToolCalls[1].SkillName)
+
+	// A live transcript can stop at a slash command, after the tool results.
+	stage4 := stage3 + `{"type":"skill.invoked","id":"e6","parentId":"e5","timestamp":"2026-12-03T00:00:01Z","data":{"name":"publish","trigger":"user-invoked"}}` + "\n"
+	dbtest.WriteTestFile(t, source, []byte(stage4))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"mcp-docs": 1, "plan-check": 1, "publish": 1}, skillCounts())
+	timing, err := database.GetSessionTiming(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Equal(t, 2, timing.ToolCallCount)
+	require.Len(t, timing.PromptSkills, 1)
+	uses := timing.PromptSkills[0].Skills
+	require.Len(t, uses, 3)
+	assert.Equal(t, "plan-check", uses[0].SkillName)
+	assert.Equal(t, "mcp-docs", uses[1].SkillName)
+	assert.Equal(t, parser.SkillInvocation{SkillName: "publish", Timestamp: "2026-12-03T00:00:01Z"}, uses[2])
+	messages, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	assert.Len(t, messages, 2, "the empty tool result messages stay hidden")
 }
 
 func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
@@ -3550,7 +3854,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	// Put the archive back in the state the version 229 parser left: no row
 	// for the usage entry.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4'`, warmID)
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid LIKE 'cw-4@%'`, warmID)
 		if err != nil {
 			return err
 		}
@@ -3661,14 +3965,48 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
 
-func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
-	const version = 236
+func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
-	const twin = "c0000000-0000-4000-8000-000000000236"
-	const forkA = "c0000000-0000-4000-8000-00000000a236"
-	const forkB = "c0000000-0000-4000-8000-00000000b236"
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "receipt-reply.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "receipt-reply", "events.jsonl"), body)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const id = "copilot:receipt-reply"
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET total_output_tokens=901, data_version=235 WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `PRAGMA user_version=235`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	after, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, 498, after.TotalOutputTokens)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+}
+
+func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
+	const version = 243
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const twin = "c0000000-0000-4000-8000-000000000243"
+	const forkA = "c0000000-0000-4000-8000-00000000a243"
+	const forkB = "c0000000-0000-4000-8000-00000000b243"
 	entry := func(kind, uuid, parent, session, text string) string {
 		parentJSON := "null"
 		if parent != "" {

@@ -3337,7 +3337,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 }
 
 // GetAnalyticsSkills returns skill usage analytics aggregated
-// from non-empty tool_calls.skill_name values. granularity picks the
+// from tool calls and direct invocations. granularity picks the
 // trend bucket size (day, week, or month); empty defaults to week.
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
@@ -3350,6 +3350,10 @@ func (db *DB) GetAnalyticsSkills(
 
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
+	skillRows, err := DirectSkillAnalytics(ctx, db.getReader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
+	if err != nil {
+		return SkillsAnalyticsResponse{}, err
+	}
 	if pred, windowArgs := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
 		where += " AND " + pred
 		args = append(args, windowArgs...)
@@ -3395,7 +3399,7 @@ func (db *DB) GetAnalyticsSkills(
 		return SkillsAnalyticsResponse{}, fmt.Errorf("querying skill tool_calls: %w", err)
 	}
 	defer rows.Close()
-	var skillRows []SkillAnalyticsRow
+
 	for rows.Next() {
 		var sid, skill, lastTS, ts, agent, project string
 		var count int
@@ -3889,6 +3893,10 @@ func BuildVelocityResponseFromSessions(sessionIDs []string, sessionMap map[strin
 	for _, sid := range sessionIDs {
 		info := sessionMap[sid]
 		velocity := velocities[sid]
+		// Gemini Apps does not supply reply timestamps.
+		if info.Agent == "gemini-apps" {
+			velocity.FirstResponse = nil
+		}
 		if velocity.Messages < 2 {
 			continue
 		}
@@ -4738,7 +4746,7 @@ func firstFrustrationPrompt(
 func firstShortPrompt(
 	messages []SignalMessage,
 ) (string, *int, bool) {
-	firstUserOrdinal, ok := firstSubstantiveUserOrdinal(messages)
+	_, firstUserOrdinal, ok := firstSubstantiveUserMessage(messages)
 	if !ok {
 		return "", nil, false
 	}
@@ -4759,15 +4767,16 @@ func firstShortPrompt(
 			continue
 		}
 		firstAfterAssistant := !userSinceLastAssistant
-		normalized := normalizeEvidenceText(m.Content)
-		if isControlEvidencePrompt(normalized) {
+		text := parser.PromptText(m.Content)
+		normalized := normalizeEvidenceText(text)
+		if normalized == "" || signals.IsControlPrompt(normalized) {
 			continue
 		}
 		userSinceLastAssistant = true
-		if len(normalized) >= 30 {
+		if len(normalized) >= 30 || signals.IsTicketLookup(text) {
 			continue
 		}
-		if m.Ordinal == firstUserOrdinal ||
+		if m.Ordinal == *firstUserOrdinal ||
 			(firstAfterAssistant &&
 				hasStaleEvidenceAssistantBefore(
 					m.Timestamp,
@@ -4779,21 +4788,6 @@ func firstShortPrompt(
 		}
 	}
 	return "", nil, false
-}
-
-func firstSubstantiveUserOrdinal(
-	messages []SignalMessage,
-) (int, bool) {
-	for _, m := range messages {
-		if !isUserEvidenceMessage(m) {
-			continue
-		}
-		if isControlEvidencePrompt(normalizeEvidenceText(m.Content)) {
-			continue
-		}
-		return m.Ordinal, true
-	}
-	return 0, false
 }
 
 func hasStaleEvidenceAssistantBefore(
@@ -4905,6 +4899,10 @@ func firstSubstantiveUserMessage(
 		if !isUserEvidenceMessage(m) {
 			continue
 		}
+		normalized := normalizeEvidenceText(parser.PromptText(m.Content))
+		if normalized == "" || signals.IsControlPrompt(normalized) {
+			continue
+		}
 		content, ordinal := messageEvidence(m)
 		return content, ordinal, true
 	}
@@ -4923,8 +4921,8 @@ func isSubstantiveEvidence(content string) bool {
 }
 
 func evidencePromptKey(content string) string {
-	key := normalizeEvidenceText(content)
-	if len(key) < 20 || isControlEvidencePrompt(key) {
+	key := normalizeEvidenceText(parser.PromptText(content))
+	if len(key) < 20 || signals.IsControlPrompt(key) {
 		return ""
 	}
 	return key
@@ -4957,18 +4955,6 @@ func evidenceJaccard(a, b []string) float64 {
 		return 0
 	}
 	return float64(intersections) / float64(union)
-}
-
-func isControlEvidencePrompt(normalized string) bool {
-	switch normalized {
-	case "yes", "y", "no", "n", "ok", "okay",
-		"continue", "go ahead", "proceed",
-		"do it", "done", "thanks", "thank you",
-		"please continue", "keep going":
-		return true
-	default:
-		return false
-	}
 }
 
 func messageEvidence(m SignalMessage) (string, *int) {

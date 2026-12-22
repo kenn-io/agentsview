@@ -33,7 +33,7 @@ func messageInsertArgs(m Message) []any {
 		m.ContextTokens, m.OutputTokens, m.ProviderID,
 		m.HasContextTokens, m.HasOutputTokens,
 		m.ClaudeMessageID, m.ClaudeRequestID,
-		m.SourceType, m.SourceSubtype, m.PromptSource, m.SourceUUID,
+		m.SourceType, m.SourceSubtype, m.PromptSource, m.DirectSkills.Encode(), m.SourceUUID,
 		m.SourceParentUUID, m.IsSidechain, m.IsCompactBoundary,
 		usageOutputTokens, usageWebSearchRequests,
 	}
@@ -85,6 +85,7 @@ func messageCoreColumnsEqual(a, b Message) bool {
 		a.ClaudeMessageID == b.ClaudeMessageID &&
 		a.ClaudeRequestID == b.ClaudeRequestID &&
 		a.SourceType == b.SourceType && a.SourceSubtype == b.SourceSubtype &&
+		a.DirectSkills.Encode() == b.DirectSkills.Encode() &&
 		a.PromptSource == b.PromptSource && a.SourceUUID == b.SourceUUID &&
 		a.SourceParentUUID == b.SourceParentUUID &&
 		a.IsSidechain == b.IsSidechain &&
@@ -617,13 +618,14 @@ func CompletesText(stored, incoming string) bool {
 }
 
 // CompletesStoredText reports whether incoming completes the stored text of
-// the same message: its text completes the stored text (CompletesText), or
-// it replaces an earlier rendering of the same source message whose text
-// (PriorContent) equals or extends the stored text.
+// the same message, including earlier ChatGPT renderings that retained
+// component markup or normalized punctuation inside code fences.
 func CompletesStoredText(stored string, incoming Message) bool {
+	n := parser.NormalizeUnicode(incoming.Content)
 	return CompletesText(stored, incoming.Content) ||
 		stored != "" && stored != incoming.Content &&
-			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent))
+			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
+				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))
 }
 
 func messagePinIdentityStable(

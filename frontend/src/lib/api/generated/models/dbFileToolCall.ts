@@ -3,6 +3,8 @@
  */
 
 export interface DbFileToolCall {
+  /** Tool name and input fingerprint a jump checks, since some agents derive tool IDs from position */
+  call_fingerprint: string;
   call_index: number;
   category: string;
   ordinal: number;

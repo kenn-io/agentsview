@@ -129,7 +129,7 @@ WITH settings AS (
 	FROM bucketed GROUP BY bucket
 ), latest AS (
 	SELECT *, row_number() OVER (PARTITION BY bucket
-		ORDER BY sort_at DESC NULLS LAST, session_id COLLATE @collate@, message_ordinal, call_index) AS latest_rank
+		ORDER BY sort_at DESC NULLS LAST, session_id COLLATE @collate@, message_ordinal DESC, call_index DESC) AS latest_rank
 	FROM bucketed
 )
 SELECT l.group_key, l.tool_name, l.title, l.session_id, l.message_ordinal, l.call_index, l.sort_at,

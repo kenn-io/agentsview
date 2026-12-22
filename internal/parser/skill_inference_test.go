@@ -360,55 +360,9 @@ func TestInferCodexSkillNameIgnoresNonReadSegments(t *testing.T) {
 	}
 }
 
-func TestTokenizeCommand(t *testing.T) {
-	tests := []struct {
-		name string
-		cmd  string
-		want []string
-	}{
-		{
-			// Backslashes are literal so Windows paths survive intact;
-			// a full shell lexer such as shlex would consume them.
-			name: "preserves backslash path",
-			cmd:  `cat C:\Users\me\skills\foo\SKILL.md`,
-			want: []string{"cat", `C:\Users\me\skills\foo\SKILL.md`},
-		},
-		{
-			name: "double-quoted argument stays one token",
-			cmd:  `grep "foo SKILL.md" notes.txt`,
-			want: []string{"grep", "foo SKILL.md", "notes.txt"},
-		},
-		{
-			name: "single-quoted argument stays one token",
-			cmd:  `rg 'see SKILL.md for'`,
-			want: []string{"rg", "see SKILL.md for"},
-		},
-		{
-			name: "drops redirect target attached to operator",
-			cmd:  "cat foo >skills/x/SKILL.md",
-			want: []string{"cat", "foo"},
-		},
-		{
-			name: "drops redirect operator attached to source",
-			cmd:  "cat file> out",
-			want: []string{"cat", "file"},
-		},
-		{
-			name: "drops space-separated redirect target",
-			cmd:  "cat a > b",
-			want: []string{"cat", "a"},
-		},
-		{
-			name: "keeps quoted redirect char as content",
-			cmd:  `grep ">" f`,
-			want: []string{"grep", ">", "f"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tokenizeCommand(tt.cmd))
-		})
-	}
+func TestSkillPathsFromCommandPreservesWindowsPaths(t *testing.T) {
+	const path = `C:\Users\me\skills\foo\SKILL.md`
+	assert.Equal(t, []string{path}, skillPathsFromCommand("cat "+path))
 }
 
 func TestInferCodexSkillNameIgnoresRedirectTargets(t *testing.T) {
@@ -811,6 +765,7 @@ func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
 		{"braced variable", "cat ${d}/SKILL.md", ""},
 		{"command substitution", `cat "$(ls -d ~/.claude/skills/* | head -1)/SKILL.md"`, ""},
 		{"backtick substitution", "cat `pwd`/SKILL.md", ""},
+		{"quoted variable root keeps folder name", `cat "$HOME/.claude/skills/foo/SKILL.md"`, "foo"},
 		{"variable root keeps folder name", "cat $HOME/.claude/skills/foo/SKILL.md", "foo"},
 		{"version folder", "cat ~/.claude/plugins/cache/x/kenn/0.3/SKILL.md", ""},
 		{"three part version folder", "cat /opt/skills/1.2.3/SKILL.md", ""},
@@ -874,6 +829,63 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(path, []byte("---\nname: scrub-private-data\n---\n"), 0o644))
 	assert.Equal(t, "scrub-private-data", skillNameFromPath(t.Context(), path, ""))
+}
+
+func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
+	path := writeTestSkill(t, "foo", "foo")
+	ampPath := writeTestSkill(t, "foo&bar", "foo")
+
+	readCmds := []string{
+		`echo don\'t && cat ` + path,
+		"sed -n '1,200p;201q' " + path,
+		`rg "alpha|beta" ` + path,
+		"grep -E 'foo||bar' " + path,
+		"cat 2>&1 " + path,
+		"cat >&2 " + path,
+		"cat &>/dev/null " + path,
+		"cat " + path + "&>/dev/null",
+		"cat " + path + "&>>/tmp/out.log",
+		`cat "` + path + `"&>/dev/null`,
+		`cat "` + path + `"&>>/tmp/out.log`,
+		`cat "` + ampPath + `"`,
+		"rg 2>&1 pattern " + path,
+		"rg &>/dev/null pattern " + path,
+		"rg 0<&3 pattern " + path,
+	}
+	for _, cmd := range readCmds {
+		t.Run("read/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Equal(t, "foo", got)
+		})
+	}
+
+	ignoredCmds := []string{
+		`echo "hello && cat ` + path + `"`,
+		"echo 'hello; cat " + path + "'",
+		`grep "a; cat ` + path + ` extra" /tmp/notes.txt`,
+		`printf "x | head -n 5 ` + path + `"`,
+		"cat >| " + path,
+		"cat >|" + path,
+		"cat >& " + path,
+		"cat >&" + path,
+		"cat &>> " + path,
+		"cat 2> " + path,
+		"rg 2>&1 " + path + " /tmp/notes.txt",
+		"rg &>/dev/null " + path + " /tmp/notes.txt",
+		"rg 0<&3 " + path + " /tmp/notes.txt",
+	}
+	for _, cmd := range ignoredCmds {
+		t.Run("ignore/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Empty(t, got)
+		})
+	}
 }
 
 func writeTestSkill(t *testing.T, folder, name string) string {

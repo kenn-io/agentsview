@@ -25,7 +25,7 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 		s.StartedAt = dbtest.Ptr("2026-04-26T10:00:00Z")
 		s.EndedAt = dbtest.Ptr("2026-04-26T10:00:05Z")
 	})
-	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{
+	messages := []db.Message{
 		{
 			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "Read both files",
 			ContentLength: len("Read both files"), Timestamp: "2026-04-26T10:00:00Z",
@@ -35,11 +35,12 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 			ContentLength: len("tool calls"), Timestamp: "2026-04-26T10:00:01Z", HasToolUse: true,
 			ToolCalls: []db.ToolCall{
 				{ToolName: "Read", Category: "Read", ToolUseID: "read-1", InputJSON: `{"file_path":"a.go"}`},
-				{ToolName: "Read", Category: "Read", ToolUseID: "read-2", InputJSON: `{"file_path":"b.go"}`},
+				{ToolName: "Read", Category: "Read", ToolUseID: "read-2", SkillName: "test", InputJSON: `{"file_path":"b.go"}`},
 				{ToolName: "Grep", Category: "Grep", ToolUseID: "grep-1", InputJSON: `{"pattern":"main"}`},
 			},
 		},
-	}))
+	}
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, messages))
 
 	dsn, database := chtest.FreshDatabase(t)
 	target := clickhouse.Target{URL: dsn, Database: database}
@@ -64,4 +65,25 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 	want, err := local.GetAnalyticsTools(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+	// Reparse only the direct skills after the original transcript was mirrored.
+	messages[0].DirectSkills = db.SkillInvocations{{SkillName: "review"}, {SkillName: "review"}}
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, messages))
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	mirrored, err := store.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, mirrored, 2)
+	assert.Equal(t, messages[0].DirectSkills, mirrored[0].DirectSkills)
+	skills, err := store.GetAnalyticsSkills(t.Context(), filter, "day")
+	require.NoError(t, err)
+	assert.Equal(t, 3, skills.TotalSkillCalls)
+	assert.Equal(t, 2, skills.DistinctSkills)
+	timing, err := store.GetSessionTiming(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	require.Len(t, timing.PromptSkills, 1)
+	require.Len(t, timing.PromptSkills[0].Skills, 3)
+	assert.Equal(t, "review", timing.PromptSkills[0].Skills[0].SkillName)
+	require.NotNil(t, timing.PromptSkills[0].Skills[2].ToolCall)
+	assert.Equal(t, 1, timing.PromptSkills[0].Skills[2].ToolCall.CallIndex)
 }

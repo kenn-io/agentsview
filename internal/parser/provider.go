@@ -830,6 +830,9 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 type WatchRoot struct {
 	Path      string
 	Recursive bool
+	// FollowSymlinkFiles allows metadata polls to compare regular file
+	// targets when discovery and changed-path sync both follow file links.
+	FollowSymlinkFiles bool
 	// Optional roots remain watched but do not make an audit incomplete while
 	// the path is absent. Providers use this for directories that may be created
 	// after an archive or home becomes available.

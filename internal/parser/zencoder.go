@@ -146,7 +146,7 @@ func (b *zencoderSessionBuilder) handleSystemMessage(
 func (b *zencoderSessionBuilder) handleUserMessage(
 	line string, ts time.Time,
 ) {
-	userContent, systemContent := extractZencoderUserContent(
+	userContent, systemContent, skills := extractZencoderUserContent(
 		gjson.Get(line, "content"),
 	)
 
@@ -161,6 +161,7 @@ func (b *zencoderSessionBuilder) handleUserMessage(
 			Ordinal:       b.ordinal,
 			Role:          RoleUser,
 			Content:       userContent,
+			DirectSkills:  skills,
 			ContentLength: len(userContent),
 			Timestamp:     ts,
 		})
@@ -168,11 +169,15 @@ func (b *zencoderSessionBuilder) handleUserMessage(
 	}
 
 	if strings.TrimSpace(systemContent) != "" {
+		if strings.TrimSpace(userContent) != "" {
+			skills = nil
+		}
 		b.messages = append(b.messages, ParsedMessage{
 			Ordinal:       b.ordinal,
 			Role:          RoleUser,
 			IsSystem:      true,
 			Content:       systemContent,
+			DirectSkills:  skills,
 			ContentLength: len(systemContent),
 			Timestamp:     ts,
 		})
@@ -312,9 +317,9 @@ func (b *zencoderSessionBuilder) handleToolMessage(
 // with tags like "instructions", "system-reminder", "todo-reminder").
 func extractZencoderUserContent(
 	content gjson.Result,
-) (userText, systemText string) {
+) (userText, systemText string, skills []SkillInvocation) {
 	if !content.IsArray() {
-		return "", ""
+		return "", "", nil
 	}
 
 	var userParts, systemParts []string
@@ -335,6 +340,7 @@ func extractZencoderUserContent(
 			name := block.Get("name").Str
 			body := block.Get("content").Str
 			if name != "" {
+				skills = append(skills, SkillInvocation{SkillName: name})
 				systemParts = append(systemParts,
 					"[Skill: "+name+"]\n"+body+"\n[/Skill]")
 			}
@@ -344,7 +350,7 @@ func extractZencoderUserContent(
 		return true
 	})
 	return strings.Join(userParts, "\n"),
-		strings.Join(systemParts, "\n")
+		strings.Join(systemParts, "\n"), skills
 }
 
 // extractZencoderAssistantContent extracts text, thinking, and

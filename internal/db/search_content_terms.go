@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // termsSnippetSeparator joins the per-term windows of a terms snippet when
@@ -329,7 +331,7 @@ func (f ContentSearchFilter) TermsSnippet(body string, terms []string) string {
 	type window struct{ lo, hi int }
 	windows := make([]window, 0, len(terms))
 	for _, term := range terms {
-		start, end, ok := CaseInsensitiveSpan(body, term)
+		start, end, ok := stringutil.CaseInsensitiveSpan(body, term)
 		if !ok {
 			continue
 		}

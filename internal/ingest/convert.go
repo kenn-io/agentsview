@@ -110,6 +110,7 @@ func ConvertMessagesContext(
 			ClaudeMessageID: message.ClaudeMessageID,
 			ClaudeRequestID: message.ClaudeRequestID,
 			SourceType:      message.SourceType, SourceSubtype: message.SourceSubtype,
+			DirectSkills: message.DirectSkills,
 			PromptSource: message.PromptSource, SourceUUID: message.SourceUUID,
 			SourceParentUUID:  message.SourceParentUUID,
 			IsSidechain:       message.IsSidechain,

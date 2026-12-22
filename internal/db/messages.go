@@ -51,7 +51,7 @@ const (
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
-		source_type, source_subtype, prompt_source, source_uuid,
+		source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 		source_parent_uuid, is_sidechain, is_compact_boundary`
 
 	insertMessageCols = `session_id, ordinal, role, content,
@@ -61,7 +61,7 @@ const (
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
-		source_type, source_subtype, prompt_source, source_uuid,
+		source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 		source_parent_uuid, is_sidechain, is_compact_boundary,
 		usage_output_tokens, usage_web_search_requests`
 
@@ -77,7 +77,7 @@ const (
 	// Keep multi-row INSERT statements below SQLite's historic
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
-	messageInsertRowsPerStmt         = 31  // 32 params per row
+	messageInsertRowsPerStmt         = 30  // 33 params per row
 	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
@@ -597,6 +597,8 @@ type Message struct {
 	SourceParentUUID  string         `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool           `json:"is_sidechain,omitempty"`
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
+
+	DirectSkills SkillInvocations `json:"-"`
 
 	legacyPinOrdinal *int
 
@@ -1398,7 +1400,7 @@ func insertMessagesTx(
 	for start := 0; start < len(msgs); start += messageInsertRowsPerStmt {
 		end := min(start+messageInsertRowsPerStmt, len(msgs))
 		batch := msgs[start:end]
-		args := make([]any, 0, len(batch)*32)
+		args := make([]any, 0, len(batch)*33)
 		for i, m := range batch {
 			id := nextID + int64(start+i)
 			ids[start+i] = id
@@ -1408,7 +1410,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 32),
+			multiRowPlaceholders(len(batch), 33),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -2973,7 +2975,39 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
 		return nil, err
 	}
+	for _, pin := range legacy {
+		if pin.sourceUUID == "" && pin.role == "assistant" {
+			pin.content = renderedPinContent(pin, incoming)
+		}
+	}
 	return pins, nil
+}
+
+// Use the new rendering only when the whole pinned group changed alike.
+// Restore still checks its size and occurrence rank against the inserted rows.
+func renderedPinContent(pin *savedPin, incoming []Message) string {
+	var content string
+	count := 0
+	for i := range incoming {
+		m := &incoming[i]
+		if m.IsSystem || m.Role != pin.role {
+			continue
+		}
+		if m.Content == pin.content {
+			return pin.content
+		}
+		if m.PriorContent != "" && (m.PriorContent == pin.content || parser.NormalizeUnicode(m.Content) == pin.content) {
+			if count > 0 && content != m.Content {
+				return pin.content
+			}
+			content = m.Content
+			count++
+		}
+	}
+	if count == pin.legacyIdentityCount {
+		return content
+	}
+	return pin.content
 }
 
 // LegacyVSCodeReplyAnchor identifies a request by its prompt and timestamp.
@@ -3644,7 +3678,7 @@ func scanMessages(rows MessageRows) ([]Message, error) {
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
-			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
 		)
 		if err != nil {
@@ -3753,7 +3787,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
-			source_type, source_subtype, prompt_source, source_uuid,
+			source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 			source_parent_uuid, is_sidechain, is_compact_boundary
 		 FROM messages
 		 WHERE session_id = ?
@@ -3772,7 +3806,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 			&r.ordinal, &r.model, &r.reasoningEffort, &r.providerID, &r.tokenUsage, &r.contextTokens,
 			&r.outputTokens, &r.hasContextTokens, &r.hasOutputTokens,
 			&r.claudeMessageID, &r.claudeRequestID,
-			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
+			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.directSkills, &r.sourceUUID,
 			&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
 		); err != nil {
 			return "", err
@@ -4532,7 +4566,7 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 		&m.ProviderID,
 		&m.HasContextTokens, &m.HasOutputTokens,
 		&m.ClaudeMessageID, &m.ClaudeRequestID,
-		&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+		&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 		&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
 	)
 	if err == sql.ErrNoRows {

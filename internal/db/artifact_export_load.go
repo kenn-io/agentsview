@@ -61,7 +61,7 @@ const artifactMessageRawBytesSQL = `
 	length(CAST(source_subtype AS BLOB)) +
 	length(CAST(source_uuid AS BLOB)) +
 	length(CAST(source_parent_uuid AS BLOB)) +
-	length(CAST(prompt_source AS BLOB))`
+	length(CAST(prompt_source AS BLOB)) + length(CAST(direct_skills AS BLOB))`
 
 const artifactToolCallRawBytesSQL = `
 	length(CAST(tool_name AS BLOB)) +

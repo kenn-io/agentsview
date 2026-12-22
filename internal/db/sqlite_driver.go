@@ -11,6 +11,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	corerecall "go.kenn.io/agentsview/internal/recall"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -130,7 +131,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		_, _, ok := CaseInsensitiveSpan(text, term)
+		_, _, ok := stringutil.CaseInsensitiveSpan(text, term)
 		return ok
 	}, true); err != nil {
 		return err

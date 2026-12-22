@@ -266,6 +266,18 @@ func (s *Server) humaSyncStatus(
 	}, nil
 }
 
+func (s *Server) notifyOnDemandSyncDone() {
+	if s.onDemandSyncDone != nil {
+		s.onDemandSyncDone()
+	}
+}
+
+func (s *Server) notifyAfterSync(stats syncpkg.SyncStats, err error) {
+	if err == nil || stats.ChangedArchive() {
+		s.notifyOnDemandSyncDone()
+	}
+}
+
 func (s *Server) syncStatusEngine() *syncpkg.Engine {
 	if s.engine != nil {
 		return s.engine
@@ -315,6 +327,36 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.onDemandEngineLocked(ctx, local)
+}
+
+// frictionSyncEngine returns the engine the background friction reviewer
+// drains through, creating it on first use, or nil where this server never
+// syncs sources or has shut down.
+func (s *Server) frictionSyncEngine() *syncpkg.Engine {
+	local, ok := s.db.(*db.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() {
+		return nil
+	}
+	ctx := s.baseCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if local.RequireSourceSync(ctx) != nil {
+		return nil
+	}
+	if s.engine != nil {
+		return s.engine
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.onDemandClosed {
+		return nil
+	}
+	return s.onDemandEngineLocked(ctx, local)
+}
+
+func (s *Server) onDemandEngineLocked(ctx context.Context, local *db.DB) *syncpkg.Engine {
 	if s.onDemandEngine != nil {
 		return s.onDemandEngine
 	}
@@ -322,6 +364,9 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	var emitter syncpkg.Emitter
 	if s.broadcaster != nil {
 		emitter = s.broadcaster
+	}
+	if s.onDemandSyncDone != nil {
+		emitter = syncpkg.NotifyTeeEmitter{Primary: emitter, Notify: s.onDemandSyncDone}
 	}
 	// Initialization belongs to the cached engine, not its first request.
 	initCtx := s.baseCtx
@@ -343,6 +388,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
 		FrictionEnabled:         cfg.Friction.Enabled,
+		NoTrailerScan:           cfg.NoTrailerScan,
 		Emitter:                 emitter,
 	})
 	return s.onDemandEngine
@@ -385,6 +431,7 @@ func (s *Server) humaTriggerSync(
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {
 			stats, err := s.runSyncWhenReady(ctx, engine, *in, nil)
+			s.notifyAfterSync(stats, err)
 			if err != nil {
 				writeHumaJSON(hctx, http.StatusInternalServerError,
 					apiResponseError{Message: err.Error()})
@@ -396,6 +443,7 @@ func (s *Server) humaTriggerSync(
 		stats, err := s.runSyncWhenReady(ctx, engine, *in, func(p syncpkg.Progress) {
 			stream.SendJSON("progress", p)
 		})
+		s.notifyAfterSync(stats, err)
 		if err != nil {
 			stream.SendJSON("error", syncErrorPayload(err))
 			return
@@ -668,10 +716,11 @@ func (s *Server) runResyncRoute(
 	progress func(syncpkg.Progress),
 ) (syncpkg.SyncStats, error) {
 	stats, err := s.runResyncWithFallback(ctx, engine, progress)
-	if err != nil {
-		return stats, err
+	if err == nil {
+		err = s.requireArchiveRebuilt()
 	}
-	return stats, s.requireArchiveRebuilt()
+	s.notifyAfterSync(stats, err)
+	return stats, err
 }
 
 func (s *Server) humaSyncRemotes(
@@ -939,6 +988,9 @@ func (s *Server) runRemoteSyncRequest(
 		Failures:   failures,
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
+	}
+	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
+		s.notifyOnDemandSyncDone()
 	}
 	if errors.Is(blocked, syncpkg.ErrUnifiedRebuildAborted) {
 		response.ErrorCode = "unified_rebuild_aborted"
@@ -1388,5 +1440,6 @@ func (s *Server) humaSyncSession(
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
+	s.notifyOnDemandSyncDone()
 	return &jsonOutput[*service.SessionDetail]{Body: detail}, nil
 }

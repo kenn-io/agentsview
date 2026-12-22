@@ -1211,6 +1211,21 @@ describe("UsageStore session filter params", () => {
     await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
   });
 
+  it("clears project key exclusions when the header project changes", async () => {
+    const { usage } = await loadStore();
+    const { sessions } = await import("./sessions.svelte.js");
+    const summary = usageServiceMocks.getApiV1UsageSummary;
+
+    usage.toggleProjectKey("pl1:sha256:alpha");
+    sessions.filters.project = "alpha";
+    await usage.fetchAll();
+
+    expect(summary.mock.lastCall?.[0]?.exclude_project_key).toBeUndefined();
+    usage.toggleProjectKey("pl1:sha256:alpha");
+    await usage.fetchAll();
+    expect(summary.mock.lastCall?.[0]?.exclude_project_key).toBe("pl1:sha256:alpha");
+  });
+
   it.each(["excluded", "excluded recovery failure", "selected", "zoomed"] as const)(
     "refreshes response-scoped %s project keys after archive identity changes",
     async (scope) => {

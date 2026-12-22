@@ -65,17 +65,21 @@ func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL 
 var searchRankWalkMaxSessions = 4096
 
 // searchBestMatch is a session's best message match: the lowest rank, then
-// the lowest ordinal, then the lowest FTS rowid.
+// an exact phrase, then the lowest ordinal and FTS rowid.
 type searchBestMatch struct {
 	sessionID string
 	rowid     int64
 	ordinal   int
 	rank      float64
+	exact     bool
 }
 
 func (m searchBestMatch) before(o searchBestMatch) bool {
 	if m.rank != o.rank {
 		return m.rank < o.rank
+	}
+	if m.exact != o.exact {
+		return m.exact
 	}
 	if m.ordinal != o.ordinal {
 		return m.ordinal < o.ordinal
@@ -102,18 +106,18 @@ type searchRankWalk struct {
 // A floor limits the walk to the first tier; it returns nil if that tier
 // cannot fill the page. The second return value reports overflow within a tier.
 func walkSearchRanks(
-	ctx context.Context, q messageRowsQuerier, table, innerWhereSQL string, ftsArgs []any, need int, floor int64,
+	ctx context.Context, q messageRowsQuerier, table, innerWhereSQL string, ftsArgs []any, plainQuery string, need int, floor int64,
 ) (*searchRankWalk, bool, error) {
 	if need > searchRankWalkMaxSessions {
 		return nil, false, nil
 	}
-	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank
+	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank, agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?)
 		FROM messages_fts
 		JOIN messages m2 ON messages_fts.rowid = m2.id
 		JOIN sessions s2 ON m2.session_id = s2.id
 		WHERE `+innerWhereSQL+` AND messages_fts.rowid >= ?
 		ORDER BY rank`, "messages_fts", table)
-	rows, err := q.QueryContext(ctx, query, append(append([]any{}, ftsArgs...), floor)...)
+	rows, err := q.QueryContext(ctx, query, append(append([]any{plainQuery}, ftsArgs...), floor)...)
 	if err != nil {
 		return nil, false, fmt.Errorf("ranking search matches: %w", err)
 	}
@@ -123,7 +127,7 @@ func walkSearchRanks(
 	var boundary float64
 	for rows.Next() {
 		var m searchBestMatch
-		if err := rows.Scan(&m.sessionID, &m.rowid, &m.ordinal, &m.rank); err != nil {
+		if err := rows.Scan(&m.sessionID, &m.rowid, &m.ordinal, &m.rank, &m.exact); err != nil {
 			return nil, false, fmt.Errorf("scanning ranked search match: %w", err)
 		}
 		if len(walk.best) >= need && m.rank > boundary {

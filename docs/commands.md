@@ -522,7 +522,9 @@ with the `status` token scope and prints the server fields along with
 `pipeline_depth` and `last_parse_latency_seconds`. That latency measures the
 most recently completed current head, not the age of pending work. It reads its
 credential only from `AGENTSVIEW_RAW_SYNC_CREDENTIAL`. A server HTTP 404 is an
-error; to read local state, run `raw-sync status`. A deployment operator must
+error; to read local state, run `raw-sync status`. On HTTP 401, it tells you to
+check the device ID and credentials; a 401 without a raw-sync error may come from
+a reverse proxy or an older AgentsView server. A deployment operator must
 provision the device ID and credential, because there is no public enrollment
 command yet. See [Hosted Raw Sync](/docs/hosted-raw-sync/) for the current
 boundary.
@@ -578,6 +580,40 @@ This command does not call a model. If you need newer records, run
 `agentsview source sync` first. A transcript link identifies the session that
 ran the commit, not who wrote each line. Deleted or trashed sessions appear as
 missing records without a prompt.
+
+To skip Git commit-trailer scans, set `disable_commit_trailer_scan = true` in
+`config.toml`, then restart AgentsView. AgentsView then stops recording new
+commit links; `agentsview why` and `agentsview session commits` still show
+links recorded earlier.
+
+______________________________________________________________________
+
+### `agentsview file history`
+
+List recorded tool calls on one file across projects and synced machines,
+without a Git checkout or access to the file:
+
+```bash
+agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
+```
+
+Each call shows its archived diff with secrets redacted, plus an outcome:
+`errored` when the tool failed, was cancelled, or was denied, `content` when
+it returned output, `empty` when it finished with no output, and `unknown`
+when the archive holds no result it can judge. `--writes-only` keeps edit and
+write calls that didn't fail, including `unknown` ones, and the JSON
+`edit_count` counts the same calls. A call without an `errored` outcome is still
+only a recorded attempt; it doesn't prove the file changed. Shell commands
+that mention a path without recording a file path aren't listed.
+
+A relative path argument resolves against the current working directory.
+Paths are matched lexically without following symlinks. Recorded relative
+paths resolve against their session's working directory, which can change
+when the session resumes, so earlier calls may resolve under the later
+directory. Use `--limit` and `--offset` to page through calls. Each page reads
+the archive again, so a call recorded between pages can make the next page
+repeat or skip an entry.
+The command reads the local archive, so it works while the server is stopped.
 
 ______________________________________________________________________
 
@@ -1069,6 +1105,7 @@ agentsview session prune [flags]
 | Flag              | Default | Description                                         |
 | ----------------- | ------- | --------------------------------------------------- |
 | `--agent`         |         | Exact agent name, including matching trash          |
+| `--id`            |         | Exact session ID, including trash; repeatable       |
 | `--project`       |         | Sessions whose project contains this substring      |
 | `--max-messages`  | `-1`    | Sessions with at most N user messages               |
 | `--before`        |         | Sessions that ended before this date (`YYYY-MM-DD`) |
@@ -1078,9 +1115,14 @@ agentsview session prune [flags]
 
 Filters combine with AND, and a single prune removes matching parents along
 with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent`, prune skips trash, so a trashed descendant keeps
-its ancestors; with `--agent`, prune includes matching sessions in trash and
-shows in the summary how many matches came from trash.
+ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
+descendant keeps its ancestors; with either flag, prune includes matching
+sessions in trash and shows in the summary how many matches came from trash.
+
+With `--id`, each ID must exist and match the other filters, and so must all of
+its descendants. If any ID fails, prune names it and changes nothing.
+Otherwise the summary lists every session ID it will delete. Prune keeps a
+source file that a session outside the prune still uses.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1094,6 +1136,9 @@ agentsview session prune --project "scratch" --dry-run
 
 # Preview cleanup of an agent after stopping the daemon
 agentsview session prune --agent mimocode --dry-run
+
+# Preview cleanup of an exact session
+agentsview session prune --id 'storm~claude:0b1c2d3e-0000-4000-8000-000000000000' --dry-run
 
 # Delete short sessions from before 2025
 agentsview session prune --max-messages 2 --before 2025-01-01
@@ -2107,7 +2152,7 @@ agentsview report stats [flags]
 | `--format`            | `human` | Output format: `human` or `json`                                      |
 | `--json`              | `false` | Alias for `--format json`                                             |
 | `--since`             | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
-| `--until`             |         | End of window as `YYYY-MM-DD`                                         |
+| `--until`             |         | End of window; a `YYYY-MM-DD` date includes that whole UTC day        |
 | `--agent`             | `all`   | Restrict to one agent or use `all`                                    |
 | `--include-project`   |         | Repeatable project allowlist                                          |
 | `--exclude-project`   |         | Repeatable project blocklist                                          |
@@ -2115,6 +2160,9 @@ agentsview report stats [flags]
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
 | `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+
+`--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
+an exact end.
 
 **Examples:**
 

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -251,9 +253,21 @@ func sqliteSnapshotTargets(targets TargetSet) map[string]struct{} {
 	// Both Antigravity providers read each conversation's workspace and
 	// parent from the summary store, so its WAL must not vanish mid-transfer.
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
-		for _, root := range targets.Dirs[agent] {
-			out[filepath.Join(root, parser.AntigravitySummariesDBName)] = struct{}{}
-		}
+		maps.Copy(out, antigravitySummaryStores(targets.Dirs[agent], agent))
+	}
+	return out
+}
+
+// antigravitySummaryStores names each home's store, expanding a configured
+// parent folder to the homes it holds.
+func antigravitySummaryStores(roots []string, agent parser.AgentType) map[string]struct{} {
+	homes, err := parser.ExpandAntigravityRoots(agent, roots)
+	if err != nil {
+		log.Printf("%s summary stores: %v", agent, err)
+	}
+	out := make(map[string]struct{}, len(homes))
+	for _, home := range homes {
+		out[filepath.Join(home, parser.AntigravitySummariesDBName)] = struct{}{}
 	}
 	return out
 }

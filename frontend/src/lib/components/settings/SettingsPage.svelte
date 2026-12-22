@@ -5,7 +5,6 @@
     SearchInput,
     SettingsLayout,
     SettingsSection,
-    TextInput,
     type SettingsCategory,
   } from "@kenn-io/kit-ui";
   import { onMount } from "svelte";
@@ -13,7 +12,9 @@
   import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { setAuthToken, getAuthToken, setServerUrl, isRemoteConnection } from "../../api/runtime.js";
+  import AuthPrompt from "./AuthPrompt.svelte";
+  import { isRemoteConnection } from "../../api/runtime.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
@@ -31,7 +32,6 @@
   import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
   let terminal: TerminalSettings | undefined = $state();
-  let authTokenInput: string = $state("");
   let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
   let searchQuery = $state("");
   let pageElement: HTMLElement;
@@ -96,17 +96,7 @@
     if (scroller) scroller.scrollTop = 0;
   });
 
-  onMount(() => {
-    authTokenInput = getAuthToken();
-    settings.load();
-  });
-
-  function handleAuthSubmit() {
-    const token = authTokenInput.trim();
-    if (!token) return;
-    setAuthToken(token);
-    window.location.reload();
-  }
+  onMount(() => void settings.load());
 </script>
 
 <div
@@ -124,54 +114,19 @@
         <div class="settings-error">
           <LoadError message={settings.error} onRetry={() => void settings.load()} />
           {#if isRemoteConnection()}
-            <button
-              class="auth-disconnect"
-              onclick={() => {
-                setAuthToken("");
-                setServerUrl("");
-                window.location.reload();
-              }}
-            >
-              {m.app_auth_disconnect_reset()}
-            </button>
+            <Button
+              surface="outline"
+              label={m.app_auth_disconnect_reset()}
+              disabled={remoteChange.pending}
+              onclick={remoteChange.reset}
+            />
           {/if}
         </div>
       {:else if settings.loading || !settings.loaded}
         <LoadingState label={m.settings_loading()} />
       {:else if settings.needsAuth}
         <div class="auth-prompt">
-          <h3 class="auth-title">{m.app_auth_title()}</h3>
-          <p class="auth-description">
-            {m.app_auth_description()}
-          </p>
-          <div class="auth-field">
-            <TextInput
-              class="auth-input"
-              size="md"
-              type="password"
-              placeholder={m.app_auth_placeholder()}
-              bind:value={authTokenInput}
-              onkeydown={(e) => { if (e.key === "Enter") handleAuthSubmit(); }}
-            />
-            <button
-              class="auth-btn"
-              disabled={!authTokenInput.trim()}
-              onclick={handleAuthSubmit}
-            >
-              {m.app_auth_authenticate()}
-            </button>
-          </div>
-          <button
-            class="auth-disconnect"
-            onclick={() => {
-              setAuthToken("");
-              setServerUrl("");
-              settings.needsAuth = false;
-              settings.load();
-            }}
-          >
-            {m.app_auth_disconnect_reset()}
-          </button>
+          <AuthPrompt />
         </div>
       {/if}
     </div>
@@ -503,10 +458,6 @@
     gap: 8px;
   }
 
-  .settings-error .auth-disconnect {
-    align-self: flex-start;
-  }
-
   .settings-actions-hint {
     font-size: 11px;
     color: var(--text-muted);
@@ -515,71 +466,5 @@
   .auth-prompt {
     text-align: center;
     padding: 40px 20px;
-  }
-
-  .auth-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-
-  .auth-description {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-    max-width: 400px;
-    margin-left: auto;
-    margin-right: auto;
-  }
-
-  .auth-field {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-    max-width: 400px;
-    margin: 0 auto;
-  }
-
-  :global(.auth-input.kit-text-input) {
-    flex: 1;
-    height: 34px;
-    font-family: var(--font-mono, monospace);
-  }
-
-  .auth-btn {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: var(--radius-sm);
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .auth-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .auth-disconnect {
-    margin-top: 12px;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
-  .auth-disconnect:hover {
-    color: var(--text-secondary);
   }
 </style>

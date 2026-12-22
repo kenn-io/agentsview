@@ -62,7 +62,7 @@ const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	context_tokens, output_tokens, provider_id,
 	has_context_tokens, has_output_tokens,
 	claude_message_id, claude_request_id,
-	source_type, source_subtype, prompt_source, source_uuid,
+	source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 	source_parent_uuid, is_sidechain,
 	is_compact_boundary`
 
@@ -328,7 +328,7 @@ func (s *Store) Search(
 
 	runtime := s.runtimeState()
 	page, handled, err := snapshotRetained(ctx, s, "search|"+f.Slot(), &runtime.search, &runtime.standbySearch, func(ctx context.Context, view *Store, version string) (db.SearchPage, error) {
-		page, _, err := kept.LoadJSON(&s.trendsDisk, "search|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
+		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v2|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
 		return page, err
 	})
 	if handled && err == nil {
@@ -344,7 +344,7 @@ func searchOrderBy(sort string) string {
 	if sort == "recency" {
 		return "session_ended_at DESC NULLS LAST, session_id ASC"
 	}
-	return "match_priority ASC, match_pos ASC, session_ended_at DESC NULLS LAST, session_id ASC"
+	return "match_priority ASC, (match_pos < 0) ASC, ABS(match_pos) ASC, session_ended_at DESC NULLS LAST, session_id ASC"
 }
 
 func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string, []any) {
@@ -383,8 +383,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 
 	// $1 = escaped ILIKE pattern for the name branch (full plain term)
 	// $2 = raw first term (for POSITION — case folded in expression)
-	args := []any{escapeLike(plainTerm), firstTerm}
-	argIdx := 3
+	args := []any{escapeLike(plainTerm), firstTerm, plainTerm}
+	argIdx := 4
 
 	// Message branch matches every term (AND). Each term gets its own escaped
 	// ILIKE placeholder so a multi-word query requires all terms to be present
@@ -447,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) AS match_pos,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
@@ -459,7 +459,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) ASC,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) < 0 ASC, ABS(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END))) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with
@@ -820,7 +820,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
-			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain,
 			&m.IsCompactBoundary, &m.DialogueText, &dialogueIsContent,
 		); err != nil {

@@ -4,6 +4,7 @@
 import type { DbActivityTotals } from "./dbActivityTotals.ts";
 import type { DbCallTiming } from "./dbCallTiming.ts";
 import type { DbCategoryTotal } from "./dbCategoryTotal.ts";
+import type { DbPromptSkills } from "./dbPromptSkills.ts";
 import type { DbTurnActivity } from "./dbTurnActivity.ts";
 import type { DbTurnTiming } from "./dbTurnTiming.ts";
 
@@ -11,6 +12,7 @@ export interface DbSessionTiming {
   activity: DbTurnActivity[];
   activity_totals: DbActivityTotals;
   by_category: DbCategoryTotal[];
+  prompt_skills?: DbPromptSkills[];
   running: boolean;
   session_id: string;
   slowest_call: DbCallTiming | null;

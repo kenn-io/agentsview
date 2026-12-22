@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 var errNotPiSession = errors.New("not a pi session")
@@ -308,6 +309,23 @@ func parsePiLikeSessionContext(
 		return nil, nil, fmt.Errorf("reading pi %s: %w", path, err)
 	}
 
+	// Pi checks entry IDs only within a session. A fork copies the ID and
+	// timestamp together. Scope the visible tree after resolving metadata
+	// and child usage, both of which refer to the original entry IDs.
+	if agent == AgentPi {
+		clear(visibleAncestorByID)
+		for i := range messages {
+			m := &messages[i]
+			if parent, ok := visibleAncestorByID[m.SourceParentUUID]; ok {
+				m.SourceParentUUID = parent
+			}
+			if id := m.SourceUUID; id != "" {
+				m.SourceUUID = id + "@" + timeutil.Format(m.Timestamp)
+				visibleAncestorByID[id] = m.SourceUUID
+			}
+		}
+	}
+
 	// Session name precedence: the OMP title slot is rewritten in place
 	// and always holds the current title, so it outranks session_info
 	// renames; the header title is the initial auto-generated fallback.
@@ -480,6 +498,8 @@ func parsePiUserMessages(
 	if sourceUUID != "" {
 		skillUUID = sourceUUID + ":skill"
 	}
+	prompt := newPiUserMessage(line, ordinal+1, userText, sourceUUID, skillUUID)
+	prompt.DirectSkills = []SkillInvocation{{SkillName: skillName}}
 	skillContent := "[Skill: " + skillName + "]\n" + m[3] + "\n[/Skill]"
 	return []ParsedMessage{
 		{
@@ -494,9 +514,7 @@ func parsePiUserMessages(
 			SourceUUID:       skillUUID,
 			SourceParentUUID: sourceParentUUID,
 		},
-		newPiUserMessage(
-			line, ordinal+1, userText, sourceUUID, skillUUID,
-		),
+		prompt,
 	}
 }
 
@@ -761,6 +779,16 @@ func parsePiToolResultMessage(
 	content := gjson.Get(line, "message.content")
 	contentLen := toolResultContentLength(content)
 
+	// Only an explicit outcome overrides content-based failure detection.
+	var source, status string
+	if isError := gjson.Get(line, "message.isError"); isError.IsBool() {
+		source = "tool_result"
+		status = "completed"
+		if isError.Bool() {
+			status = "errored"
+		}
+	}
+
 	ts := piTimestamp(line)
 
 	return &ParsedMessage{
@@ -773,6 +801,8 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Source:        source,
+				Status:        status,
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},

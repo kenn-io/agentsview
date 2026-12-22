@@ -47,6 +47,10 @@ func storedFields(v reflect.Value, root string) any {
 			if field.Name == "Images" && v.Type() == reflect.TypeFor[db.Message]() {
 				continue
 			}
+			// Empty direct skills leave the stored message unchanged.
+			if field.Name == "DirectSkills" && v.Field(i).Len() == 0 {
+				continue
+			}
 			// Sessions without launched runs keep the digests recorded before the field existed.
 			if field.Name == "LaunchedRuns" && v.Field(i).Len() == 0 {
 				continue

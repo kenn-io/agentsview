@@ -64,6 +64,12 @@ func TestSnapshotFingerprintTracksDialogue(t *testing.T) {
 	assert.NotEqual(t, first, fingerprint(), "dialogue remains associated with its message")
 	snapshot.Messages[1].DialogueText = nil
 	assert.Equal(t, legacy, fingerprint())
+
+	snapshot.Messages[0].DirectSkills = db.SkillInvocations{{SkillName: "review"}}
+	withSkill := fingerprint()
+	assert.NotEqual(t, legacy, withSkill)
+	snapshot.Messages[1].DirectSkills, snapshot.Messages[0].DirectSkills = snapshot.Messages[0].DirectSkills, nil
+	assert.NotEqual(t, withSkill, fingerprint(), "direct uses belong to a specific message")
 }
 
 // TestSnapshotFingerprintSplit checks that the content fingerprint ignores

@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
+	ON sessions(file_path, agent, project, data_version, file_mtime, file_size, deleted_at, source_missing_at)
+	WHERE file_path IS NOT NULL`
+
 // deferredPartialIndexSpecs holds non-required SQLite indexes created or
 // repaired in the background after daemon HTTP readiness. Indexes referenced
 // by INDEXED BY or required by OpenReadOnly stay synchronous during open.
@@ -16,6 +20,12 @@ var deferredPartialIndexSpecs = []struct {
 	name string
 	ddl  string
 }{
+	{"idx_sessions_source_freshness", sourceFreshnessIndexSQL},
+	{
+		"idx_messages_direct_skills",
+		`CREATE INDEX IF NOT EXISTS idx_messages_direct_skills
+ ON messages(session_id) WHERE direct_skills <> ''`,
+	},
 	{
 		"idx_messages_reporting_hour",
 		`CREATE INDEX IF NOT EXISTS idx_messages_reporting_hour

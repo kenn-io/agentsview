@@ -52,12 +52,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	}
 	owned := false
 	for _, root := range roots {
-		if agent == parser.AgentAntigravityCLI {
-			if parser.AntigravityCLITitleStoreOwner(root, store) {
-				owned = true
-				break
-			}
-		} else if sameReconciliationSourcePath(root, storeRoot) {
+		if parser.AntigravityTitleStoreOwner(agent, root, store) {
 			owned = true
 			break
 		}
@@ -184,20 +179,9 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 }
 
 func antigravityTitleRoots(agent parser.AgentType, configured []string) []string {
-	if agent != parser.AgentAntigravityCLI {
-		return configured
-	}
-	var roots []string
-	seen := make(map[string]struct{}, len(configured))
-	for _, root := range configured {
-		expanded, _ := parser.ExpandAntigravityCLIRoot(root)
-		for _, candidate := range expanded {
-			if _, dup := seen[candidate]; dup {
-				continue
-			}
-			seen[candidate] = struct{}{}
-			roots = append(roots, candidate)
-		}
+	roots, err := parser.ExpandAntigravityRoots(agent, configured)
+	if err != nil {
+		log.Printf("%s title roots: %v", agent, err)
 	}
 	return roots
 }

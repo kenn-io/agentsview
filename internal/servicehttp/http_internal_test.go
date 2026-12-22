@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -208,6 +209,21 @@ func TestLongRunningClient(t *testing.T) {
 				backend.client.Timeout = 10 * time.Millisecond
 				tt.call(t, backend)
 			})
+		})
+	}
+}
+
+func TestSearchContentRejectsAmbiguousSources(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"matches":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	for _, source := range []string{"", "tool_result,messages"} {
+		t.Run(fmt.Sprintf("%q", source), func(t *testing.T) {
+			_, err := NewHTTPBackend(srv.URL, "", false, "").SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "marker", Sources: []string{source}})
+			require.ErrorAs(t, err, new(*db.SearchInputError))
+			assert.EqualError(t, err, fmt.Sprintf("search: unknown source %q", source))
 		})
 	}
 }

@@ -75,17 +75,19 @@ type UnitSource interface {
 		fn func(db.EmbeddableUnit) error) (string, error)
 }
 
-// sessionJournalSource is implemented by *db.DB. Incremental refreshes use the
-// archive's session deletion journal to drop permanently deleted sessions and
-// rescan reinserted or repaired ones; other sources keep watermark-only refreshes.
+// sessionJournalSource lets refresh reconcile late writes, repairs, and hard
+// deletions that the end-time scan misses. Other sources use only their watermark.
 type sessionJournalSource interface {
 	GetDatabaseID(context.Context) (string, error)
+	UsageChangeRevision(context.Context) (int64, error)
+	LoadUsageChanges(context.Context, int64, int64) ([]string, error)
 	SessionDeletionPublicationRevision(context.Context) (int64, error)
 	LoadSessionDeletionChanges(context.Context, int64, int64) ([]string, error)
 	ScanEmbeddableUnitsForSession(context.Context, string, bool, []string, int, func(db.EmbeddableUnit) error) error
 }
 
 const (
+	sessionChangeCursorKey       = "session_change_revision"
 	sessionDeletionCursorKey     = "session_deletion_revision"
 	sessionDeletionDatabaseIDKey = "session_deletion_database_id"
 )
@@ -210,13 +212,13 @@ func contentHash(content string) string {
 // Incremental sources may also emit tombstones, which delete matching mirror
 // rows and vectors immediately.
 //
-// When src also exposes the archive's session deletion journal
+// When src also exposes the archive's usage and deletion journals
 // (sessionJournalSource), an incremental refresh also reconciles every
 // session journaled since the stored revision: it rescans each one whole,
 // whatever its ended_at, and deletes that session's mirror rows the scan did
 // not observe, so permanently deleted sessions drop out and reinserted ones
 // are republished. It runs as a full refresh instead when the stored revision is
-// missing, belongs to another archive, or is ahead of the journal. After a
+// missing (including on upgrade), belongs to another archive, or is ahead of its journal. After a
 // successful refresh it stores the journal revision and archive id captured
 // before the scan. The watermark advances to the opaque value returned by
 // the source after a successful scan.
@@ -227,6 +229,70 @@ func (ix *Index) Refresh(
 	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
 }
 
+// reconcileJournaledDeletions removes stale rows without advancing the refresh cursor.
+func (ix *Index) reconcileJournaledDeletions(ctx context.Context, src UnitSource, includeAutomated bool, agents []string) error {
+	journal, ok := src.(sessionJournalSource)
+	if !ok {
+		return nil
+	}
+	_, _, full, changed, err := ix.journalWindow(ctx, journal, false)
+	if err != nil {
+		return err
+	}
+	if full {
+		return nil
+	}
+	for _, sessionID := range changed {
+		seen := make(map[string]struct{})
+		occurrences := make(map[string]int)
+		err := journal.ScanEmbeddableUnitsForSession(ctx, sessionID, includeAutomated, agents, RunMaxRunes(ix.split.MaxRunes), func(u db.EmbeddableUnit) error {
+			key := unitDocKey(u, occurrences)
+			if u.Deleted {
+				_, err := ix.deleteMirrorDocument(ctx, key, nil)
+				return err
+			}
+			seen[key] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := ix.reconcileDeletions(ctx, seen, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (ix *Index) journalWindow(ctx context.Context, journal sessionJournalSource, full bool) (string, int64, bool, []string, error) {
+	id, err := journal.GetDatabaseID(ctx)
+	if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+		return "", 0, full, nil, err
+	}
+	if id == "" {
+		return "", 0, full, nil, nil
+	}
+	revision, err := journal.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	stored, parseErr := strconv.ParseInt(cursor, 10, 64)
+	full = full || !cursorOK || !idOK || storedID != id || parseErr != nil || stored < 0 || stored > revision
+	var changed []string
+	if !full {
+		changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
+	}
+	return id, revision, full, changed, err
+}
+
 func (ix *Index) refresh(
 	ctx context.Context, src UnitSource, full, includeAutomated bool, agents, roles []string, seed *reuseGeneration,
 ) (RefreshStats, error) {
@@ -235,48 +301,43 @@ func (ix *Index) refresh(
 	}
 
 	journal, hasJournal := src.(sessionJournalSource)
-	var (
-		revision   int64
-		databaseID string
-		changed    []string
-	)
+	var revision, changeRevision int64
+	var databaseID string
+	var changed []string
 	if hasJournal {
 		var err error
-		databaseID, err = journal.GetDatabaseID(ctx)
-		if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+		databaseID, revision, full, changed, err = ix.journalWindow(ctx, journal, full)
+		if err != nil {
 			return RefreshStats{}, err
 		}
-		// Without an archive id a stored revision cannot be tied to this
-		// archive, so the refresh keeps watermark-only behavior.
 		hasJournal = databaseID != ""
 	}
 	if hasJournal {
+		// The usage journal records session inserts and transcript changes in
+		// archive write order, even for imports older than the end-time scan.
+		// Capture its head before scanning so concurrent writes stay pending.
 		var err error
-		revision, err = journal.SessionDeletionPublicationRevision(ctx)
+		changeRevision, err = journal.UsageChangeRevision(ctx)
 		if err != nil {
 			return RefreshStats{}, err
-		}
-		storedCursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
-		if err != nil {
-			return RefreshStats{}, err
-		}
-		storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
-		if err != nil {
-			return RefreshStats{}, err
-		}
-		stored, parseErr := strconv.ParseInt(storedCursor, 10, 64)
-		if parseErr != nil || stored < 0 {
-			cursorOK = false
-		}
-		// Upgrade, resync, journal reset, or a restored backup: the stored
-		// window no longer describes this archive's journal.
-		if !cursorOK || !idOK || storedID != databaseID || stored > revision {
-			full = true
 		}
 		if !full {
-			changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
+			cursor, _, err := ix.metaGet(ctx, sessionChangeCursorKey)
 			if err != nil {
 				return RefreshStats{}, err
+			}
+			raw, matches := strings.CutPrefix(cursor, databaseID+":")
+			stored, err := strconv.ParseInt(raw, 10, 64)
+			if !matches || err != nil || stored < 0 || stored > changeRevision {
+				// Indexes built before this cursor can already have gaps.
+				full = true
+				changed = nil
+			} else {
+				ids, err := journal.LoadUsageChanges(ctx, stored, changeRevision)
+				if err != nil {
+					return RefreshStats{}, err
+				}
+				changed = append(changed, ids...)
 			}
 		}
 	}
@@ -346,6 +407,7 @@ func (ix *Index) refresh(
 		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, agents, runCap, visitUnit); err != nil {
 			return RefreshStats{}, fmt.Errorf("rescanning journaled session %s: %w", id, err)
 		}
+		visited[id] = struct{}{}
 	}
 
 	// finalizeEvictions must run before full-mode reconcileDeletions: an
@@ -368,9 +430,6 @@ func (ix *Index) refresh(
 	// obsolete: a deleted session, a vanished identity, or a run piece whose
 	// boundaries moved when an earlier message changed length. Journaled
 	// sessions that emitted no units still need their old rows removed.
-	for _, id := range changed {
-		visited[id] = struct{}{}
-	}
 	if full {
 		deleted, err := ix.reconcileDeletions(ctx, seen, "")
 		if err != nil {
@@ -402,6 +461,9 @@ func (ix *Index) refresh(
 	}
 
 	if hasJournal {
+		if err := ix.metaSet(ctx, sessionChangeCursorKey, databaseID+":"+strconv.FormatInt(changeRevision, 10)); err != nil {
+			return RefreshStats{}, err
+		}
 		if err := ix.metaSet(ctx, sessionDeletionCursorKey, strconv.FormatInt(revision, 10)); err != nil {
 			return RefreshStats{}, err
 		}

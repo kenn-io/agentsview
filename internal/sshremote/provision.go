@@ -43,7 +43,7 @@ var pathBinary = remoteBinary{
 }
 
 func requireIdentity(id string) error {
-	if !identityPattern.MatchString(id) {
+	if strings.HasPrefix(id, ".") || !identityPattern.MatchString(id) {
 		return fmt.Errorf("invalid remote binary identity %q", id)
 	}
 	return nil

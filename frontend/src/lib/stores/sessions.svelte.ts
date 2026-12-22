@@ -149,6 +149,9 @@ class SessionsStore {
   private sidebarLoadSignature: string | null = null;
   private sidebarRefreshQueued = false;
   private sidebarAbort: AbortController | null = null;
+  // Tracks renames completed while a sidebar-index read is in flight so a
+  // stale snapshot cannot revert a newer local rename.
+  private inFlightLoadRenames = new Set<Map<string, string | undefined>>();
   private routeAbort: AbortController | null = null;
   private navigateRead = new LatestRead();
   private refreshRead = new LatestRead();
@@ -157,6 +160,7 @@ class SessionsStore {
   private liveRefreshStarted = false;
   private unsubEvents: (() => void) | null = null;
   private liveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private starredRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private safetyNetTimer: ReturnType<typeof setInterval> | null = null;
 
   activeSession = $derived.by(() => {
@@ -192,6 +196,17 @@ class SessionsStore {
 
   private replaceAt(index: number, row: Session) {
     this.sessions = this.sessions.map((current, i) => (i === index ? row : current));
+  }
+
+  private sidebarRowWithRenames(
+    row: SessionGroupInput,
+    renamed: Map<string, string | undefined>,
+  ): Session {
+    const session = sidebarIndexRowToSession(row);
+    if (renamed.has(session.id)) {
+      session.display_name = renamed.get(session.id);
+    }
+    return session;
   }
 
   private updateActiveIndex(session: Session) {
@@ -402,6 +417,7 @@ class SessionsStore {
   private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal) {
     const version = ++this.loadVersion;
     const indexVersion = this.sidebarIndexVersion + 1;
+    const renamedDuringLoad = new Map<string, string | undefined>();
     // Keep the existing list visible during reloads, but mark
     // loading=true so large filter expansions expose that more
     // pages are still being fetched after page 1 is published.
@@ -412,6 +428,7 @@ class SessionsStore {
         await events.whenReady(1000);
         this.firstReadWaiting = false;
       }
+      this.inFlightLoadRenames.add(renamedDuringLoad);
       const index = await SessionsService.getApiV1SessionsSidebarIndex(params, { signal });
       if (this.loadVersion !== version) return;
 
@@ -419,7 +436,7 @@ class SessionsStore {
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
       this.sidebarHydrationEpochByVersion.set(indexVersion, 0);
       this.pruneSidebarHydrationVersions(indexVersion);
-      const rows = index.sessions.map((row) => sidebarIndexRowToSession(row));
+      const rows = index.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad));
       this.sidebarIndexIds = new Set(index.sessions.map((row) => row.id));
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
@@ -448,6 +465,7 @@ class SessionsStore {
       // is out of date until a later load succeeds.
       if (!isAbortError(error)) this.sidebarLoadError = failureMessage(error);
     } finally {
+      this.inFlightLoadRenames.delete(renamedDuringLoad);
       if (this.loadVersion === version) {
         this.loading = false;
       }
@@ -584,8 +602,10 @@ class SessionsStore {
     if (!this.nextCursor || this.loading) return;
     const version = ++this.loadVersion;
     const signal = this.routeSignal();
+    const renamedDuringLoad = new Map<string, string | undefined>();
     this.loading = true;
     try {
+      this.inFlightLoadRenames.add(renamedDuringLoad);
       const index = await SessionsService.getApiV1SessionsSidebarIndex(
         {
           ...this.apiParams,
@@ -610,7 +630,7 @@ class SessionsStore {
       const appended = this.sessions.filter((s) => !this.sidebarIndexIds.has(s.id));
       this.reconcileRows([
         ...paged,
-        ...index.sessions.map((row) => sidebarIndexRowToSession(row)),
+        ...index.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad)),
         ...appended,
       ]);
       this.nextCursor = index.next_cursor ?? null;
@@ -637,6 +657,7 @@ class SessionsStore {
       this.sidebarLoadError = failureMessage(error);
       this.sidebarPageFailed = true;
     } finally {
+      this.inFlightLoadRenames.delete(renamedDuringLoad);
       if (this.loadVersion === version) {
         this.loading = false;
       }
@@ -1412,6 +1433,7 @@ class SessionsStore {
     }
     this.addRecentlyDeleted([id]);
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
@@ -1431,14 +1453,18 @@ class SessionsStore {
     this.selectedIds = new Set();
     this.selectMode = false;
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
   async restoreSession(id: string) {
     await SessionsService.postApiV1SessionsByIdRestore({ id });
     this.clearRecentlyDeleted(id);
-    this.invalidateFilterCaches();
-    await this.load();
+    // The restore is already committed. A slow refresh must not keep the
+    // Trash action pending or turn an already successful restore into a failure.
+    void this.reloadAfterRestore(true).catch((error: unknown) => {
+      if (!isAbortError(error)) this.sidebarLoadError = failureMessage(error);
+    });
   }
 
   async restoreRecentlyDeleted(deleted: RecentlyDeletedSessions) {
@@ -1451,12 +1477,18 @@ class SessionsStore {
     );
     const failed = ids.filter((_, i) => results[i]!.status === "rejected");
     this.updateRecentlyDeletedBatch(deleted, failed);
-    this.invalidateFilterCaches();
-    await this.load({ force: true });
+    await this.reloadAfterRestore(failed.length < ids.length);
     if (failed.length > 0) {
       const noun = failed.length === 1 ? "session" : "sessions";
       throw new Error(`Failed to restore ${failed.length} ${noun}`);
     }
+  }
+
+  private async reloadAfterRestore(restored: boolean) {
+    this.invalidateFilterCaches();
+    // Failed IDs are already expiring. Keep Undo retryable during a slow star read.
+    if (restored) void starred.refresh();
+    await this.load({ force: true });
   }
 
   private get metadataParams(): MetadataParams {
@@ -1535,6 +1567,13 @@ class SessionsStore {
       { id },
       { display_name: displayName },
     );
+    const cleared = displayName === null && updated.display_name === undefined;
+    const nextDisplayName = cleared ? undefined : updated.display_name;
+    if (cleared || nextDisplayName !== undefined) {
+      for (const pending of this.inFlightLoadRenames) {
+        pending.set(id, nextDisplayName);
+      }
+    }
     const detail = this.details.get(id);
     if (detail) this.details.set(id, { ...detail, ...updated });
     const idx = this.sessions.findIndex((s) => s.id === id);
@@ -1547,7 +1586,7 @@ class SessionsStore {
       // to restore, display_name is absent from the response (omitempty on nil).
       // Explicitly null it out so the store reflects the cleared state rather
       // than keeping the stale value until the next SSE-triggered refresh.
-      if (displayName === null && updated.display_name === undefined) {
+      if (cleared) {
         merged.display_name = undefined;
       }
       this.replaceAt(idx, merged);
@@ -1600,6 +1639,7 @@ class SessionsStore {
     this.safetyNetTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void this.load();
+      void starred.refresh();
       this.refreshActiveChildSessions();
       this.bumpActiveSessionUsageVersion();
     }, SAFETY_NET_REFRESH_MS);
@@ -1615,6 +1655,7 @@ class SessionsStore {
     }
     if (event.scope === "sessions" || event.scope === "sync") {
       if (event.scope === "sessions") void this.refreshActiveSession();
+      this.scheduleStarredRefresh();
       this.invalidateProjectCache();
       this.scheduleIndexRefresh();
       this.bumpActiveSessionUsageVersion();
@@ -1635,6 +1676,15 @@ class SessionsStore {
       } else {
         void this.load();
       }
+    }, LIVE_REFRESH_DEBOUNCE_MS);
+  }
+
+  private scheduleStarredRefresh() {
+    // Lifecycle changes and reconnect catch-up also affect visible stars.
+    if (this.starredRefreshTimer !== null) clearTimeout(this.starredRefreshTimer);
+    this.starredRefreshTimer = setTimeout(() => {
+      this.starredRefreshTimer = null;
+      void starred.refresh();
     }, LIVE_REFRESH_DEBOUNCE_MS);
   }
 
@@ -1690,6 +1740,10 @@ class SessionsStore {
       clearTimeout(this.liveRefreshTimer);
       this.liveRefreshTimer = null;
     }
+    if (this.starredRefreshTimer !== null) {
+      clearTimeout(this.starredRefreshTimer);
+      this.starredRefreshTimer = null;
+    }
     if (this.safetyNetTimer !== null) {
       clearInterval(this.safetyNetTimer);
       this.safetyNetTimer = null;
@@ -1710,4 +1764,6 @@ export const sessions = createSessionsStore();
 sync.onSyncComplete(() => {
   sessions.invalidateFilterCaches();
   sessions.refreshSidebarIfAttached();
+  // A mirror's header Refresh completes here without a live sync event.
+  if (sync.readOnly) void starred.refresh();
 });

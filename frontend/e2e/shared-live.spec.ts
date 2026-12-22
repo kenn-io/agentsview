@@ -78,6 +78,7 @@ for (const fallback of ["worker", "broadcast"] as const) {
       expect(requested[0]).toBe("/api/v1/events?session=test-session-small-5");
       const fourth = await context.newPage();
       await fourth.goto(`${base}/`, { timeout: 8000 });
+      await expect(fourth.locator(".kit-top-bar")).toBeVisible();
       await fourth.keyboard.press("Control+g");
       const dialog = fourth.getByRole("dialog", { name: "Go to session" });
       await expect(dialog).toBeVisible();
