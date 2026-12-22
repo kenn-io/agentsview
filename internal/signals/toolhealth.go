@@ -212,12 +212,18 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
+// IsAdditionalFile reports whether a row continues the preceding multi-file call.
+func IsAdditionalFile(calls []ToolCallRow, i int) bool {
+	c := calls[i]
+	return i > 0 && c.ToolUseID != "" && calls[i-1].ToolUseID == c.ToolUseID && calls[i-1].MessageOrdinal == c.MessageOrdinal
+}
+
 // ProviderCalls excludes presentation events and counts each multi-file patch once.
 // Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	out := make([]ToolCallRow, 0, len(calls))
 	for i, c := range calls {
-		if c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || (i > 0 && c.ToolUseID != "" && calls[i-1].ToolUseID == c.ToolUseID && calls[i-1].MessageOrdinal == c.MessageOrdinal) {
+		if c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || IsAdditionalFile(calls, i) {
 			continue
 		}
 		out = append(out, c)

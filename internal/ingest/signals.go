@@ -209,13 +209,28 @@ func CacheContentFailures(rows []signals.ToolCallRow) {
 func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
 	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
-	observations := make([]db.ToolObservation, len(extracted.Calls))
+	observations := make([]db.ToolObservation, len(extracted.Calls), len(rows))
 	for i, call := range extracted.Calls {
 		observations[i] = db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)}
 	}
 	for _, sequence := range extracted.Sequences {
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
+	}
+	// File history needs the patch outcome on every file, but only the
+	// provider call owns repeat and sequence markers.
+	if len(rows) > len(extracted.Calls) {
+		next := 0
+		for i, row := range rows {
+			if row.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+				continue
+			}
+			if !signals.IsAdditionalFile(rows, i) {
+				next++
+			} else if next > 0 {
+				observations = append(observations, db.ToolObservation{MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex, Outcome: observations[next-1].Outcome})
+			}
+		}
 	}
 	return observations
 }
