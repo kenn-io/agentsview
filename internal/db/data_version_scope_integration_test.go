@@ -848,11 +848,6 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	assert.False(t, needsSync)
 }
 
-func TestLateMessageUpgradeScope(t *testing.T) {
-	require.GreaterOrEqual(t, db.CurrentDataVersion(), 241)
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp}, db.ScopedDataVersionProviders(240, 241))
-}
-
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
@@ -2844,7 +2839,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
 			before, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
-			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gptme", Project: "notes"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
 			unaffected, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)

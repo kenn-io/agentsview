@@ -2989,7 +2989,7 @@ func identifyIncomingPins(pins []savedPin, incoming []Message) {
 			pin = legacy[m.Ordinal]
 			same = pin != nil && extendsPinnedReply(*pin, m.Content, incoming)
 		}
-		if same && pin.role == m.Role {
+		if same && pin != nil && pin.role == m.Role {
 			pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 		}
 	}

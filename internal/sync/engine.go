@@ -13377,9 +13377,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		}
 	} else {
-		if revisesEarlierMessages(agent) {
-			return e.reconcileRevisedHistory(ctx, candidate, prior, options)
-		}
 		switch agent {
 		case parser.AgentFx:
 			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
@@ -13544,60 +13541,11 @@ func (e *Engine) reconcileProviderHistoryContext(
 // messages it already wrote: Gemini completes a reply by repeating its ID,
 // and the others attach tool results to earlier calls.
 func revisesEarlierMessages(agent parser.AgentType) bool {
-	switch agent {
-	case parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
+	return slices.Contains([]parser.AgentType{
+		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
-		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp:
-		return true
-	}
-	return false
-}
-
-// reconcileRevisedHistory keeps the stored messages when the source parses to
-// fewer messages than are stored, or shrank without adding any. The rest of the
-// session updates.
-func (e *Engine) reconcileRevisedHistory(
-	ctx context.Context, candidate ingest.Candidate,
-	prior *ingest.PriorSession, options ingest.ContentOptions,
-) (ingest.HistoryResult, error) {
-	store := e.historyStore()
-	stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-	if err != nil {
-		return ingest.HistoryResult{}, err
-	}
-	if stored == nil {
-		return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
-	}
-	messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
-	if err != nil {
-		return ingest.HistoryResult{}, err
-	}
-	shrunk := stored.FileSize != nil && candidate.Parsed.Session.File.Size < *stored.FileSize
-	if len(candidate.Messages) >= len(messages) && (!shrunk || len(candidate.Messages) > stored.MessageCount) {
-		return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
-	}
-	log.Printf("preserve %s %s: source looks incomplete (%d stored messages, %d parsed messages)",
-		candidate.Parsed.Session.Agent, candidate.Session.ID, len(messages), len(candidate.Messages))
-	candidate.Messages = messages
-	// Counts and totals come from the stored session: usage-only storage holds
-	// fewer rows than it counts. The larger file size stays, so parsing the
-	// shortened file again does not replace the stored messages.
-	s := &candidate.Session
-	s.MessageCount, s.UserMessageCount, s.FileSize = stored.MessageCount, stored.UserMessageCount, largerFileSize(stored.FileSize, s.FileSize)
-	s.TotalOutputTokens, s.HasTotalOutputTokens = stored.TotalOutputTokens, stored.HasTotalOutputTokens
-	s.PeakContextTokens, s.HasPeakContextTokens = stored.PeakContextTokens, stored.HasPeakContextTokens
-	candidate.Parsed.Session.CountsAuthoritative = true
-	if err := ingest.ApplySessionMessageDerivedFieldsContext(ctx, s, messages, true); err != nil {
-		return ingest.HistoryResult{}, err
-	}
-	return ingest.HistoryResult{Candidate: candidate, Action: ingest.HistoryMerge}, nil
-}
-
-func largerFileSize(stored, parsed *int64) *int64 {
-	if stored != nil && (parsed == nil || *stored > *parsed) {
-		return stored
-	}
-	return parsed
+		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+	}, agent)
 }
 
 type visualStudioCopilotArchiveReconcile struct {
