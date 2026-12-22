@@ -685,7 +685,9 @@ func looksLikePEMHeaderStart(body string) bool {
 // interrupted, and they can arrive later from machines still running old
 // binaries, so they must read as stale by value everywhere; a one-time
 // local migration could not invalidate either case.
-const rulesAlgorithmVersion = 7
+//
+// v8: scan decoded JSON strings in tool inputs.
+const rulesAlgorithmVersion = 8
 
 // Verify reports whether the named rule still produces a finding at exactly
 // [start:end) within source. Used by --reveal to confirm a stored finding's
@@ -736,7 +738,7 @@ func ActiveRulesVersions() []string {
 }
 
 // supersededRulesVersions are the stamps of shipped scans (full and definite)
-// at rulesAlgorithmVersion = 5, 6, and 7. A later binary whose rules differ may
+// at rulesAlgorithmVersion = 5 through 8. A later binary whose rules differ may
 // replace their findings and loses none. A scan backfill skips the stamp this
 // binary writes, so listing it here changes nothing until the rules change.
 // Append the new full and definite hashes whenever the rules change; the
@@ -751,6 +753,9 @@ var supersededRulesVersions = []string{
 	// v7 full, then definite.
 	"bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93",
 	"e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14",
+	// v8 full, then definite.
+	"b4672efd2bc98e33fc67385507c51c8656132262c0ec1da9d94ae7338bd465d7",
+	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
 }
 
 // ReplaceableRulesVersions are the stamps whose findings a full scan may

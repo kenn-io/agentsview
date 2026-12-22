@@ -66,3 +66,22 @@ func TestScanSecretsFromMessagesParallelKeepsFieldPositions(t *testing.T) {
 	}, got)
 	assert.Equal(t, 4, definite)
 }
+
+func TestScanSecretsFromMessagesEscapedToolInput(t *testing.T) {
+	const aws = "AKIAQ7XK2MZP4RTV9WBN"
+	const pat = "ghp_q7Xk2mZp4rTv9WbNc3Ld8Fg1Hj5Ks6Yu0Ea2"
+	const input = `{"content":"A=1\n` + aws + `\n` + pat + `","args":["\u0041KIAQ7XK2MZP4RTV9WBN"]}`
+	msgs := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: input}}}}
+	for _, scan := range []func(string) []secrets.Match{secrets.ScanDefinite, secrets.Scan} {
+		found, count := ingest.ScanSecretsFromMessages(db.Session{}, msgs, scan)
+		require.Equal(t, 3, count)
+		require.Len(t, found, 3)
+		for i, want := range []string{aws, pat, `\u0041KIAQ7XK2MZP4RTV9WBN`} {
+			assert.Equal(t, want, input[found[i].MatchStart:found[i].MatchEnd])
+			assert.Equal(t, i, found[i].MatchIndex)
+			value, ok := secrets.RevealToolInput(input, found[i].RuleName, found[i].MatchStart, found[i].MatchEnd)
+			require.True(t, ok)
+			assert.Equal(t, []string{aws, pat, aws}[i], value)
+		}
+	}
+}

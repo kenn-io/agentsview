@@ -327,7 +327,7 @@ func ScanSecretsFromMessages(
 	}
 	matches := make([][]secrets.Match, len(items))
 	forEachLarge(len(items), func(i int) int { return len(items[i].content) }, func(i int) {
-		matches[i] = scan(items[i].content)
+		matches[i] = secrets.ScanField(items[i].location, items[i].content, scan)
 	})
 	findings = make([]db.SecretFinding, 0)
 	for i, item := range items {

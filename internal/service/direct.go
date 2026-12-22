@@ -1811,6 +1811,13 @@ func (b *directBackend) revealFinding(
 	if err != nil || !ok {
 		return secretSourceChanged
 	}
+	if f.LocationKind == "tool_input" {
+		value, ok := secrets.RevealToolInput(src, f.RuleName, f.MatchStart, f.MatchEnd)
+		if !ok {
+			return secretSourceChanged
+		}
+		return value
+	}
 	if !secrets.Verify(f.RuleName, src, f.MatchStart, f.MatchEnd) {
 		return secretSourceChanged
 	}
