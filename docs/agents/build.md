@@ -11,6 +11,12 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
+Windows lint checks only what the Linux lint job cannot: files that build on
+Windows but not on Linux, and the lint setup. A pull request runs it when
+`scripts/windows-lint-needed.sh` finds such a change. Pushes to `main` always run
+it, which also catches a Windows-only file that a change elsewhere made
+unused.
+
 ## Merge queue checks
 
 Every PR runs the full CI suite before it can join the merge queue, and every
