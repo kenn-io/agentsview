@@ -47,22 +47,36 @@ Read this file before adding or changing tests.
   Windows runs unless `CI=true`. `AGENTSVIEW_TEST_WILDCARD_LISTEN=1` enables
   these tests; `0` skips them on every platform.
 
+### Parallel tests
+
+Call `t.Parallel()` in every test that does not change something the whole
+process shares. CI runners have three or four CPUs, and a serial test leaves the
+others idle. These changes keep a test serial:
+
+- `t.Setenv`, `t.Chdir`, or a helper that calls them, such as
+  `testutil.IsolateGit`
+- replacing a package variable, `http.DefaultTransport`, `os.Args`, or
+  `time.Local`, or calling a setter such as `db.SetUserAutomationPrefixes`
+- reading the state of the whole process, such as its goroutines, memory, or a
+  trace
+
+Pass configuration in instead of changing the environment.
+`config.From(environ.Of(vars))` loads configuration from a fixed set of
+variables, so tests that use it can run in parallel.
+
 ### testpool
 
-`t.Setenv`, `t.Chdir`, and replaced package variables rule out `t.Parallel`, so
-`go test` runs most tests in packages such as `cmd/agentsview` and `internal/db`
-one at a time. CI runs those packages with `internal/testutil/cmd/testpool`. It
-builds each test binary once and runs batches of tests in several processes at a
-time:
+Most `cmd/agentsview` tests still change the environment or package variables.
+CI runs that package with `internal/testutil/cmd/testpool`, which builds the
+test binary once and runs batches of tests in several processes at a time:
 
 ```bash
-go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/db
+go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview
 ```
 
 The output is `go test -json` events, which `gotestsum --raw-command` can print.
-Batches run at the same time on one machine, so a test must not use a fixed port
-or a fixed path outside `t.TempDir()`. The seed that CI prints as `-shuffle`
-reproduces the same batches when `-p` also matches.
+The seed that CI prints as `-shuffle` reproduces the same batches when `-p` also
+matches.
 
 For ClickHouse read tests that need the standard populated mirror, use
 `newClonedReadStore(t)`. Choose the fixture for each test using the

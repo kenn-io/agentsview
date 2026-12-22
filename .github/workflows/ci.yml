@@ -10,8 +10,9 @@ env:
   # Tests run in random order, seeded by the run ID so a rerun keeps the order.
   # To reproduce a failure, pass the -shuffle value from the step log to go test.
   GOFLAGS: -trimpath -shuffle=${{ github.run_id }}
-  # Packages whose tests run one at a time under go test go through testpool,
-  # which spreads them over several processes. See docs/agents/testing.md.
+  # Most CLI tests still change process-wide state, so they cannot run in
+  # parallel. testpool spreads them over several processes. See
+  # docs/agents/testing.md.
   TESTPOOL: go run ./internal/testutil/cmd/testpool -shuffle=${{ github.run_id }} -tags=fts5
 
 on:
@@ -460,7 +461,7 @@ jobs:
         shell: bash
         run: |
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/sync ./internal/server
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview
         env:
           CGO_ENABLED: "1"
 
@@ -468,7 +469,7 @@ jobs:
         if: ${{ !cancelled() && matrix.testSet == 'linux' }}
         shell: bash
         run: |
-          packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
+          packages="$(go list -tags fts5 ./... | grep -vE '/cmd/(agentsview|perfsim)$')"
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-other.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
         env:
@@ -497,14 +498,17 @@ jobs:
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
 
       - name: Run other Go tests (Windows)
-        if: ${{ !cancelled() && matrix.testSet == 'windows-other' }}
+        if: ${{ !cancelled() && (matrix.testSet == 'windows-pool' || matrix.testSet == 'windows-other') }}
         shell: pwsh
         run: |
-          $packages = @(go list -tags fts5 ./...)
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The pooled steps and the other Windows job run these packages.
-          $packages = $packages -notmatch '/(cmd/(agentsview|perfsim)|internal/(archivesource|artifact|capture|db|parser|rawarchive|rawwatch|remotesync|server|sync))$'
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/windows-other.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+          $packages = '${{ matrix.packages }}'
+          if ($packages -eq '') {
+            # The other Windows job runs the packages left out here.
+            $all = @(go list -tags fts5 ./...)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $packages = ($all -notmatch '/(cmd/(agentsview|perfsim)|internal/(archivesource|artifact|capture|db|rawarchive|rawwatch|remotesync))$') -join ' '
+          }
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.testSet }}.json --packages $packages -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
@@ -630,7 +634,13 @@ jobs:
 
       - name: Run pooled Go tests (macOS)
         if: runner.os == 'macOS'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview
+        env:
+          CGO_ENABLED: "1"
+
+      - name: Run archive, signing, and volume identity tests (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-other.json --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
         env:
           CGO_ENABLED: "1"
 
@@ -718,12 +728,12 @@ jobs:
             name: windows-latest, CLI, Database, and raw archive
             testSet: windows-pool
             timeout: 40
-            pool: ./cmd/agentsview ./internal/db ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
+            pool: ./cmd/agentsview
+            packages: ./internal/db ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
           - os: windows-latest
             name: windows-latest, Sync, Server, and other packages
             testSet: windows-other
             timeout: 40
-            pool: ./internal/sync ./internal/server ./internal/parser
           - os: windows-latest
             name: windows-latest
             testSet: lint
@@ -751,10 +761,11 @@ jobs:
         include:
           - name: CLI and Server
             suite: race-cli-server
-            pool: ./cmd/agentsview ./internal/server
+            pool: ./cmd/agentsview
+            packages: ./internal/server
           - name: Database and Sync
             suite: race-db-sync
-            pool: ./internal/db ./internal/sync
+            packages: ./internal/db ./internal/sync
           - name: Other packages
             suite: race-other
             testSet: other
@@ -798,9 +809,15 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
-      - name: Run ${{ matrix.name }} tests (race detector)
+      - name: Run pooled Go tests (race detector)
         if: matrix.pool != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --raw-command -- $TESTPOOL -race ${{ matrix.pool }}
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-pool.json --raw-command -- $TESTPOOL -race ${{ matrix.pool }}
+        env:
+          CGO_ENABLED: "1"
+
+      - name: Run ${{ matrix.name }} tests (race detector)
+        if: ${{ !cancelled() && matrix.packages != '' }}
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.packages }}" -- -tags "fts5" -race -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
