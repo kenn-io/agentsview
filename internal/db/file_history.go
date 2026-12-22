@@ -83,7 +83,15 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, CASE WHEN tc.category = 'PatchFile' THEN 'Edit' ELSE tc.category END, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+	// Extra files follow their provider call, which owns the observed outcome.
+	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, CASE WHEN tc.category = 'PatchFile' THEN 'Edit' ELSE tc.category END, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(
+		CASE WHEN tc.category = 'PatchFile' THEN (
+			SELECT owner.observed_outcome FROM tool_calls owner
+			WHERE owner.message_id = tc.message_id AND owner.call_index < tc.call_index
+			  AND owner.category <> 'PatchFile'
+			ORDER BY owner.call_index DESC LIMIT 1
+		) ELSE tc.observed_outcome END, 'unknown')
+		FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
 	query += filePathSearchClause(name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {

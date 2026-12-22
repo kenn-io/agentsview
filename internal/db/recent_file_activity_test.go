@@ -311,6 +311,9 @@ func TestMultiFilePatchActivity(t *testing.T) {
 		{SessionID: "patch", ToolName: "apply_patch", Category: "PatchFile", FilePath: "/w/b", CallIndex: 1},
 	}
 	insertMessages(t, d, msg)
+	hidden, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Category: "PatchFile"})
+	require.NoError(t, err)
+	assert.Empty(t, hidden.Files)
 	for _, category := range []string{"", "Edit"} {
 		activity, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Category: category})
 		require.NoError(t, err)
@@ -320,10 +323,26 @@ func TestMultiFilePatchActivity(t *testing.T) {
 			assert.Equal(t, "Edit", file.Calls[0].Category)
 		}
 	}
-	history, err := d.FileHistory(ctx, FileHistoryParams{Path: "/w/b", WritesOnly: true})
+	history, err := d.FileHistory(ctx, FileHistoryParams{Path: "/w/b", WritesOnly: true, Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, 1, history.EditCount)
 	tools, err := d.GetAnalyticsTools(ctx, AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, tools.TotalCalls)
+}
+
+func TestFailedPatchFileHistory(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "failed", "project")
+	msg := asstMsgAt("failed", 0, "[Patch]", "2024-06-01T09:00:00Z")
+	msg.HasToolUse = true
+	msg.ToolCalls = []ToolCall{
+		{SessionID: "failed", ToolName: "apply_patch", Category: "Edit", FilePath: "/w/a", ObservedOutcome: new("errored")},
+		{SessionID: "failed", ToolName: "apply_patch", Category: "PatchFile", FilePath: "/w/b", CallIndex: 1},
+	}
+	insertMessages(t, d, msg)
+	history, err := d.FileHistory(t.Context(), FileHistoryParams{Path: "/w/b", WritesOnly: true, Limit: 10})
+	require.NoError(t, err)
+	assert.Zero(t, history.EditCount)
+	assert.Empty(t, history.Calls)
 }

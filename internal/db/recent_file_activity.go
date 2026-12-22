@@ -192,6 +192,8 @@ func fileCategoryClause(category string, b *QueryBuilder) string {
 	switch category {
 	case "":
 		return "tc.category IN ('Edit','Write','PatchFile')"
+	case "PatchFile":
+		return "1 = 0"
 	case "Edit":
 		return "tc.category IN ('Edit','PatchFile')"
 	default:

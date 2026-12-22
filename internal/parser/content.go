@@ -495,7 +495,7 @@ func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 	var expanded []ParsedToolCall
 	start := 0
 	for i, call := range calls {
-		if call.ToolName != "apply_patch" {
+		if call.ToolName != "apply_patch" && !(field == "patchText" && call.ToolName == "patch") {
 			continue
 		}
 		files := extractPatchedFiles(gjson.Get(call.InputJSON, field).Str)

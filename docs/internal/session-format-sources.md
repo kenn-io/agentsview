@@ -2972,9 +2972,9 @@ fixtures retain this field; missing identities remain source-local.
 
 **Patch file paths (2026-12-22, issue #4345):** The v1 `apply_patch` tool
 [takes the patch in `patchText`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/services/site/src/docs/v1/content/tools.mdx#L194).
-Agentsview emits one tool call per file named in it. V2
+V2
 [names the tool `patch`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/tool/plugin/patch.ts#L20)
-with the same field; Agentsview leaves those calls whole, without a `file_path`.
+with the same field. AgentsView records every file named in either version’s patch.
 
 **V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
 `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
