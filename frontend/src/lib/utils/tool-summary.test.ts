@@ -193,11 +193,15 @@ describe("summarizeToolCall", () => {
     });
 
     it("counts a blank line in an Edit", () => {
-      expect(summarizeToolCall(call({
-        tool_name: "Edit",
-        category: "Edit",
-        input_json: JSON.stringify({ file_path: "main.go", old_string: "\n", new_string: "" }),
-      }))).toBe("main.go (+0 -1)");
+      expect(
+        summarizeToolCall(
+          call({
+            tool_name: "Edit",
+            category: "Edit",
+            input_json: JSON.stringify({ file_path: "main.go", old_string: "\n", new_string: "" }),
+          }),
+        ),
+      ).toBe("main.go (+0 -1)");
     });
 
     it("treats an empty old_string (insertion) as -0", () => {

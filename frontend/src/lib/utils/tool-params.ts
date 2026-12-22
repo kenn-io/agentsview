@@ -258,7 +258,9 @@ export function generateFallbackContent(toolName: string, params: Params): strin
       const newText = paramText(newStr ?? "");
       const oldLines = editLines(oldText);
       const newLines = editLines(newText);
-      lines.push(`@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`);
+      lines.push(
+        `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
+      );
       for (const l of oldLines) lines.push(`-${l}`);
       for (const l of newLines) lines.push(`+${l}`);
       if (lines.length > MAX_DIFF_LINES) {
