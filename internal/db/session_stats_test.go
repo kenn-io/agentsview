@@ -3223,14 +3223,23 @@ func TestOutcomeStatsNamesRepoWithoutAuthorEmail(t *testing.T) {
 
 func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 	skipIfNoGit(t)
-	for _, linked := range []bool{false, true} {
-		t.Run(fmt.Sprintf("linked=%t", linked), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		linked, noOrigin bool
+		active           int
+	}{
+		{name: "clones", active: 1},
+		{name: "distinct origins", noOrigin: true, active: 2},
+		{name: "linked", linked: true, active: 1},
+		{name: "linked without origin", linked: true, noOrigin: true, active: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			main := filepath.Join(t.TempDir(), "main")
 			statsInitRepoAt(t, main)
 			statsCommitFile(t, main, "base.txt", "base\n", "base")
 			other := filepath.Join(t.TempDir(), "feature")
-			if linked {
+			if tc.linked {
 				statsRunGit(t, main, nil, "worktree", "add", "-b", "feature", other)
 			} else {
 				statsRunGit(t, main, nil, "clone", "--quiet", main, other)
@@ -3240,7 +3249,9 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 			statsCommitFile(t, main, "main.txt", "one\ntwo\n", "main work")
 			statsCommitFile(t, other, "feature.txt", "feature\n", "feature work")
 			for i, repo := range []string{main, other} {
-				statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				if !tc.noOrigin {
+					statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				}
 				insertSessionFixture(t, d, sessionFixture{
 					id: fmt.Sprintf("checkout-%d", i), agent: "claude", userMsgs: 1,
 					startedAt: hoursAgo(1), cwd: repo,
@@ -3255,8 +3266,15 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				stats, err := d.GetSessionStats(t.Context(), filter)
 				require.NoError(t, err)
 				require.NotNil(t, stats.OutcomeStats)
-				assert.Equal(t, &StatsOutcomeStats{ReposActive: 1, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
+				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
+			var entries int
+			require.NoError(t, d.rawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
+			wantLogs := 2
+			if tc.linked {
+				wantLogs = 1
+			}
+			assert.Equal(t, wantLogs, entries, "one branch log per clone")
 		})
 	}
 }

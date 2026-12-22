@@ -60,7 +60,7 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 }
 
 func TestWorkBuddyVersionUpgrade(t *testing.T) {
-	for _, prev := range []int{238, 244} {
+	for _, prev := range []int{238, 245} {
 		t.Run(strconv.Itoa(prev), func(t *testing.T) {
 			testWorkBuddyVersionUpgrade(t, prev)
 		})
