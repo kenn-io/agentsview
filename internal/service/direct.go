@@ -1317,7 +1317,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok {
+		if result, ok := sides.Side(dimension, values); ok && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)

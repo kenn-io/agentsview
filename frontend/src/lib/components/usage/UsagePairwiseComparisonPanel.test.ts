@@ -320,39 +320,9 @@ describe("UsagePairwiseComparisonPanel", () => {
   ] as const)(
     "shows a zero cost as Unpriced only when marked: $side side, $mark",
     async ({ side, mark }) => {
-      const summary = usageSummary();
-      if (mark === "model") {
-        summary.daily = [
-          {
-            date: "2024-01-01",
-            inputTokens: 200,
-            outputTokens: 100,
-            cacheCreationTokens: 0,
-            cacheReadTokens: 0,
-            totalCost: testMoney(0),
-            modelsUsed: [],
-            projectBreakdowns: [],
-            agentBreakdowns: [],
-            branchBreakdowns: [],
-            machineBreakdowns: [],
-            modelBreakdowns: [
-              {
-                modelName: "claude-sonnet-4-20250514",
-                inputTokens: 200,
-                outputTokens: 100,
-                cacheCreationTokens: 0,
-                cacheReadTokens: 0,
-                cost: testMoney(0),
-                unpriced: true,
-              },
-            ],
-          },
-        ];
-      } else if (mark === "project") {
-        summary.projectTotals[1]!.unpriced = true;
-      }
-      usage.summary = summary;
+      usage.summary = usageSummary();
       const comparison = pairwiseComparison();
+      comparison[side].unpriced = mark !== "nothing";
       comparison[side].totalCost = testMoney(0);
       comparison[side].costPerSession = testMoney(0);
       usage.pairwiseComparison = comparison;

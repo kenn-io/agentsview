@@ -98,13 +98,8 @@
 
   // Zero cost with a missing price is unknown, not free.
   function unpricedSide(side: "left" | "right"): boolean {
-    if (usage.pairwiseComparison?.[side].totalCost.microdollars !== 0) return false;
-    const { dimension, value } = usage.pairwiseSelection[side];
-    return dimension === "project"
-      ? !!usage.summary?.projectTotals.some((p) => p.project_key === value && p.unpriced)
-      : !!usage.summary?.daily.some((day) =>
-          day.modelBreakdowns?.some((b) => b.modelName === value && b.unpriced),
-        );
+    const result = usage.pairwiseComparison?.[side];
+    return result?.totalCost.microdollars === 0 && !!result.unpriced;
   }
 
   const rows = $derived.by((): MetricRow[] => {

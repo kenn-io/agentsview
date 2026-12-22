@@ -634,7 +634,8 @@ func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, 150, result.Right.TotalTokens)
-		assert.EqualValues(t, 2*(i+1), store.reads.Load())
+		assert.True(t, result.Left.Unpriced)
+		assert.EqualValues(t, 3*(i+1), store.reads.Load())
 		assert.EqualValues(t, i+1, store.filtered.Load())
 	}
 }

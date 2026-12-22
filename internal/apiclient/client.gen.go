@@ -36012,6 +36012,7 @@ type ServiceUsagePairwiseComparisonSide struct {
 	TokensPerSession    *float64    `json:"tokensPerSession,omitempty"`
 	TotalCost           MoneyMoney  `json:"totalCost"`
 	TotalTokens         int64       `json:"totalTokens"`
+	Unpriced            *bool       `json:"unpriced,omitempty"`
 	Value               *string     `json:"value,omitempty"`
 }
 

@@ -45,6 +45,17 @@ func (db *DB) getDailyUsageUncached(
 	if err != nil {
 		return DailyUsageResult{}, err
 	}
+	// Day totals omit reasoning tokens. Only an otherwise empty group
+	// needs the full rollups to distinguish reasoning-only usage from zero.
+	for _, group := range facts.Groups {
+		if group.SessionID == usageDayTotalsSessionID && !group.hasTokens() {
+			snapshot, facts, resolver, err = db.queryUsageRollups(ctx, filter, usageQueryKindToken, true, 0)
+			if err != nil {
+				return DailyUsageResult{}, err
+			}
+			break
+		}
+	}
 	result, err := db.assembleDailyUsageFacts(ctx, filter, facts, resolver)
 	result.CatchingUp = snapshot.catchingUp
 	return result, err

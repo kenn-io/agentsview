@@ -8825,6 +8825,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
         value:
           type: string
       required:

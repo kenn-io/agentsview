@@ -487,6 +487,7 @@ type UsageSummaryResult struct {
 // UsagePairwiseComparisonSide holds aggregate and derived
 // metrics for one side of a pairwise comparison.
 type UsagePairwiseComparisonSide struct {
+	Unpriced            bool         `json:"unpriced,omitempty,omitzero"`
 	Dimension           string       `json:"dimension,omitempty"`
 	Value               string       `json:"value,omitempty"`
 	TotalCost           money.Money  `json:"totalCost"`
@@ -993,6 +994,7 @@ func usagePairwiseSideFromResult(
 ) (UsagePairwiseComparisonSide, error) {
 	total := r.Totals
 	side := UsagePairwiseComparisonSide{
+		Unpriced:            len(r.UnpricedModels) > 0,
 		TotalCost:           total.TotalCost,
 		InputTokens:         total.InputTokens,
 		OutputTokens:        total.OutputTokens,
