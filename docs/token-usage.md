@@ -869,10 +869,9 @@ Until the next reported charge, in sessions with an added estimate:
 - Each day keeps its own cost. A shutdown's day gets the increase over the
   previous reported total. If a later total is lower, the earlier amounts are
   reduced to match it.
-- Models split each increase by how much Copilot's recorded charge for each
-  model grew. A usage row without a recorded model charge is weighted by its
-  token count instead: input, output, cache read, and cache write. If every
-  weight is zero, the split is even.
+- Models split each increase by the token count of each usage row: input,
+  output, cache read, and cache write. If every count is zero, the split is
+  even.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.
 - If a later reply's model has no price, session usage shows no cost and lists
