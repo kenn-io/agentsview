@@ -827,7 +827,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (241: reparse Pi-family tool results in place to retain explicit outcomes.)
 // (242: recover Kimi string prompts and mid-turn corrections.)
 // (243: recover OpenHands tool errors and rejection reasons.)
-// (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme.)
+// (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 244

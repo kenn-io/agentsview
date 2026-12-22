@@ -5505,7 +5505,13 @@ schemas keep their existing ordering behavior.
   `https://github.com/aws/amazon-q-developer-cli.git` at
   `15cc8f3cd18c4272925ce1c7053268eedff1ea0a`, but its pinned
   [conversation migration](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/database/sqlite_migrations/007_conversations_table.sql)
-  does not establish either Kiro generation. Useful independent format
+  does not establish either Kiro generation. For SQLite user turns, the
+  parser follows Amazon Q Developer CLI’s [message types](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/message.rs)
+  for `ToolUseResults`, `CancelledToolUses`, and the `Success` and `Error`
+  statuses. Its [shell tool](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/tools/execute/mod.rs#L150-L164)
+  returns `exit_status`, `stdout`, and `stderr` in a `Json` block.
+  No output from a current Kiro release was checked for these SQLite fields.
+  Useful independent format
   evidence can be cloned from `https://github.com/ingo-eichhorst/Irrlicht.git`
   at `12375a273a289c131a45b4fd3eb1ad6483b4e9d4`; see its pinned
   [Kiro JSONL parser](https://github.com/ingo-eichhorst/Irrlicht/blob/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/core/adapters/inbound/agents/kirocli/parser.go),
