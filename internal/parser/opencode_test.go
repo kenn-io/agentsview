@@ -1463,6 +1463,29 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 	}})
 }
 
+func TestParseOpenCodeDB_ToolResults(t *testing.T) {
+	sessions, err := parseOpenCodeAll("testdata/data-version-corpus/opencode/opencode-tools.db", "m")
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	require.Len(t, sessions[0].Messages, 2)
+	calls := sessions[0].Messages[1].ToolCalls
+	require.Len(t, calls, 2)
+	for i, want := range []string{"QUOKKA 12 passed", "WOMBAT permission denied"} {
+		events := calls[i].ResultEvents
+		require.Len(t, events, 2)
+		assert.Empty(t, events[0].Content)
+		assert.Equal(t, want, events[1].Content)
+	}
+}
+
+func TestOpenCodeToolResultWithoutTiming(t *testing.T) {
+	call := extractOpenCodeToolCall(t.Context(), `{"tool":"bash","callID":"build","state":{"status":"error","error":"permission denied"}}`, "")
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, "errored", call.ResultEvents[0].Status)
+	assert.Equal(t, "permission denied", call.ResultEvents[0].Content)
+	assert.True(t, call.ResultEvents[0].Timestamp.IsZero())
+}
+
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
@@ -1647,12 +1670,14 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 		tool        string
 		state       string
 		wantErrored bool
+		wantContent string
 	}{
 		{
 			name:        "non-zero exit without exit-status text",
 			tool:        "bash",
 			state:       `{"input":{"command":"build"},"output":"error: command failed","metadata":{"exit":1}}`,
 			wantErrored: true,
+			wantContent: "error: command failed",
 		},
 		{
 			name:        "non-zero exit with empty output",
@@ -1716,6 +1741,7 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 			}
 			require.Len(t, ast.ToolCalls[0].ResultEvents, 1, "result events len")
 			assertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
+			assert.Equal(t, tt.wantContent, ast.ToolCalls[0].ResultEvents[0].Content)
 		})
 	}
 }
