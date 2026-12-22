@@ -174,3 +174,41 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	require.NotNil(t, shifted.FilePath)
 	assert.Equal(t, parser.AiderVirtualPath(historyPath, 1), *shifted.FilePath)
 }
+
+func TestAiderReparseKeepsPinnedReplyFragmentInTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
+	require.NoError(t, os.WriteFile(path, []byte(start+"\n#### Step 1  \nWrap the call.\n"), 0o644))
+	rawID, ok := parser.AiderRawIDAt(path, 0)
+	require.True(t, ok)
+	id := "aider:" + rawID
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:   "test-machine",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	old, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, old, 4)
+	_, err = database.PinMessage(ctx, id, old[3].ID, new("keep this note"))
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte(start+"#### Step 1\nWrap the call.\n"), 0o644))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	active, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, active, 2)
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1)
+	pins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 3, pins[0].Ordinal)
+	assert.Equal(t, new("keep this note"), pins[0].Note)
+}

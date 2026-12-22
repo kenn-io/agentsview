@@ -726,12 +726,12 @@ func TestAiderTrailingWhitespaceHeaderKeepsOneIdentity(t *testing.T) {
 
 func TestParseAiderPromptLines(t *testing.T) {
 	const reply = "Plan:\n#### Step 1\n```\n####\n#### banner \n```"
-	msgs, _ := parseAiderTurns("#### <blank>  \r\n> Ready\n#### explain  \n#### this  \n" + reply)
+	msgs, _ := parseAiderTurns("#### <blank>  \r\n> Ready\n\n#### explain  \n#### <blank>  \n#### this  \n" + reply)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, RoleUser, msgs[0].Role)
 	assert.Empty(t, msgs[0].Content)
 	assert.Equal(t, RoleUser, msgs[2].Role)
-	assert.Equal(t, "explain\nthis", msgs[2].Content)
+	assert.Equal(t, "explain\n<blank>\nthis", msgs[2].Content)
 	assert.Equal(t, RoleAssistant, msgs[3].Role)
 	assert.Equal(t, reply, msgs[3].Content)
 }

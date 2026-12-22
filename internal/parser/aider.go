@@ -250,7 +250,7 @@ func pushUniqueAider(v []string, s string) []string {
 //
 //   - "#### <text>  "               -> user channel.
 //   - "> " (or a bare ">")          -> tool channel.
-//   - blank lines                   -> continue the current channel.
+//   - empty lines                   -> end user input.
 //   - everything else               -> assistant channel (the default).
 //
 // A message is emitted whenever the channel switches. Tool output is
@@ -263,7 +263,6 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 	const (
 		chanNone = iota
 		chanUser
-		chanBlank
 		chanAssistant
 		chanTool
 	)
@@ -285,12 +284,15 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 		buf = buf[:0]
 		// Keep empty user turns (Aider writes "<blank>" for empty input);
 		// drop empty assistant/tool noise.
-		if text == "" && curChan != chanUser && curChan != chanBlank {
+		if text == "" && curChan != chanUser {
 			return
 		}
 		role := RoleAssistant
-		if curChan == chanUser || curChan == chanBlank {
+		if curChan == chanUser {
 			role = RoleUser
+			if text == "<blank>" {
+				text = ""
+			}
 		}
 		// Tool output stays visible as assistant text because aider has no
 		// tool-call IDs to pair on, but it is marked so storage policies
@@ -318,10 +320,6 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 		case strings.HasPrefix(line, "#### ") && strings.HasSuffix(line, "  "):
 			lineChan = chanUser
 			content = strings.TrimRight(line[len("#### "):], " \t")
-			if content == "<blank>" {
-				lineChan = chanBlank
-				content = ""
-			}
 		case strings.HasPrefix(line, "> "):
 			lineChan = chanTool
 			content = line[len("> "):]
@@ -333,7 +331,10 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 		case line == ">":
 			lineChan = chanTool
 		case strings.TrimSpace(line) == "":
-			// blank: continue the current channel.
+			if line == "" && curChan == chanUser {
+				flush()
+				curChan = chanNone
+			}
 			if curChan != chanNone {
 				buf = append(buf, "")
 			}
@@ -343,7 +344,7 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 			content = line
 		}
 
-		if lineChan != curChan || lineChan == chanBlank {
+		if lineChan != curChan {
 			flush()
 			curChan = lineChan
 		}

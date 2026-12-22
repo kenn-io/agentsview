@@ -1,11 +1,11 @@
 {
   "version": 241,
   "bump": true,
-  "digest": "dff4c772a738bc2f2eef2b219cbabf61212cea8a33f52f69b8a603a08a2c81c0",
+  "digest": "c7a63805c3ab3d3fe3e9554748f3eb2446cb39da0ac8586382f0baaf68b8ed70",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
-      "prompts/.aider.chat.history.md": "4606cf6c65c62ab3037960a2c3650a4e0be60f974cb429e58f41cfcd8419dae4"
+      "prompts/.aider.chat.history.md": "35a8cd7374c348a2f61011319d938f9025842d51079542f73ef6eadf9c16d007"
     },
     "amp": {
       "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "492cf3f0b17e0c77be48f45903d445512a6eb1f2f278ab29cb58676122e056f1"
