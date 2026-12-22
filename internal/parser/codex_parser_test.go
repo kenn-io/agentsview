@@ -4583,3 +4583,25 @@ func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
 	assert.Equal(t, 500, msgs[1].OutputTokens)
 	assert.Empty(t, msgs[2].TokenUsage)
 }
+
+func TestCodexHostedToolCalls(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T01-00-00-12345678-1234-4234-8234-123456789abd.jsonl")
+	require.NoError(t, err)
+	session, msgs := runCodexParserTest(t, "test.jsonl", string(data), false)
+	assert.Contains(t, session.ID, "12345678-1234-4234-8234-123456789abd")
+	require.Len(t, msgs, 4)
+	for i, want := range []struct{ name, id, text string }{
+		{"web_search", "web", "fts syntax"},
+		{"local_shell", "cmd", "git status"},
+		{"tool_search", "tools", "lookup manual"},
+	} {
+		msg := msgs[i+1]
+		require.Len(t, msg.ToolCalls, 1)
+		call := msg.ToolCalls[0]
+		assert.Equal(t, want.name, call.ToolName)
+		assert.Equal(t, want.id, call.ToolUseID)
+		assert.Contains(t, msg.Content, want.text)
+		assert.Contains(t, call.InputJSON, want.text)
+		assert.NotContains(t, call.InputJSON, "private")
+	}
+}

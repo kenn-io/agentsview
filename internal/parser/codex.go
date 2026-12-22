@@ -576,7 +576,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	payload gjson.Result, ts time.Time,
 ) {
 	switch payload.Get("type").Str {
-	case "function_call", "custom_tool_call":
+	case "function_call", "custom_tool_call", "web_search_call", "local_shell_call", "tool_search_call":
 		b.handleFunctionCall(ctx, payload, ts)
 		return
 	case "function_call_output", "custom_tool_call_output":
@@ -1093,17 +1093,59 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	)
 }
 
+func codexCallFields(payload gjson.Result) (name, callID, category, inputJSON, content string) {
+	callID = strings.Clone(payload.Get("call_id").Str)
+	kind := payload.Get("type").Str
+	var detail string
+	switch kind {
+	case "web_search_call":
+		category = "Tool"
+		action := payload.Get("action")
+		inputJSON = strings.Clone(action.Raw)
+		var queries []string
+		if query := action.Get("query").Str; query != "" {
+			queries = append(queries, query)
+		}
+		for _, query := range action.Get("queries").Array() {
+			queries = append(queries, query.Str)
+		}
+		detail = strings.Join(queries, "\n")
+	case "local_shell_call":
+		category = "Bash"
+		var argv []string
+		for _, arg := range payload.Get("action.command").Array() {
+			argv = append(argv, arg.Str)
+		}
+		// Keep the command searchable without copying the shell environment.
+		detail = strings.Join(argv, " ")
+		input, _ := json.Marshal(map[string]string{"command": detail})
+		inputJSON = string(input)
+	case "tool_search_call":
+		category = "Tool"
+		inputJSON = extractCodexInputJSON(payload)
+		detail = gjson.Get(inputJSON, "query").Str
+	default:
+		name = strings.Clone(payload.Get("name").Str)
+		return name, callID, NormalizeToolCategory(name), extractCodexInputJSON(payload), formatCodexFunctionCall(name, payload)
+	}
+	name = strings.Clone(strings.TrimSuffix(kind, "_call"))
+	if callID == "" {
+		callID = strings.Clone(payload.Get("id").Str)
+	}
+	content = formatToolHeader(category, name)
+	if detail = firstNonEmpty(detail, inputJSON); detail != "" {
+		content += "\n" + detail
+	}
+	return name, callID, category, inputJSON, content
+}
+
 func (b *codexSessionBuilder) handleFunctionCall(
 	ctx context.Context, payload gjson.Result, ts time.Time,
 ) {
-	name := strings.Clone(payload.Get("name").Str)
+	name, callID, category, inputJSON, content := codexCallFields(payload)
 	if name == "" {
 		return
 	}
-	callID := strings.Clone(payload.Get("call_id").Str)
-
-	content := formatCodexFunctionCall(name, payload)
-	inputJSON := extractCodexInputJSON(payload)
 	skillName := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
 	waitAgentIDs := []string(nil)
 	outputName := name
@@ -1123,7 +1165,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	call := ParsedToolCall{
 		ToolUseID: callID,
 		ToolName:  name,
-		Category:  NormalizeToolCategory(name),
+		Category:  category,
 		InputJSON: inputJSON,
 		Rendering: content,
 		SkillName: skillName,
