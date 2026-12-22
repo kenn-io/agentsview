@@ -478,7 +478,7 @@ func isTrendWordRune(r rune) bool {
 		return syntax.IsWordChar(r)
 	}
 	return unicode.IsDigit(r) || (unicode.IsLetter(r) || isTrendCombiningMark(r)) &&
-		!strings.ContainsRune("ーｰﾞﾟ", r) && !unicode.In(r,
+		!strings.ContainsRune("ーｰﾞﾟ〆〼〱〲〳〴〵", r) && !unicode.In(r,
 		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Bopomofo,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
 		unicode.Javanese, unicode.Balinese, unicode.Buginese, unicode.Yi,

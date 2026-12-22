@@ -99,7 +99,7 @@ func TestCountTrendOccurrencesUnicodeBoundaries(t *testing.T) {
 		{"中文", "学习中文写作", 1},
 		{"かな", "ひらかなです", 1},
 		{"ไทย", "ภาษาไทยดี", 1},
-		{"API", "API를 スーパーAPI", 2},
+		{"API", "API를 スーパーAPI API〆切", 3},
 		{"API", "1️⃣API", 1},
 		{"API", "て\u3099API ﾃﾞAPI ✔️API", 3},
 		{"zur", "zur\u0308 zuru\u0308ck", 0},
