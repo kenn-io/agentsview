@@ -879,7 +879,7 @@
               aria-pressed={inRange(cell.idx)}
               aria-label={m.usage_chart_day_label({
                 date: tooltipDateLabel(point.date),
-                value: fmtYLabel(cell.total),
+                value: fmtTooltipValue(cell.total),
               })}
               onmouseenter={(event: MouseEvent) => showDayTip(event, cell.idx)}
               onmouseleave={hideTip}

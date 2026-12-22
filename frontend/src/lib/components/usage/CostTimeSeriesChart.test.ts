@@ -221,6 +221,20 @@ describe("CostTimeSeriesChart", () => {
     }
   });
 
+  it("announces a tiny daily cost independently of axis precision", async () => {
+    const entries = [dailyEntry(0), dailyEntry(1)];
+    for (const [index, cost] of [8_000, 1].entries()) {
+      entries[index]!.totalCost = { microdollars: cost };
+      entries[index]!.projectBreakdowns![0]!.cost = { microdollars: cost };
+    }
+    usage.summary = usageSummary(entries);
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelectorAll(".slot-hit")[1]?.getAttribute("aria-label")).toContain("<$0.01");
+    unmount(component);
+  });
+
   it.each([
     [0, "en", ["$0.00", "$0.01"]],
     [0, "fr", ["0,00 $US", "0,01 $US"]],
