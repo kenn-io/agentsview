@@ -665,7 +665,7 @@ func TestLocalFolderListingSummary(t *testing.T) {
 	out := captureStdout(t, func() {
 		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Target: t.TempDir()})
 	})
-	assert.Contains(t, out, "Sync complete:")
+	assert.Contains(t, out, "Sync incomplete: 3 sessions synced")
 	require.ErrorContains(t, err, "s3://bucket/sessions")
 	require.ErrorAs(t, err, new(sync.ListingError))
 }
