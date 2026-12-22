@@ -1093,16 +1093,16 @@ fixtures retain this field; missing identities remain source-local.
   including empty timeout statuses. They add no result event when `status` is
   absent, except when the output is plain text. Synthetic coverage in
   `TestParseCodexSession_FunctionCalls` and
-  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and an
-  in-place reparse for Codex at data version 164.
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
+  an in-place reparse for Codex at data version 164.
 
 - **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
   refuses a `spawn_agent` call or aborts a `wait_agent` call,
   `function_call_output.output` can be plain text giving the reason instead of
   a JSON object, as
   [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
-  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as
-  a normal tool result with no status or agent link. JSON results keep their
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
+  normal tool result with no status or agent link. JSON results keep their
   existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
   Open Interpreter sources in place. The corpus uses synthetic text.
   `TestParseCodexSession_FunctionCalls` covers the stored results, and
@@ -4341,11 +4341,11 @@ schemas keep their existing ordering behavior.
 - **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
   original timestamps on copied entries. When the parent named by
   `parentSession` or legacy `branchedFrom` has a readable session header,
-  Agentsview treats messages timestamped before the fork's header as copied:
-  it stores them with `source_type = 'inherited'` and no usage, and skips
-  copied usage entries. Otherwise copied entries keep their usage, since they
-  may be its only record. Other Pi-family agents are unaffected. Data version
-  241 reparses existing Pi sessions.
+  Agentsview treats messages timestamped before the fork's header as copied: it
+  stores them with `source_type = 'inherited'` and no usage, and skips copied
+  usage entries. Otherwise copied entries keep their usage, since they may be
+  its only record. Other Pi-family agents are unaffected. Data version 241
+  reparses existing Pi sessions.
 
 ## Prime Agent (`prime-agent`)
 

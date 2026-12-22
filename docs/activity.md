@@ -13,10 +13,9 @@ AgentsView builds the report from timestamped session activity and usage rows.
 By default, it includes one-shot and automated sessions, and you can narrow the
 results with the page controls.
 
-The CLI report follows the configured
-[default remote](/docs/configuration/#default-remote-reads). Use `--local`,
-`--server`, or `--server-token-file` to select a target. `--offline` selects the
-local archive unless a remote target is explicit.
+The CLI report follows the configured [default remote](/docs/configuration/#default-remote-reads).
+Use `--local`, `--server`, or `--server-token-file` to select a target.
+`--offline` selects the local archive unless a remote target is explicit.
 
 On a local archive, reopening an ended range reuses its finished report while
 later sessions sync. Changes to report sessions, matching Claude usage, pricing,
@@ -28,9 +27,9 @@ current time.
 
 The toolbar uses the shared range picker with calendar **Day**, **Week**,
 **Month**, and **Custom** selections. Activity opens to the current day. It
-adopts and publishes shared ranges only when **Settings > General > Link date
-ranges across pages** is enabled, and it does not adopt a shared range wider
-than Activity can represent.
+adopts and publishes shared ranges only when **Settings > General > Link
+date ranges across pages** is enabled, and it does not adopt a shared range
+wider than Activity can represent.
 
 ![Weekly Activity view](/docs/assets/generated/screenshots/activity-week.png)
 
@@ -111,10 +110,11 @@ their sources are unreadable. Historical worker repair can fail when sources are
 unreadable or deleted and archived rows, including replicas, lack worker
 evidence such as Claude SDK origin needed to distinguish workers from human SDK
 conversations or native Grok child-kind evidence omitted by older clients.
-Ambiguous rows keep their existing relationship. Usage-only archives do not keep
-prompt text. Each classification audit still marks sessions tagged `roborev` (as
-kind or entrypoint) as Automated. Other sessions keep their stored automation
-setting. AgentsView classifies new session data when it saves it.
+Ambiguous rows keep their existing relationship. Usage-only archives do not
+keep prompt text. Each classification audit still marks sessions tagged
+`roborev` (as kind or entrypoint) as Automated. Other sessions keep their
+stored automation setting. AgentsView classifies new session data when it
+saves it.
 
 The session count separates subagents from interactive and automated
 conversations. Every known subagent counts as Subagents, including scripted
@@ -135,15 +135,15 @@ scale. Bar height shows the bucket's combined concurrency peak, and each segment
 shows that class's count at the instant of that peak, so the segments always add
 up to the bar. The legend above the chart names the segments, and the label on
 the right gives the combined peak for the range. Interactive concurrency counts
-overlapping human-facing conversations and does not measure human attention. An
-interactive session also counts while a run it launched is active, including
-nested runs and runs that continue after the session's last message. The
-combined peak and bucket maximum include that waiting session. The launcher must
-match the Project, Agent, Machine, and Automation filters. A linked run can keep
-it active even when the run is excluded by those filters. Agent-minutes, cost,
-session counts, the sessions table, and bucket membership continue to use each
-session's own activity. Reporting exports use each session's own activity for
-concurrency as well.
+overlapping human-facing conversations and does not measure human attention.
+An interactive session also counts while a run it launched is active, including
+nested runs and runs that continue after the session's last message. The combined
+peak and bucket maximum include that waiting session.
+The launcher must match the Project, Agent, Machine, and Automation filters. A
+linked run can keep it active even when the run is excluded by those filters.
+Agent-minutes, cost, session counts, the sessions table, and bucket membership
+continue to use each session's own activity. Reporting exports use each session's
+own activity for concurrency as well.
 
 To see how often you send prompts, switch the chart to **User messages**. To see
 agent output, switch to **Assistant messages**. Both views count timestamped
@@ -156,9 +156,9 @@ subagent instructions. Assistant messages include all sessions selected by the
 page filters. Both counts exclude system entries, tool results, stop-hook
 replies, and T3 Code deliveries. Assistant messages can contain tool calls or
 thinking; they represent transcript messages, not completed turns. Messages
-without timestamps cannot appear on the chart. Hover over a bucket in either
-message view to compare both counts. A Claude fork marked with `forkedFrom`
-counts only the prompts it wrote itself.
+without timestamps cannot appear on the chart.
+Hover over a bucket in either message view to compare both counts. A Claude
+fork marked with `forkedFrom` counts only the prompts it wrote itself.
 
 ![Activity showing assistant-message frequency](/docs/assets/generated/screenshots/activity-message-frequency.png)
 
@@ -293,13 +293,13 @@ For flags and response shape, see
 version 9. By default, the report contains a bounded first page of sessions,
 `sessions_total`, `sessions_next_cursor`, and a signed `report_id` that ties
 later pages to the report. HTTP clients can pass `all_sessions=true` to return
-every session without `sessions_next_cursor` or `report_id`. The report does not
-include the old `intervals` array. The CLI and HTTP API share the same schema
-version and change together.
+every session without `sessions_next_cursor` or `report_id`. The report does
+not include the old `intervals` array. The CLI and HTTP API share the same
+schema version and change together.
 
 Version 9 counts interactive launchers while their runs work. Version 8
-separated interactive, subagent, and automated sessions in session counts,
-agent-minutes, costs, and concurrency. The three class counts sum to
+separated interactive, subagent, and automated sessions in session
+counts, agent-minutes, costs, and concurrency. The three class counts sum to
 `totals.sessions`, and total usage and cost accounting is unchanged. Buckets
 include independent `max_interactive_agents`, `max_subagent_agents`, and
 `max_automated_agents` values, while the `*_at_peak` fields describe the split
@@ -354,17 +354,16 @@ compatible. They cannot request later pages or consume progress.
 
 The activity report JSON, `agentsview report usage daily --json`, and
 `agentsview export sessions --format json|ndjson` are separate versioned
-outputs. Usage and activity already emitted `schema_version: 1` before 0.38, and
-the session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and 0.38.1
-emitted the substantially revised project-evidence shape while still reporting
-version 1. Version 2 corrected those markers, version 3 introduced exact
-microdollar money objects, and version 4 added resolved-model pricing provenance
-with complete request-pricing bands and application counts. Currently, usage
-daily JSON is version 6, session-summary export (`export sessions`) defaults to
-version 7 and offers version 8 with `--schema-version 8`, and the activity
-report is version 9. Do not treat transitional releases 0.38.0 and 0.38.1 as
-v1-compatible. Consumers should require the expected `schema_version` and ignore
-unknown additive fields.
+outputs. Usage and activity already emitted `schema_version: 1` before 0.38,
+and the session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and
+0.38.1 emitted the substantially revised project-evidence shape while still
+reporting version 1. Version 2 corrected those markers, version 3 introduced
+exact microdollar money objects, and version 4 added resolved-model pricing
+provenance with complete request-pricing bands and application counts. Currently,
+usage daily JSON is version 6, session-summary export (`export sessions`) defaults
+to version 7 and offers version 8 with `--schema-version 8`, and the activity report is version 9. Do not treat transitional
+releases 0.38.0 and 0.38.1 as v1-compatible. Consumers should require the
+expected `schema_version` and ignore unknown additive fields.
 
 The activity report includes the shared report-level `pricing` and `projects`
 blocks. `pricing.models` is keyed by reported model names, and each entry
