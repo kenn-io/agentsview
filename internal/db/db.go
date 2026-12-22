@@ -1906,6 +1906,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		err = ensureUsageIndexesLocked(ctx, d.getWriter())
 	}
 	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sourceFreshnessIndexSQL)
+	}
+	if err == nil {
 		err = d.ensureUsageEventsSchemaLocked(ctx, d.getWriter())
 	}
 	d.mu.Unlock()
@@ -5562,6 +5565,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

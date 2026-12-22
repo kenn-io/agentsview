@@ -7221,6 +7221,7 @@ func (e *Engine) syncAllLocked(
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
+	ctx = e.withStorageGateSnapshot(ctx, all)
 	// Promote pending scoped upgrades (CLI or startup) and sole-writer startup
 	// passes (soleArchiveWriter is only set for startup worker runs) to batched
 	// writes. WriteSessionBatchContext isolates per-session SQL errors via
@@ -11390,9 +11391,13 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 ) bool {
 	rowFound := false
 	snap := sourceFreshnessSnapshotFrom(ctx)
+	storageSnap, _ := ctx.Value(storageGateSnapshotKey{}).(*db.SourceFreshnessSnapshot)
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
+			project, dataVersion, active, ok = storageSnap.State(string(owned), lookupPath)
+		}
+		if !ok || !active {
 			if _, _, ok := e.db.GetFileInfoByAgentPath(ctx,
 				lookupPath, string(owned),
 			); !ok {

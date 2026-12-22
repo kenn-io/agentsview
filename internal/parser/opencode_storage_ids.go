@@ -1,61 +1,40 @@
-// ABOUTME: Checks that a file-backed OpenCode storage session's IDs match
-// ABOUTME: the file names its stat signature is built from.
+// ABOUTME: Checks that an OpenCode storage fingerprint covers the part
+// ABOUTME: directories walked by the session's stat signature.
 package parser
 
 import (
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// OpenCodeStorageIDsMatchNames reports whether the session JSON's ID and
-// every message JSON's ID equal their file stems. The parse reads message
-// files under the session's JSON ID and part files under each message's
-// JSON ID, while StatOpenCodeStorageSessionState walks directories named
-// after file stems. When the two differ, the stat signature cannot see a
-// changed message or part, so the session must not be trusted as unchanged.
-// It returns false when anything cannot be read.
-func OpenCodeStorageIDsMatchNames(sessionPath string) bool {
-	root := filepath.Dir(filepath.Dir(filepath.Dir(
-		filepath.Dir(sessionPath),
-	)))
-	sessionID := fileStem(sessionPath)
-	if !jsonFileIDMatches(sessionPath, sessionID) {
+// OpenCodeStorageFingerprintMatchesNames reports whether the fingerprint's
+// IDs name the directories walked by the stat signature.
+func OpenCodeStorageFingerprintMatchesNames(sessionPath, hash string) bool {
+	fp, ok := decodeOpenCodeStorageFingerprint(hash)
+	if !ok || fp.Session == nil || fp.Session.ID != fileStem(sessionPath) {
 		return false
 	}
-	messageDir := filepath.Join(root, "storage", "message", sessionID)
-	entries, err := os.ReadDir(messageDir)
-	if os.IsNotExist(err) {
-		return true
-	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(sessionPath))))
+	entries, err := os.ReadDir(filepath.Join(root, "storage", "message", fp.Session.ID))
 	if err != nil {
 		return false
 	}
+	var names, ids []string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		if !jsonFileIDMatches(
-			filepath.Join(messageDir, entry.Name()), fileStem(entry.Name()),
-		) {
-			return false
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, fileStem(entry.Name()))
 		}
 	}
-	return true
+	for _, msg := range fp.Messages {
+		ids = append(ids, msg.ID)
+	}
+	slices.Sort(names)
+	slices.Sort(ids)
+	return slices.Equal(names, ids)
 }
 
 func fileStem(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-}
-
-func jsonFileIDMatches(path, want string) bool {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var v struct {
-		ID string `json:"id"`
-	}
-	return json.Unmarshal(raw, &v) == nil && v.ID == want
 }
