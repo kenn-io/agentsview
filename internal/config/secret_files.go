@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/secretref"
+
+	"go.kenn.io/agentsview/internal/environ"
 )
 
 // readSettingSecretFile reads the secret a *_file setting names. The file must
 // pass secretref's ownership and permission checks; trailing CR/LF is dropped.
 // Errors name the setting, the path and the reason, never the contents.
-func readSettingSecretFile(setting, path string) (string, error) {
+func readSettingSecretFile(env environ.Env, setting, path string) (string, error) {
 	secret, err := secretref.Ref{File: strings.TrimSpace(path)}.Resolve()
 	if err != nil {
 		if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {

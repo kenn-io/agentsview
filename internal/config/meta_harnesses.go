@@ -1,12 +1,12 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -21,7 +21,7 @@ type metaHarnessRoot struct {
 	// EnvVar, when set to an absolute path, replaces DefaultBase as the
 	// meta-harness base directory (for example, T3CODE_HOME replaces ~/.t3).
 	EnvVar      string
-	DefaultBase func(home string) string
+	DefaultBase func(env environ.Env, home string) string
 	Subpaths    []string
 }
 
@@ -34,7 +34,7 @@ var t3CodeRoot = metaHarnessRoot{
 	// and watch instances created after startup without restarting.
 	Agent:       parser.AgentAntigravityCLI,
 	EnvVar:      "T3CODE_HOME",
-	DefaultBase: func(home string) string { return filepath.Join(home, ".t3") },
+	DefaultBase: func(_ environ.Env, home string) string { return filepath.Join(home, ".t3") },
 	Subpaths:    []string{"userdata/providers/antigravity"},
 }
 
@@ -47,8 +47,8 @@ var defaultMetaHarnessRoots = []metaHarnessRoot{
 	{
 		Agent:  parser.AgentAntigravity,
 		EnvVar: "ORCA_USER_DATA_PATH",
-		DefaultBase: func(_ string) string {
-			dir, err := os.UserConfigDir()
+		DefaultBase: func(env environ.Env, _ string) string {
+			dir, err := env.ConfigDir()
 			if err != nil || !filepath.IsAbs(dir) {
 				return ""
 			}
@@ -59,8 +59,8 @@ var defaultMetaHarnessRoots = []metaHarnessRoot{
 	{
 		Agent:  parser.AgentAntigravity,
 		EnvVar: "ORCA_USER_DATA",
-		DefaultBase: func(home string) string {
-			if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+		DefaultBase: func(env environ.Env, home string) string {
+			if dir := env.Get("XDG_DATA_HOME"); filepath.IsAbs(dir) {
 				return filepath.Join(dir, "Orca")
 			}
 			return filepath.Join(home, ".orca")
@@ -69,38 +69,38 @@ var defaultMetaHarnessRoots = []metaHarnessRoot{
 	},
 }
 
-func (r metaHarnessRoot) base(home string) string {
+func (r metaHarnessRoot) base(env environ.Env, home string) string {
 	if r.EnvVar != "" {
-		if envVal := os.Getenv(r.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
+		if envVal := env.Get(r.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
 			return envVal
 		}
 	}
-	return r.DefaultBase(home)
+	return r.DefaultBase(env, home)
 }
 
 // T3StateDBPath returns T3 Code's state database, or "" when no home
 // directory resolves.
-func T3StateDBPath() string {
-	home, err := os.UserHomeDir()
+func (l Loader) T3StateDBPath() string {
+	home, err := l.env.HomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
-	return T3CodeStateDB(home)
+	return T3CodeStateDB(l.env, home)
 }
 
 // T3CodeStateDB returns the path of T3 Code's state database, which holds the
 // thread-to-session mapping. T3CODE_HOME, when absolute, replaces ~/.t3.
-func T3CodeStateDB(home string) string {
-	return filepath.Join(t3CodeRoot.base(home), "userdata", "statev2.sqlite")
+func T3CodeStateDB(env environ.Env, home string) string {
+	return filepath.Join(t3CodeRoot.base(env, home), "userdata", "statev2.sqlite")
 }
 
-func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string {
+func resolveMetaHarnessDefaultDirs(env environ.Env, agent parser.AgentType, home string) []string {
 	var dirs []string
 	for _, entry := range defaultMetaHarnessRoots {
 		if entry.Agent != agent {
 			continue
 		}
-		base := entry.base(home)
+		base := entry.base(env, home)
 		if base == "" {
 			continue
 		}

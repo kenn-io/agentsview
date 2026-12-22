@@ -289,7 +289,7 @@ func (s *Server) humaUpdateSettings(
 		patch["disabled_agents"] = disabled
 	}
 	if in.Body.AgentHomes != nil {
-		homes, err := config.NormalizeAgentHomes(*in.Body.AgentHomes)
+		homes, err := config.NormalizeAgentHomes(s.cfg.Env(), *in.Body.AgentHomes)
 		if err != nil {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
