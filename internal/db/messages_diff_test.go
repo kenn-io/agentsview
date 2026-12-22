@@ -346,6 +346,37 @@ func TestReplaceSessionMessagesKeepsPinOnCompletedRow(t *testing.T) {
 	}
 }
 
+// A reply stored without a native ID keeps its pin when a later batch
+// rewrite completes its text and names it.
+func TestWriteSessionBatchKeepsPinOnCompletedReplyGainingUUID(t *testing.T) {
+	d := testDB(t)
+	v1 := []Message{
+		diffTestMsg("pin-batch", 0, "user", "first"),
+		diffTestMsg("pin-batch", 1, "assistant", "partial"),
+	}
+	seedDiffSession(t, d, "pin-batch", v1)
+	ids := messageIDsByOrdinal(t, d, "pin-batch")
+	_, err := d.PinMessage(t.Context(), "pin-batch", ids[1], nil)
+	require.NoError(t, err, "PinMessage")
+	session, err := d.GetSessionFull(t.Context(), "pin-batch")
+	require.NoError(t, err, "GetSessionFull")
+
+	v2 := append([]Message(nil), v1...)
+	v2[1].Content = "partial now complete"
+	v2[1].ContentLength = len(v2[1].Content)
+	v2[1].SourceUUID = "reply-1"
+	_, err = d.WriteSessionBatch([]SessionBatchWrite{{
+		Session: *session, Messages: v2,
+		DataVersion: CurrentDataVersion(), ReplaceMessages: true,
+	}})
+	require.NoError(t, err, "WriteSessionBatch")
+
+	pins, err := d.ListPinnedMessages(t.Context(), "pin-batch", "")
+	require.NoError(t, err, "ListPinnedMessages")
+	require.Len(t, pins, 1, "the completed reply must keep its pin")
+	assert.Equal(t, 1, pins[0].Ordinal)
+}
+
 func TestReplaceSessionMessagesDropsPinOnAmbiguousChangedRow(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

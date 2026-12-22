@@ -13377,15 +13377,10 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		}
 	} else {
+		if revisesEarlierMessages(agent) {
+			return e.reconcileRevisedHistory(ctx, candidate, prior, options)
+		}
 		switch agent {
-		case parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp:
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if stored != nil && len(candidate.Messages) < stored.MessageCount {
-				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-			}
 		case parser.AgentFx:
 			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
 				break
@@ -13543,6 +13538,57 @@ func (e *Engine) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
+}
+
+// revisesEarlierMessages reports whether an agent's later records change
+// messages it already wrote: Gemini completes a reply by repeating its ID,
+// and the others attach tool results to earlier calls.
+func revisesEarlierMessages(agent parser.AgentType) bool {
+	switch agent {
+	case parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
+		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp:
+		return true
+	}
+	return false
+}
+
+// reconcileRevisedHistory keeps the stored messages when the source shrank or
+// parses to fewer messages than are stored. The rest of the session updates.
+func (e *Engine) reconcileRevisedHistory(
+	ctx context.Context, candidate ingest.Candidate,
+	prior *ingest.PriorSession, options ingest.ContentOptions,
+) (ingest.HistoryResult, error) {
+	store := e.historyStore()
+	stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+	if err != nil {
+		return ingest.HistoryResult{}, err
+	}
+	if stored == nil {
+		return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
+	}
+	messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
+	if err != nil {
+		return ingest.HistoryResult{}, err
+	}
+	shrunk := stored.FileSize != nil && candidate.Parsed.Session.File.Size < *stored.FileSize
+	if !shrunk && len(candidate.Messages) >= len(messages) {
+		return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
+	}
+	log.Printf("preserve %s %s: source looks incomplete (%d stored messages, %d parsed messages)",
+		candidate.Parsed.Session.Agent, candidate.Session.ID, len(messages), len(candidate.Messages))
+	candidate.Messages = messages
+	// Usage-only storage holds fewer rows than the session counts, so the
+	// counts and totals come from the stored session.
+	s := &candidate.Session
+	s.MessageCount, s.UserMessageCount = stored.MessageCount, stored.UserMessageCount
+	s.TotalOutputTokens, s.HasTotalOutputTokens = stored.TotalOutputTokens, stored.HasTotalOutputTokens
+	s.PeakContextTokens, s.HasPeakContextTokens = stored.PeakContextTokens, stored.HasPeakContextTokens
+	candidate.Parsed.Session.CountsAuthoritative = true
+	if err := ingest.ApplySessionMessageDerivedFieldsContext(ctx, s, messages, true); err != nil {
+		return ingest.HistoryResult{}, err
+	}
+	return ingest.HistoryResult{Candidate: candidate, Action: ingest.HistoryMerge}, nil
 }
 
 type visualStudioCopilotArchiveReconcile struct {
@@ -14146,19 +14192,7 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentAntigravityCLI ||
 		pw.sess.Agent == parser.AgentQwenPaw ||
 		pw.sess.Agent == parser.AgentCortex ||
-		// Gemini completes a reply by repeating its ID. The other
-		// agents attach later tool results to earlier calls.
-		pw.sess.Agent == parser.AgentGemini ||
-		pw.sess.Agent == parser.AgentPi ||
-		pw.sess.Agent == parser.AgentOMP ||
-		pw.sess.Agent == parser.AgentOMO ||
-		pw.sess.Agent == parser.AgentStepCode ||
-		pw.sess.Agent == parser.AgentDirectAPI ||
-		pw.sess.Agent == parser.AgentQwen ||
-		pw.sess.Agent == parser.AgentZencoder ||
-		pw.sess.Agent == parser.AgentKimi ||
-		pw.sess.Agent == parser.AgentIflow ||
-		pw.sess.Agent == parser.AgentAmp ||
+		revisesEarlierMessages(pw.sess.Agent) ||
 		// Vibe pairs later tool-result carrier records back to an
 		// earlier assistant tool call. An incremental append would
 		// only add the new ordinals and leave the existing tool call's

@@ -2953,29 +2953,46 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if err != nil {
 		return nil, err
 	}
-	// A Grok migration can introduce additional identical replies. Use the
-	// ordered matches from history reconciliation before falling back to rank.
+	identifyIncomingPins(pins, incoming)
+	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
+		return nil, err
+	}
+	return pins, nil
+}
+
+// identifyIncomingPins gives a pin on a message without a native ID the ID of
+// the incoming message that replaces it.
+func identifyIncomingPins(pins []savedPin, incoming []Message) {
 	legacy := make(map[int]*savedPin)
 	for i := range pins {
 		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
 			legacy[pins[i].ordinal] = &pins[i]
 		}
 	}
-	if len(legacy) > 0 {
-		for i := range incoming {
-			m := &incoming[i]
-			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
-				continue
-			}
-			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
-				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
-			}
+	if len(legacy) == 0 {
+		return
+	}
+	for i := range incoming {
+		m := &incoming[i]
+		if m.SourceUUID == "" || m.IsSystem {
+			continue
+		}
+		var pin *savedPin
+		var same bool
+		// A Grok migration can introduce additional identical replies. Use the
+		// ordered matches from history reconciliation before falling back to rank.
+		if m.legacyPinOrdinal != nil {
+			pin = legacy[*m.legacyPinOrdinal]
+			same = pin != nil && pin.content == cmp.Or(m.PriorContent, m.Content)
+		} else if m.Role == "assistant" {
+			// A reply completed in place gains its ID and more text.
+			pin = legacy[m.Ordinal]
+			same = pin != nil && IsTextExtension(pin.content, m.Content)
+		}
+		if same && pin.role == m.Role {
+			pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 		}
 	}
-	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
-		return nil, err
-	}
-	return pins, nil
 }
 
 // LegacyVSCodeReplyAnchor identifies a request by its prompt and timestamp.

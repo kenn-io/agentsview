@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -83,4 +86,74 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncKeepsStoredMessagesWhenSourceShrinks(t *testing.T) {
+	const header = `{"sessionId":"late","projectHash":"abcdef1234567890","startTime":"2026-01-01T00:00:00Z","kind":"main"}` + "\n"
+	user := func(id string) string {
+		return `{"id":"` + id + `","type":"user","content":[{"text":"hello"}]}` + "\n"
+	}
+	reply := func(id, content string, output int) string {
+		return fmt.Sprintf(`{"id":%q,"type":"gemini","content":%q,"tokens":{"input":10,"output":%d}}`, id, content, output) + "\n"
+	}
+	long := strings.Repeat("long answer ", 100)
+	full := header + user("m1") + reply("m2", long, 5) + user("m3") + reply("m4", "second", 7)
+	syncEach := func(t *testing.T, policy config.ArchiveContent, contents ...string) (*db.Session, []db.Message) {
+		t.Helper()
+		root := t.TempDir()
+		path := filepath.Join(root, "tmp/abcdef1234567890/chats/session-001.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+		database := openTestDB(t)
+		database.SetArchiveContent(policy)
+		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", DisableSignalRecomputation: true})
+		t.Cleanup(engine.Close)
+		for i, content := range contents {
+			require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+			stamp := time.Unix(1700000000+int64(i), 0)
+			require.NoError(t, os.Chtimes(path, stamp, stamp))
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+		}
+		session, err := database.GetSessionFull(t.Context(), "gemini:late")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		msgs, err := database.GetAllMessages(t.Context(), "gemini:late")
+		require.NoError(t, err)
+		return session, msgs
+	}
+
+	t.Run("smaller file with as many messages", func(t *testing.T) {
+		_, msgs := syncEach(t, config.ArchiveContentFull, full,
+			header+user("m1")+reply("m2", "cut", 5)+user("m3")+reply("m4", "second", 7))
+		require.Len(t, msgs, 4)
+		require.Contains(t, msgs[1].Content, long)
+	})
+
+	t.Run("fewer messages still updates session details", func(t *testing.T) {
+		session, msgs := syncEach(t, config.ArchiveContentFull, full,
+			header+user("m1")+reply("m2", "cut", 5)+`{"$set":{"summary":"renamed"}}`+"\n")
+		require.Len(t, msgs, 4)
+		require.NotNil(t, session.SessionName)
+		require.Equal(t, "renamed", *session.SessionName)
+		require.Equal(t, 4, session.MessageCount)
+		require.Equal(t, 2, session.UserMessageCount)
+		require.Equal(t, 12, session.TotalOutputTokens)
+	})
+
+	t.Run("usage-only rows are fewer than the message count", func(t *testing.T) {
+		// Two of the four messages are stored, so three parsed messages
+		// in a larger file replace them.
+		session, msgs := syncEach(t, config.ArchiveContentUsage, full,
+			header+user("m1")+reply("m2", long+long, 9)+reply("m4", "second", 7))
+		require.Len(t, msgs, 2)
+		require.Equal(t, 9, msgs[0].OutputTokens)
+		require.Equal(t, 16, session.TotalOutputTokens)
+	})
+
+	t.Run("usage-only truncation keeps the message count", func(t *testing.T) {
+		session, msgs := syncEach(t, config.ArchiveContentUsage, full,
+			header+user("m1")+`{"$set":{"summary":"renamed"}}`+"\n")
+		require.Len(t, msgs, 2)
+		require.Equal(t, 4, session.MessageCount)
+		require.Equal(t, 12, session.TotalOutputTokens)
+	})
 }
