@@ -1795,14 +1795,12 @@ describe("findUserPromptOrdinal", () => {
   ];
 
   it("skips shell output and tool results stored on the user role, as the prompt picker does", () => {
-    const shell = buildDisplayItems(
-      [
-        msg({ ordinal: 0, role: "user", content: "<bash-input>pwd</bash-input>" }),
-        msg({ ordinal: 1, role: "user", content: "<bash-stdout>/demo</bash-stdout>" }),
-        msg({ ordinal: 2, role: "user", source_subtype: "tool_result", content: "output" }),
-        msg({ ordinal: 3, role: "user", content: "Explain the output." }),
-      ],
-    );
+    const shell = buildDisplayItems([
+      msg({ ordinal: 0, role: "user", content: "<bash-input>pwd</bash-input>" }),
+      msg({ ordinal: 1, role: "user", content: "<bash-stdout>/demo</bash-stdout>" }),
+      msg({ ordinal: 2, role: "user", source_subtype: "tool_result", content: "output" }),
+      msg({ ordinal: 3, role: "user", content: "Explain the output." }),
+    ]);
     expect(findUserPromptOrdinal(shell, 0, 1, true)).toBe(3);
     expect(findUserPromptOrdinal(shell, 3, -1, true)).toBe(0);
   });
