@@ -506,7 +506,7 @@ func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 		expanded = appendPatchFiles(expanded, call, files)
 		start = i + 1
 	}
-	if start == 0 {
+	if calls == nil || start == 0 {
 		return calls
 	}
 	return append(expanded, calls[start:]...)
