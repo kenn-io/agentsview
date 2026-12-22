@@ -96,7 +96,7 @@ func parseRooCodeSession(
 	model := historyItem.APIConfigName
 
 	// Read and parse ui_messages.json (may not exist for empty sessions).
-	parsedMessages, peakCtx, maxTS, oldInput, err := parseRooCodeMessages(
+	parsedMessages, peakCtx, maxTS, legacyCache, err := parseRooCodeMessages(
 		ctx, messagesPath, model,
 	)
 	if err != nil && !os.IsNotExist(err) {
@@ -286,10 +286,8 @@ func parseRooCodeSession(
 			DedupKey: "session:" + sessionID,
 		}
 		if historyItem.TokensIn > 0 {
-			event.InputTokens = historyItem.TokensIn
-			if !oldInput {
-				event.InputTokens = uncachedInput(historyItem.TokensIn, historyItem.CacheReads, historyItem.CacheWrites)
-			}
+			includedCache := max(0, historyItem.CacheReads+historyItem.CacheWrites-legacyCache)
+			event.InputTokens = uncachedInput(historyItem.TokensIn, includedCache, 0)
 		}
 		if historyItem.TokensOut > 0 {
 			event.OutputTokens = historyItem.TokensOut
@@ -342,10 +340,10 @@ func parseRooCodeSession(
 //     skipped.
 func parseRooCodeMessages(
 	ctx context.Context, path string, model string,
-) ([]ParsedMessage, int, time.Time, bool, error) {
+) ([]ParsedMessage, int, time.Time, int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, time.Time{}, false, err
+		return nil, 0, time.Time{}, 0, err
 	}
 
 	var rawMessages []jsontext.Value
@@ -353,7 +351,7 @@ func parseRooCodeMessages(
 		// Try parsing as a single message.
 		var single rooCodeMessage
 		if err2 := json.Unmarshal(data, &single); err2 != nil {
-			return nil, 0, time.Time{}, false, fmt.Errorf(
+			return nil, 0, time.Time{}, 0, fmt.Errorf(
 				"parsing ui_messages.json: %w", err,
 			)
 		}
@@ -364,7 +362,7 @@ func parseRooCodeMessages(
 	ordinal := 0
 	isFirst := true
 	peakCtx := 0
-	oldInput := false
+	legacyCache := 0
 	// maxTS tracks the latest raw transcript timestamp across all
 	// parsed messages, including paired command/MCP responses that are
 	// consumed during pairing and never emitted as standalone messages.
@@ -410,7 +408,7 @@ func parseRooCodeMessages(
 					cache := floatInt(reqData["cacheReads"]) + floatInt(reqData["cacheWrites"])
 					// Only the old uncached count can be below the cache total.
 					if total < cache {
-						oldInput = true
+						legacyCache += cache
 						total += cache
 					}
 					peakCtx = max(peakCtx, total)
@@ -780,7 +778,7 @@ func parseRooCodeMessages(
 	// last activity was a command).
 	finalizeRooCommandStream(parsedMessages, pendingCmdMsgIdx, pendingCmdErrored)
 
-	return parsedMessages, peakCtx, maxTS, oldInput, nil
+	return parsedMessages, peakCtx, maxTS, legacyCache, nil
 }
 
 // finalizeRooCommandStream closes a streamed command_output sequence by

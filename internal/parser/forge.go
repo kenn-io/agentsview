@@ -410,28 +410,27 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
 	completion := usage.Get("completion_tokens.actual")
 	cached := usage.Get("cached_tokens.actual")
 
-	hasPrompt := prompt.Exists()
-	hasCompletion := completion.Exists()
-	hasCached := cached.Exists()
-	hasContext := hasPrompt || hasCached
-	hasOutput := hasCompletion
-
-	if !hasContext && !hasOutput {
+	hasContext := prompt.Exists() || cached.Exists()
+	if !hasContext && !completion.Exists() {
 		return nil, 0, 0, false, false
 	}
 
-	payload := make(map[string]int)
-	if hasPrompt {
-		payload["input_tokens"] = uncachedInput(int(prompt.Int()), int(cached.Int()), 0)
+	contextTokens := int(prompt.Int())
+	if usage.Get("total_tokens.actual").Int() == prompt.Int()+completion.Int()+cached.Int() {
+		contextTokens += int(cached.Int()) // Bedrock excludes cache from the prompt.
 	}
-	if hasCached {
+	payload := make(map[string]int)
+	if prompt.Exists() {
+		payload["input_tokens"] = uncachedInput(contextTokens, int(cached.Int()), 0)
+	}
+	if cached.Exists() {
 		payload["cache_read_input_tokens"] = int(cached.Int())
 	}
-	if hasCompletion {
+	if completion.Exists() {
 		payload["output_tokens"] = int(completion.Int())
 	}
 	raw, _ := json.Marshal(payload, json.Deterministic(true))
-	return raw, int(prompt.Int()), int(completion.Int()), hasContext, hasOutput
+	return raw, contextTokens, int(completion.Int()), hasContext, completion.Exists()
 }
 
 func applyForgeMetrics(sess *ParsedSession, metricsRaw string) {

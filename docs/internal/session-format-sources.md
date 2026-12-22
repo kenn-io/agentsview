@@ -3592,9 +3592,8 @@ schemas keep their existing ordering behavior.
   cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
   when it is below the cache total. Older uncached records at or above the
   cache total can't be told apart and are undercounted.
-  When any request in a task has `tokensIn` below its cache total, Agentsview
-  also keeps the task's total `tokensIn` unchanged. A task resumed across that
-  change then counts cache twice in its total.
+  Agentsview subtracts only the cache included in the task total, excluding
+  cache from requests whose `tokensIn` is below their cache total.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.
@@ -5838,7 +5837,9 @@ schemas keep their existing ordering behavior.
   [response.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/dto/anthropic/response.rs#L177-L187)
   adds cache reads and writes to `prompt_tokens`, while `cached_tokens`
   holds reads only. Agentsview subtracts `cached_tokens`, so cache writes stay
-  in input.
+  in input. [Bedrock](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_repo/src/provider/bedrock.rs#L418-L429)
+  excludes cache reads and writes from the prompt. When the total equals
+  prompt plus completion plus cache, Agentsview adds cache to context only.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [result_stream_ext.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_domain/src/result_stream_ext.rs#L270-L277)
   rejects an empty completion only when it has no finish reason. A `stop` or
