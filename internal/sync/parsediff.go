@@ -3,8 +3,8 @@ package sync
 import (
 	"context"
 	"errors"
-	"log"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"

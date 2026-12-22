@@ -596,7 +596,7 @@ func TestAttachedSourcesDrainAfterIncompleteSync(t *testing.T) {
 		return sync.SyncStats{Failed: 1}, nil
 	})
 	_, err = runner(t.Context(), nil)
-	assert.ErrorContains(t, err, "local sync processing incomplete")
+	require.ErrorContains(t, err, "local sync processing incomplete")
 	messages, err := database.GetAllMessages(t.Context(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

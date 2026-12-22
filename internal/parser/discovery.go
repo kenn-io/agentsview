@@ -546,7 +546,7 @@ func projectJSONLSessionFiles(
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // Local discovery skips unreadable roots; only S3 listing errors propagate.
 	}
 
 	nested := wanted == nil

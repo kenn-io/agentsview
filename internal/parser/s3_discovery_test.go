@@ -290,9 +290,9 @@ func TestS3ListingFailure(t *testing.T) {
 			require.True(t, provider.Capabilities().Sync.PartialDiscovery)
 			check := func(sources []SourceRef, err error) {
 				t.Helper()
-				assert.ErrorIs(t, err, failure)
-				assert.ErrorContains(t, err, root)
-				assert.ErrorAs(t, err, new(DiscoveryIncompleteError))
+				require.ErrorIs(t, err, failure)
+				require.ErrorContains(t, err, root)
+				require.ErrorAs(t, err, new(DiscoveryIncompleteError))
 				require.Len(t, sources, 1)
 				assert.Equal(t, healthy+path, sources[0].DisplayPath)
 			}
