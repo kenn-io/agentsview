@@ -836,11 +836,3 @@ func TestChatGPTFenceAcrossImage(t *testing.T) {
 	got, _ := assembleTextParts(parts, nil, true, false, nil)
 	assert.Contains(t, got, ImageUnavailable+"\n"+`{"hint":"Press “Send”"}`)
 }
-
-func TestChatGPTToolPriorContent(t *testing.T) {
-	msgs := []ParsedMessage{{Content: "Answer"}}
-	tool := &chatGPTMessage{Content: chatGPTContent{ContentType: "multimodal_text"}}
-	content := "```json\n{\"hint\":\"Press “Send”\"}\n```"
-	attachToolToAssistant(&msgs, 0, tool, content, NormalizeUnicode(content))
-	assert.Equal(t, "Answer\n\n"+NormalizeUnicode(content), msgs[0].PriorContent)
-}

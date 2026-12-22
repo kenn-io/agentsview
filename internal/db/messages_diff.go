@@ -621,14 +621,11 @@ func CompletesText(stored, incoming string) bool {
 // the same message, including earlier ChatGPT renderings that retained
 // component markup or normalized punctuation inside code fences.
 func CompletesStoredText(stored string, incoming Message) bool {
-	if stored == "" || stored == incoming.Content {
-		return false
-	}
-	if CompletesText(stored, incoming.Content) || stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) {
-		return true
-	}
-	normalized := parser.NormalizeUnicode(incoming.Content)
-	return incoming.PriorContent != "" && normalized != incoming.Content && (stored == normalized || CompletesText(stored, normalized))
+	n := parser.NormalizeUnicode(incoming.Content)
+	return CompletesText(stored, incoming.Content) ||
+		stored != "" && stored != incoming.Content &&
+			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
+				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))
 }
 
 func messagePinIdentityStable(

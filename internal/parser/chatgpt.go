@@ -4,7 +4,6 @@
 package parser
 
 import (
-	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -287,6 +286,7 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
+
 		if msg.Metadata.ModelSlug != "" {
 			lastModel = msg.Metadata.ModelSlug
 		}
@@ -340,7 +340,7 @@ func buildChatGPTMessages(
 
 		case "tool":
 			attachToolToAssistant(
-				&msgs, lastAsstID, msg, content, prior,
+				&msgs, lastAsstID, msg, content,
 			)
 		}
 	}
@@ -374,16 +374,17 @@ func attachToolToAssistant(
 	msgs *[]ParsedMessage,
 	asstIdx int,
 	msg *chatGPTMessage,
-	content, prior string,
+	content string,
 ) {
 	if asstIdx < 0 || asstIdx >= len(*msgs) {
 		return
 	}
 
+	ct := msg.Content.ContentType
 	asst := &(*msgs)[asstIdx]
 	asst.HasToolUse = true
 
-	switch msg.Content.ContentType {
+	switch ct {
 	case "code":
 		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
 			ToolName: "code_interpreter",
@@ -411,15 +412,14 @@ func attachToolToAssistant(
 		// multimodal_text. Append the resolved image content
 		// to the assistant message.
 		if content != "" {
-			sep := ""
 			if asst.Content != "" {
-				sep = "\n\n"
+				asst.Content += "\n\n"
 			}
-			if asst.PriorContent != "" || prior != "" {
-				asst.PriorContent = cmp.Or(asst.PriorContent, asst.Content) + sep + cmp.Or(prior, content)
-			}
-			asst.Content += sep + content
+			asst.Content += content
 			asst.ContentLength = len(asst.Content)
+			if asst.PriorContent != "" {
+				asst.PriorContent += "\n\n" + content
+			}
 		}
 	}
 }
@@ -527,7 +527,12 @@ func assembleTextParts(
 	}
 	prior = strings.Join(before, "\n")
 	flush()
-	content = normalizeChatGPTProse(strings.Join(out, "\n"))
+	content = strings.Join(out, "\n")
+	if markup || userMessage {
+		content = normalizeChatGPTProse(content)
+	} else {
+		content = NormalizeUnicode(content)
+	}
 	if prior == content {
 		prior = ""
 	}

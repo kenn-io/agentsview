@@ -864,11 +864,6 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 	return true
 }
 
-func keepsArchivedImages(incoming, archived string) bool {
-	return strings.Contains(incoming, parser.ImageUnavailable) &&
-		(db.RestoresImages(incoming, archived) || db.RestoresImages(parser.NormalizeUnicode(incoming), archived))
-}
-
 // compareSyncedPrefix reports whether the export still starts with the
 // archived messages and which archived rows the export completes: a result
 // that was empty when archived and is filled now, archived text the export
@@ -889,7 +884,8 @@ func compareSyncedPrefix(
 			return nil, false
 		}
 		replaceText := db.CompletesStoredText(a.Content, b)
-		if !replaceText && (sync || !keepsArchivedImages(b.Content, a.Content)) && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
+		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
+			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {

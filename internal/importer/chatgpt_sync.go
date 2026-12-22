@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"go.kenn.io/agentsview/internal/config"
@@ -414,33 +413,14 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			continue
 		}
 		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		if suffix, matched := chatGPTImageSuffix(message.Content, comparison); matched {
-			message.Content = stored.Content + suffix
+		if comparison == parser.NormalizeUnicode(message.Content) {
+			message.Content = stored.Content
+			message.ContentLength = len(message.Content)
+		} else if comparison == message.Content || db.IsTextExtension(comparison, message.Content) {
+			message.Content = stored.Content + message.Content[len(comparison):]
 			message.ContentLength = len(message.Content)
 		}
 	}
-}
-
-// Older archives normalized quotes inside fences, which changes byte offsets.
-func chatGPTImageSuffix(content, prefix string) (string, bool) {
-	if suffix, ok := strings.CutPrefix(content, prefix); ok {
-		return suffix, true
-	}
-	return cutNormalizedPrefix(content, prefix)
-}
-
-// cutNormalizedPrefix matches prefix against content rune by rune after
-// normalization and returns the rest of content with its original bytes.
-func cutNormalizedPrefix(content, prefix string) (string, bool) {
-	for prefix != "" {
-		_, size := utf8.DecodeRuneInString(content)
-		rest, ok := strings.CutPrefix(prefix, parser.NormalizeUnicode(content[:size]))
-		if !ok || size == 0 {
-			return "", false
-		}
-		content, prefix = content[size:], rest
-	}
-	return content, true
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
