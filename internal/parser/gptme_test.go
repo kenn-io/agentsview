@@ -262,6 +262,7 @@ func TestGptmeSystemOutput(t *testing.T) {
 {"role":"system","content":"status","ui_only":true}`, []string{"hi"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "conversation.jsonl")
 			require.NoError(t, os.WriteFile(path, []byte(tc.log), 0o600))
 			_, msgs, _, err := new(gptmeProvider).parseSession(t.Context(), path, "local")

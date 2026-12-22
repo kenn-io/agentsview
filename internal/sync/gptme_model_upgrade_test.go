@@ -30,6 +30,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			content := []byte(tc.log)
 			root := t.TempDir()
 			path := filepath.Join(root, name, "conversation.jsonl")
