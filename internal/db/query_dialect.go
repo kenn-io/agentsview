@@ -191,8 +191,8 @@ func outerSessionID(q func(string) string) string {
 }
 
 func sqliteInstant(expr string) string {
-	// UTC timestamps have variable-width fractions. The trailing Z sorts after digits.
-	return "rtrim(" + expr + ", 'Z')"
+	// Trim the UTC suffix and trailing zeros so equivalent instants tie.
+	return "rtrim(" + expr + ", 'Z0.')"
 }
 
 func sqliteLastActivity(q func(string) string) string {

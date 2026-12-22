@@ -3,7 +3,7 @@ import { toStore } from "svelte/store";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createSessionsStore } from "./sessions.svelte.js";
 import { buildSessionGroups, orderSessionGroups } from "./sessionGroups.js";
-import { getSessionStatus } from "./sessionStatus.svelte.js";
+import { getSessionStatus, recencyKey } from "./sessionStatus.svelte.js";
 import {
   parseFiltersFromParams,
   filtersToParams,
@@ -4204,6 +4204,10 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
     ...overrides,
   };
 }
+
+it("ties equal activity instants regardless of trailing zeros", () => {
+  expect(recencyKey({ ended_at: "2026-06-01T12:00:00.310Z" })).toBe(recencyKey({ ended_at: "2026-06-01T12:00:00.31Z" }));
+});
 
 describe("buildSessionGroups", () => {
   it("orders groups within a millisecond", () => {

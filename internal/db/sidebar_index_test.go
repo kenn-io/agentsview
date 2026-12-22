@@ -499,22 +499,22 @@ func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 
 func TestSidebarActivityInstants(t *testing.T) {
 	d := testDB(t)
-	insertSession(t, d, "early", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:00:00.31Z") })
-	insertSession(t, d, "late", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:00:00.319Z") })
+	for id, fraction := range map[string]string{"early": "31", "also": "310", "late": "319"} {
+		insertSession(t, d, id, "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:00:00." + fraction + "Z") })
+	}
 	for _, f := range []SessionFilter{{}, {Limit: 1}, {Limit: 1, Project: "p"}} {
 		var ids []string
-		for {
+		for first := true; first || f.Cursor != ""; first = false {
 			page, err := d.GetSidebarSessionIndex(t.Context(), f)
 			require.NoError(t, err)
 			for _, s := range page.Sessions {
 				ids = append(ids, s.ID)
 			}
-			if page.NextCursor == "" {
-				break
+			if page.NextCursor != "" {
+				require.NotEqual(t, f.Cursor, page.NextCursor)
 			}
-			require.NotEqual(t, f.Cursor, page.NextCursor)
 			f.Cursor = page.NextCursor
 		}
-		assert.Equal(t, []string{"late", "early"}, ids)
+		assert.Equal(t, []string{"late", "early", "also"}, ids)
 	}
 }
