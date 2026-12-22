@@ -76,7 +76,10 @@ def constraint_matches(expression, tags):
             return value
         if not re.fullmatch(r"[\w.]+", token):
             raise ValueError(expression)
-        return token in tags or token.startswith("go1.")
+        if token.startswith(("go1.", "amd64.")):
+            # These depend on the toolchain version and CPU level.
+            raise ValueError(expression)
+        return token in tags
 
     value = either()
     if tokens:
@@ -93,7 +96,7 @@ def windows_only(path, source):
     try:
         return builds(WINDOWS) and not builds(LINUX)
     except (ValueError, IndexError):
-        # Run the lint job when a constraint cannot be read.
+        # Run the lint job when a constraint cannot be classified.
         return True
 
 

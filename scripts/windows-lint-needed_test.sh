@@ -68,7 +68,9 @@ constraint true 'windows &&'
 constraint false '!darwin'
 constraint false '!windows && !linux'
 constraint false 'windows && !cgo'
-constraint false 'go1.20 && !race'
+constraint true 'windows && !go1.99'
+constraint true 'windows && amd64.v1'
+constraint false 'fts5 && !race'
 printf 'package a\n' > internal/a/a_windows_arm64.go
 check false 'Windows file for another architecture'
 printf 'package a\n' > internal/a/a_windows_test.go
