@@ -498,14 +498,17 @@ func assembleTextParts(
 		run = run[:0]
 	}
 
+	addText := func(s string) {
+		if s == "" {
+			return
+		}
+		before = append(before, NormalizeUnicode(s))
+		run = append(run, s)
+	}
 	for _, raw := range parts {
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
-			if s == "" {
-				continue
-			}
-			before = append(before, NormalizeUnicode(s))
-			run = append(run, s)
+			addText(s)
 			continue
 		}
 
@@ -513,12 +516,16 @@ func assembleTextParts(
 		var obj struct {
 			ContentType  string `json:"content_type"`
 			AssetPointer string `json:"asset_pointer"`
+			Text         string `json:"text"`
 		}
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			continue
 		}
 
-		if obj.ContentType == "image_asset_pointer" {
+		switch obj.ContentType {
+		case "audio_transcription":
+			addText(obj.Text)
+		case "image_asset_pointer":
 			flush()
 			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
 			before = append(before, image)

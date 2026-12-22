@@ -594,6 +594,29 @@ func TestAssembleContent(t *testing.T) {
 	}
 }
 
+func TestAssembleContent_Voice(t *testing.T) {
+	for _, tc := range []struct {
+		direction string
+		assistant bool
+	}{
+		{"in", false},
+		{"out", true},
+	} {
+		t.Run(tc.direction, func(t *testing.T) {
+			c := chatGPTContent{
+				ContentType: "multimodal_text",
+				Parts: []jsontext.Value{
+					jsontext.Value(`{"content_type":"audio_transcription","text":"Hello","direction":"` + tc.direction + `"}`),
+					jsontext.Value(`{"content_type":"audio_asset_pointer","asset_pointer":"sediment://file_0000"}`),
+				},
+			}
+			got, prior := assembleContent(c, nil, tc.assistant, !tc.assistant, nil)
+			assert.Equal(t, "Hello", got)
+			assert.Empty(t, prior)
+		})
+	}
+}
+
 // Verify image asset resolution with a mock resolver.
 func TestAssembleContent_ImageAsset(t *testing.T) {
 	c := chatGPTContent{

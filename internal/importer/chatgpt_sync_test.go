@@ -40,6 +40,37 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 	return strings.Replace(body, `"update_time":1706745710.0`, fmt.Sprintf(`"update_time":%g`, updated), 1)
 }
 
+func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	blank := chatGPTChainConvID(chatGPTSyncID, chatGPTNodeSpec{"user", "text", ""})
+	voice := strings.NewReplacer(
+		`"parts":["Question"]`, `"parts":[{"content_type":"audio_transcription","text":"Question","direction":"in"}]`,
+		`"parts":["Answer"]`, `"parts":[{"content_type":"audio_transcription","text":"Answer","direction":"out"}]`,
+		`"content_type":"text"`, `"content_type":"multimodal_text"`,
+	).Replace(chatGPTSyncDetail(1, false, "Question"))
+
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, blank)
+			if mode == "import" {
+				f.write(t, "["+voice+"]")
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(t.Context(), parser.AgentChatGPT, id, browserFreshness("1000", session)))
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1", voice, &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Question", "Answer"}, messageContents(rows))
+		})
+	}
+}
+
 func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
 	d := testDB(t)
 	detail := chatGPTSyncDetail(1, false, "Question")

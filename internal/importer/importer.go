@@ -478,6 +478,9 @@ func upsertChatGPTConversation(
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
+	if restoresBlankChatGPTConversation(archived, canonical) {
+		return replaceSyncedConversation(ctx, store, aligned, msgs, false)
+	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(
 			"export has %d messages, archive has %d",
@@ -535,6 +538,26 @@ func upsertChatGPTConversation(
 		return importNew, fmt.Errorf("appending messages: %w", err)
 	}
 	return importUpdated, nil
+}
+
+// Older imports kept blank voice prompts and dropped the intervening
+// replies. Match every saved prompt by source ID before restoring the chat.
+func restoresBlankChatGPTConversation(archived, incoming []db.Message) bool {
+	if len(archived) == 0 {
+		return false
+	}
+	for _, row := range archived {
+		for len(incoming) > 0 && incoming[0].Role == "assistant" {
+			incoming = incoming[1:]
+		}
+		if row.Role != "user" || row.Content != "" || row.ContentLength != 0 || row.SourceUUID == "" ||
+			len(incoming) == 0 || incoming[0].Role != "user" || incoming[0].Content == "" ||
+			incoming[0].SourceUUID != row.SourceUUID || incoming[0].Timestamp != row.Timestamp {
+			return false
+		}
+		incoming = incoming[1:]
+	}
+	return true
 }
 
 // alignChatGPTLegacyReplies restores omitted rows that match the archive.
