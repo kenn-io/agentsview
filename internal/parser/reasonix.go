@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -183,7 +184,7 @@ func reasonixEventPath(path string) string {
 }
 
 // Replay from an empty transcript. Indexes count raw messages, including
-// roles that AgentsView doesn't display. A torn tail leaves the valid prefix.
+// roles that AgentsView doesn't display. Only a complete replay skips the checkpoint.
 func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) (bool, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -213,7 +214,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			if errors.As(err, &readErr) {
 				return false, err
 			}
-			return replayed, ctx.Err()
+			return replayed && errors.Is(err, io.EOF), ctx.Err()
 		}
 		switch event.Type {
 		case "replace":
@@ -225,7 +226,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			count = 0
 		case "append":
 			if event.Index != count {
-				return replayed, nil
+				return false, nil
 			}
 		default:
 			if !replayed {
@@ -307,21 +308,21 @@ func parseReasonixSession(
 		}
 	}
 
-	replayed, err := b.replayEvents(ctx, reasonixEventPath(path))
+	checkpoint := *b
+	complete, err := b.replayEvents(ctx, reasonixEventPath(path))
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	for !replayed {
-		line, ok := lr.next()
-		if !ok {
-			break
+	if !complete {
+		for line, ok := lr.next(); ok; line, ok = lr.next() {
+			if line != "" {
+				_ = checkpoint.processLine(line)
+			}
 		}
-		if line == "" {
-			continue
+		if len(checkpoint.messages) > len(b.messages) {
+			b = &checkpoint
 		}
-		_ = b.processLine(line)
 	}
-
 	if err := lr.Err(); err != nil {
 		return nil, nil, nil,
 			fmt.Errorf("reading reasonix %s: %w", path, err)

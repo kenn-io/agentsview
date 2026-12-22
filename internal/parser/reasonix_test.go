@@ -457,3 +457,20 @@ func TestReasonixReplayBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestReasonixDamagedReplayUsesLongerCheckpoint(t *testing.T) {
+	const prefix = `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"question"}]}`
+	for _, tc := range []struct{ name, tail string }{
+		{"torn record", "{"},
+		{"wrong index", `{"schema_version":1,"type":"append","message_index":3}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeReasonixJSONL(t, `{"role":"user","content":"question"}`, `{"role":"assistant","content":"answer"}`)
+			writeSourceFile(t, reasonixEventPath(path), prefix+"\n"+tc.tail)
+			_, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
+			require.NoError(t, err)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, "answer", msgs[1].Content)
+		})
+	}
+}
