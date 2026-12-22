@@ -486,6 +486,9 @@ func (s *Store) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
+	if err := db.LoadCursorActivity(ctx, s.pg, dialect, sessions, f.Limit, rs); err != nil {
+		return db.SessionPage{}, err
+	}
 	page := db.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
 	if err := db.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
 		return db.SessionPage{}, err

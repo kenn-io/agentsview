@@ -114,6 +114,9 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 		return db.SessionPage{}, err
 	}
 	exclusions.LoadChildren(ctx, s.backend, f, dialect, total)
+	if err := db.LoadCursorActivity(ctx, s.backend, dialect, sessions, f.Limit, rs); err != nil {
+		return db.SessionPage{}, err
+	}
 	page := db.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
 	if err := db.LoadSessionModels(ctx, s.backend, dialect, page.Sessions); err != nil {
 		return db.SessionPage{}, err

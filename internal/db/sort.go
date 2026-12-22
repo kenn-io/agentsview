@@ -3,6 +3,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -340,6 +341,9 @@ func typedCursorValue(value string, kind valueKind) (any, error) {
 }
 
 func tsValue(s *Session, _ SessionFilter) (string, bool) {
+	if s.cursorActivity != "" {
+		return s.cursorActivity, true
+	}
 	v := s.CreatedAt
 	if s.StartedAt != nil && *s.StartedAt != "" {
 		v = *s.StartedAt
@@ -364,11 +368,11 @@ func intValue(get func(*Session) int) func(*Session, SessionFilter) (string, boo
 }
 
 func recentExpr(b *QueryBuilder, _ SessionFilter) string {
-	return b.activityExpr("")
+	return b.dialect.instant(b.dialect.lastActivity())
 }
 
 func startedExpr(b *QueryBuilder, _ SessionFilter) string {
-	return "COALESCE(" + b.dialect.timestampExpr("started_at") + ", created_at)"
+	return b.dialect.instant("COALESCE(" + b.dialect.timestampExpr("started_at") + ", created_at)")
 }
 
 func plainExpr(col string) func(*QueryBuilder, SessionFilter) string {
@@ -491,6 +495,34 @@ func NormalizeSessionLimit(limit int) int {
 		return DefaultSessionLimit
 	}
 	return limit
+}
+
+// LoadCursorActivity fills the recent sort key when the page ends on a
+// session whose latest message can take precedence over its start time.
+func LoadCursorActivity(ctx context.Context, q messageRowsQuerier, dialect QueryDialect, sessions []Session, limit int, rs []ResolvedSort) error {
+	if len(sessions) <= limit || limit <= 0 {
+		return nil
+	}
+	last := &sessions[limit-1]
+	if last.EndedAt != nil && *last.EndedAt != "" {
+		return nil
+	}
+	if !slices.ContainsFunc(rs, func(r ResolvedSort) bool { return r.Sort.key == "recent" }) {
+		return nil
+	}
+	b := NewQueryBuilder(dialect, 0)
+	query := "SELECT " + dialect.lastActivity() + " FROM sessions WHERE id = " + b.Add(last.ID)
+	rows, err := q.QueryContext(ctx, query, b.Args()...)
+	if err != nil {
+		return fmt.Errorf("loading cursor activity: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		if err := rows.Scan(&last.cursorActivity); err != nil {
+			return fmt.Errorf("scanning cursor activity: %w", err)
+		}
+	}
+	return rows.Err()
 }
 
 // BuildSessionPage trims the extra row and encodes the next page's cursor.

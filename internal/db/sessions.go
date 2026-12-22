@@ -340,6 +340,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
+	cursorActivity  string
 	RecordedProject bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
@@ -868,6 +869,9 @@ func (db *DB) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, db.getReader(), f, dialect, total)
+	if err := LoadCursorActivity(ctx, db.getReader(), dialect, sessions, f.Limit, rs); err != nil {
+		return SessionPage{}, err
+	}
 	page := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
 	if err := LoadSessionModels(ctx, db.getReader(), dialect, page.Sessions); err != nil {
 		return SessionPage{}, err
