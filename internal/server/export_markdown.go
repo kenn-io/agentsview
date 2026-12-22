@@ -571,8 +571,21 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
 		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
 		if oldText != "" || newText != "" {
-			oldLines, newLines := strings.Split(oldText, "\n"), strings.Split(newText, "\n")
-			lines := []string{fmt.Sprintf("@@ -1,%d +1,%d @@", len(oldLines), len(newLines))}
+			var oldLines, newLines []string
+			for line := range strings.Lines(oldText) {
+				oldLines = append(oldLines, strings.TrimSuffix(line, "\n"))
+			}
+			for line := range strings.Lines(newText) {
+				newLines = append(newLines, strings.TrimSuffix(line, "\n"))
+			}
+			oldStart, newStart := 0, 0
+			if len(oldLines) > 0 {
+				oldStart = 1
+			}
+			if len(newLines) > 0 {
+				newStart = 1
+			}
+			lines := []string{fmt.Sprintf("@@ -%d,%d +%d,%d @@", oldStart, len(oldLines), newStart, len(newLines))}
 			for _, line := range oldLines {
 				lines = append(lines, "-"+line)
 			}

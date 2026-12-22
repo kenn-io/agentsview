@@ -1518,3 +1518,19 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
 		"github API clients must not share the package default transport")
 }
+
+func TestMarkdownToolFallbackEditLines(t *testing.T) {
+	cases := []struct{ old, new, want string }{
+		{"red\n", "", "@@ -1,1 +0,0 @@\n-red"},
+		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},
+		{"\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"},
+		{"}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"},
+	}
+	for _, tc := range cases {
+		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
+	}
+}
