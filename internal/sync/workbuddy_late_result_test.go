@@ -68,8 +68,8 @@ func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
 		"{\"sessionId\":\"" + id + "\",\"id\":\"2\",\"type\":\"function_call\",\"callId\":\"call-1\",\"name\":\"Read\",\"arguments\":\"{}\",\"timestamp\":1796083200001}\n" +
 		"{\"sessionId\":\"" + id + "\",\"id\":\"3\",\"type\":\"function_call_result\",\"callId\":\"call-1\",\"name\":\"Read\",\"status\":\"completed\",\"output\":{\"type\":\"text\",\"text\":\"late result\"},\"timestamp\":1796083200002}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(content), 0o600))
-	prev := db.CurrentDataVersion() - 1
-	require.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, db.ScopedDataVersionProviders(prev, db.CurrentDataVersion()))
+	const prev = 238
+	require.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, db.ScopedDataVersionProviders(prev, 239))
 	archive := filepath.Join(t.TempDir(), "archive.db")
 	database, err := db.OpenIsolated(ctx, archive)
 	require.NoError(t, err)

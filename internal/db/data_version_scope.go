@@ -137,6 +137,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	237: {parser.AgentCopilot, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentHermes, parser.AgentAugureDesktop, parser.AgentZencoder},
 	238: {parser.AgentPi},
 	239: {parser.AgentWorkBuddy},
+	240: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

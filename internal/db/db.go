@@ -823,9 +823,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
+// (240: recover plain-text Codex agent launch and wait results.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 239
+	dataVersion                         = 240
 )
 
 const archiveOnlyVersionBase = 1 << 20
