@@ -1783,6 +1783,17 @@ func TestRemoteSyncVanishedWAL(t *testing.T) {
 	})
 }
 
+func TestRemoteSyncUnreadableAntigravityContainer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "agy-sessions")
+	require.NoError(t, os.Mkdir(root, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0700)) })
+	if _, err := os.ReadDir(root); err == nil {
+		t.Skip("can read mode 000")
+	}
+	_, err := remotesync.ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+	require.ErrorIs(t, err, os.ErrPermission)
+}
+
 func TestRemoteSyncUnreadableSiblingHome(t *testing.T) {
 	root := t.TempDir()
 	for _, home := range []string{"good", "bad"} {

@@ -456,7 +456,7 @@ func resolveAntigravityTargets(agent parser.AgentType, root string) ([]string, e
 	}
 	homes, err := expand(root)
 	// IDE sync keeps readable homes when a sibling cannot be inspected.
-	if err != nil && agent == parser.AgentAntigravityCLI {
+	if err != nil && (agent == parser.AgentAntigravityCLI || len(homes) == 0) {
 		return nil, err
 	}
 	return slices.DeleteFunc(homes, func(path string) bool {
