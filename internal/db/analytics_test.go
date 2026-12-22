@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type seedStats struct {
@@ -5691,19 +5693,11 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 func TestTopSessionsSelectedModelTime(t *testing.T) {
 	ctx := t.Context()
 	store := testDB(t)
-	for id, minutes := range map[string][]int{"mixed": {0, 1, 2, 7}, "alpha": {0, 3}} {
+	for id, chat := range testutil.ModelTimeChats() {
 		var msgs []Message
-		for i, m := range minutes {
-			msg := Message{SessionID: id, Ordinal: i, Timestamp: fmt.Sprintf("2024-06-01T09:%02d:00Z", m), Role: "user", Content: "q", ContentLength: 1}
-			if i%2 == 1 {
-				msg.Role = "assistant"
-				msg.Model = "alpha"
-				if i == 3 {
-					msg.Model = "beta"
-				}
-				msg.HasOutputTokens = true
-				msg.OutputTokens = m
-			}
+		for i, m := range chat {
+			msg := Message{SessionID: id, Ordinal: i, Timestamp: m.Timestamp, Role: m.Role, Model: m.Model, Content: "q", ContentLength: 1}
+			msg.HasOutputTokens, msg.OutputTokens = m.Output > 0, m.Output
 			msgs = append(msgs, msg)
 		}
 		insertSession(t, store, id, "proj", func(s *Session) {
@@ -5735,4 +5729,21 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 			assert.Equal(t, v, top.Sessions[i].ActiveDurationMin)
 		}
 	}
+}
+
+func TestModelTimingWithoutUsage(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "chat", "proj", func(s *Session) { s.StartedAt = Ptr(tsZero) })
+	insertMessages(t, d, Message{SessionID: "chat", Role: "assistant", Model: "alpha", Timestamp: tsZero, Content: "answer"})
+	_, err := d.getWriter().ExecContext(t.Context(), "DROP TABLE usage_events")
+	require.NoError(t, err)
+	f := AnalyticsFilter{From: "2024-01-01", To: "2024-01-01", Timezone: "UTC", Model: "alpha"}
+	ids, err := d.filteredSessionIDsModel(t.Context(), f)
+	assert.NoError(t, err)
+	assert.True(t, ids["chat"])
+	_, err = d.GetAnalyticsHourOfWeek(t.Context(), f)
+	assert.NoError(t, err)
+	rows, err := d.getAnalyticsVelocityMessages(t.Context(), []string{"chat"}, f)
+	assert.NoError(t, err)
+	assert.Len(t, rows["chat"], 1)
 }

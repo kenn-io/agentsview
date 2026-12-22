@@ -329,17 +329,10 @@ func TestTrendsTermsSessionWindowParity(t *testing.T) {
 func TestTopSessionsSelectedModelTime(t *testing.T) {
 	ctx := t.Context()
 	store, syncer, local := newPushedStore(t)
-	for id, minutes := range map[string][]int{"mixed": {0, 1, 2, 7}, "alpha": {0, 3}} {
+	for id, chat := range testutil.ModelTimeChats() {
 		var msgs []db.Message
-		for i, m := range minutes {
-			msg := db.Message{SessionID: id, Ordinal: i, Timestamp: fmt.Sprintf("2024-06-01T09:%02d:00Z", m), Role: "user", Content: "q", ContentLength: 1}
-			if i%2 == 1 {
-				msg.Role = "assistant"
-				msg.Model = "alpha"
-				if i == 3 {
-					msg.Model = "beta"
-				}
-			}
+		for i, m := range chat {
+			msg := db.Message{SessionID: id, Ordinal: i, Timestamp: m.Timestamp, Role: m.Role, Model: m.Model, Content: "q", ContentLength: 1}
 			msgs = append(msgs, msg)
 		}
 		sess := fixtureSession(id, "proj", "q", msgs[0].Timestamp, len(msgs))

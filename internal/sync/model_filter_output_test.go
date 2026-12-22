@@ -78,12 +78,12 @@ func TestModelFilterUsageWithoutReply(t *testing.T) {
 	root := t.TempDir()
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}}})
 	t.Cleanup(engine.Close)
-	for id, extra := range map[string]string{"prompt-only": "", "hidden": `,{"requestId":"hidden","message":{"text":"again"},"timestamp":1755340001000,"result":{"metadata":{"resolvedModel":"gpt-4o","outputTokens":77}}}`} {
+	for id, extra := range map[string]string{"prompt-only": "", "hidden": `,{"requestId":"hidden","message":{"text":"again"},"timestamp":1755340001000,"result":{"metadata":{"resolvedModel":"gpt-4.1","outputTokens":77}}}`} {
 		body := fmt.Sprintf(`{"version":3,"sessionId":"%s","creationDate":1755340000000,"lastMessageDate":1755340010000,"requests":[{"requestId":"visible","message":{"text":"hello"},"response":[{"value":"answer"}],"timestamp":1755340000000,"result":{"metadata":{"promptTokens":100,"resolvedModel":"gpt-4o"}}}%s]}`, id, extra)
 		dbtest.WriteTestFile(t, filepath.Join(root, "workspaceStorage", "workspace", "chatSessions", id+".json"), []byte(body))
 	}
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
-	filter := db.AnalyticsFilter{From: "2025-08-15", To: "2025-08-17", Timezone: "UTC", Model: "gpt-4o"}
+	filter := db.AnalyticsFilter{From: "2025-08-15", To: "2025-08-17", Timezone: "UTC", Model: "gpt-4.1"}
 	top, err := database.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
 	require.NoError(t, err)
 	require.Len(t, top.Sessions, 1)

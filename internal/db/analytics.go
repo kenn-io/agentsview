@@ -801,7 +801,7 @@ func (db *DB) filteredSessionIDsModel(
 	if err != nil {
 		return nil, err
 	}
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -2231,8 +2231,8 @@ func (db *DB) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
-	scope, err := db.resolveAnalyticsMessageScope(
-		ctx, sessionIDs, scopeFilter, false,
+	scope, err := db.readMessageScope(
+		ctx, sessionIDs, scopeFilter, false, true,
 	)
 	if err != nil {
 		return HourOfWeekResponse{}, err
@@ -3496,7 +3496,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
 	if err != nil {
 		return nil, err
 	}

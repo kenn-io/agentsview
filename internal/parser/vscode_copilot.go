@@ -201,7 +201,6 @@ func parseVSCodeCopilotData(
 	var usageEvents []ParsedUsageEvent
 	totalOutput := 0
 	peakContext := 0
-	sawTokens := false
 	startedAt := session.CreationDate.Time()
 
 	for _, req := range session.Requests {
@@ -232,13 +231,13 @@ func parseVSCodeCopilotData(
 		// Token accounting: VSCode records prompt/output tokens and
 		// the resolved model in result.metadata. Emit one usage event
 		// per turn so the cost gets catalog-priced downstream.
-		if ev, ok := vscodeCopilotUsageEvent(req, startedAt); ok {
+		ev, hasUsage := vscodeCopilotUsageEvent(req, startedAt)
+		if hasUsage {
 			usageEvents = append(usageEvents, ev)
 			totalOutput += ev.OutputTokens
 			// promptTokens is the full context billed for the turn,
 			// so the largest one is the session's peak context.
 			peakContext = max(peakContext, ev.InputTokens)
-			sawTokens = true
 		}
 
 		// Assistant response: parse response items
@@ -257,7 +256,7 @@ func parseVSCodeCopilotData(
 			}
 		}
 
-		if displayContent == "" && !hasToolUse {
+		if displayContent == "" && !hasToolUse && !hasUsage {
 			continue
 		}
 
@@ -326,7 +325,7 @@ func parseVSCodeCopilotData(
 		UsageEvents:      usageEvents,
 	}
 
-	if sawTokens {
+	if len(usageEvents) > 0 {
 		sess.TotalOutputTokens = totalOutput
 		sess.HasTotalOutputTokens = true
 		sess.PeakContextTokens = peakContext
