@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -42,7 +41,6 @@ type cursorS3Transcript struct {
 func discoverCursorS3ByRoot(
 	ctx context.Context, roots []string,
 ) (map[string][]DiscoveredFile, error) {
-	var incomplete error
 	var candidates []cursorS3Transcript
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
@@ -53,7 +51,7 @@ func discoverCursorS3ByRoot(
 		}
 		files, err := s3PrefixScan(root, cursorS3Scanner())
 		if err != nil {
-			incomplete = errors.Join(incomplete, err)
+			RecordS3ListingErrors(ctx, err.Error())
 			continue
 		}
 		for _, file := range files {
@@ -70,7 +68,7 @@ func discoverCursorS3ByRoot(
 			byRoot[transcript.root], transcript.file,
 		)
 	}
-	return byRoot, incomplete
+	return byRoot, nil
 }
 
 // keepCursorS3Session accepts the documented harvest layout

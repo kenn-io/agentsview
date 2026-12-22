@@ -14,7 +14,7 @@ export interface SyncSyncStats {
   links_updated?: number;
   orphaned_copied?: number;
   rebuild_phases?: SyncRebuildPhaseStats[];
-  rebuild_refused?: string;
+  s3_listing_errors?: string[];
   skipped: number;
   synced: number;
   titles_updated?: number;

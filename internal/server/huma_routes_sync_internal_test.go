@@ -3429,11 +3429,6 @@ func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
 	assert.Positive(t, calls.Load())
 }
 
-func TestIncompleteLocalSyncReportsCause(t *testing.T) {
-	err := requireProcessingComplete(syncpkg.SyncStats{Failed: 1})
-	require.ErrorContains(t, err, "1 session file could not be read")
-}
-
 func TestHumaLocalSyncReportsFailedS3Listing(t *testing.T) {
 	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
 	const root = "s3://bucket/laptop/raw/claude"

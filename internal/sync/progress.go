@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -82,10 +81,11 @@ type SyncStats struct {
 	fileRetryOverflow bool
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
-	Deferred       int      `json:"-"`
-	OrphanedCopied int      `json:"orphaned_copied,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
-	Aborted        bool     `json:"aborted,omitempty"`
+	Deferred        int      `json:"-"`
+	OrphanedCopied  int      `json:"orphaned_copied,omitempty"`
+	S3ListingErrors []string `json:"s3_listing_errors,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Aborted         bool     `json:"aborted,omitempty"`
 	// ChangesOnly marks a sync that applied only the changes the daemon's
 	// file watchers collected. It runs no discovery pass, so it leaves the
 	// session counts unset.
@@ -681,11 +681,6 @@ func (s *SyncStats) recordProviderDiscoveryFailure(agent parser.AgentType, err e
 	if !slices.Contains(s.providerFailureDetails, detail) {
 		s.providerFailureDetails = append(s.providerFailureDetails, detail)
 	}
-	warning := fmt.Sprintf("%s could not list session files: %v", agent, err)
-	if _, s3 := errors.AsType[parser.S3ListingError](err); s3 {
-		s.addUniqueWarning(warning)
-		return
-	}
 	if name := string(agent); name != "" && !slices.Contains(s.providerFailureAgents, name) {
 		s.providerFailureAgents = append(s.providerFailureAgents, name)
 	}
@@ -749,14 +744,13 @@ func (s *SyncStats) AbortCause() string {
 // without an error but did not process every source.
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
-	listingFailures := s.providerFailures - s.providerProcessingFailures
-	if unread := s.Failed - listingFailures; unread > 0 {
-		parts = append(parts, countNoun(unread, "session file", "session files")+" could not be read")
+	if s.Failed > 0 {
+		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
 	}
-	if listingFailures > 0 {
+	if listingFailures := s.providerFailures - s.providerProcessingFailures; listingFailures > 0 {
 		part := countNoun(listingFailures, "agent", "agents") + " could not list their session files"
 		if len(s.providerFailureDetails) > 0 {
 			part += ": " + strings.Join(s.providerFailureDetails, "; ") + formatDisabledAgentsHint(s.providerFailureAgents)
@@ -856,3 +850,21 @@ func (p Progress) Percent() float64 {
 
 // ProgressFunc is called with progress updates during sync.
 type ProgressFunc func(Progress)
+
+func (s *SyncStats) recordS3ListingErrors(messages []string) {
+	for _, message := range messages {
+		if !slices.Contains(s.S3ListingErrors, message) {
+			s.S3ListingErrors = append(s.S3ListingErrors, message)
+			s.addUniqueWarning(message)
+			log.Printf("S3 listing failed: %s", message)
+		}
+	}
+}
+
+// S3ListingError reports skipped roots after a manual sync finishes.
+func (s *SyncStats) S3ListingError() error {
+	if len(s.S3ListingErrors) == 0 {
+		return nil
+	}
+	return fmt.Errorf("S3 listing failed: %s", strings.Join(s.S3ListingErrors, "; "))
+}

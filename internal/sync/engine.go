@@ -4959,6 +4959,8 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	// Share S3 Codex parent downloads across every reconciliation page.
 	ctx, closeS3ParentCache := withS3CodexParentCache(ctx)
@@ -7019,6 +7021,8 @@ func (e *Engine) syncAllLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
 
 	if recordSyncState {

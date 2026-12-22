@@ -994,20 +994,15 @@ func (s codexSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 func (s codexSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	var incomplete error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := s.discoverEachRoot(ctx, root, yield); err != nil {
-			if _, ok := errors.AsType[DiscoveryIncompleteError](err); ok {
-				incomplete = errors.Join(incomplete, err)
-				continue
-			}
 			return err
 		}
 	}
-	return incomplete
+	return nil
 }
 
 func (s codexSourceSet) discoverEachRoot(
@@ -1021,7 +1016,8 @@ func (s codexSourceSet) discoverEachRoot(
 		}
 		files, err := s3PrefixScan(root, codexS3Scanner())
 		if err != nil {
-			return err
+			RecordS3ListingErrors(ctx, err.Error())
+			return nil
 		}
 		for _, file := range codexS3PreferredFiles(files) {
 			if err := yield(s3SourceRefFromDiscoveredFile(root, file)); err != nil {
@@ -1058,7 +1054,6 @@ func (s codexSourceSet) discover(
 	withLabeled bool,
 ) ([]SourceRef, error) {
 	var sources []SourceRef
-	var incomplete error
 	byKey := make(map[string]SourceRef)
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
@@ -1079,7 +1074,7 @@ func (s codexSourceSet) discover(
 			}
 			files, err := s3PrefixScan(root, codexS3Scanner())
 			if err != nil {
-				incomplete = errors.Join(incomplete, err)
+				RecordS3ListingErrors(ctx, err.Error())
 				continue
 			}
 			for _, file := range codexS3PreferredFiles(files) {
@@ -1120,7 +1115,7 @@ func (s codexSourceSet) discover(
 		sources = append(sources, source)
 	}
 	sortJSONLSources(sources)
-	return sources, incomplete
+	return sources, nil
 }
 
 func labeledSessionDirs(ctx context.Context, root string) ([]string, error) {
@@ -1844,7 +1839,6 @@ func codexProviderCapabilities() Capabilities {
 			Model:                CapabilitySupported,
 		},
 		Sync: ProviderSyncSemantics{
-			PartialDiscovery:                    true,
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,

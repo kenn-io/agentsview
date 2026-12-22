@@ -9677,8 +9677,10 @@ components:
           items:
             $ref: "#/components/schemas/SyncRebuildPhaseStats"
           type: array
-        rebuild_refused:
-          type: string
+        s3_listing_errors:
+          items:
+            type: string
+          type: array
         skipped:
           format: int64
           type: integer

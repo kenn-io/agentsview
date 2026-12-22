@@ -48,17 +48,7 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // errWorkerSpawn: fall back to the in-process pass or retry later.
 var errWorkerHandoff = errors.New("sync worker handoff failed")
 
-type workerReportedError struct {
-	detail        string
-	completedPass bool
-}
-
-func reportedWorkerError(mode string, result workerResult) *workerReportedError {
-	return &workerReportedError{
-		detail:        fmt.Sprintf("%s worker pass reported %s", mode, workerResultDetail(result)),
-		completedPass: mode == "sync" && result.Status == "failed" && result.Stats != nil && !result.Stats.Aborted,
-	}
-}
+type workerReportedError struct{ detail string }
 
 func (err *workerReportedError) Error() string { return err.detail }
 
@@ -494,7 +484,7 @@ func launchSyncWorkerProcess(
 		return result, fmt.Errorf("%s worker: %w", mode, parseErr)
 	}
 	if result.Status != "ok" || !result.DiscoveryComplete {
-		return result, reportedWorkerError(mode, result)
+		return result, &workerReportedError{detail: fmt.Sprintf("%s worker pass reported %s", mode, workerResultDetail(result))}
 	}
 	if waitErr != nil {
 		return result, fmt.Errorf("%s worker process: %w", mode, waitErr)

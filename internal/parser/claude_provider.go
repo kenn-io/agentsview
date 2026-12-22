@@ -565,7 +565,6 @@ func newClaudeLayoutSourceSet(
 func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
-	var incomplete error
 	subagentIdx := claudeSubagentIndexFrom(ctx)
 	if s.spec.agent != AgentClaude {
 		subagentIdx = nil
@@ -576,7 +575,7 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		}
 		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, subagentIdx)
 		if err != nil {
-			incomplete = errors.Join(incomplete, err)
+			RecordS3ListingErrors(ctx, err.Error())
 			continue
 		}
 		for _, file := range files {
@@ -588,26 +587,21 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		}
 	}
 	sortJSONLSources(sources)
-	return sources, incomplete
+	return sources, nil
 }
 
 func (s claudeSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	var incomplete error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := s.discoverEachRoot(ctx, root, yield); err != nil {
-			if _, ok := errors.AsType[DiscoveryIncompleteError](err); ok {
-				incomplete = errors.Join(incomplete, err)
-				continue
-			}
 			return err
 		}
 	}
-	return incomplete
+	return nil
 }
 
 func (s claudeSourceSet) DiscoverScopesEach(
@@ -683,7 +677,8 @@ func (s claudeSourceSet) discoverEachRoot(
 	if strings.HasPrefix(root, "s3://") {
 		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, nil)
 		if err != nil {
-			return err
+			RecordS3ListingErrors(ctx, err.Error())
+			return nil
 		}
 		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
@@ -1161,7 +1156,6 @@ func claudeProviderCapabilities() Capabilities {
 			StopReason:           CapabilitySupported,
 		},
 		Sync: ProviderSyncSemantics{
-			PartialDiscovery:                    true,
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,

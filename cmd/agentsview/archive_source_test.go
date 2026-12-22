@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	stdsync "sync"
 	"testing"
 	"time"
@@ -603,11 +604,10 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
 				_, err = runLocalSync(ctx, cfg, database, false)
 				require.ErrorContains(t, err, "s3://bucket/sessions")
-				require.ErrorContains(t, err, cfg.ArchiveSources[0].Name)
 				return
 			}
 			if mode == "direct" {
-				_, _, err = runLocalSyncResult(ctx, cfg, database, false)
+				_, err = runLocalSync(ctx, cfg, database, false)
 			} else {
 				engine := sync.NewEngine(ctx, database, localSyncEngineConfig(cfg))
 				t.Cleanup(engine.Close)
@@ -619,16 +619,22 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 					_ = runSyncWorkerContext(ctx, c, request, &wire)
 					result, readErr := readWorkerResult(&wire, nil)
 					require.NoError(t, readErr)
-					require.Equal(t, "failed", result.Status)
-					return result, reportedWorkerError(request.Mode, result)
+					require.Equal(t, "ok", result.Status)
+					return result, nil
 				})()
 				runner := withAttachedSources(attached, func(ctx context.Context, _ func(sync.Progress)) (sync.SyncStats, error) {
 					stats, _, err := runForegroundWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, nil)
 					return stats, err
 				})
-				_, err = runner(ctx, nil)
+				stats, runErr := runner(ctx, nil)
+				require.NoError(t, runErr)
+				require.True(t, stats.ProcessingComplete())
+				require.ErrorContains(t, stats.S3ListingError(), "s3://bucket/sessions")
+				require.Contains(t, strings.Join(stats.Warnings, " "), "s3://bucket/sessions")
 			}
-			require.ErrorContains(t, err, "s3://bucket/sessions")
+			if mode == "direct" {
+				require.ErrorContains(t, err, "s3://bucket/sessions")
+			}
 			messages, err := database.GetAllMessages(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
 			require.NoError(t, err)
 			require.Len(t, messages, 1)

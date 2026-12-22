@@ -287,22 +287,22 @@ func TestS3ListingFailure(t *testing.T) {
 			}
 			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root, healthy}})
 			require.True(t, ok)
-			require.True(t, provider.Capabilities().Sync.PartialDiscovery)
+			ctx, listings := WithS3ListingErrors(t.Context())
 			check := func(sources []SourceRef, err error) {
 				t.Helper()
-				require.ErrorIs(t, err, failure)
-				require.ErrorContains(t, err, root)
-				require.ErrorAs(t, err, new(DiscoveryIncompleteError))
+				require.NoError(t, err)
 				require.Len(t, sources, 1)
 				assert.Equal(t, healthy+path, sources[0].DisplayPath)
 			}
-			check(provider.Discover(t.Context()))
+			check(provider.Discover(ctx))
+			require.Equal(t, []string{"list " + root + ": access denied"}, listings())
 			var streamed []SourceRef
-			err := provider.(StreamingDiscoverer).DiscoverEach(t.Context(), func(src SourceRef) error {
+			err := provider.(StreamingDiscoverer).DiscoverEach(ctx, func(src SourceRef) error {
 				streamed = append(streamed, src)
 				return nil
 			})
 			check(streamed, err)
+			require.Len(t, listings(), 2)
 		})
 	}
 }

@@ -467,7 +467,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				ingestion.SkipDeferredWatcherCatchup()
 			}
 			acknowledgeStartup(stats, err)
-			if canDrainAttachedSources(stats, err) && !database.NeedsResync() {
+			if err == nil && stats.ProcessingCompleteOrRetrying() && !database.NeedsResync() {
 				go idleTracker.Do(func() {
 					if _, err := attachedSources.Drain(ctx, nil); err != nil && ctx.Err() == nil {
 						log.Printf("archive sources: %v", err)

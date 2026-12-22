@@ -265,7 +265,8 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 	)
 	progress.Finish()
 	reportRemoteFailures(failures)
-	if blocked != nil {
+	listing, skipped := errors.AsType[listingFailure](blocked)
+	if blocked != nil && !skipped {
 		if _, ok := errors.AsType[*remotesync.PendingCleanupError](blocked); ok {
 			log.Printf("remote HTTP sync blocked by pending cleanup: %v", blocked)
 			fmt.Fprintf(os.Stderr,
@@ -284,6 +285,9 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 			fatal("%v", err)
 		}
 		printArtifactSyncSummary(os.Stdout, result)
+	}
+	if skipped {
+		fatal("local sync: %v", listing)
 	}
 	return len(failures) > 0
 }
@@ -777,10 +781,10 @@ func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.Remot
 			return didResync, sync.ErrUnifiedRebuildAborted
 		}
 		if !stats.AuthoritativeDiscoveryComplete() {
-			return didResync, fmt.Errorf("startup sync discovery incomplete: %s", stats.IncompleteCause())
+			return didResync, errors.New("startup sync discovery incomplete")
 		}
 		if !stats.ProcessingComplete() {
-			return didResync, fmt.Errorf("startup sync processing incomplete: %s", stats.IncompleteCause())
+			return didResync, errors.New("startup sync processing incomplete")
 		}
 		return didResync, nil
 	}
@@ -888,13 +892,13 @@ func primaryCoordinatorError(err error) error {
 func runLocalSync(
 	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
 ) (didResync bool, err error) {
-	didResync, _, err = runLocalSyncResult(ctx, appCfg, database, full)
+	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
 	if _, pending := errors.AsType[archivesource.DrainError](err); pending {
 		log.Printf("attachment ingestion warning: %v", err)
 		fmt.Fprintf(os.Stderr, "warning: attachment ingestion unfinished: %v\n", err)
 		err = nil
 	}
-	return didResync, errors.Join(err, stats.RebuildError())
+	return didResync, errors.Join(err, stats.S3ListingError())
 }
 
 // runLocalSyncAuthoritative requires complete local ingestion before a direct
@@ -962,10 +966,14 @@ func runLocalSyncResult(
 				log.Printf("asset storage: %v", capErr)
 			}
 		}
-		printDirectSyncResult(ctx, database, stats, started)
+		if stats.S3ListingError() == nil {
+			printDirectSyncResult(ctx, database, stats, started)
+		}
 	}
 	return didResync, stats, err
 }
+
+type listingFailure struct{ error }
 
 func runLocalSyncWithRebuild(
 	ctx context.Context,
@@ -987,6 +995,9 @@ func runLocalSyncWithRebuild(
 		if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB, database); capErr != nil {
 			log.Printf("asset storage: %v", capErr)
 		}
+	}
+	if err := stats.S3ListingError(); err != nil {
+		return didResync, listingFailure{err}
 	}
 	printDirectSyncResult(ctx, database, stats, started)
 	return didResync, nil
@@ -1044,11 +1055,10 @@ func coordinateLocalSync(
 		return didResync, stats, errUnifiedRebuildAborted
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		err = fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
+		return didResync, stats, errors.New("local sync processing incomplete")
 	}
-	if !stats.Aborted {
-		stats, err = drainAttachedSources(ctx, attached, progress, stats, err)
-	}
+	archiveStats, err := attached.Drain(ctx, progress)
+	stats.Merge(archiveStats)
 	return didResync, stats, err
 }
 
