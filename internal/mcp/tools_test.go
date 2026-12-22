@@ -675,42 +675,27 @@ func TestGetSessionOverview(t *testing.T) {
 	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
 }
 
-type overviewMessageSpy struct {
-	service.SessionService
-	limits []int
-}
-
-func (s *overviewMessageSpy) Messages(ctx context.Context, id string, filter service.MessageFilter) (*service.MessageList, error) {
-	s.limits = append(s.limits, filter.Limit)
-	return s.SessionService.Messages(ctx, id, filter)
-}
-
-func TestGetSessionOverview_PageSizes(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		systems int
-		limits  []int
-	}{
-		{"small tail", 0, []int{overviewTailFetch}},
-		{"long tail", 25, []int{overviewTailFetch, db.MaxMessageLimit}},
-		{"multiple large pages", 1010, []int{overviewTailFetch, db.MaxMessageLimit, db.MaxMessageLimit}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ts, d := newTestToolset(t)
-			dbtest.SeedSession(t, d, "s", "proj")
-			messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi"), dbtest.UserMsg("s", 2, "bye")}
-			for i := 0; i < tc.systems; i++ {
-				messages = append(messages, db.Message{SessionID: "s", Ordinal: i + 3, Role: "user", IsSystem: true})
-			}
-			require.NoError(t, d.InsertMessages(t.Context(), messages))
-			spy := &overviewMessageSpy{SessionService: ts.svc}
-			ts.svc = spy
-			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
-			require.NoError(t, err)
-			assert.Len(t, out.LastMessages, 3)
-			assert.Equal(t, tc.limits, spy.limits)
-		})
+func TestGetSessionOverview_HTTPFullPageAtStart(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s", "proj")
+	messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi")}
+	for i := 2; i < overviewTailFetch; i++ {
+		messages = append(messages, db.Message{SessionID: "s", Ordinal: i, Role: "user", IsSystem: true})
 	}
+	require.NoError(t, d.InsertMessages(t.Context(), messages))
+	daemon := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+	}, d, nil)
+	daemon.Config.Handler = srv.Handler()
+	daemon.Start()
+	t.Cleanup(daemon.Close)
+	remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, ""), now: ts.now}
+	_, out, err := remote.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+	require.NoError(t, err)
+	require.Len(t, out.LastMessages, 2)
+	assert.Equal(t, "hello", out.LastMessages[0].Content)
+	assert.Equal(t, "hi", out.LastMessages[1].Content)
 }
 
 func TestGetSessionOverview_TrailingSystemMessages(t *testing.T) {
