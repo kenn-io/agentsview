@@ -58,6 +58,16 @@ func mirrorSessionIDs(t *testing.T, ix *Index) []string {
 	return ids
 }
 
+type recordingJournalSource struct {
+	*db.DB
+	rescanned []string
+}
+
+func (s *recordingJournalSource) ScanEmbeddableUnitsForSession(ctx context.Context, id string, automated bool, agents []string, cap int, visit func(db.EmbeddableUnit) error) error {
+	s.rescanned = append(s.rescanned, id)
+	return s.DB.ScanEmbeddableUnitsForSession(ctx, id, automated, agents, cap, visit)
+}
+
 func TestBuildIncrementalDropsPermanentlyDeletedSession(t *testing.T) {
 	ctx := t.Context()
 	archive := dbtest.OpenTestDB(t)
@@ -76,8 +86,10 @@ func TestBuildIncrementalDropsPermanentlyDeletedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
-	result, err := ix.Build(ctx, archive, enc, gen, BuildOptions{})
+	source := &recordingJournalSource{DB: archive}
+	result, err := ix.Build(ctx, source, enc, gen, BuildOptions{})
 	require.NoError(t, err)
+	assert.Equal(t, []string{"gone"}, source.rescanned)
 	assert.Equal(t, 0, result.Fill.Documents, "the surviving session keeps its embedding")
 
 	hits, err := ix.Search(ctx, enc, "alpha", 10)

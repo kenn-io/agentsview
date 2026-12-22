@@ -212,13 +212,13 @@ func contentHash(content string) string {
 // Incremental sources may also emit tombstones, which delete matching mirror
 // rows and vectors immediately.
 //
-// When src also exposes the archive's session deletion journal
+// When src also exposes the archive's usage and deletion journals
 // (sessionJournalSource), an incremental refresh also reconciles every
 // session journaled since the stored revision: it rescans each one whole,
 // whatever its ended_at, and deletes that session's mirror rows the scan did
 // not observe, so permanently deleted sessions drop out and reinserted ones
 // are republished. It runs as a full refresh instead when the stored revision is
-// missing, belongs to another archive, or is ahead of the journal. After a
+// missing (including on upgrade), belongs to another archive, or is ahead of its journal. After a
 // successful refresh it stores the journal revision and archive id captured
 // before the scan. The watermark advances to the opaque value returned by
 // the source after a successful scan.
@@ -326,8 +326,9 @@ func (ix *Index) refresh(
 			if err != nil {
 				return RefreshStats{}, err
 			}
-			stored, err := strconv.ParseInt(cursor, 10, 64)
-			if err != nil || stored < 0 || stored > changeRevision {
+			raw, matches := strings.CutPrefix(cursor, databaseID+":")
+			stored, err := strconv.ParseInt(raw, 10, 64)
+			if !matches || err != nil || stored < 0 || stored > changeRevision {
 				// Indexes built before this cursor can already have gaps.
 				full = true
 				changed = nil
@@ -406,6 +407,7 @@ func (ix *Index) refresh(
 		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, agents, runCap, visitUnit); err != nil {
 			return RefreshStats{}, fmt.Errorf("rescanning journaled session %s: %w", id, err)
 		}
+		visited[id] = struct{}{}
 	}
 
 	// finalizeEvictions must run before full-mode reconcileDeletions: an
@@ -428,9 +430,6 @@ func (ix *Index) refresh(
 	// obsolete: a deleted session, a vanished identity, or a run piece whose
 	// boundaries moved when an earlier message changed length. Journaled
 	// sessions that emitted no units still need their old rows removed.
-	for _, id := range changed {
-		visited[id] = struct{}{}
-	}
 	if full {
 		deleted, err := ix.reconcileDeletions(ctx, seen, "")
 		if err != nil {
@@ -462,7 +461,7 @@ func (ix *Index) refresh(
 	}
 
 	if hasJournal {
-		if err := ix.metaSet(ctx, sessionChangeCursorKey, strconv.FormatInt(changeRevision, 10)); err != nil {
+		if err := ix.metaSet(ctx, sessionChangeCursorKey, databaseID+":"+strconv.FormatInt(changeRevision, 10)); err != nil {
 			return RefreshStats{}, err
 		}
 		if err := ix.metaSet(ctx, sessionDeletionCursorKey, strconv.FormatInt(revision, 10)); err != nil {
