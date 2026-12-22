@@ -1,5 +1,5 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { parseToolInput } from "../search/tool-input.js";
+import { isTaskCall, parseToolInput } from "../search/tool-input.js";
 import { extractToolParamMeta, generateFallbackContent, toolCopyText } from "./tool-params.js";
 
 /**
@@ -23,11 +23,13 @@ export function formatMessageForCopy(message: Message): string {
       parts.push(header);
 
       // The display text shortens Pi edit operations; copy them whole.
+      const taskPrompt = isTaskCall(tc) && typeof params.prompt === "string" ? params.prompt : null;
       const body =
         input.raw ??
         (Array.isArray(params.edits) ? toolCopyText(tc.tool_name, tc.category, params) : null) ??
-        (tc.category ? generateFallbackContent(tc.category, params) : null) ??
-        generateFallbackContent(tc.tool_name, params);
+        (tc.category ? generateFallbackContent(tc.category, params, Infinity) : null) ??
+        generateFallbackContent(tc.tool_name, params, Infinity) ??
+        (taskPrompt && !message.content?.includes(taskPrompt) ? taskPrompt : null);
       if (body) parts.push(body);
 
       if (tc.result_content) parts.push(tc.result_content);
