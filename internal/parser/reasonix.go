@@ -256,14 +256,6 @@ func parseReasonixSession(
 		return nil, nil, nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer f.Close()
-
-	lr := newLineReaderContext(ctx, f, maxLineSize)
-	defer releaseLineReader(lr)
 	b := newReasonixSessionBuilder()
 
 	// Extract session ID from path
@@ -310,16 +302,26 @@ func parseReasonixSession(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	var malformedLines int
 	if !replayed {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
+		}
+		defer f.Close()
+
+		lr := newLineReaderContext(ctx, f, maxLineSize)
+		defer releaseLineReader(lr)
 		for line, ok := lr.next(); ok; line, ok = lr.next() {
 			if line != "" {
 				_ = b.processLine(line)
 			}
 		}
-	}
-	if err := lr.Err(); err != nil {
-		return nil, nil, nil,
-			fmt.Errorf("reading reasonix %s: %w", path, err)
+		if err := lr.Err(); err != nil {
+			return nil, nil, nil,
+				fmt.Errorf("reading reasonix %s: %w", path, err)
+		}
+		malformedLines = lr.SkippedLines()
 	}
 
 	// Filter: require at least one message with content.
@@ -348,7 +350,7 @@ func parseReasonixSession(
 	}
 
 	sess := &ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
+		MalformedLines:   malformedLines,
 		ID:               sessionID,
 		Project:          project,
 		Machine:          machine,
