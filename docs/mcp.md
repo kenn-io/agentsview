@@ -626,14 +626,12 @@ tools instead. It accepts the same filters as `get_tool_usage`, plus `terms`,
 `granularity`, and `timezone`. You can pass up to 12 `terms` (one series each)
 and group variants into one series with `|`, such as
 `"load bearing | load-bearing"`, up to 8 variants per term. Matching is
-case-insensitive. Single words match whole words (so `cat` does not match
-`catalog`) and also count plurals formed by adding `s`. Phrases, terms with
-punctuation or symbols other than `_`, and Chinese, Japanese, Korean, Thai, Lao,
-Khmer, and Burmese words also match inside longer text. The tool counts user and
-assistant messages and skips system messages. Buckets are `day`, `week`
-(default), or `month` in `timezone` (default UTC), and each bucket includes its
-message count so you can compute a rate per 1,000 messages. You can read the
-same data from `GET /api/v1/trends/terms`.
+case-insensitive. Single words match on word boundaries (so `cat` does not match
+`catalog`) and also count plurals formed by adding `s`, while phrases match as
+substrings. The tool counts user and assistant messages and skips system
+messages. Buckets are `day`, `week` (default), or `month` in `timezone` (default
+UTC), and each bucket includes its message count so you can compute a rate per
+1,000 messages. You can read the same data from `GET /api/v1/trends/terms`.
 
 `search_docs` searches the guides published at
 [agentsview.io/docs](https://agentsview.io/docs/) that are bundled with your

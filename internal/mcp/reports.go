@@ -107,7 +107,7 @@ func (t *toolset) qualitySignals(
 
 type termTrendsIn struct {
 	analyticsIn `json:",inline"`
-	Terms       []string `json:"terms" jsonschema:"Terms to count, one series each, max 12. Separate variants with |. Single words match whole words and plurals formed by adding s. Phrases, terms with punctuation or symbols other than _, and Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese words also match inside longer text."`
+	Terms       []string `json:"terms" jsonschema:"Terms to count, one series each, max 12. Separate variants with |. Single words match on word boundaries and also count a plural formed by adding s."`
 	Granularity string   `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
 	Timezone    string   `json:"timezone,omitempty" jsonschema:"IANA timezone for bucket boundaries. Default UTC."`
 }

@@ -345,13 +345,8 @@ func simpleTrendPlural(value string) (string, bool) {
 }
 
 func simpleSilentEStemMatchers(value string) []string {
-	if len(value) < 3 {
+	if len(value) < 3 || !isSingleWordMatcher(value) {
 		return nil
-	}
-	for _, r := range value {
-		if !syntax.IsWordChar(r) {
-			return nil
-		}
 	}
 	lower := strings.ToLower(value)
 	if !strings.HasSuffix(lower, "c") ||

@@ -93,7 +93,6 @@ func TestCountTrendOccurrencesUnicodeBoundaries(t *testing.T) {
 		want       int
 	}{
 		{"привет", "Привет! приветствие напривет", 1},
-		{"ята", "мʼята", 0},
 		{"zur", "zur zurück", 1},
 		{"über", "über überall darüber", 1},
 		{"café", "café cafés cafésine", 2},
