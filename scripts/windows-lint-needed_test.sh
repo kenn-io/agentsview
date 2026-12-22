@@ -81,6 +81,10 @@ printf '/* Example:\n//go:build linux\n*/\npackage a\n' > internal/a/comment_win
 check true 'Windows file with a constraint in a block comment'
 printf '// License.\n\n/* Note */\n//go:build linux\n\npackage a\n' > internal/a/header.go
 check false 'constraint after other header comments'
+printf '//go:build\twindows\n\npackage a\n' > internal/a/tab.go
+check true 'constraint after a tab'
+printf '// +build windows\n\npackage a\n' > internal/a/old.go
+check true 'old constraint syntax'
 printf 'module example.com/a\n' > go.mod
 check true 'module file'
 

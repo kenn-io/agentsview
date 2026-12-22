@@ -88,12 +88,18 @@ def constraint_matches(expression, tags):
 
 
 def build_constraint(source):
-    """Return the //go:build expression from the comments that start a file."""
+    """Return the build expression from the comments that start a file.
+
+    An old "// +build" line has another syntax, so it is returned as is, which
+    constraint_matches rejects.
+    """
     in_block = False
     for line in source.lstrip("\ufeff").splitlines():
         line = line.strip()
-        if not in_block and line.startswith("//go:build "):
-            return line.removeprefix("//go:build ")
+        if not in_block:
+            found = re.match(r"//go:build[ \t]+(.+)|//[ \t]*(\+build[ \t].*)", line)
+            if found:
+                return found[1] or found[2]
         while line:
             if in_block:
                 _, closed, line = line.partition("*/")
