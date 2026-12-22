@@ -234,8 +234,9 @@
 
   .trash-card-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 2px 8px;
     font-size: 10px;
     color: var(--text-muted);
   }
