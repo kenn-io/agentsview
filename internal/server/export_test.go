@@ -673,6 +673,15 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 	}
 }
 
+func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
+	t.Parallel()
+	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{
+		{Ordinal: 0, Role: "tool", Content: "file body"},
+	})
+	assert.Contains(t, out, `<div class="message tool focused-hidden"`)
+	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+}
+
 func TestFocusedExportOrdinals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -691,6 +700,17 @@ func TestFocusedExportOrdinals(t *testing.T) {
 				exportUserMsg(4),
 			},
 			want: []int{0, 3, 4},
+		},
+		{
+			name: "attached output never replaces or becomes the answer",
+			msgs: []db.Message{
+				exportUserMsg(0),
+				{Ordinal: 1, Role: "tool", Content: "file body"},
+				exportUserMsg(2),
+				exportAssistantMsg(3, "answer"),
+				{Ordinal: 4, Role: "tool", Content: "file body"},
+			},
+			want: []int{0, 2, 3},
 		},
 		{
 			name: "drops terminal tool-only stretch",

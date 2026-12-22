@@ -147,3 +147,29 @@ it("shows a file link in an expanded pin as code", async () => {
     document.body.replaceChildren();
   }
 });
+
+it("labels pinned attached output as tool output", async () => {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      role: "tool",
+      content: "file body",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    expect(document.querySelector(".role-badge")?.textContent?.trim()).toBe("T");
+    expect(document.querySelector(".pin-role")?.textContent).toBe("Tool output");
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});

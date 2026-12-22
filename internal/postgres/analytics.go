@@ -2273,9 +2273,14 @@ func (s *Store) loadAnalyticsVelocity(
 			a.sessions++
 		}
 
-		for i := 1; i < len(msgs); i++ {
-			prev := msgs[i-1]
-			cur := msgs[i]
+		// Attached output rows do not break a user-to-assistant turn.
+		var last velocityMsg
+		for _, cur := range msgs {
+			if cur.role == "tool" {
+				continue
+			}
+			prev := last
+			last = cur
 			if !prev.valid || !cur.valid {
 				continue
 			}

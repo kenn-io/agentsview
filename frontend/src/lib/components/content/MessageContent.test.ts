@@ -232,6 +232,9 @@ describe("MessageContent", () => {
     const shown = await show();
     expect(shown.querySelector(".role-label")?.textContent).toBe("Tool output");
     expect(shown.textContent).toContain("rotate the signing key");
+    const icon = shown.querySelector<HTMLElement>(".role-icon")!;
+    expect(icon.textContent).toBe("T");
+    expect(icon.style.background).toBe("var(--text-muted)");
 
     uiState.showAllBlocks();
     uiState.hideBlock("tool");

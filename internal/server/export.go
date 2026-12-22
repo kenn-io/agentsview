@@ -322,6 +322,9 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
   background: var(--assistant-bg);
   border-left-color: var(--accent-purple);
 }
+.message.tool {
+  border-left-color: var(--text-muted);
+}
 .message-header {
   display: flex; align-items: center; gap: 8px;
   margin-bottom: 10px;
@@ -334,6 +337,7 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
 .message.assistant .message-role {
   color: var(--accent-purple);
 }
+.message.tool .message-role { color: var(--text-secondary); }
 .message-time {
   font-size: 12px; color: var(--text-muted);
 }
@@ -661,6 +665,9 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
+		if m.Role == "tool" {
+			roleClass, role = m.Role, "Tool output"
+		}
 		var contentHTML string
 		content := exportMessageContent(m)
 		if label != "" {
@@ -879,7 +886,8 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if m.IsSystem || db.IsGoalContextPrefixed(m.Content, m.Role) ||
+		if m.IsSystem || m.Role == "tool" ||
+			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
 		}
