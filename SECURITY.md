@@ -124,7 +124,8 @@ address to the host it contacts.
   [Disabling Update Checks](docs/configuration.md#disabling-update-checks).
 - **Desktop updater.** The Tauri desktop build skips the server's update check.
   Instead, its own updater checks the GitHub release feed shortly after
-  launch. Set `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn it off.
+  launch. Set `disable_update_check = true` or
+  `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn it off.
 - **Pricing catalogs.** The server downloads public model-pricing data at
   startup and once a day after that. It fetches the LiteLLM catalog and the
   Pydantic GenAI Prices document from `raw.githubusercontent.com`, and the

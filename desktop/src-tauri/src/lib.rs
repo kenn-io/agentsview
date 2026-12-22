@@ -37,6 +37,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod auto_update;
 mod desktop_settings;
 #[cfg(all(test, windows))]
 mod update_archive_tests;
@@ -3705,16 +3706,12 @@ impl Drop for UpdateGuard {
 }
 
 fn schedule_auto_update_check(handle: AppHandle) {
-    let disabled = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE")
-        .map(|v| v == "0")
-        .unwrap_or(false);
-    if disabled {
-        return;
-    }
-
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        check_for_updates(&handle, true).await;
+        let desktop_override = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE").ok();
+        if auto_update::enabled(desktop_override.as_deref(), sidecar_env()) {
+            check_for_updates(&handle, true).await;
+        }
     });
 }
 

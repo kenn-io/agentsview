@@ -15,6 +15,8 @@ export interface SettingsUpdateRequest {
   auth_token?: string;
   background_sync_interval?: string;
   chart_palette?: string;
+  /** Turns automatic update checks off or on */
+  disable_update_check?: boolean;
   disabled_agents?: string[];
   friction_enabled?: true;
   /** With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone */

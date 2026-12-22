@@ -3175,7 +3175,13 @@ setting `CI` to any value. Restart the server after changing them.
 
 ### Disabling Update Checks
 
-You can turn off the CLI and web UI update check in any of three ways:
+To turn off automatic update checks in both the web UI and AgentsView Desktop,
+clear **Check for updates automatically** in **Settings > Privacy & storage**.
+This saves `disable_update_check = true` in `config.toml`. The web UI follows it
+right away. AgentsView Desktop reads it shortly after launch, and its **Check
+for Updates** menu item still works.
+
+You can also turn the checks off outside Settings:
 
 | Method               | Value                                                        |
 | -------------------- | ------------------------------------------------------------ |
@@ -3183,8 +3189,9 @@ You can turn off the CLI and web UI update check in any of three ways:
 | Environment variable | `AGENTSVIEW_DISABLE_UPDATE_CHECK=1`                          |
 | CLI flag             | `--no-update-check`                                          |
 
-To turn off the desktop app's auto-updater separately, set
-`AGENTSVIEW_DESKTOP_AUTOUPDATE=0`.
+The environment variable and the flag affect only the web UI check. For
+AgentsView Desktop, `AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides `config.toml`: `0` turns
+automatic checks off, and any other value turns them on.
 
 ## Find transcript images in Docbank
 

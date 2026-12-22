@@ -50,7 +50,10 @@ The app checks
 for new versions. It installs an update only when the update's signature
 matches the public key in `plugins.updater.pubkey` in
 `src-tauri/tauri.conf.json`. That key belongs to the AgentsView release
-pipeline. Set `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn off update checks.
+pipeline. Set `disable_update_check = true` in `config.toml` to turn off
+automatic checks. `AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides that: `0` turns them
+off, and any other value turns them on. **Check for Updates** in the app menu
+always works.
 
 A build that publishes its own updates passes its public key and its own
 update manifest URL at build time. The manifest must list updates signed with
