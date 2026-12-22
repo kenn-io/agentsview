@@ -454,9 +454,11 @@ func extractGeminiContent(
 						response := r.Get("functionResponse.response")
 						output := response.Get("output")
 						status := ""
+						source := ""
 						if !output.Exists() {
 							output = response.Get("error")
 							status = "errored"
+							source = "functionResponse"
 						}
 						if !output.Exists() {
 							return true
@@ -468,6 +470,7 @@ func extractGeminiContent(
 						results = append(results, ParsedToolResult{
 							ToolUseID:     rid,
 							Status:        status,
+							Source:        source,
 							ContentLength: toolResultContentLength(output),
 							ContentRaw:    output.Raw,
 						})

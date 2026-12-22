@@ -712,6 +712,7 @@ func TestParseGeminiSession_ToolErrors(t *testing.T) {
 	for i, want := range []struct{ id, text string }{{"read", "File not found"}, {"run", "User cancelled"}} {
 		assert.Equal(t, want.id, results[i].ToolUseID)
 		assert.Equal(t, "errored", results[i].Status)
+		assert.Equal(t, "functionResponse", results[i].Source)
 		assert.Equal(t, want.text, results[i].DecodedContent())
 		assert.Equal(t, len(want.text), results[i].ContentLength)
 	}

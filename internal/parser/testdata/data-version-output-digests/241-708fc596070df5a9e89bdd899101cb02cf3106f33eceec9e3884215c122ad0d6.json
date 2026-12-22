@@ -1,7 +1,7 @@
 {
   "version": 241,
   "bump": true,
-  "digest": "87852b884a45c9c0703dacba6128ab4a897cb2f39f2e26ef5dcbf3fa33ece98b",
+  "digest": "708fc596070df5a9e89bdd899101cb02cf3106f33eceec9e3884215c122ad0d6",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -147,7 +147,7 @@
     },
     "gemini": {
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
-      "tmp/project/chats/session-2026-06-20T12-00-errors.json": "42bb62b9c8e242e9017b42b1087d949acc9428a31fa7a4f6be7c156ac701dd71"
+      "tmp/project/chats/session-2026-06-20T12-00-errors.json": "523a97a9b9d966efc8c7c8fadd1035a1fb44421ef70d7277f6a7002930d1a63f"
     },
     "goose": {
       "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9"
