@@ -1905,6 +1905,14 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	started := state.Time.Start > 0
 	ordered := state.Time.End >= state.Time.Start
 	interrupted := metadataValid && metadata.Interrupted
+	if interrupted {
+		if output := gjson.GetBytes(state.Metadata, "output").Str; output != "" {
+			content = output
+			if state.Error != "" {
+				content += "\n" + state.Error
+			}
+		}
+	}
 	syntheticInterrupted := state.Status == "error" && interrupted && state.Time.Start == state.Time.End
 	// Interrupted calls can carry equal synthetic bounds without running.
 	if terminal && started && ordered && !syntheticInterrupted {
@@ -1923,7 +1931,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 				Timestamp: millisToTime(state.Time.End),
 			},
 		)
-	} else if isFailure || (terminal && content != "" && !syntheticInterrupted) {
+	} else if isFailure || (terminal && content != "") {
 		tc.ResultEvents = append(tc.ResultEvents, ParsedToolResultEvent{
 			ToolUseID: d.CallID,
 			Status:    status,

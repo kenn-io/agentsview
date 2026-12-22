@@ -1508,6 +1508,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 		wantEvents         int
 		wantStatus         string
 		wantStart, wantEnd int64
+		wantContent        string
 	}{
 		{
 			name:       "completed",
@@ -1525,7 +1526,20 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 			name:       "interrupted-equal-bounds",
 			tool:       "read",
 			state:      `{"status":"error","input":{"path":"b-aborted"},"error":"interrupted","metadata":{"interrupted":true},"time":{"start":45000,"end":45000}}`,
-			wantEvents: 0,
+			wantEvents: 1, wantStatus: "errored", wantContent: "interrupted",
+		},
+		{
+			name:       "interrupted-with-output",
+			tool:       "bash",
+			state:      `{"status":"error","error":"aborted","metadata":{"interrupted":true,"output":"building"},"time":{"start":41000,"end":44000}}`,
+			wantEvents: 2, wantStatus: "errored", wantStart: 41000, wantEnd: 44000,
+			wantContent: "building\naborted",
+		},
+		{
+			name:       "interrupted-with-structured-output",
+			tool:       "read",
+			state:      `{"status":"error","error":"aborted","metadata":{"interrupted":true,"output":{}},"time":{"start":45000,"end":45000}}`,
+			wantEvents: 1, wantStatus: "errored", wantContent: "aborted",
 		},
 		{
 			name:       "completed-equal-bounds",
@@ -1536,7 +1550,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 		{
 			name:       "bash-nonzero-exit",
 			tool:       "bash",
-			state:      `{"status":"completed","input":{"command":"false"},"metadata":{"exit":1},"time":{"start":46000,"end":47000}}`,
+			state:      `{"status":"completed","input":{"command":"false"},"metadata":{"exit":1,"output":{}},"time":{"start":46000,"end":47000}}`,
 			wantEvents: 2, wantStatus: "errored", wantStart: 46000, wantEnd: 47000,
 		},
 		{
@@ -1589,12 +1603,19 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 			if tc.wantEvents == 0 {
 				return
 			}
+			result := call.ResultEvents[tc.wantEvents-1]
+			assert.Equal(t, tc.wantStatus, result.Status)
+			assert.Equal(t, tc.wantContent, result.Content)
+			if tc.wantEvents == 1 {
+				assert.True(t, result.Timestamp.IsZero())
+				assert.Empty(t, result.Source)
+				return
+			}
 			assert.Equal(t, "tool_execution", call.ResultEvents[0].Source)
 			assert.Equal(t, "started", call.ResultEvents[0].Status)
 			assert.Equal(t, time.UnixMilli(tc.wantStart), call.ResultEvents[0].Timestamp)
-			assert.Equal(t, "tool_execution", call.ResultEvents[1].Source)
-			assert.Equal(t, tc.wantStatus, call.ResultEvents[1].Status)
-			assert.Equal(t, time.UnixMilli(tc.wantEnd), call.ResultEvents[1].Timestamp)
+			assert.Equal(t, "tool_execution", result.Source)
+			assert.Equal(t, time.UnixMilli(tc.wantEnd), result.Timestamp)
 		})
 	}
 }
