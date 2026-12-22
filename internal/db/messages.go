@@ -98,7 +98,7 @@ type ToolCall struct {
 	Category            string            `json:"category"`
 	ToolUseID           string            `json:"tool_use_id,omitempty"`
 	InputJSON           string            `json:"input_json,omitempty"`
-	FilePath            string            `json:"-"`
+	FilePath            string            `json:"file_path,omitempty"`
 	CallIndex           int               `json:"call_index"`
 	SkillName           string            `json:"skill_name,omitempty"`
 	ResultContentLength int               `json:"result_content_length,omitempty"`
