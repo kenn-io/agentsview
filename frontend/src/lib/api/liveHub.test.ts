@@ -64,7 +64,6 @@ describe("shared live stream", () => {
     // The child read failed, so the update is not acknowledged.
     a.postMessage.mockClear();
     hub.update({ postMessage: vi.fn() }, request("b"));
-    vi.advanceTimersByTime(250);
     sources[1]!.emit("session_ready", "a", `v1:${"a".repeat(64)}`);
     expect(a.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "session_ready" }));
     hub.close();
