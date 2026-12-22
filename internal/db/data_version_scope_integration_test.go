@@ -4022,7 +4022,7 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	msgs[1].ContentLength = len(msgs[1].Content)
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, msgs))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=241, outcome='completed'; PRAGMA user_version=241")
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=243, outcome='completed'; PRAGMA user_version=243")
 		return err
 	}))
 	path := database.Path()

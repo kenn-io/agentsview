@@ -149,7 +149,7 @@ func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(241, 242))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(243, 244))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
@@ -179,6 +179,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentPi}, ScopedDataVersionProviders(237, 238))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(232, 233))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentKimi, parser.AgentKimiWork}, ScopedDataVersionProviders(241, 242))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},

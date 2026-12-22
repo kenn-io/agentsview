@@ -1,7 +1,7 @@
 {
-  "version": 242,
+  "version": 244,
   "bump": true,
-  "digest": "facabfc33dd0d35f3251b0bda8912b91a2a5585fdcac9360da5877252ed47683",
+  "digest": "f10502e52949bc1da092eb9f07efe866e025ea803461779f3cc8a6b1f5381b22",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -181,6 +181,7 @@
       "tasks/session/task_metadata.json": "d3b69fe76080e29dd4185b87d32d74dc7a78fc3678abe3a1a24b95de11d59f02"
     },
     "kimi": {
+      "abc123/steer/wire.jsonl": "8fb0a98532d2b8488d1c4d1e54957d68e03b451c0ed7cd4706a12b8a9d074949",
       "abc123/uuid-1/wire.jsonl": "8f9ffa408cd55b18d49c305cc015668d83740512da5a30e41f46a398c6823a5b"
     },
     "kimi-work": {
@@ -244,13 +245,13 @@
       "project/11111111-1111-4111-8111-111111111111.jsonl": "292f5eac8bd2018162668147be924c14bce41bd5ed437f8bc0c93bad14716bcf"
     },
     "openhands": {
-      "086c7ecf6cb746b69fbcb900358d1247": "d47d051566ae5b0bc3e3edea9cf3f72fae2b21905056a653d2e1078654543076"
+      "086c7ecf6cb746b69fbcb900358d1247": "b7ff5b4041a9b98172667d26ce72738f6c6207211e67ab504bbb3604a251def7"
     },
     "pi": {
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
-      "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
-      "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"
+      "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7",
+      "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337"
     },
     "piebald": {
       "app.db#42": "b48e4582a1c3fbe3a833bf28ed13dad23c7a178550f740989590fd1cd5bd88ef",

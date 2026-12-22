@@ -27555,7 +27555,7 @@ type GetAPIV1SessionStatsQuery struct {
 	// Since Start of window
 	Since *string `json:"since,omitempty"`
 
-	// Until End of window
+	// Until End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
 	Until *string `json:"until,omitempty"`
 
 	// Agent Filter by agent
@@ -35277,6 +35277,7 @@ func (r RawsyncSourceHeadStatus) Validate() error {
 
 type RawsyncStatus struct {
 	ActiveDeviceCount int64                      `json:"active_device_count"`
+	DerivationEnabled *bool                      `json:"derivation_enabled,omitempty"`
 	Devices           []RawsyncDeviceStatus      `json:"devices" validate:"required"`
 	ParseJobs         RawsyncParseJobCounts      `json:"parse_jobs"`
 	SourceHeads       []RawsyncSourceHeadStatus  `json:"source_heads" validate:"required"`
