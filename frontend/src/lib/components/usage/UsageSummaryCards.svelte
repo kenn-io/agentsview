@@ -371,4 +371,10 @@
     gap: 8px;
     flex-wrap: wrap;
   }
+
+  /* At least as wide as its text, up to the row's width, so
+     "Excludes unpriced: <model>" stays on one line. */
+  .summary-cards :global(.stat-card.sub-two-lines) {
+    min-width: fit-content;
+  }
 </style>
