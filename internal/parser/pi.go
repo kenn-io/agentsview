@@ -486,12 +486,12 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	if id != "" {
 		commandID = id + ":command"
 	}
-	command := msg.Get("command").Str
+	command := "!" + msg.Get("command").Str
 	output := msg.Get("output").Str
 	if output == "" {
 		output = "(no output)"
 	}
-	text := "<bash-stdout>" + output + "</bash-stdout>"
+	text := piFencedBlock("", output)
 	if msg.Get("cancelled").Bool() {
 		text += "\n(command cancelled)"
 	} else if code := msg.Get("exitCode").Int(); code != 0 {
@@ -506,11 +506,17 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 			text += "\n[Output truncated]"
 		}
 	}
-	input := newPiUserMessage(line, ordinal, "<bash-input>"+command+"</bash-input>", commandID, parent)
+	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
 	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
 	input.SourceSubtype = SourceSubtypeToolResult
 	result.SourceSubtype = SourceSubtypeToolResult
 	return []ParsedMessage{input, result}
+}
+
+// piFencedBlock keeps body literal in the transcript, whatever it holds.
+func piFencedBlock(lang, body string) string {
+	fence := codeFenceFor(body)
+	return fence + lang + "\n" + body + "\n" + fence
 }
 
 // parsePiUserMessages parses a message entry with role="user" into the

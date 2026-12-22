@@ -4318,8 +4318,9 @@ schemas keep their existing ordering behavior.
   and `excludeFromContext`. Pi sets `excludeFromContext` for `!!` commands and
   keeps them from the model, so Agentsview omits them and links their children
   to the nearest visible ancestor. For other commands, `parsePiBashExecution`
-  writes a `<bash-input>` user row (source UUID `<entry id>:command`) and a
-  `<bash-stdout>` child row (source UUID `<entry id>`).
+  writes a user row holding `!` and the command in a `shell` code fence
+  (source UUID `<entry id>:command`) and a child row holding the output in a
+  code fence (source UUID `<entry id>`).
   Both rows are tool output, so neither counts as a prompt. Cancellation, nonzero exit, and
   truncation notes use Pi's wording and follow the output block. Data version
   241 reparses OMP, OMO, StepCode, Direct API, and Prime Agent archives, and
