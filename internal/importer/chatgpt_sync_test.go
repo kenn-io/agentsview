@@ -190,11 +190,42 @@ func TestChatGPTRecoverVoiceKeepsImageAndModel(t *testing.T) {
 			after, err := f.d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"Question", "Answer", before[1].Content, "Nice"}, messageContents(after))
-			if mode == "sync" {
-				assert.Equal(t, "gpt-4o", after[3].Model)
-			}
+			assert.Equal(t, "gpt-4o", after[3].Model)
 		})
 	}
+}
+
+func TestImportChatGPTRecoverVoiceKeepsImageAfterSpeech(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	const image = "file_0000000000000000000000000000abcd"
+	voice := strings.Replace(chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Photo"},
+		chatGPTNodeSpec{"assistant", "text", "Nice"},
+	), `"content_type":"text","parts":["Photo"]`,
+		`"content_type":"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Look at this"},{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+image+`"}]`, 1)
+	f := newChatGPTReplaceFixture(t, "[]")
+	f.d.SetToolResultImages(config.ToolResultImagesKeep)
+	photo := filepath.Join(f.dir, image+".dat")
+	require.NoError(t, os.WriteFile(photo, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+	f.write(t, strings.ReplaceAll(voice, "audio_transcription", "unread"))
+	require.Equal(t, 1, f.importWith(t, f.d).Imported)
+	before, err := f.d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	link := chatGPTImageLink.FindString(before[0].Content)
+	require.NotEmpty(t, link)
+
+	require.NoError(t, os.Remove(photo))
+	f.write(t, voice)
+	stats := f.importWith(t, f.d)
+	assert.Empty(t, stats.Refusals)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := f.d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Contains(t, after[0].Content, "Look at this")
+	assert.Contains(t, after[0].Content, link)
+	assert.NotContains(t, after[0].Content, "[image unavailable]")
 }
 
 func TestImportChatGPTRecoverVoiceKeepsCodeResultInTrash(t *testing.T) {

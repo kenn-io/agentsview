@@ -476,6 +476,7 @@ func upsertChatGPTConversation(
 		// images this export no longer includes.
 		keepChatGPTImages(result.Messages, archived)
 		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
+		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
@@ -486,7 +487,9 @@ func upsertChatGPTConversation(
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
 	// Sync replaces rows that diverge itself.
 	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
-		return replaceSyncedConversation(ctx, store, result, identityMessages(s.ID, result.Messages), true)
+		restored := identityMessages(s.ID, result.Messages)
+		keepArchivedChatGPTModels(restored, archived)
+		return replaceSyncedConversation(ctx, store, result, restored, true)
 	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(

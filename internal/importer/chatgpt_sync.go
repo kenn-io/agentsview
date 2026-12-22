@@ -449,6 +449,34 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 	}
 }
 
+var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())
+
+// copyChatGPTImages copies images kept in the parse without voice transcripts
+// to the same messages with them. Both parses list a message's images in the
+// same order; a differing count means a transcript contains the placeholder.
+func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
+	images := make(map[string][]string, len(unvoiced))
+	for _, message := range unvoiced {
+		if message.SourceUUID != "" {
+			images[message.SourceUUID] = chatGPTImage.FindAllString(message.Content, -1)
+		}
+	}
+	for i := range voiced {
+		message := &voiced[i]
+		kept := images[message.SourceUUID]
+		if message.Role != parser.RoleUser || len(kept) == 0 ||
+			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
+			continue
+		}
+		next := 0
+		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(string) string {
+			next++
+			return kept[next-1]
+		})
+		message.ContentLength = len(message.Content)
+	}
+}
+
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
