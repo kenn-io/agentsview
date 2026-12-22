@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	avmcp "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
 	"go.kenn.io/agentsview/internal/service"
@@ -434,16 +435,5 @@ func TestPGGetMessagesWindow_ExcludeSystem(t *testing.T) {
 	store := mwNewStore(t, pgURL)
 	defer store.Close()
 
-	for _, tc := range []struct {
-		anchor int
-		want   []int
-	}{
-		{5, []int{0, 1, 5, 8, 9}},
-		{1, []int{0, 1, 5, 8}},
-		{4, []int{0, 1, 4, 5, 8}},
-	} {
-		msgs, err := store.GetMessagesWindow(t.Context(), "visible", db.MessageWindow{Around: &tc.anchor, Before: 2, After: 2, ExcludeSystem: true})
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, mwOrdinalsOf(msgs))
-	}
+	dbtest.AssertWindowExcludeSystem(t, store.GetMessagesWindow)
 }

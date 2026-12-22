@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/readbase/readbasetest"
 )
@@ -712,19 +713,5 @@ func TestStoreMessageWindowExcludeSystem(t *testing.T) {
 	_, err = syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	for _, tc := range []struct {
-		anchor int
-		want   []int
-	}{
-		{5, []int{0, 1, 5, 8, 9}},
-		{1, []int{0, 1, 5, 8}},
-		{4, []int{0, 1, 4, 5, 8}},
-	} {
-		msgs, err := store.GetMessagesWindow(t.Context(), "visible", db.MessageWindow{Around: &tc.anchor, Before: 2, After: 2, ExcludeSystem: true})
-		require.NoError(t, err)
-		require.Len(t, msgs, len(tc.want))
-		for i, ordinal := range tc.want {
-			assert.Equal(t, ordinal, msgs[i].Ordinal)
-		}
-	}
+	dbtest.AssertWindowExcludeSystem(t, store.GetMessagesWindow)
 }
