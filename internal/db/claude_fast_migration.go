@@ -9,8 +9,8 @@ import (
 
 const claudeFastStatsKey = "claude_fast_pricing_v1"
 
-// Persist pending work because sync can advance user_version before maintenance.
-func (db *DB) scheduleClaudeFastPricingLocked(ctx context.Context, w *writerHandle, deferWork bool) error {
+// Retry interrupted restores even if sync already advanced user_version.
+func scheduleClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error {
 	var raw int
 	if err := w.QueryRow(ctx, "PRAGMA user_version").Scan(&raw); err != nil {
 		return err
@@ -25,37 +25,10 @@ func (db *DB) scheduleClaudeFastPricingLocked(ctx context.Context, w *writerHand
 	if err := w.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 0)`, claudeFastStatsKey).Scan(&pending); err != nil {
 		return err
 	}
-	if pending && !deferWork {
+	if pending {
 		return restoreClaudeFastPricingLocked(ctx, w)
 	}
-	db.claudeFastPending.Store(pending)
 	return nil
-}
-
-func (db *DB) ensureClaudeFastPricing(ctx context.Context) error {
-	if db.readOnly {
-		var pending bool
-		if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 0)`, claudeFastStatsKey).Scan(&pending); err != nil {
-			return err
-		}
-		if pending {
-			return fmt.Errorf("Claude fast pricing upgrade pending: %w", ErrReadOnly)
-		}
-		return nil
-	}
-	if !db.claudeFastPending.Load() {
-		return nil
-	}
-	return db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		if !db.claudeFastPending.Load() {
-			return nil
-		}
-		if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
-			return err
-		}
-		db.claudeFastPending.Store(false)
-		return nil
-	})
 }
 
 // Source files may have expired, so recover speed directly from archived usage.
