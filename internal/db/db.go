@@ -829,10 +829,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (243: recover OpenHands tool errors and rejection reasons.)
 // (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 // (245: classify Gemini and Qwen read_many_files results as Read.)
-// (246: index notebook, patch, and legacy editor calls.)
+// (247: index notebook, patch, and legacy editor calls.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 246
+	dataVersion                         = 247
 )
 
 const archiveOnlyVersionBase = 1 << 20
