@@ -825,3 +825,22 @@ func TestAssembleTextPartsPreservesFencedJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestChatGPTFenceAcrossImage(t *testing.T) {
+	parts := []jsontext.Value{
+		jsontext.Value("\"```json\""),
+		jsontext.Value(`{"content_type":"image_asset_pointer"}`),
+		jsontext.Value(`"{\"hint\":\"Press “Send”\"}"`),
+		jsontext.Value("\"```\""),
+	}
+	got, _ := assembleTextParts(parts, nil, true, false, nil)
+	assert.Contains(t, got, ImageUnavailable+"\n"+`{"hint":"Press “Send”"}`)
+}
+
+func TestChatGPTToolPriorContent(t *testing.T) {
+	msgs := []ParsedMessage{{Content: "Answer"}}
+	tool := &chatGPTMessage{Content: chatGPTContent{ContentType: "multimodal_text"}}
+	content := "```json\n{\"hint\":\"Press “Send”\"}\n```"
+	attachToolToAssistant(&msgs, 0, tool, content, NormalizeUnicode(content))
+	assert.Equal(t, "Answer\n\n"+NormalizeUnicode(content), msgs[0].PriorContent)
+}
