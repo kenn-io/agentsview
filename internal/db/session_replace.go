@@ -292,7 +292,7 @@ func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contex
 	if err != nil {
 		return "", err
 	}
-	defer old.Rollback()
+	defer func() { _ = old.Rollback() }()
 	if stored == nil {
 		stored, err = sessionMessagesTx(ctx, old, id)
 		if err != nil {
