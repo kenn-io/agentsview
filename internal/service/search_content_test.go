@@ -376,6 +376,40 @@ func contextWindowFixture(sessionID string, anchor int) []db.Message {
 	}
 }
 
+func TestDirectSearchContentContextCountsVisibleMessages(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	const id = "review"
+	msgs := []db.Message{
+		dbtest.UserMsg(id, 0, "Which migration?"),
+		dbtest.UserMsg(id, 1, "Notes loaded"),
+		dbtest.AsstMsg(id, 2, "I propose amber"),
+		dbtest.UserMsg(id, 3, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 4, "Approved"),
+	}
+	msgs[1].IsSystem = true
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", msgs, dbtest.WithMessageCounts(len(msgs), 2))
+	be := service.NewReadOnlyBackend(d)
+	for _, tc := range []struct {
+		exclude       bool
+		before, after int
+	}{
+		{true, 0, 4},
+		{false, 1, 3},
+	} {
+		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: "amber", Mode: "substring", Context: 1, ExcludeSystem: tc.exclude,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Matches, 1)
+		m := res.Matches[0]
+		require.Len(t, m.ContextBefore, 1)
+		require.Len(t, m.ContextAfter, 1)
+		assert.Equal(t, tc.before, m.ContextBefore[0].Ordinal)
+		assert.Equal(t, tc.after, m.ContextAfter[0].Ordinal)
+	}
+}
+
 func TestDirectSearchContentContextEnrichment(t *testing.T) {
 	t.Parallel()
 	const sess = "s1"
