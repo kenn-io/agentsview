@@ -323,7 +323,7 @@ func buildChatGPTMessages(
 			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
-			if msg.Content.ContentType == "code" && msg.Recipient == "python" {
+			if msg.Content.ContentType == "code" && (msg.Recipient == "python" || msg.Recipient == "python_user_visible") {
 				attachToolToAssistant(&msgs, lastAsstID, msg, content)
 			}
 			ordinal++
