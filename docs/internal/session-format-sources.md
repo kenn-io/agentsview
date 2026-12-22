@@ -4011,7 +4011,7 @@ schemas keep their existing ordering behavior.
   [#1351](https://github.com/kenn-io/agentsview/issues/1351): completed tools
   can persist object-valued `isConfirmed`, terminal commands under
   `toolSpecificData.commandLine.original`, and ordered `inlineReference`
-  response items. [IChatInlineReference](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  response items. [IChatContentInlineReference](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
   carries a URI, location, or workspace symbol and an optional display name.
   Agentsview consumes the final response array, which also
   preserves display order, rather than the duplicate tool calls under
