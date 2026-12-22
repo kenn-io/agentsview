@@ -3474,8 +3474,7 @@ func hasCodexAgentsHeader(content string) bool {
 
 func isCodexSystemMessage(content string) bool {
 	trimmed := strings.TrimSpace(content)
-	return hasCodexAgentsHeader(content) ||
-		strings.HasPrefix(content, "<environment_context>") ||
+	return strings.HasPrefix(content, "<environment_context>") ||
 		strings.HasPrefix(content, "<INSTRUCTIONS>") ||
 		isCodexTurnAbortedMessage(content) ||
 		strings.HasPrefix(trimmed, "<skill>") ||

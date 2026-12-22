@@ -21,6 +21,11 @@ func TestCodexUserTextMixedInjectedBlocks(t *testing.T) {
 			want:   "# AGENTS.md instructions\nExplain this example.",
 		},
 		{
+			name:   "unclosed instructions",
+			blocks: `{"type":"input_text","text":"# AGENTS.md instructions\n<INSTRUCTIONS>Explain why this tag is unclosed."}`,
+			want:   "# AGENTS.md instructions\n<INSTRUCTIONS>Explain why this tag is unclosed.",
+		},
+		{
 			name:   "heading with extra words",
 			blocks: `{"type":"input_text","text":"# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>\nExplain this example."}`,
 			want:   "# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>\nExplain this example.",
