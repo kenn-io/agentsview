@@ -244,7 +244,9 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 8 skips token-drop compaction heuristics on stateless direct-api
 // sessions and adds 2026 model context windows.
 // Version 9 excludes Codex patch presentation rows from compaction windows.
-const CurrentQualitySignalVersion = 9
+// Version 10 stops session commands and ticket lookups from counting as short
+// task starts.
+const CurrentQualitySignalVersion = 10
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
