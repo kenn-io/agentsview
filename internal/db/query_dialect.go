@@ -1431,11 +1431,15 @@ func BranchPairPredicate(
 // can exceed (deselect-all in the usage branch dropdown excludes every
 // known (project, branch) pair).
 func orTree(parts []string) string {
+	return predicateTree(parts, " OR ")
+}
+
+func predicateTree(parts []string, op string) string {
 	if len(parts) == 1 {
 		return parts[0]
 	}
 	mid := len(parts) / 2
-	return "(" + orTree(parts[:mid]) + " OR " + orTree(parts[mid:]) + ")"
+	return "(" + predicateTree(parts[:mid], op) + op + predicateTree(parts[mid:], op) + ")"
 }
 
 func nonEmpty(values []string) []string {

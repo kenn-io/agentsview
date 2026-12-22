@@ -38,10 +38,8 @@
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { router, type Route } from "../../stores/router.svelte.js";
-  import {
-    downloadExport,
-    getMarkdownExportUrl,
-  } from "../../api/client.js";
+  import { getMarkdownExportUrl } from "../../api/client.js";
+  import { exportActiveSession } from "../../utils/session-export.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
   import ProjectTypeahead from "./ProjectTypeahead.svelte";
@@ -113,16 +111,6 @@
   const activeTab = $derived(
     tabs.some((tab) => tab.id === router.route) ? router.route : "",
   );
-
-  async function handleExport() {
-    if (sessions.activeSessionId) {
-      try {
-        await downloadExport(sessions.activeSessionId);
-      } catch (e) {
-        console.error("Export failed:", e);
-      }
-    }
-  }
 
   async function handleCopyMarkdownExportLink() {
     if (!sessions.activeSessionId) return;
@@ -311,7 +299,7 @@
       </MenuTrigger>
       <MenuContent ariaLabel={m.header_actions_more_actions()}>
         {#if hasActiveSession}
-          <MenuItem onselect={handleExport} keyshortcuts="E">
+          <MenuItem onselect={exportActiveSession} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
             {#snippet trailing()}<span class="menu-key">E</span>{/snippet}
             {m.header_actions_download_html()}

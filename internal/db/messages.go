@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -2967,7 +2966,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
 				continue
 			}
-			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
 				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 			}
 		}

@@ -295,6 +295,36 @@ afterEach(() => {
   dismissFlash();
 });
 
+it("keeps labeled sessions before the dashboard's first day for a date_to link", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  window.history.replaceState(null, "", "/sessions?label=bug&date_to=2026-12-10");
+  router.params = { label: "bug", date_to: "2026-12-10" };
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  sync.stats = {
+    session_count: 1,
+    message_count: 5,
+    project_count: 1,
+    machine_count: 1,
+    earliest_session: "2026-12-05T12:00:00Z",
+  };
+  await flushEffects();
+  sync.stats = null;
+  expect(sessions.filters.dateFrom).toBe("");
+  expect(sessions.filters.dateTo).toBe("2026-12-10");
+});
+
+it("loads startup stats with one-shot and automated sessions when both are included", async () => {
+  stubAppDependencies();
+  router.route = "settings";
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(sync.loadStats).toHaveBeenCalledWith({ include_one_shot: true, include_automated: true });
+});
+
 it("shows settings save errors through the app shell", async () => {
   stubAppDependencies();
   router.route = "settings";
