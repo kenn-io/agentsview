@@ -964,7 +964,9 @@ function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
     }
     return {
       ...token,
-      text: shown.trimStart().startsWith("&lt;") ? renderSourceBlock(token.raw.trimEnd()) : shown,
+      text: shown.trimStart().startsWith("&lt;") || /^\s*<(script|style)\b/im.test(token.raw)
+        ? renderSourceBlock(token.raw.trimEnd())
+        : shown,
     };
   }
 

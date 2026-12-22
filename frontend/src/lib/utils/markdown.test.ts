@@ -148,6 +148,12 @@ describe("renderMarkdown", () => {
       expect(dom.textContent?.trim()).toBe(source);
     });
 
+    it("preserves literal break tags and line breaks in a script inside details", () => {
+      const source = '<details><summary>x</summary>\n<script>\nconst x = "<br>";\n</script>\n</details>';
+      const dom = parseHTML(renderMarkdown(source));
+      expect(dom.querySelector("pre code")?.textContent).toBe(source);
+    });
+
     it("keeps disclosures interactive around literal HTML", () => {
       const source = "<b>Example</b><script>alert(1)</script>";
       const dom = parseHTML(
