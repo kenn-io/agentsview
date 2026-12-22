@@ -645,8 +645,8 @@ func (db *DB) searchAttempt(
 	// lexicographic misorderings from variable fractional-second precision
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
-	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
-	matchPosSQL := "instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query))"
+	orderBy := "rank ASC, (match_pos = 0 AND image_rowid IS NULL) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
+	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -818,31 +818,27 @@ func (db *DB) searchAttempt(
 	case tierOnly:
 		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
-	args := recentPageArgs
-	bestPhraseOrder := "0"
-	if f.Sort != "recency" {
-		bestPhraseOrder = "(instr(LOWER(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END), LOWER(?)) = 0)"
-		args = append(args, plainQuery)
-	}
-	args = append(args, ftsArgs...)
+	args := append(recentPageArgs, ftsArgs...)
 	if tierOnly {
 		args = append(args, floor)
 	}
-	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
-				FROM (
-					SELECT m2.session_id,
-						messages_fts.rowid AS best_rowid,
-						m2.ordinal AS best_ordinal,
-						rank AS best_rank,
-						ROW_NUMBER() OVER (
-							PARTITION BY m2.session_id
-							ORDER BY ` + bestTier + ` ASC, rank ASC, ` + bestPhraseOrder + ` ASC, m2.ordinal ASC,
-								messages_fts.rowid ASC
-						) AS rn
-					` + bestRowsFrom + `
-					WHERE ` + bestRowsWhere + `
-				)
-				WHERE rn = 1), `
+	bestPhraseOrder := "0"
+	if f.Sort != "recency" {
+		bestPhraseOrder = "(agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?) = 0)"
+		args = append(args, plainQuery)
+	}
+	withSQL := `WITH ` + recentPageCTE + `ranked_rows AS MATERIALIZED (
+				SELECT m2.session_id, messages_fts.rowid AS best_rowid, m2.ordinal AS best_ordinal,
+					rank AS best_rank,
+					RANK() OVER (PARTITION BY m2.session_id ORDER BY ` + bestTier + ` ASC, rank ASC) AS rank_order
+				` + bestRowsFrom + ` WHERE ` + bestRowsWhere + `
+			), best_rows AS MATERIALIZED (
+				SELECT session_id, best_rowid, best_ordinal, best_rank FROM (
+					SELECT r.session_id, r.best_rowid, r.best_ordinal, r.best_rank,
+						ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY ` + bestPhraseOrder + ` ASC, r.best_ordinal ASC, r.best_rowid ASC) AS rn
+					FROM ranked_rows r JOIN messages m2 ON m2.id = r.best_rowid
+					WHERE r.rank_order = 1
+				) WHERE rn = 1), `
 	bestSQL := "SELECT session_id, best_rowid, best_ordinal, best_rank, ? AS best_query FROM best_rows"
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"

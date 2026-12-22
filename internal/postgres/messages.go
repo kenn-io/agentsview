@@ -383,8 +383,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 
 	// $1 = escaped ILIKE pattern for the name branch (full plain term)
 	// $2 = raw first term (for POSITION — case folded in expression)
-	args := []any{escapeLike(plainTerm), firstTerm}
-	argIdx := 3
+	args := []any{escapeLike(plainTerm), firstTerm, plainTerm}
+	argIdx := 4
 
 	// Message branch matches every term (AND). Each term gets its own escaped
 	// ILIKE placeholder so a multi-word query requires all terms to be present
@@ -447,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) AS match_pos,
+				(2 * POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) + CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN 1 ELSE 0 END) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
@@ -459,7 +459,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) ASC,
+				(2 * POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) + CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN 1 ELSE 0 END) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with

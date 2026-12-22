@@ -519,3 +519,22 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, direct, got)
 }
+
+func TestSearchExactPhraseTie(t *testing.T) {
+	local, syncer, store := newUsageJournalFixture(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "project", Machine: "device", Agent: "claude", MessageCount: 2}))
+		messages := []db.Message{{SessionID: id, Ordinal: 11, Role: "user", Content: "Replace violet with amber."}}
+		if id == "b" {
+			messages = append(messages, db.Message{SessionID: id, Ordinal: 31, Role: "user", Content: "Replace amber with violet."})
+		}
+		require.NoError(t, local.ReplaceSessionMessages(ctx, id, messages))
+	}
+	pgKeptPush(t, syncer, false)
+	page, err := store.Search(ctx, db.SearchFilter{Query: "Replace amber with violet", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	require.Equal(t, "b", page.Results[0].SessionID)
+	require.Equal(t, 31, page.Results[0].Ordinal)
+}

@@ -111,7 +111,7 @@ func walkSearchRanks(
 	if need > searchRankWalkMaxSessions {
 		return nil, false, nil
 	}
-	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank, instr(LOWER(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END), LOWER(?)) > 0
+	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank, agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?)
 		FROM messages_fts
 		JOIN messages m2 ON messages_fts.rowid = m2.id
 		JOIN sessions s2 ON m2.session_id = s2.id

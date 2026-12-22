@@ -157,7 +157,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
 	project := ""
 	nameProject := ""
-	args := []any{firstTerm, firstTerm}
+	args := []any{firstTerm, plainTerm, firstTerm, plainTerm}
 
 	termClauses := make([]string, len(terms))
 	imageClauses := make([]string, len(terms))
@@ -214,10 +214,10 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), (2 * positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) + if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, 1, 0)),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
-					tuple(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?), m.ordinal, m.id)
+					tuple((2 * positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) + if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, 1, 0)), m.ordinal, m.id)
 				) AS winner
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE `+msgTermPredicate+`
