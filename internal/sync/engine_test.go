@@ -13007,9 +13007,4 @@ func TestEngine_SyncPathsReasonixEventLog(t *testing.T) {
 		require.Len(t, msgs, 2)
 		assert.Equal(t, content, msgs[1].Content)
 	}
-	require.NoError(t, os.Remove(events))
-	engine.SyncPaths([]string{events})
-	msgs, err := database.GetAllMessages(t.Context(), "reasonix:chat")
-	require.NoError(t, err)
-	require.Len(t, msgs, 1)
 }

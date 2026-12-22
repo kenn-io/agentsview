@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -77,7 +76,7 @@ func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage, timestamp t
 	}
 
 	if msg.CreatedAt != 0 {
-		timestamp = timeFromUnixMillis(msg.CreatedAt)
+		timestamp = cursorIDETime(msg.CreatedAt)
 	}
 	roleName := strings.ToLower(msg.Role)
 	if roleName == "tool" {
@@ -179,24 +178,12 @@ func (b *reasonixSessionBuilder) processToolResult(
 	return nil
 }
 
-func (b *reasonixSessionBuilder) extendsReplay(replayed []ParsedMessage) bool {
-	if len(b.messages) <= len(replayed) {
-		return false
-	}
-	for i, msg := range replayed {
-		if b.messages[i].Role != msg.Role || b.messages[i].Content != msg.Content {
-			return false
-		}
-	}
-	return true
-}
-
 func reasonixEventPath(path string) string {
 	return strings.TrimSuffix(path, ".jsonl") + ".events.jsonl"
 }
 
 // Replay from an empty transcript. Indexes count raw messages, including
-// roles that AgentsView doesn't display. Only a complete replay skips the checkpoint.
+// roles that AgentsView doesn't display. Any applied record skips the checkpoint.
 func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) (bool, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -225,7 +212,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			if _, ok := errors.AsType[*os.PathError](err); ok {
 				return false, err
 			}
-			return replayed && errors.Is(err, io.EOF), ctx.Err()
+			return replayed, ctx.Err()
 		}
 		switch {
 		case event.Schema >= 1 && event.Type == "replace":
@@ -237,7 +224,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			count = 0
 		case event.Schema >= 1 && event.Type == "append":
 			if event.Index != count {
-				return false, nil
+				return replayed, nil
 			}
 		default:
 			if !replayed {
@@ -319,19 +306,15 @@ func parseReasonixSession(
 		}
 	}
 
-	checkpoint := *b
-	complete, err := b.replayEvents(ctx, reasonixEventPath(path))
+	replayed, err := b.replayEvents(ctx, reasonixEventPath(path))
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if !complete {
+	if !replayed {
 		for line, ok := lr.next(); ok; line, ok = lr.next() {
 			if line != "" {
-				_ = checkpoint.processLine(line)
+				_ = b.processLine(line)
 			}
-		}
-		if checkpoint.extendsReplay(b.messages) {
-			b = &checkpoint
 		}
 	}
 	if err := lr.Err(); err != nil {
@@ -352,7 +335,7 @@ func parseReasonixSession(
 	}
 
 	if b.startedAt.IsZero() && b.endedAt.IsZero() {
-		b.startedAt, b.endedAt = messageTimeBounds(b.messages, info.ModTime())
+		b.startedAt, b.endedAt = cursorSessionBounds(b.messages, info.ModTime())
 	}
 
 	sessionID := "reasonix:" + b.sessionID

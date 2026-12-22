@@ -150,7 +150,7 @@ func cursorIDEFingerprintSource(
 	}
 	return SourceFingerprint{
 		Size:    info.Size(),
-		MTimeNS: timeFromUnixMillis(meta.lastUpdatedAt).UnixNano(),
+		MTimeNS: cursorIDETime(meta.lastUpdatedAt).UnixNano(),
 		Hash:    meta.digest,
 	}, nil
 }

@@ -130,7 +130,7 @@ func (p *cursorProvider) parseSession(
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 
 	mtime := info.ModTime()
-	startedAt, endedAt := messageTimeBounds(messages, mtime)
+	startedAt, endedAt := cursorSessionBounds(messages, mtime)
 	sess := &ParsedSession{
 		ID:           sessionID,
 		Project:      project,
@@ -323,6 +323,24 @@ func parseCursorTimestamp(tag string) (time.Time, bool) {
 		parsed.Year(), parsed.Month(), parsed.Day(), parsed.Hour(),
 		parsed.Minute(), 0, 0, time.FixedZone("Cursor", offset),
 	).UTC(), true
+}
+
+func cursorSessionBounds(messages []ParsedMessage, fallback time.Time) (time.Time, time.Time) {
+	startedAt, endedAt := fallback, fallback
+	found := false
+	for _, message := range messages {
+		if message.Timestamp.IsZero() {
+			continue
+		}
+		if !found || message.Timestamp.Before(startedAt) {
+			startedAt = message.Timestamp
+		}
+		if !found || message.Timestamp.After(endedAt) {
+			endedAt = message.Timestamp
+		}
+		found = true
+	}
+	return startedAt, endedAt
 }
 
 // extractUserQuery extracts text from <user_query> tags.
