@@ -7793,6 +7793,7 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 }
 
 func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const id = "aider:demo"
 	src, dst := testDB(t), testDB(t)
