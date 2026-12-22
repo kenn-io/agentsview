@@ -4344,8 +4344,10 @@ schemas keep their existing ordering behavior.
   Agentsview treats messages timestamped before the fork's header as copied: it
   stores them with `source_type = 'inherited'` and no usage, and skips copied
   usage entries. Otherwise copied entries keep their usage, since they may be
-  its only record. Other Pi-family agents are unaffected. Data version 241
-  reparses existing Pi sessions.
+  its only record. When the parent is readable but outside the configured Pi
+  folders, the copied messages aren't counted until that folder is added. Other
+  Pi-family agents are unaffected. Data version 241 reparses existing Pi
+  sessions.
 
 ## Prime Agent (`prime-agent`)
 

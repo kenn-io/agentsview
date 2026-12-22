@@ -70,8 +70,13 @@ deduplicated before totaling, following the same rule the Usage page applies.
 Messages that a Command Code or Pi fork copied from its original count only in
 the original session, so forking a session later doesn't change an earlier day's
 concurrency, agent-minutes, or message counts. The fork's transcript still shows
-them. If AgentsView can't read a Pi fork's original, the copied messages count
-in the fork.
+them. If a Pi fork's original is readable but outside the configured Pi folders,
+the copied messages aren't counted until you add that folder.
+
+If AgentsView can't read a Pi fork's original, the copied messages count in the
+fork. If the original's file is no longer readable when AgentsView re-reads the
+fork, they count in the fork too, even while AgentsView still holds the
+original.
 
 Subagents include native child sessions, Claude sessions recorded as
 subprocesses, externally linked runs, and non-automated parentless `claude -p`,

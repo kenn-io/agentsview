@@ -43,8 +43,15 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
 
     A reply that a Command Code or Pi fork copied from its original counts
     toward the original session and its project; the fork counts only its own
-    replies. If AgentsView can't read a Pi fork's original, the copied replies
-    keep their usage in the fork. Command Code forks never count copied usage.
+    replies. Moving the original to Trash removes the copied replies' spend from
+    Usage, even if you keep its forks; restoring it brings the spend back.
+
+    If a Pi fork's original is readable but outside the configured Pi folders,
+    the copied replies aren't counted until you add that folder. If AgentsView
+    can't read the original, the copied replies keep their usage in the fork. If
+    the original's file is no longer readable when AgentsView re-reads the fork,
+    they count in the fork too, even while AgentsView still holds the original.
+    Command Code forks never count copied usage.
 
     What you see depends on what each agent records. AgentsView uses recorded
     costs when available; otherwise it estimates cost from usable token counts
