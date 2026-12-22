@@ -4317,14 +4317,9 @@ schemas keep their existing ordering behavior.
   `exitCode`, `cancelled`, `truncated`, `fullOutputPath`, `fullOutputError`,
   and `excludeFromContext`. Pi sets `excludeFromContext` for `!!` commands and
   keeps them from the model, so Agentsview omits them and links their children
-  to the nearest visible ancestor. For other commands, `parsePiBashExecution`
-  writes a user row holding `!` and the command in a `shell` code fence
-  (source UUID `<entry id>:command`) and a child row holding the output in a
-  code fence (source UUID `<entry id>`).
-  Both rows are tool output, so neither counts as a prompt. The output block is followed by
-  a cancellation note or the recorded exit code (including zero), then any truncation note. Data version
-  241 reparses OMP, OMO, StepCode, Direct API, and Prime Agent archives, and
-  Pi sessions whose transcripts may contain `bashExecution`.
+  to the nearest visible ancestor. Data version 241 reparses OMP, OMO,
+  StepCode, Direct API, and Prime Agent archives, and Pi sessions whose
+  transcripts may contain `bashExecution`.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the
