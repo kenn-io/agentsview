@@ -2286,22 +2286,6 @@ func upsertSessionExec(
 			return sessionUpsertResult{}, ErrSessionTrashed
 		}
 	}
-	if result.inserted && s.RelationshipType == "subagent" && s.ParentSessionID != nil {
-		parent := *s.ParentSessionID
-		var blocked bool
-		if err := queryRow(ctx, sessionExcludedQuery, parent).Scan(&blocked); err != nil {
-			return sessionUpsertResult{}, fmt.Errorf("checking exclusion for %s: %w", parent, err)
-		}
-		if blocked {
-			return sessionUpsertResult{}, ErrSessionExcluded
-		}
-		if err := queryRow(ctx, sessionTrashedQuery, parent).Scan(&blocked); err != nil {
-			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", parent, err)
-		}
-		if blocked {
-			return sessionUpsertResult{}, ErrSessionTrashed
-		}
-	}
 	result.sourceMissing = sourceMissingAt.Valid
 
 	// data_version is intentionally NOT advanced here. The

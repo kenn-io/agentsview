@@ -10449,9 +10449,6 @@ func TestTrashSubagentTree(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
-	parent := "child"
-	late := Session{ID: "late", Project: "proj", Machine: defaultMachine, Agent: defaultAgent, RelationshipType: "subagent", ParentSessionID: &parent}
-	require.ErrorIs(t, d.UpsertSession(ctx, late), ErrSessionTrashed)
 	for _, id := range []string{"root", "child", "leaf"} {
 		assert.True(t, d.IsSessionTrashed(ctx, id), id)
 	}
@@ -10475,6 +10472,34 @@ func TestTrashSubagentTree(t *testing.T) {
 		assert.True(t, d.IsSessionExcluded(ctx, id), id)
 	}
 	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
-	require.ErrorIs(t, d.UpsertSession(ctx, late), ErrSessionExcluded)
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
+}
+
+func TestSyncSubagentAfterParentDeletion(t *testing.T) {
+	for _, state := range []string{"trashed", "purged"} {
+		t.Run(state, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			parent := "root"
+			insertSession(t, d, parent, "proj")
+			require.NoError(t, d.SoftDeleteSession(ctx, parent))
+			if state == "purged" {
+				_, err := d.DeleteSessionIfTrashed(ctx, parent)
+				require.NoError(t, err)
+			}
+
+			// A rebuild also inserts surviving subagents into an empty archive.
+			insertSession(t, d, "child", "proj", func(s *Session) {
+				s.ParentSessionID = &parent
+				s.RelationshipType = "subagent"
+			})
+			if state == "trashed" {
+				_, err := d.RestoreSession(ctx, parent)
+				require.NoError(t, err)
+			}
+			child, err := d.GetSession(ctx, "child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+		})
+	}
 }
