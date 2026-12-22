@@ -77,7 +77,7 @@ func qwenParseFile(
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
-	return []ParseResult{{Session: *sess, Messages: msgs}}, nil, nil
+	return []ParseResult{{Session: *sess, Messages: msgs, UsageEvents: sess.UsageEvents}}, nil, nil
 }
 
 func isQwenSourcePath(root, path string) bool {
@@ -122,6 +122,7 @@ func qwenProviderCapabilities() Capabilities {
 			Thinking:             CapabilitySupported,
 			ToolCalls:            CapabilitySupported,
 			ToolResults:          CapabilitySupported,
+			AggregateUsageEvents: CapabilitySupported,
 			PerMessageTokenUsage: CapabilitySupported,
 			Model:                CapabilitySupported,
 		},

@@ -3,7 +3,6 @@ package parser
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,11 +53,13 @@ func parseQwenSession(
 		ordinal      int
 		userCount    int
 		messages     []ParsedMessage
+		events       []ParsedUsageEvent
 		pending      qwenAssistantBuffer
 	)
 
 	flushPending := func() {
-		if msg, ok := pending.flush(ordinal); ok {
+		if msg, requests, ok := pending.flush(ordinal); ok {
+			events = append(events, requests...)
 			messages = append(messages, msg)
 			ordinal++
 		}
@@ -199,6 +200,7 @@ func parseQwenSession(
 	}
 
 	sess := &ParsedSession{
+		UsageEvents:      events,
 		MalformedLines:   lr.SkippedLines(),
 		ID:               "qwen:" + sessionID,
 		Project:          project,
@@ -216,6 +218,9 @@ func parseQwenSession(
 			Size:  info.Size(),
 			Mtime: info.ModTime().UnixNano(),
 		},
+	}
+	for i := range sess.UsageEvents {
+		sess.UsageEvents[i].SessionID = sess.ID
 	}
 	accumulateMessageTokenUsage(sess, messages)
 	return sess, messages, nil
@@ -346,12 +351,11 @@ type qwenAssistantBuffer struct {
 	timestamp   time.Time
 	model       string
 
-	sumOutput    int
-	sumUncached  int
-	sumCacheRead int
-	hasOutput    bool
-	peakPrompt   int
-	hasContext   bool
+	sumOutput  int
+	events     []ParsedUsageEvent
+	hasOutput  bool
+	peakPrompt int
+	hasContext bool
 }
 
 func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
@@ -390,17 +394,20 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 		return
 	}
 
-	// Qwen reports promptTokenCount as the full input count with the
-	// cached portion already included (totalTokenCount = prompt +
-	// candidates). For a turn coalesced from multiple model calls,
-	// normalized input/cache usage sums the per-call uncached and cache-
-	// read counts so we report total tokens billed across iterations.
-	// ContextTokens stays at the peak prompt to reflect the largest
-	// single-call context window (cached + uncached) without double-
-	// counting cached tokens across calls.
+	// The prompt includes cached tokens. Keep billing per request even
+	// when the transcript shows one reply with the peak prompt size.
 	prompt := int(inputField.Int())
 	output := int(outputField.Int())
 	cacheRead := int(cacheReadField.Int())
+
+	event := ParsedUsageEvent{
+		Source: string(AgentQwen), Model: e.model,
+		InputTokens: max(prompt-cacheRead, 0), CacheReadInputTokens: cacheRead, OutputTokens: output,
+	}
+	if !e.timestamp.IsZero() {
+		event.OccurredAt = e.timestamp.Format(time.RFC3339Nano)
+	}
+	b.events = append(b.events, event)
 
 	if outputField.Exists() {
 		b.hasOutput = true
@@ -408,8 +415,6 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 	}
 	if inputField.Exists() || cacheReadField.Exists() {
 		b.hasContext = true
-		b.sumUncached += max(prompt-cacheRead, 0)
-		b.sumCacheRead += cacheRead
 		if prompt > b.peakPrompt {
 			b.peakPrompt = prompt
 		}
@@ -424,9 +429,9 @@ func (b *qwenAssistantBuffer) absorbToolResults(trs []ParsedToolResult) {
 	b.toolResults = append(b.toolResults, trs...)
 }
 
-func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
+func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, []ParsedUsageEvent, bool) {
 	if !b.pending {
-		return ParsedMessage{}, false
+		return ParsedMessage{}, nil, false
 	}
 
 	msg := ParsedMessage{
@@ -444,20 +449,16 @@ func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
 	}
 
 	if b.hasOutput || b.hasContext {
-		normalized := map[string]int{
-			"input_tokens":            b.sumUncached,
-			"output_tokens":           b.sumOutput,
-			"cache_read_input_tokens": b.sumCacheRead,
-		}
-		if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
-			msg.TokenUsage = j
-		}
 		msg.OutputTokens = b.sumOutput
 		msg.HasOutputTokens = b.hasOutput
 		msg.ContextTokens = b.peakPrompt
 		msg.HasContextTokens = b.hasContext
 	}
 
+	events := b.events
+	for i := range events {
+		events[i].MessageOrdinal = &ordinal
+	}
 	*b = qwenAssistantBuffer{}
-	return msg, true
+	return msg, events, true
 }
