@@ -1087,13 +1087,22 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
     None
 }
 
+// Focusing the window for a deep link can start a health check after
+// beforeunload, or cancel one already in flight. Neither should redirect
+// the departing page back to the home screen.
+const WEBVIEW_LIFECYCLE: &str = "
+    window.addEventListener('beforeunload', () => window.__AGENTSVIEW_LEAVING__ = true);
+    window.addEventListener('pageshow', () => window.__AGENTSVIEW_LEAVING__ = false);
+";
+
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
         // An older desktop can load a newer daemon's UI. Advertise the settings
         // commands before any of that page's scripts run, only on the local UI.
-        .js_init_script(
-            "if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;",
-        )
+        .js_init_script(format!(
+            "{WEBVIEW_LIFECYCLE}
+             if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;"
+        ))
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -2262,25 +2271,7 @@ fn desktop_route_url(host: BackendHost, port: u16, route: &str) -> String {
 /// JS pings the backend and reloads on failure — covers
 /// alive-but-disconnected WebViews.
 fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
-    // Probe the sidecar at its absolute URL (not relative) so we
-    // always hit the correct port even if the WebView is still on
-    // a stale origin from a previous sidecar instance. No auth
-    // header — the local sidecar doesn't require it, and sending
-    // one to a random service on the old port would leak the token.
-    //
-    // Uses AbortController+setTimeout instead of AbortSignal.timeout
-    // for compatibility with older WebKit (macOS 12 / Safari 15).
-    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
-    let target = desktop_redirect_url(host, port);
-    let health_js = format!(
-        "(function(){{\
-        var c=new AbortController();\
-        setTimeout(function(){{c.abort()}},3000);\
-        fetch('{probe}',{{signal:c.signal}})\
-        .then(function(r){{if(r.status>=500)throw r}})\
-        .catch(function(){{location.href='{target}'}})\
-        }})()"
-    );
+    let health_js = webview_health_script(host, port);
     match window.eval(health_js) {
         Ok(()) => {}
         Err(err) => {
@@ -2291,6 +2282,28 @@ fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
             }
         }
     }
+}
+
+fn webview_health_script(host: BackendHost, port: u16) -> String {
+    // Probe the sidecar at its absolute URL (not relative) so we
+    // always hit the correct port even if the WebView is still on
+    // a stale origin from a previous sidecar instance. No auth
+    // header — the local sidecar doesn't require it, and sending
+    // one to a random service on the old port would leak the token.
+    //
+    // Uses AbortController+setTimeout instead of AbortSignal.timeout
+    // for compatibility with older WebKit (macOS 12 / Safari 15).
+    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
+    let target = desktop_redirect_url(host, port);
+    format!(
+        "(function(){{\
+        var c=new AbortController();\
+        setTimeout(function(){{c.abort()}},3000);\
+        fetch('{probe}',{{signal:c.signal}})\
+        .then(function(r){{if(r.status>=500)throw r}})\
+        .catch(function(){{if(!window.__AGENTSVIEW_LEAVING__)location.href='{target}'}})\
+        }})()"
+    )
 }
 
 fn redirect_when_ready(
@@ -7131,6 +7144,38 @@ agentsview running at http://127.0.0.1:18082
             !marker_existed,
             "timeout path waited for backgrounded child instead of returning promptly"
         );
+    }
+
+    #[test]
+    fn focus_recovery_does_not_replace_a_deep_link() {
+        let probe = webview_health_script(BackendHost::Ipv4, 18080);
+        let script = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const window = new EventTarget();
+            const location = {{ href: 'session' }};
+            const fetch = () => Promise.reject(new TypeError('Load failed'));
+            const setTimeout = () => {{}};
+            {WEBVIEW_LIFECYCLE}
+            async function check() {{
+                {probe};
+                await new Promise(setImmediate);
+            }}
+            (async () => {{
+                window.dispatchEvent(new Event('beforeunload'));
+                await check();
+                assert.equal(location.href, 'session');
+                window.dispatchEvent(new Event('pageshow'));
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+            }})();
+            "#
+        );
+        assert!(std::process::Command::new("node")
+            .args(["-e", &script])
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]
