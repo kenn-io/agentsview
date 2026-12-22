@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -2284,6 +2283,22 @@ func upsertSessionExec(
 			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", s.ID, err)
 		}
 		if trashed {
+			return sessionUpsertResult{}, ErrSessionTrashed
+		}
+	}
+	if result.inserted && s.RelationshipType == "subagent" && s.ParentSessionID != nil {
+		parent := *s.ParentSessionID
+		var blocked bool
+		if err := queryRow(ctx, sessionExcludedQuery, parent).Scan(&blocked); err != nil {
+			return sessionUpsertResult{}, fmt.Errorf("checking exclusion for %s: %w", parent, err)
+		}
+		if blocked {
+			return sessionUpsertResult{}, ErrSessionExcluded
+		}
+		if err := queryRow(ctx, sessionTrashedQuery, parent).Scan(&blocked); err != nil {
+			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", parent, err)
+		}
+		if blocked {
 			return sessionUpsertResult{}, ErrSessionTrashed
 		}
 	}
@@ -7198,9 +7213,9 @@ func subagentTree(roots string) string {
 	)`
 }
 
-// Older trash has no group, so only the selected row qualifies there.
+// Only restore or purge descendants trashed at the same time as the root.
 var trashedSubagentTree = `deleted_at IS NOT NULL AND ` + subagentTree("id = ?1 AND deleted_at IS NOT NULL") + `
-	AND (id = ?1 OR trash_group = (SELECT trash_group FROM sessions WHERE id = ?1))`
+	AND deleted_at = (SELECT deleted_at FROM sessions WHERE id = ?1)`
 
 // SoftDeleteSession moves an active session and its subagents to user trash.
 func (db *DB) SoftDeleteSession(ctx context.Context, id string) error {
@@ -7224,7 +7239,7 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	group := rand.Text()
+	deletedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	total := 0
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
@@ -7232,7 +7247,7 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 		batch := ids[i:end]
 
 		args := make([]any, len(batch)+1)
-		args[0] = group
+		args[0] = deletedAt
 		for j, id := range batch {
 			args[j+1] = id
 		}
@@ -7240,7 +7255,7 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 
 		res, err := tx.ExecContext(ctx,
 			`UPDATE sessions
-			 SET trash_group = ?, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			 SET deleted_at = ?,
 			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL"),
 			args...,
@@ -7263,30 +7278,36 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 // Returns the number of rows affected (0 if session doesn't exist or is not in
 // trash).
 func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
+	ids, err := db.RestoreSessionIDs(ctx, id)
+	return int64(len(ids)), err
+}
+
+// RestoreSessionIDs returns the restored sessions for watcher refresh.
+func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	ids, err := sessionIDsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
-			 SET deleted_at = NULL, trash_group = NULL,
+			 SET deleted_at = NULL,
 				 data_version = ?,
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
 			max(CurrentDataVersion()-1, 0), id,
 		); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if err := invalidateRestoredArchiveSourceTx(ctx, tx, id); err != nil {
-			return 0, err
+			return nil, err
 		}
 		// Restoring a selected file ends the earlier whole-thread trash action.
 		// Other materialized pages keep their own deleted_at values.
@@ -7297,12 +7318,12 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 				id = ?1 OR (substr(?1, -37, 1) = '_'
 					AND id = substr(?1, 1, length(?1) - 37))
 			)`, id); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM local_session_source_baselines WHERE session_id = ?", id,
 		); err != nil {
-			return 0, err
+			return nil, err
 		}
 		// The source may have changed while this member was in trash. Force the
 		// next sync to reparse it instead of trusting a digest persisted while
@@ -7323,13 +7344,13 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 			 )`,
 			id, id,
 		); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return int64(len(ids)), nil
+	return ids, nil
 }
 
 // RenameSession sets or clears the display_name for a session.

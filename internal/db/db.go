@@ -3129,7 +3129,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"sessions", "structured_pr_links",
 			"ALTER TABLE sessions ADD COLUMN structured_pr_links TEXT NOT NULL DEFAULT ''; UPDATE sessions SET structured_pr_links=pr_links WHERE structured_pr_links IS NOT pr_links",
 		},
-		{"sessions", "trash_group", "ALTER TABLE sessions ADD COLUMN trash_group TEXT"},
 		{"excluded_sessions", "file_path", "ALTER TABLE excluded_sessions ADD COLUMN file_path TEXT"},
 		{
 			"sessions", "trash_includes_codex_pages",

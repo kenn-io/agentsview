@@ -10446,8 +10446,12 @@ func TestTrashSubagentTree(t *testing.T) {
 			s.RelationshipType = edge.relation
 		})
 	}
-	require.NoError(t, d.SoftDeleteSession(ctx, "prior"))
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
+	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	parent := "child"
+	late := Session{ID: "late", Project: "proj", Machine: defaultMachine, Agent: defaultAgent, RelationshipType: "subagent", ParentSessionID: &parent}
+	require.ErrorIs(t, d.UpsertSession(ctx, late), ErrSessionTrashed)
 	for _, id := range []string{"root", "child", "leaf"} {
 		assert.True(t, d.IsSessionTrashed(ctx, id), id)
 	}
@@ -10471,5 +10475,6 @@ func TestTrashSubagentTree(t *testing.T) {
 		assert.True(t, d.IsSessionExcluded(ctx, id), id)
 	}
 	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	require.ErrorIs(t, d.UpsertSession(ctx, late), ErrSessionExcluded)
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
 }

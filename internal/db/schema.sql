@@ -100,7 +100,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Before revert pages had separate IDs, trash covered the whole thread.
     -- A restore ends that inherited scope; later trash actions are per-file.
     trash_includes_codex_pages INTEGER NOT NULL DEFAULT 0,
-    trash_group TEXT,
     -- Retained for compatibility with older archives and mirrors. New source
     -- availability state is stored independently in source_missing_at.
     deletion_cause TEXT,
