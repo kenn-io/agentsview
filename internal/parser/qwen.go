@@ -109,6 +109,9 @@ func parseQwenSession(
 				userTitle = title
 			}
 
+		case "tool_result":
+			pending.absorbToolResults(qwenExtractToolResults(root.Get("message.parts")))
+
 		case "user":
 			if root.Get("message.role").Str != "user" {
 				continue
@@ -286,8 +289,7 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 }
 
 // qwenExtractToolResults pulls functionResponse parts out of a Qwen
-// user `message.parts` array into ParsedToolResult entries. Qwen emits
-// tool results as user messages with parts like
+// user or tool_result record. A typical part looks like
 // {"functionResponse": {"id": ..., "name": ..., "response": {"output": ...}}}.
 // The typical "output" payload is unwrapped so the shared content
 // decoders (which expect a string, array, or iFlow-nested object) can

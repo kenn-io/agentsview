@@ -213,6 +213,26 @@ func TestParseQwenSession_TrailingToolCallOnlyAssistants(t *testing.T) {
 	assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
 }
 
+func TestParseQwenSession_ToolResultRecord(t *testing.T) {
+	t.Parallel()
+
+	path := "testdata/data-version-corpus/qwen/project/chats/session-tools.jsonl"
+	sess, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "qwen:sess-tools", sess.ID)
+	assert.Equal(t, path, sess.File.Path)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	require.Len(t, msgs, 2)
+	reply := msgs[1]
+	assert.Equal(t, RoleAssistant, reply.Role)
+	assert.Equal(t, "That's the file.", reply.Content)
+	require.Len(t, reply.ToolCalls, 1)
+	require.Len(t, reply.ToolResults, 1)
+	assert.Equal(t, reply.ToolCalls[0].ToolUseID, reply.ToolResults[0].ToolUseID)
+	assert.Equal(t, "package main\n", DecodeContent(reply.ToolResults[0].ContentRaw))
+}
+
 // TestParseQwenSession_ToolUseRoundTrip verifies that an assistant
 // turn made up of `[thought, functionCall]` parts followed by a
 // tool-result user entry (parts: `[functionResponse]`) and a final
