@@ -645,19 +645,23 @@ When AgentsView has no rate for a model, the model's estimated cost is missing
 from your totals. AgentsView names those models in these places:
 
 - `agentsview report usage daily` lists them on the `TOTAL` row, such as
-  `unpriced: my-model`. With `--breakdown`, a model row with no known cost shows
-  `n/a` instead of `$0.00`.
+  `unpriced: my-model`. A day shows `n/a` instead of `$0.00` when none of its
+  models has a price. With `--breakdown`, so does a model row with no known cost.
 - `agentsview report usage statusline` adds them after today's spend.
 - On the Usage page, the Total Cost card reads "Excludes unpriced: my-model",
-  and a model with no known cost shows "Unpriced" under Cost attribution.
+  and "Unpriced" replaces `$0.00` for models, projects, agents, and branches
+  under Cost attribution and for sessions under Top sessions by cost.
 
-A model that has a cost for only some of its usage keeps that amount in its row
-and is still listed beside the total. A model isn't listed for sessions whose
+A row that has a cost for only some of its usage shows that amount with no mark,
+so check the names beside the total. A model isn't listed for sessions whose
 agent reported the whole session's cost, because the total already includes it.
 Filtering the Usage page by model uses estimates instead, so the model is listed
-there. Project and session rows aren't marked, so they can still show `$0.00`.
+there.
 
-To price a listed model, add it to
+With [model aliases](#model-aliases), the Total Cost card lists the original
+model names, while model rows show the alias.
+
+To price a listed model, add its name to
 [custom model pricing](#custom-model-pricing).
 
 ### Custom model pricing
@@ -771,8 +775,9 @@ with `group_models=true` on `/api/v1/usage/summary`,
 `/api/v1/usage/summary/stream`, and `/api/v1/usage/pairwise-comparison`. On the
 analytics summary, that flag adds `model_aliases` for the picker while keeping
 the model list raw. When aliases are configured, grouped usage summaries omit
-`schema_version` and `pricing`. Without the flag, responses, `usage daily`,
-exports, and MCP keep raw model names and raw `pricing.models` entries.
+`schema_version` and `pricing`, and `unpricedModels` keeps the original model
+names, both for the range and for each day. Without the flag, responses,
+`usage daily`, exports, and MCP keep raw model names and raw `pricing.models` entries.
 
 ### Posit Assistant billing
 
@@ -1183,7 +1188,10 @@ does not read the catalog. Adding this field does not change `schema_version`.
 
 If the totals leave out [models without a price](#models-without-a-price),
 `unpricedModels` lists their names in alphabetical order, and each affected
-`modelBreakdowns` row has `unpriced: true`. Both fields are omitted otherwise.
+`modelBreakdowns` row has `unpriced: true`. With `--breakdown`, so do affected
+`projectBreakdowns` and `agentBreakdowns` rows, but `machineBreakdowns` rows are
+never marked. A row can have both `unpriced: true` and a cost above zero, which
+means the cost is partial. Both fields are omitted otherwise.
 
 ### JSON contract
 
