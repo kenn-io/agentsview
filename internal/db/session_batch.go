@@ -1003,7 +1003,7 @@ func completeStoredMessagesTx(
 		}
 		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
-		if role != m.Role || !(sameSource || stored == "" || stored == m.Content || replaceText) {
+		if role != m.Role || (!sameSource && stored != "" && stored != m.Content && !replaceText) {
 			m.ToolCalls, m.HasToolUse = nil, false
 		}
 		added, err := completeStoredCallsTx(tx, id, m)
