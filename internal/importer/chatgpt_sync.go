@@ -419,7 +419,7 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 				continue
 			}
 			content = parser.NormalizeUnicode(content)
-			if comparison != content {
+			if comparison != content && !db.IsTextExtension(comparison, content) {
 				continue
 			}
 		}
