@@ -709,6 +709,12 @@ func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
 	assert.Equal(t, 0, sess.MessageCount)
 }
 
+func TestKiloLegacyUncachedPrompt(t *testing.T) {
+	contextWindow, input, _, _, _, _, _, _, _ := kiloExtractAPIRequestStats(`{"tokensIn":1000,"cacheReads":900,"cacheWrites":300}`)
+	assert.Equal(t, 1000, input)
+	assert.Equal(t, 2200, contextWindow)
+}
+
 func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 	taskDir := writeKiloLegacyFixture(t)
 	api := `[

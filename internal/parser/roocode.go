@@ -402,7 +402,8 @@ func parseRooCodeMessages(
 			if msg.Say == "api_req_started" && msg.Text != "" {
 				var reqData map[string]any
 				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
-					ctx := max(floatInt(reqData["tokensIn"]), floatInt(reqData["cacheReads"])+floatInt(reqData["cacheWrites"]))
+					reads, writes := floatInt(reqData["cacheReads"]), floatInt(reqData["cacheWrites"])
+					ctx := uncachedInput(floatInt(reqData["tokensIn"]), reads, writes) + reads + writes
 					if ctx > peakCtx {
 						peakCtx = ctx
 					}

@@ -1540,8 +1540,8 @@ func kiloExtractAPIRequestStats(text string) (
 	tokensOut := JSONFloatInt(data.TokensOut)
 	cacheReads = JSONFloatInt(data.CacheReads)
 	cacheWrites = JSONFloatInt(data.CacheWrites)
-	contextWindow = max(tokensIn, cacheReads+cacheWrites)
 	inputTokens = uncachedInput(tokensIn, cacheReads, cacheWrites)
+	contextWindow = inputTokens + cacheReads + cacheWrites
 
 	// Cline records a cost even when the provider returned a free
 	// response; missing fields are absent (not zero). Use raw

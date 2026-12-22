@@ -2106,8 +2106,12 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 
 // uncachedInput splits an inclusive prompt count for providers that report cache usage separately.
 func uncachedInput(total, reads, writes int) int {
-	remaining := max(0, total-max(0, reads))
-	return max(0, remaining-max(0, writes))
+	// Older RooCode and Kilo tasks stored uncached input. We can tell
+	// when the cache alone exceeds the reported prompt.
+	if total < reads+writes {
+		return total
+	}
+	return total - reads - writes
 }
 
 // accumulateMessageTokenUsage rolls up explicit per-message token
