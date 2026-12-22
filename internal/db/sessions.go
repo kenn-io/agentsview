@@ -6653,7 +6653,7 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	if locked == 0 {
 		return 0, nil
 	}
-	n, err := deleteSessionsTx(ctx, tx, "id = ? AND deleted_at IS NOT NULL", id)
+	n, err := deleteSessionsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
 		return 0, err
 	}
@@ -7221,17 +7221,26 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 	return paths, rows.Err()
 }
 
-// SoftDeleteSession moves an active session to user trash. Source availability
-// is independent and is left unchanged.
+// subagentTree follows only delegation edges. UNION stops malformed cycles.
+func subagentTree(roots string) string {
+	return `id IN (
+		WITH RECURSIVE tree(id) AS (
+			SELECT id FROM sessions WHERE ` + roots + `
+			UNION
+			SELECT s.id FROM sessions s JOIN tree ON s.parent_session_id = tree.id
+			WHERE s.relationship_type = 'subagent'
+		)
+		SELECT id FROM tree
+	)`
+}
+
+// Only restore or purge descendants trashed at the same time as the root.
+var trashedSubagentTree = subagentTree("id = ?1") + `
+	AND deleted_at = (SELECT deleted_at FROM sessions WHERE id = ?1)`
+
+// SoftDeleteSession moves an active session and its subagents to user trash.
 func (db *DB) SoftDeleteSession(ctx context.Context, id string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions
-		 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-		     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NULL`, id,
-	)
+	_, err := db.SoftDeleteSessions(ctx, []string{id})
 	return err
 }
 
@@ -7251,24 +7260,25 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	deletedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	total := 0
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
 		end := min(i+batchSize, len(ids))
 		batch := ids[i:end]
 
-		args := make([]any, len(batch))
+		args := make([]any, len(batch)+1)
+		args[0] = deletedAt
 		for j, id := range batch {
-			args[j] = id
+			args[j+1] = id
 		}
 		placeholders := strings.Repeat(",?", len(batch))[1:]
 
 		res, err := tx.ExecContext(ctx,
 			`UPDATE sessions
-			 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			 SET deleted_at = ?,
 			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id IN (`+placeholders+`)
-			   AND deleted_at IS NULL`,
+			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL"),
 			args...,
 		)
 		if err != nil {
@@ -7289,31 +7299,36 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 // Returns the number of rows affected (0 if session doesn't exist or is not in
 // trash).
 func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
+	ids, err := db.RestoreSessionIDs(ctx, id)
+	return int64(len(ids)), err
+}
+
+// RestoreSessionIDs returns the restored sessions for watcher refresh.
+func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE sessions
-		 SET deleted_at = NULL,
-		     data_version = ?,
-		     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NOT NULL`,
-		max(CurrentDataVersion()-1, 0), id,
-	)
+	ids, err := sessionIDsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if n > 0 {
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions
+			 SET deleted_at = NULL,
+				 data_version = ?,
+				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			 WHERE id = ?`,
+			max(CurrentDataVersion()-1, 0), id,
+		); err != nil {
+			return nil, err
+		}
 		if err := invalidateRestoredArchiveSourceTx(ctx, tx, id); err != nil {
-			return 0, err
+			return nil, err
 		}
 		// Restoring a selected file ends the earlier whole-thread trash action.
 		// Other materialized pages keep their own deleted_at values.
@@ -7324,12 +7339,12 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 				id = ?1 OR (substr(?1, -37, 1) = '_'
 					AND id = substr(?1, 1, length(?1) - 37))
 			)`, id); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM local_session_source_baselines WHERE session_id = ?", id,
 		); err != nil {
-			return 0, err
+			return nil, err
 		}
 		// The source may have changed while this member was in trash. Force the
 		// next sync to reparse it instead of trusting a digest persisted while
@@ -7350,13 +7365,13 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 			 )`,
 			id, id,
 		); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return n, nil
+	return ids, nil
 }
 
 // RenameSession sets or clears the display_name for a session.
@@ -7390,13 +7405,19 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 	return tx.Commit()
 }
 
+// TrashedWithParentSQL marks subagents trashed along with their parent. Trash
+// lists them last, so its row limit never hides the session that restores them.
+const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
+	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
+	  AND sessions.relationship_type = 'subagent')`
+
 // ListTrashedSessions returns sessions that have been soft-deleted.
 func (db *DB) ListTrashedSessions(
 	ctx context.Context,
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

@@ -50,7 +50,7 @@
     restoring = new Set(restoring).add(id);
     try {
       await sessions.restoreSession(id);
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
     } finally {
@@ -63,9 +63,9 @@
   async function permanentDelete(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsByIdPermanent({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
       sessions.clearRecentlyDeleted(id);
       sessions.invalidateFilterCaches();
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
     }

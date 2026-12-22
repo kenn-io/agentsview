@@ -1817,6 +1817,35 @@ describe("SessionsStore", () => {
       });
     });
 
+    it.each(["single", "batch"])(
+      "closes an open subagent the server trashed in a %s delete",
+      async (kind) => {
+        sessions.selectSession("subagent");
+        api.getSession.mockRejectedValueOnce(new ApiError(404, "session not found"));
+        mockSidebarIndex([]);
+
+        if (kind === "single") await sessions.deleteSession("parent");
+        else await sessions.batchDeleteSessions(["parent"]);
+
+        await vi.waitFor(() => expect(sessions.activeSessionId).toBeNull());
+        expect(api.getSession).toHaveBeenCalledWith("subagent");
+        sessions.clearRecentlyDeleted();
+      },
+    );
+
+    it("drops undo ids that are no longer in Trash", async () => {
+      const timer = setTimeout(() => {}, 10_000);
+      sessions.recentlyDeleted = [{ key: 1, ids: ["subagent"], timer }];
+      vi.mocked((api as any).restoreSession).mockRejectedValueOnce(
+        new ApiError(404, "session not found or not in trash"),
+      );
+      mockSidebarIndex([]);
+
+      await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
+
+      expect(sessions.recentlyDeleted).toEqual([]);
+    });
+
     it("removes only one id from a recently deleted batch", () => {
       const timer = setTimeout(() => {}, 10_000);
       sessions.recentlyDeleted = [{ key: 1, ids: ["restore-a", "restore-b"], timer }];
