@@ -14,6 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuin/goldmark/v2/ast"
+	goldparser "github.com/yuin/goldmark/v2/parser"
+	goldtext "github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/consolewindow"
@@ -750,8 +755,7 @@ func agentDisplayName(agent string) string {
 }
 
 var (
-	codeBlockRe      = regexp.MustCompile("(?ms)(?:````[^`\\r\\n]*\\r?\\n(.*?)^[ \\t]*````+[ \\t]*\\r?$|```[^`\\r\\n]*\\r?\\n(.*?)^[ \\t]*```+[ \\t]*\\r?$|~~~[^`\\r\\n]*\\r?\\n(.*?)^[ \\t]*~~~+[ \\t]*\\r?$)")
-	inlineCodeRe     = regexp.MustCompile("(?s)`[^`<]+`")
+	inlineCodeRe     = regexp.MustCompile("(?s)`([^`\\x00]+)`")
 	thinkingMarkedRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
@@ -764,27 +768,83 @@ var (
 const thinkingHTML = `<div class="thinking-block">` +
 	`<div class="thinking-label">Thinking</div>$1</div>`
 
-func formatExportCodeBlock(block string) string {
-	parts := codeBlockRe.FindStringSubmatch(block)
-	for _, body := range parts[1:] {
-		if body != "" {
-			body = strings.NewReplacer("`", "&#96;", "[", "&#91;").Replace(body)
-			return "<pre><code>" + body + "</code></pre>"
-		}
+type exportFence struct {
+	goldparser.BlockParser
+	starts map[ast.Node]int
+	blocks []exportBlock
+}
+
+type exportBlock struct {
+	start, end int
+	node       *ast.CodeBlock
+}
+
+func (p *exportFence) Open(parent ast.Node, reader goldtext.Reader, ctx goldparser.Context) (ast.Node, goldparser.State) {
+	_, segment := reader.PeekLine()
+	start := segment.Start - segment.Padding + ctx.BlockOffset()
+	node, state := p.BlockParser.Open(parent, reader, ctx)
+	if node != nil {
+		p.starts[node] = start
 	}
-	return "<pre><code></code></pre>"
+	return node, state
+}
+
+func (p *exportFence) Continue(node ast.Node, reader goldtext.Reader, ctx goldparser.Context) goldparser.State {
+	line, segment := reader.PeekLine()
+	state := p.BlockParser.Continue(node, reader, ctx)
+	if state == goldparser.Close {
+		end := segment.Stop
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			end--
+		}
+		if len(line) > 1 && line[len(line)-2] == '\r' && line[len(line)-1] == '\n' {
+			end--
+		}
+		p.blocks = append(p.blocks, exportBlock{p.starts[node], end, node.(*ast.CodeBlock)})
+	}
+	return state
+}
+
+func exportCodeBlocks(input string) (string, []string) {
+	input = strings.ReplaceAll(input, "\x00", "")
+	source := []byte(input)
+	fence := &exportFence{BlockParser: goldparser.NewFencedCodeBlockParser(), starts: make(map[ast.Node]int)}
+	md := goldparser.New(goldparser.WithDefaultParsers(false), goldparser.WithBlockParsers(
+		util.Prioritized(goldparser.NewSetextHeadingParser(), 100),
+		util.Prioritized(goldparser.NewThematicBreakParser(), 200),
+		util.Prioritized(goldparser.NewListParser(), 300),
+		util.Prioritized(goldparser.NewListItemParser(), 400),
+		util.Prioritized(goldparser.NewCodeBlockParser(), 500),
+		util.Prioritized(goldparser.NewATXHeadingParser(), 600),
+		util.Prioritized[goldparser.BlockParser](fence, 700),
+		util.Prioritized(goldparser.NewBlockquoteParser(), 800),
+		util.Prioritized(goldparser.NewParagraphParser(), 1000),
+	))
+	md.Parse(source)
+	var text strings.Builder
+	var blocks []string
+	last := 0
+	for _, block := range fence.blocks {
+		text.WriteString(input[last:block.start])
+		fmt.Fprintf(&text, "\x00%d\x00", len(blocks))
+		blocks = append(blocks, "<pre><code>"+html.EscapeString(string(block.node.Value.Bytes(source)))+"</code></pre>")
+		last = block.end
+	}
+	text.WriteString(input[last:])
+	return text.String(), blocks
 }
 
 func formatContentForExport(text string) string {
+	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
-	s = codeBlockRe.ReplaceAllStringFunc(s, formatExportCodeBlock)
-	s = inlineCodeRe.ReplaceAllStringFunc(s, func(match string) string {
-		return "<code>" + match[1:len(match)-1] + "</code>"
-	})
+	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	return toolBlockRe.ReplaceAllString(s,
-		`<div class="tool-block">[$1$2]$3</div>`)
+	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">[$1$2]$3</div>`)
+	for i, block := range blocks {
+		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
+	}
+	return s
 }
 
 func isThinkingOnly(content string) bool {

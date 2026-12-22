@@ -183,14 +183,14 @@ func TestFormatDateShort(t *testing.T) {
 func TestFormatContentForExport_FencedCode(t *testing.T) {
 	t.Parallel()
 	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
-	want := "Before <code>inline</code>\n<pre><code>const greeting = &#96;Welcome ${name}&#96;;\n</code></pre>\nAfter <code>inline</code>"
+	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
 	assert.Equal(t, want, formatContentForExport(input))
 }
 
 func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
 	t.Parallel()
 	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
-	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := &#96;value&#96;\n</code></pre>\ndone</div>\nanswer"
+	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
 	assert.Equal(t, want, formatContentForExport(input))
 }
 
@@ -203,7 +203,7 @@ func TestFormatContentForExport_FenceVariants(t *testing.T) {
 		}
 		for _, newline := range []string{"\n", "\r\n"} {
 			input := fence + newline + "`value`" + newline + delim
-			assert.Equal(t, "<pre><code>&#96;value&#96;"+newline+"</code></pre>", formatContentForExport(input))
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
 		}
 	}
 }
@@ -213,11 +213,26 @@ func TestFormatContentForExport_FenceContents(t *testing.T) {
 	for _, newline := range []string{"\n", "\r\n"} {
 		for _, fence := range []string{"```", "````", "~~~"} {
 			t.Run(fence+newline, func(t *testing.T) {
+				t.Parallel()
 				body := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
-				want := "const x = &#96;before " + strings.ReplaceAll(fence, "`", "&#96;") + " after&#96;;" + newline + "&#91;Thinking]plan&#91;/Thinking]" + newline + "&#91;Bash]command" + newline
+				want := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
 				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" "))
 			})
 		}
+	}
+}
+
+func TestFormatContentForExport_ParsedFences(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ input, want string }{
+		{"`````js\n````\n`````", "<pre><code>````\n</code></pre>"},
+		{"~~~~~js\n~~~\n~~~~~", "<pre><code>~~~\n</code></pre>"},
+		{"Type ``` then press Enter\n\n```\nhello\n```", "Type ``` then press Enter\n\n<pre><code>hello\n</code></pre>"},
+		{"<details>\n```\nx\n```\n</details>", "&lt;details&gt;\n<pre><code>x\n</code></pre>\n&lt;/details&gt;"},
+		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div>```\nx</div>"},
+		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
+	} {
+		assert.Equal(t, tt.want, formatContentForExport(tt.input))
 	}
 }
 
