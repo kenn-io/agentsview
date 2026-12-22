@@ -67,24 +67,20 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
 
-	return b.processMessage(msg)
+	return b.processMessage(msg, time.Time{})
 }
 
-func (msg reasonixMessage) timestamp() time.Time {
-	if msg.CreatedAt == 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(msg.CreatedAt).UTC()
-}
-
-func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage) error {
+func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage, timestamp time.Time) error {
 	if msg.Role == "" {
 		return nil
 	}
 
+	if msg.CreatedAt != 0 {
+		timestamp = timeFromUnixMillis(msg.CreatedAt)
+	}
 	roleName := strings.ToLower(msg.Role)
 	if roleName == "tool" {
-		return b.processToolResult(msg)
+		return b.processToolResult(msg, timestamp)
 	}
 
 	// Extract and normalize role
@@ -138,7 +134,7 @@ func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage) error {
 
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
-		Timestamp:     msg.timestamp(),
+		Timestamp:     timestamp,
 		Role:          role,
 		Content:       content,
 		ContentLength: len(content),
@@ -153,7 +149,7 @@ func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage) error {
 }
 
 func (b *reasonixSessionBuilder) processToolResult(
-	msg reasonixMessage,
+	msg reasonixMessage, timestamp time.Time,
 ) error {
 	if msg.ToolCallID == "" {
 		return nil
@@ -167,7 +163,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
-		Timestamp:     msg.timestamp(),
+		Timestamp:     timestamp,
 		Role:          RoleUser,
 		Content:       "",
 		ContentLength: len(content),
@@ -202,26 +198,27 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 	replayed := false
 	for {
 		var event struct {
-			Schema   int               `json:"schema_version"`
-			Type     string            `json:"type"`
-			Index    int               `json:"message_index"`
-			Messages []reasonixMessage `json:"messages"`
+			CreatedAt time.Time         `json:"created_at"`
+			Schema    int               `json:"schema_version"`
+			Type      string            `json:"type"`
+			Index     int               `json:"message_index"`
+			Messages  []reasonixMessage `json:"messages"`
 		}
-		if err := json.UnmarshalDecode(dec, &event); err != nil {
+		err := json.UnmarshalDecode(dec, &event)
+		if event.Schema > 5 {
+			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
+		}
+		if err != nil {
 			var readErr *os.PathError
 			if errors.As(err, &readErr) {
 				return false, err
 			}
 			return replayed, ctx.Err()
 		}
-		if event.Schema != 1 {
-			if !replayed && event.Schema < 1 {
-				return false, nil
-			}
-			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
-		}
 		switch event.Type {
 		case "replace":
+			// A replacement snapshots earlier turns, not their creation times.
+			event.CreatedAt = time.Time{}
 			b.messages = nil
 			b.ordinal = 0
 			b.firstMessage = ""
@@ -237,7 +234,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			return false, fmt.Errorf("%s: unsupported Reasonix event type %q", path, event.Type)
 		}
 		for _, msg := range event.Messages {
-			if err := b.processMessage(msg); err != nil {
+			if err := b.processMessage(msg, event.CreatedAt); err != nil {
 				return false, err
 			}
 		}
@@ -342,12 +339,8 @@ func parseReasonixSession(
 		return nil, nil, nil, nil
 	}
 
-	// Fall back to file mtime for sessions without metadata timestamps
-	if b.startedAt.IsZero() {
-		b.startedAt = info.ModTime()
-	}
-	if b.endedAt.IsZero() {
-		b.endedAt = info.ModTime()
+	if b.startedAt.IsZero() && b.endedAt.IsZero() {
+		b.startedAt, b.endedAt = messageTimeBounds(b.messages, info.ModTime())
 	}
 
 	sessionID := "reasonix:" + b.sessionID
@@ -464,7 +457,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 						continue
 					}
 					if strings.HasSuffix(sessEntry.Name(), ".jsonl") &&
-						!strings.HasSuffix(sessEntry.Name(), ".events.jsonl") {
+						!strings.HasSuffix(sessEntry.Name(), ".meta") {
 						files = append(files, DiscoveredFile{
 							Path:    filepath.Join(sessionsDir, sessEntry.Name()),
 							Project: projectName,
@@ -497,7 +490,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 					})
 				}
 			} else if strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
+				!strings.HasSuffix(entry.Name(), ".meta") {
 				// Bare {id}.jsonl files
 				path := filepath.Join(globalSessDir, entry.Name())
 				files = append(files, DiscoveredFile{
@@ -514,7 +507,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 		for _, entry := range entries {
 			if !entry.IsDir() &&
 				strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
+				!strings.HasSuffix(entry.Name(), ".meta") {
 				path := filepath.Join(subagentsDir, entry.Name())
 				files = append(files, DiscoveredFile{
 					Path:  path,
@@ -530,7 +523,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 		for _, entry := range entries {
 			if !entry.IsDir() &&
 				strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
+				!strings.HasSuffix(entry.Name(), ".meta") {
 				path := filepath.Join(archiveDir, entry.Name())
 				files = append(files, DiscoveredFile{
 					Path:  path,

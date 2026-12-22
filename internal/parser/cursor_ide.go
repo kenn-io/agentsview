@@ -688,12 +688,12 @@ func parseCursorIDEComposer(
 		}
 	}
 	if startedAt.IsZero() {
-		startedAt = cursorIDETime(doc.CreatedAt)
+		startedAt = timeFromUnixMillis(doc.CreatedAt)
 	}
 	// lastUpdatedAt has been observed lagging behind the bubbles' own
 	// timestamps, so the session ends at the later of the two: a stale
 	// composer stamp must not place EndedAt before the final message.
-	endedAt := cursorIDETime(doc.LastUpdatedAt)
+	endedAt := timeFromUnixMillis(doc.LastUpdatedAt)
 	for _, m := range messages {
 		if m.Timestamp.After(endedAt) {
 			endedAt = m.Timestamp
@@ -731,15 +731,4 @@ func parseCursorIDEComposer(
 	}
 
 	return &ParseResult{Session: sess, Messages: messages}, nil
-}
-
-// cursorIDETime converts an epoch-milliseconds stamp (composerData
-// createdAt/lastUpdatedAt) to UTC. Zero stays zero. Bubble timestamps use a
-// different encoding (ISO-8601 strings) and go through parseTimestamp
-// instead.
-func cursorIDETime(epochMS int64) time.Time {
-	if epochMS == 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(epochMS).UTC()
 }

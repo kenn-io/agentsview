@@ -43,3 +43,28 @@ func logParseError(ts string) {
 		"unparseable timestamp %q: no matching layout", ts,
 	)
 }
+
+func timeFromUnixMillis(epochMS int64) time.Time {
+	if epochMS == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(epochMS).UTC()
+}
+
+func messageTimeBounds(messages []ParsedMessage, fallback time.Time) (time.Time, time.Time) {
+	startedAt, endedAt := fallback, fallback
+	found := false
+	for _, message := range messages {
+		if message.Timestamp.IsZero() {
+			continue
+		}
+		if !found || message.Timestamp.Before(startedAt) {
+			startedAt = message.Timestamp
+		}
+		if !found || message.Timestamp.After(endedAt) {
+			endedAt = message.Timestamp
+		}
+		found = true
+	}
+	return startedAt, endedAt
+}
