@@ -210,6 +210,25 @@ describe("CostTimeSeriesChart", () => {
     }
   });
 
+  it.each([
+    [0, "en", ["$0.00", "$0.01"]],
+    [0, "fr", ["0,00 $US", "0,01 $US"]],
+    [8_000, "en", ["$0.000", "$0.002", "$0.004", "$0.006", "$0.008"]],
+    [8_000, "fr", ["0,000 $US", "0,002 $US", "0,004 $US", "0,006 $US", "0,008 $US"]],
+    [20_000, "en", ["$0.000", "$0.005", "$0.010", "$0.015", "$0.020"]],
+    [20_000, "fr", ["0,000 $US", "0,005 $US", "0,010 $US", "0,015 $US", "0,020 $US"]],
+  ] as const)("formats a %i microdollar peak in %s", async (peak, locale, expected) => {
+    const entry = dailyEntry(0);
+    entry.totalCost = { microdollars: peak };
+    entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+    usage.summary = usageSummary([entry]);
+    setLocale(locale);
+    const component = mountChart();
+    await tick();
+    expect(Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim())).toEqual(expected);
+    unmount(component);
+  });
+
   it("renders localized French currency labels", async () => {
     setLocale("fr");
     const component = mountChart();
