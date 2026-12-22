@@ -4979,18 +4979,20 @@ func TestUploadSessionVariants(t *testing.T) {
 		}
 	})
 
-	t.Run("empty replacement broadcasts", func(t *testing.T) {
-		content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello upload").String()
-		assertStatus(t, te.upload(t, "empty-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
+	t.Run("shorter replacement broadcasts", func(t *testing.T) {
+		builder := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello upload")
+		shorter := builder.String()
+		content := builder.AddClaudeAssistant(tsEarlyS5, "Hello").String()
+		assertStatus(t, te.upload(t, "shorter-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
 		events, unsubscribe := te.broadcaster.Subscribe()
 		defer unsubscribe()
-		w := te.upload(t, "empty-replacement.jsonl", `{"type":"system","timestamp":"2026-03-01T10:00:00Z"}`+"\n", "project=myproj&machine=remote&allow_shorter=true")
+		w := te.upload(t, "shorter-replacement.jsonl", shorter, "project=myproj&machine=remote&allow_shorter=true")
 		assertStatus(t, w, http.StatusOK)
 		select {
 		case event := <-events:
 			assert.Equal(t, "sessions", event.Scope)
 		case <-time.After(5 * time.Second):
-			require.FailNow(t, "empty replacement did not broadcast sessions")
+			require.FailNow(t, "shorter replacement did not broadcast sessions")
 		}
 	})
 
@@ -5429,18 +5431,28 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 	assert.Equal(t, "Legacy reply", msgs[2].Content)
 }
 
+func TestUploadSession_CodexRollout(t *testing.T) {
+	te := setup(t)
+	content := testjsonl.NewSessionBuilder().
+		AddCodexMeta(tsEarly, "rollout", "/work/myproj", "codex_cli_rs").
+		AddCodexMessage(tsEarlyS5, "user", "Hello").
+		String()
+
+	w := te.upload(t, "rollout.jsonl", content, "project=myproj")
+	assertStatus(t, w, http.StatusBadRequest)
+	assertErrorResponse(t, w, "no Claude Code messages found in upload")
+
+	session, err := te.db.GetSessionFull(t.Context(), "rollout")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "rollout.jsonl"))
+}
+
 func TestUploadSession_EmptyFile(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-
-	w := te.upload(t, "empty.jsonl", "",
-		"project=myproj")
-	assertStatus(t, w, http.StatusOK)
-
-	resp := decode[uploadResponse](t, w)
-	if resp.Messages != 0 {
-		assert.Failf(t, "test failed", "messages = %v, want 0", resp.Messages)
-	}
+	w := te.upload(t, "empty.jsonl", "", "project=myproj")
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 // noFlushWriter wraps an http.ResponseWriter without Flusher.
