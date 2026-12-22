@@ -157,9 +157,6 @@ func ScopeTiming(rows []ScopedMessage) []TimingMessage {
 }
 
 func orderedScope(rows []ScopedMessage) []ScopedMessage {
-	if sort.SliceIsSorted(rows, func(i, j int) bool { return rows[i].Ordinal < rows[j].Ordinal }) {
-		return rows
-	}
 	ordered := make([]ScopedMessage, len(rows))
 	copy(ordered, rows)
 	sort.SliceStable(ordered, func(i, j int) bool {
