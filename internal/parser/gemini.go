@@ -466,7 +466,7 @@ func extractGeminiContent(
 							result.Source = "functionResponse"
 						}
 						if output.Exists() && failure.Exists() {
-							result.ContentText = DecodeContent(output.Raw) + "\n" + DecodeContent(failure.Raw)
+							result.ContentText = decodeContent(output) + "\n" + decodeContent(failure)
 							result.ContentLength = len(result.ContentText)
 						} else {
 							if !output.Exists() {

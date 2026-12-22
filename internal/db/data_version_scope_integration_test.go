@@ -3998,3 +3998,68 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
+
+func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(240, 241)
+	require.Equal(t, []parser.AgentType{parser.AgentGemini}, scope)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root, claude := t.TempDir(), t.TempDir()
+	const chat = "tmp/project/chats/session-2026-06-20T12-00-errors.json"
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "gemini", chat))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, chat), body)
+	dbtest.WriteTestFile(t, filepath.Join(claude, "project", "unchanged.jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2026-06-20T12:00:00Z", "unaffected").String()))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentClaude: {claude}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Version 240 kept only response.output, even on cancellation.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`
+			DELETE FROM tool_result_events WHERE tool_use_id='read';
+			UPDATE tool_result_events SET status='', source='', content='Running tests', content_length=13 WHERE tool_use_id='run';
+			UPDATE tool_calls SET result_content='', result_content_length=0 WHERE tool_use_id='read';
+			UPDATE tool_calls SET result_content='Running tests', result_content_length=13 WHERE tool_use_id='run';
+			UPDATE sessions SET data_version=%d;
+			PRAGMA user_version=%d`, version-1, version-1))
+		return err
+	}))
+	const id = "gemini:tool-errors"
+	before, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	calls := before[1].ToolCalls
+	require.Len(t, calls, 2)
+	require.Empty(t, calls[0].ResultContent)
+	require.Equal(t, "Running tests", calls[1].ResultContent)
+	other, err := database.GetAllMessages(ctx, "unchanged")
+	require.NoError(t, err)
+	require.Len(t, other, 1)
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	after, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 2)
+	for i, want := range []string{"File not found", "Running tests\nUser cancelled"} {
+		call := after[1].ToolCalls[i]
+		assert.Equal(t, calls[i].ToolUseID, call.ToolUseID)
+		assert.Equal(t, want, call.ResultContent)
+		require.Len(t, call.ResultEvents, 1)
+		assert.Equal(t, "errored", call.ResultEvents[0].Status)
+	}
+	unchanged, err := database.GetAllMessages(ctx, "unchanged")
+	require.NoError(t, err)
+	assert.Equal(t, other, unchanged)
+}

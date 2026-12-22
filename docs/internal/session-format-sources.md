@@ -2400,6 +2400,7 @@ fixtures retain this field; missing identities remain source-local.
   `createErrorResponse` writes `functionResponse.response.error`.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
+  `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token

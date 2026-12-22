@@ -1,9 +1,0 @@
-{
-  "version": 240,
-  "digest": "5bc8a65ea1155879db1db6e6f1f1dd15d83f80548cd22ab3c8052812da41f212",
-  "providers": {
-    "gemini": {
-      "tmp/project/chats/session-2026-06-20T12-00-errors.json": "11f2068439ef1af138d74b5b49bf4acb60df2d8288164f40a009ee70e2a6f0dd"
-    }
-  }
-}
