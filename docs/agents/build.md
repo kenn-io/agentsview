@@ -146,6 +146,12 @@ ancestor permissions satisfy their checks.
   import them. A cache owner whose tests use the flag must also build with the
   default flags before saving, as the Linux and Windows test jobs do, or jobs
   that restore its cache rebuild SQLite.
+- Jobs that restore the Linux test cache must compile with the exact flags its
+  owner used: the `fts5` tag, `-trimpath`, and `CGO_CFLAGS` from the
+  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys
+  its cache on these strings, so a missing tag or a repeated flag recompiles
+  SQLite and most of the module. The Makefile leaves `CGO_CFLAGS` alone when
+  it already holds these flags.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs

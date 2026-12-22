@@ -3,6 +3,7 @@ package timeutil
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -34,24 +35,24 @@ func IsValidDate(s string) bool {
 	return err == nil
 }
 
+var timestampPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
 // IsValidTimestamp reports whether s is a well-formed RFC3339 or
 // RFC3339Nano timestamp.
 func IsValidTimestamp(s string) bool {
-	if _, err := time.Parse(time.RFC3339, s); err == nil {
-		return true
-	}
 	_, err := time.Parse(time.RFC3339Nano, s)
-	return err == nil
+	return err == nil && timestampPattern.MatchString(s)
 }
 
 // ParseSince resolves a --since value against now: relative forms
 // "Nh", "Nd", "Nw", "Nm" (months), "Ny", or an absolute YYYY-MM-DD
-// (that date's midnight in now's location). N is a positive integer.
+// (that date's first instant in now's location). N is a positive integer.
 // Months/years use now.AddDate(-y, -m, 0) for calendar-aware arithmetic;
 // hours/days/weeks use now.Add(-d).
 func ParseSince(now time.Time, s string) (time.Time, error) {
 	if IsValidDate(s) {
-		return time.ParseInLocation("2006-01-02", s, now.Location())
+		start, _, err := DateBounds(s, now.Location())
+		return start, err
 	}
 	if len(s) < 2 {
 		return time.Time{}, sinceFormatError(s)

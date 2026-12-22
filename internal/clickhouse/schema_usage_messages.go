@@ -67,7 +67,7 @@ const usageMessageFields = `session_id, ordinal, timestamp, model, provider_id,
 var usageMessagesOrderBy = []string{"session_id", "ordinal"}
 
 // usageMessageLowCardinality are the usage_messages columns that hold few
-// distinct values; see convertToLowCardinality.
+// distinct values; see upgradeColumns.
 var usageMessageLowCardinality = []columnSpec{
 	col("model", tLowString), col("provider_id", tLowString),
 }
@@ -103,12 +103,12 @@ func usageMessagesSchema() (createSQL, selection string, targets []string) {
 
 // ensureUsageMessages creates usage_messages and its view. current holds
 // the table's column types before this call, nil when it is new.
-func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]string) error {
+func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]columnSpec) error {
 	createSQL, selection, targets := usageMessagesSchema()
 	if _, err := conn.ExecContext(ctx, createSQL); err != nil {
 		return fmt.Errorf("creating stored usage messages: %w", err)
 	}
-	if err := convertToLowCardinality(ctx, conn, "usage_messages", current, usageMessageLowCardinality); err != nil {
+	if err := upgradeColumns(ctx, conn, "usage_messages", current, usageMessageLowCardinality); err != nil {
 		return err
 	}
 	// Mirrors created before the recorded cost column gain it before the view
@@ -229,7 +229,7 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 			return fmt.Errorf("adding clickhouse column %s.%s: %w", spec.name, c.name, err)
 		}
 	}
-	if err := convertToLowCardinality(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
+	if err := upgradeColumns(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
 		return err
 	}
 	if _, has := existing[spec.name][chSnapshotPreparesUsage]; !has {

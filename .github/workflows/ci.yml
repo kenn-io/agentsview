@@ -141,18 +141,6 @@ jobs:
           make sqlite-vec-header
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
-      - name: Prepare SQLite header
-        if: runner.os == 'Linux'
-        run: |
-          make sqlite-vec-header
-          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
-
-      - name: Prepare SQLite header
-        if: runner.os == 'Linux'
-        run: |
-          make sqlite-vec-header
-          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
-
       - name: Install lint tools
         run: |
           kit-retry 3 5 make lint-tools nilaway-golangci-build
@@ -574,6 +562,13 @@ jobs:
       - name: Warm default-flag builds for jobs that share the cache
         if: (matrix.testSet == 'linux' || matrix.testSet == 'windows-other') && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: go build -tags "fts5" ./...
+        env:
+          CGO_ENABLED: "1"
+
+      # Only the Linux frontend job generates the API client with this tool.
+      - name: Warm the API client generator
+        if: matrix.testSet == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go tool -n oapi-codegen
         env:
           CGO_ENABLED: "1"
 
