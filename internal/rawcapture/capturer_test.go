@@ -1769,14 +1769,27 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
 	conversation, err := sql.Open(sqliteSnapshotDriverName, primary)
 	require.NoError(t, err)
-	_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY)`)
+	_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)`)
 	require.NoError(t, err)
+	var page, size int64
+	require.NoError(t, conversation.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'steps'`).Scan(&page))
+	require.NoError(t, conversation.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&size))
 	require.NoError(t, conversation.Close())
 	bad := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
 	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0600))
 	unsupported := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555553.db")
 	data, err := os.ReadFile(primary)
 	require.NoError(t, err)
+	damaged := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555554.db")
+	broken := append([]byte(nil), data...)
+	broken[(page-1)*size] = 0 // Invalid b-tree page type.
+	require.NoError(t, os.WriteFile(damaged, broken, 0o600))
+	missing := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555555.db")
+	other, err := sql.Open(sqliteSnapshotDriverName, missing)
+	require.NoError(t, err)
+	_, err = other.ExecContext(t.Context(), `CREATE TABLE other(id INTEGER)`)
+	require.NoError(t, err)
+	require.NoError(t, other.Close())
 	data[47] = 5 // SQLite supports schema formats 1 through 4.
 	require.NoError(t, os.WriteFile(unsupported, data, 0o600))
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
@@ -1791,5 +1804,8 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, complete)
-	assert.Equal(t, map[string]Status{bad: StatusRejected, unsupported: StatusRejected, primary: StatusCaptured}, statuses)
+	assert.Equal(t, map[string]Status{
+		damaged: StatusRejected, bad: StatusRejected, unsupported: StatusRejected,
+		primary: StatusCaptured, missing: StatusCaptured,
+	}, statuses)
 }

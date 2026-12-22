@@ -361,3 +361,17 @@ func standaloneSQLiteSnapshot(ctx context.Context, destination string) error {
 	_, err = standalone.ExecContext(ctx, "PRAGMA journal_mode=DELETE")
 	return errors.Join(err, standalone.Close())
 }
+
+// Online backup copies even malformed pages. Walk the parser's query
+// in the same read transaction so SQLite decodes each step payload.
+func readAntigravitySteps(ctx context.Context, source *sql.Conn) error {
+	rows, err := source.QueryContext(ctx, `SELECT idx, step_type, step_payload FROM steps ORDER BY idx`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		// Next reads all three columns; no need to retain them.
+	}
+	return rows.Err()
+}
