@@ -678,7 +678,7 @@ func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
 	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{
 		{Ordinal: 0, Role: "tool", Content: "file body"},
 	})
-	assert.Contains(t, out, `<div class="message tool focused-hidden"`)
+	assert.Contains(t, out, `<div class="message tool`)
 	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
 }
 

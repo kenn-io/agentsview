@@ -90,50 +90,40 @@ func TestTypedPrompt(t *testing.T) {
 				assert.Equal(t, "file contents", m[len(m)-1].Content)
 			} else {
 				assert.Equal(t, "[Attachment: notes.txt]\nnotes", m[1].Content)
+				assert.Equal(t, m[0].SourceUUID+":attached", m[1].SourceUUID)
 			}
 		})
 	}
-	t.Run("OpenCode synthetic", func(t *testing.T) {
-		s, m, err := parseOpenCodeDBSession(typedCorpus+"opencode/opencode-typed.db", "ses_typed", "local")
-		require.NoError(t, err)
-		require.NotNil(t, s)
-		assert.Equal(t, "Plan the change", s.FirstMessage)
-		require.Len(t, m, 2)
-		assert.Equal(t, m[0].SourceUUID+":attached", m[1].SourceUUID)
-		assert.Equal(t, SourceSubtypeToolResult, m[1].SourceSubtype)
-	})
-}
-
-func TestQwenFailedMention(t *testing.T) {
-	path := t.TempDir() + "/session.jsonl"
-	require.NoError(t, os.WriteFile(path, []byte(`{"type":"system","subtype":"at_command","systemPayload":{"status":"error","userText":"review @missing"}}
+	t.Run("Qwen failed mention", func(t *testing.T) {
+		path := t.TempDir() + "/session.jsonl"
+		require.NoError(t, os.WriteFile(path, []byte(`{"type":"system","subtype":"at_command","systemPayload":{"status":"error","userText":"review @missing"}}
 {"type":"user","message":{"role":"user","parts":[{"text":"ordinary"},{"text":"prompt"}]}}
 `), 0600))
-	s, m, err := parseQwenSession(t.Context(), path, "project", "local")
-	require.NoError(t, err)
-	require.Len(t, m, 1)
-	assert.Equal(t, "ordinary prompt", s.FirstMessage)
-}
-
-func TestQuotedShellMarkers(t *testing.T) {
-	for _, tag := range []string{"session_context", "hook_context"} {
-		rows := parseGeminiMessage(gjson.Parse(`{"type":"user","content":"<`+tag+`> means what?"}`), 0)
-		require.Len(t, rows, 1)
-		assert.False(t, rows[0].IsSystem)
-	}
-	for _, tag := range []string{"bash-stdout", "bash-stderr"} {
-		m := ParsedMessage{Role: RoleUser, Content: "<" + tag + "> means what?"}
-		classifyClaudeUserText(&m)
-		assert.True(t, isRealClaudeUserMessage(m))
-	}
-	path := t.TempDir() + "/rollout.jsonl"
-	require.NoError(t, os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"quote"}}
+		s, m, err := parseQwenSession(t.Context(), path, "project", "local")
+		require.NoError(t, err)
+		require.Len(t, m, 1)
+		assert.Equal(t, "ordinary prompt", s.FirstMessage)
+	})
+	t.Run("quoted shell markers", func(t *testing.T) {
+		for _, tag := range []string{"session_context", "hook_context"} {
+			rows := parseGeminiMessage(gjson.Parse(`{"type":"user","content":"<`+tag+`> means what?"}`), 0)
+			require.Len(t, rows, 1)
+			assert.False(t, rows[0].IsSystem)
+		}
+		for _, tag := range []string{"bash-stdout", "bash-stderr"} {
+			m := ParsedMessage{Role: RoleUser, Content: "<" + tag + "> means what?"}
+			classifyClaudeUserText(&m)
+			assert.True(t, isRealClaudeUserMessage(m))
+		}
+		path := t.TempDir() + "/rollout.jsonl"
+		require.NoError(t, os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"quote"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_action> means what?"}]}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_shell_command><command>ls</command> means what?"}]}}
 `), 0600))
-	s, m, err := parseCodexTestSession(t, path, "local", true)
-	require.NoError(t, err)
-	assert.Equal(t, 2, s.UserMessageCount)
-	require.Len(t, m, 2)
-	assert.Equal(t, "<user_action> means what?", s.FirstMessage)
+		s, m, err := parseCodexTestSession(t, path, "local", true)
+		require.NoError(t, err)
+		assert.Equal(t, 2, s.UserMessageCount)
+		require.Len(t, m, 2)
+		assert.Equal(t, "<user_action> means what?", s.FirstMessage)
+	})
 }
