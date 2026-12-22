@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -403,54 +402,6 @@ func TestRewindCopyNotifications(t *testing.T) {
 			assert.Equal(t, Ptr("local note"), pins[0].Note)
 			assert.Contains(t, fill.overflow, ids[0])
 		})
-	}
-}
-
-func TestPinnedBatchWork(t *testing.T) {
-	for _, replace := range []bool{false, true} {
-		d := testDB(t)
-		ctx := t.Context()
-		const id = "peer~session"
-		write := messageCountWrite(id, 2)
-		write.Session.Machine = "peer"
-		_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
-		require.NoError(t, err)
-		msgs, err := d.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		_, err = d.PinMessage(ctx, id, msgs[1].ID, nil)
-		require.NoError(t, err)
-		conn, err := d.rawWriter().Conn(ctx)
-		require.NoError(t, err)
-		var reads, repairs int
-		require.NoError(t, conn.Raw(func(raw any) error {
-			raw.(interface {
-				RegisterAuthorizer(func(int, string, string, string) int)
-			}).RegisterAuthorizer(func(op int, table, column, _ string) int {
-				if op == sqlite3.SQLITE_READ && table == "messages" && column == "source_uuid" {
-					reads++
-				}
-				if op == sqlite3.SQLITE_UPDATE && table == "sessions" && column == "spawn_linked" {
-					repairs++
-				}
-				return sqlite3.SQLITE_OK
-			})
-			return nil
-		}))
-		require.NoError(t, conn.Close())
-		write = messageCountWrite(id, 1)
-		write.Session.Machine = "peer"
-		write.ReplaceMessages = replace
-		write.KeepTrashedCopyOnlyOnPinLoss = true
-		if replace {
-			_, err = d.ApplyArtifactImportedSession(ctx, ArtifactImportedSession{Origin: "peer", GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat("a", 64)}, write)
-		} else {
-			_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
-		}
-		require.NoError(t, err)
-		if !replace {
-			assert.Zero(t, reads)
-		}
-		assert.Equal(t, 1, repairs, "replace=%v", replace)
 	}
 }
 

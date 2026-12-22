@@ -4138,7 +4138,7 @@ const sourceRootKeepsArchivedCwdSQL = `
 	AND trim(session_project_identity_snapshots.root_path) != ''
 	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`
 
-// Preserve only sessions present on both sides. Existing Trash copies are
+// Preserve only Claude Code sessions present on both sides. Existing Trash copies are
 // carried over separately and must not spawn another copy on each rebuild.
 func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
 	rows, err := tx.QueryContext(ctx, `
@@ -4148,7 +4148,7 @@ func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string)
 			FROM old_db.pinned_messages p
 			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
 			JOIN main.sessions s ON s.id = p.session_id
-			WHERE s.deleted_at IS NULL
+			WHERE s.deleted_at IS NULL AND s.agent = 'claude'
 		)
 		SELECT DISTINCT session_id FROM prior WHERE expected > (
 			SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = prior.session_id

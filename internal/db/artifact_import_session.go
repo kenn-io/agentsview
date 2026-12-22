@@ -115,7 +115,7 @@ func (db *DB) applyArtifactImportedSession(
 
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	write.KeepTrashedCopyOnlyOnPinLoss = true
-	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations, false)
+	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 	switch {
 	case err == nil:
 		result.Written = true
