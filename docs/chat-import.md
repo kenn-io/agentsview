@@ -596,7 +596,9 @@ You can safely re-import the same export file:
   result. Shorter exports and other changes are reported as errors and leave
   the archive unchanged unless you explicitly replace the session with
   `--replace`. Trashed conversations are skipped, and user display names are
-  preserved.
+  preserved. A reply the export gives no model for is imported without one.
+  Re-importing keeps the models already stored, including those that earlier
+  versions filled in from another reply in the same chat.
 - **Gemini Apps.** Existing sessions are matched by the canonical UTC timestamp
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.

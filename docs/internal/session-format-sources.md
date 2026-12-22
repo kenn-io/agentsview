@@ -5314,7 +5314,9 @@ schemas keep their existing ordering behavior.
   schema.
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
-  data.
+  data. A reply without `model_slug` stays unattributed; the parser does not
+  take a model from other replies (`TestImportChatGPTUnknownModels`,
+  2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
   display and the importer does not claim billing completeness.
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
@@ -5366,7 +5368,7 @@ schemas keep their existing ordering behavior.
   2026-11-17, a usage-only chat whose stored rows still match as a prefix but
   that has fewer messages also keeps a Trash copy
   (`TestSyncChatGPTUsageArchiveShorterCompatiblePrefixKeepsTrashedCopy`).
-  Stored models stay when a later reply makes the parser infer another model
+  Stored models stay when the same reply arrives with another model or none
   (`TestSyncChatGPTArchiveUpdatesAppendedTurns`,
   `TestSyncChatGPTUpdatesRetainedModelAndCachesFreshness`,
   `TestSyncChatGPTUsageArchiveFillsModelWithUnchangedTimestamp`).
