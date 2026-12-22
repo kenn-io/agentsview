@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 )
 
 // Env is a source of environment variables. The zero value reads the process
@@ -21,9 +22,9 @@ type Env struct {
 
 // Of returns an environment that holds exactly vars.
 func Of(vars map[string]string) Env {
-	fixed := maps.Clone(vars)
-	if fixed == nil {
-		fixed = map[string]string{}
+	fixed := make(map[string]string, len(vars))
+	for name, value := range vars {
+		fixed[key(name)] = value
 	}
 	return Env{fixed: &fixed}
 }
@@ -32,11 +33,11 @@ func Of(vars map[string]string) Env {
 func (e Env) With(name, value string) Env {
 	vars := map[string]string{}
 	for _, entry := range e.Environ() {
-		if key, val, ok := cut(entry); ok {
-			vars[key] = val
+		if entryName, entryValue, ok := cut(entry); ok {
+			vars[key(entryName)] = entryValue
 		}
 	}
-	vars[name] = value
+	vars[key(name)] = value
 	return Env{fixed: &vars}
 }
 
@@ -45,7 +46,7 @@ func (e Env) Lookup(name string) (string, bool) {
 	if e.fixed == nil {
 		return os.LookupEnv(name)
 	}
-	value, ok := (*e.fixed)[name]
+	value, ok := (*e.fixed)[key(name)]
 	return value, ok
 }
 
@@ -113,6 +114,15 @@ func (e Env) ConfigDir() (string, error) {
 		}
 		return filepath.Join(home, ".config"), nil
 	}
+}
+
+// key returns the form of a variable name that identifies it. Windows ignores
+// case in variable names.
+func key(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(name)
+	}
+	return name
 }
 
 func cut(entry string) (name, value string, ok bool) {

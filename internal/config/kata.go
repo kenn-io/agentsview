@@ -42,6 +42,9 @@ type KataConfig struct {
 // loaded, or "" when TokenFile is unset.
 func (c KataConfig) FileToken() string { return c.token }
 
+// Env returns the environment that holds the variable TokenEnv names.
+func (c KataConfig) Env() environ.Env { return c.env }
+
 // resolveKataSecrets validates the section and, when it is enabled, reads
 // token_file.
 func resolveKataSecrets(c *KataConfig) error {

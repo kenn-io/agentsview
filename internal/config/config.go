@@ -1800,7 +1800,7 @@ func (l Loader) Default() (Config, error) {
 		agentDirSource[def.Type] = dirDefault
 	}
 
-	return Config{
+	cfg := Config{
 		env:                            l.env,
 		T3StateDB:                      T3CodeStateDB(l.env, home),
 		Host:                           "127.0.0.1",
@@ -1845,7 +1845,9 @@ func (l Loader) Default() (Config, error) {
 		},
 		Friction: FrictionConfig{BackfillDays: DefaultFrictionBackfillDays},
 		Kata:     defaultKataConfig(),
-	}, nil
+	}
+	cfg.shareEnv()
+	return cfg, nil
 }
 
 func reRootDefaultDir(root, rel, defaultRoot string) string {

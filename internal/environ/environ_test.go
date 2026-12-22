@@ -2,6 +2,7 @@ package environ_test
 
 import (
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,4 +36,16 @@ func TestFixedEnvironmentHidesTheProcess(t *testing.T) {
 	_, err = environ.Of(nil).HomeDir()
 	require.Error(t, err)
 	assert.Equal(t, env, environ.FromContext(environ.NewContext(t.Context(), env)))
+}
+
+func TestVariableNamesFollowThePlatform(t *testing.T) {
+	t.Parallel()
+	env := environ.Of(map[string]string{"AppData": "first"}).With("APPDATA", "second")
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, []string{"APPDATA=second"}, env.Environ())
+		assert.Equal(t, "second", env.Get("appdata"))
+		return
+	}
+	assert.Equal(t, "first", env.Get("AppData"))
+	assert.Equal(t, "second", env.Get("APPDATA"))
 }

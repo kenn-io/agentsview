@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -263,7 +264,7 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.SyncIncludeCwdPrefixes != nil {
 		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
 		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
-			expanded, err := pathutil.ExpandHome(dir)
+			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), dir)
 			if err != nil || !filepath.IsAbs(expanded) {
 				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
 			}
@@ -397,11 +398,11 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 
 // checkScanFolder verifies that a new local root exists and can be opened,
 // and lists a directory root, without reading its contents.
-func checkScanFolder(ctx context.Context, root string) error {
+func checkScanFolder(ctx context.Context, env environ.Env, root string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	path, err := pathutil.ExpandHome(root)
+	path, err := pathutil.ExpandHomeIn(env, root)
 	if err != nil {
 		return err
 	}
@@ -436,7 +437,7 @@ func foundScanDirs(ctx context.Context, agent parser.AgentType, dirs []string) [
 		if strings.HasPrefix(strings.ToLower(dir), "s3://") {
 			continue
 		}
-		if checkScanFolder(ctx, dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
+		if checkScanFolder(ctx, s.cfg.Env(), dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
 			found = append(found, dir)
 		}
 	}
