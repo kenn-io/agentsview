@@ -750,8 +750,8 @@ func agentDisplayName(agent string) string {
 }
 
 var (
-	codeBlockRe      = regexp.MustCompile("(?s)```(\\w*)\\n(.*?)```")
-	inlineCodeRe     = regexp.MustCompile("`([^`]+)`")
+	codeBlockRe      = regexp.MustCompile("(?s)(?:````[^`\\r\\n]*\\r?\\n(.*?)````|```[^`\\r\\n]*\\r?\\n(.*?)```|~~~[^`\\r\\n]*\\r?\\n(.*?)~~~)")
+	inlineCodeRe     = regexp.MustCompile("(?s)<pre>.*?</pre>|`[^`<]+`")
 	thinkingMarkedRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
@@ -766,21 +766,21 @@ const thinkingHTML = `<div class="thinking-block">` +
 
 func formatContentForExport(text string) string {
 	s := html.EscapeString(text)
-	var out strings.Builder
-	last := 0
-	for _, match := range codeBlockRe.FindAllStringSubmatchIndex(s, -1) {
-		out.WriteString(formatExportProse(s[last:match[0]]))
-		out.WriteString("<pre><code>")
-		out.WriteString(s[match[4]:match[5]])
-		out.WriteString("</code></pre>")
-		last = match[1]
-	}
-	out.WriteString(formatExportProse(s[last:]))
-	return out.String()
-}
-
-func formatExportProse(s string) string {
-	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
+	s = codeBlockRe.ReplaceAllStringFunc(s, func(block string) string {
+		parts := codeBlockRe.FindStringSubmatch(block)
+		for _, body := range parts[1:] {
+			if body != "" {
+				return "<pre><code>" + body + "</code></pre>"
+			}
+		}
+		return "<pre><code></code></pre>"
+	})
+	s = inlineCodeRe.ReplaceAllStringFunc(s, func(match string) string {
+		if strings.HasPrefix(match, "<pre>") {
+			return match
+		}
+		return "<code>" + match[1:len(match)-1] + "</code>"
+	})
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
 	return toolBlockRe.ReplaceAllString(s,

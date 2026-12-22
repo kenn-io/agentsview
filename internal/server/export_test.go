@@ -182,9 +182,30 @@ func TestFormatDateShort(t *testing.T) {
 
 func TestFormatContentForExport_FencedCode(t *testing.T) {
 	t.Parallel()
-	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n[Thinking]\nkeep\n[/Thinking]\n[Read file]\nkeep\n```\nAfter `inline`"
-	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n[Thinking]\nkeep\n[/Thinking]\n[Read file]\nkeep\n</code></pre>\nAfter <code>inline</code>"
+	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
+	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
 	assert.Equal(t, want, formatContentForExport(input))
+}
+
+func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
+	t.Parallel()
+	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
+	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
+	assert.Equal(t, want, formatContentForExport(input))
+}
+
+func TestFormatContentForExport_FenceVariants(t *testing.T) {
+	t.Parallel()
+	for _, fence := range []string{"```c++", "```objective-c", "```js title", "````js", "~~~js"} {
+		delim := fence[:3]
+		if strings.HasPrefix(fence, "````") {
+			delim = "````"
+		}
+		for _, newline := range []string{"\n", "\r\n"} {
+			input := fence + newline + "`value`" + newline + delim
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
+		}
+	}
 }
 
 func TestFormatContentForExport_Escaping(t *testing.T) {
