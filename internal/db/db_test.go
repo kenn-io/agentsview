@@ -10433,11 +10433,13 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 
 func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 	for _, tc := range []struct {
-		agent, old string
-		rebuild    bool
+		agent, old        string
+		rebuild, repeated bool
 	}{
-		{"gemini", "expanded text\n\nfile contents", true},
-		{"qwen", "review @notes\nfile contents", false},
+		{"gemini", "expanded text\n\nfile contents", true, false},
+		{"qwen", "review @notes\nfile contents", false, false},
+		{"qwen", "review @notes\nfile contents", false, true},
+		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", true, false},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			ctx := t.Context()
@@ -10446,10 +10448,13 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 			setAgent := func(s *Session) { s.Agent = tc.agent }
 			insertSession(t, d, "s", "project", setAgent)
 			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
+			if tc.repeated {
+				insertMessages(t, d, Message{SessionID: "s", Ordinal: 1, Role: "user", Content: tc.old})
+			}
 			msgs, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
-			require.Len(t, msgs, 1)
-			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NotEmpty(t, msgs)
+			_, err = d.PinMessage(ctx, "s", msgs[len(msgs)-1].ID, new("check this"))
 			require.NoError(t, err)
 
 			rows := []Message{
@@ -10457,6 +10462,12 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: "other contents"},
 				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes"},
 				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: "file contents"},
+			}
+			if tc.repeated {
+				rows[0].Content = rows[2].Content
+			}
+			if tc.agent == "codex" {
+				rows[2].Content, rows[3].Content = "!git status", tc.old
 			}
 			if tc.rebuild {
 				require.NoError(t, d.Close())

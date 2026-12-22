@@ -3818,7 +3818,7 @@ const rebuiltSessionHasAttachments = `EXISTS (
 	WHERE prompt.session_id = COALESCE(mapped.target_id, old_m.session_id)
 		AND ((prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content))
 			OR (prompt.role = 'tool' AND prompt.source_subtype = 'tool_result'
-				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = prompt.session_id AND s.agent IN ('gemini', 'qwen'))))
+				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = prompt.session_id AND s.agent IN ('gemini', 'qwen', 'codex'))))
 )`
 
 // Use the same exact-content and attachment-aware rank checks as a scoped
