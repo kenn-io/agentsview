@@ -2655,7 +2655,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, nil, codexCursorState{}, false, nil, "", "", err
 		}
-		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
 			userCount++
 		}
 	}
