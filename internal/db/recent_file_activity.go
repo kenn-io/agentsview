@@ -188,12 +188,20 @@ func filePathSearchClause(search string, b *QueryBuilder) string {
 	return ""
 }
 
+func fileCategoryClause(category string, b *QueryBuilder) string {
+	switch category {
+	case "":
+		return "tc.category IN ('Edit','Write','PatchFile')"
+	case "Edit":
+		return "tc.category IN ('Edit','PatchFile')"
+	default:
+		return "tc.category = " + b.Add(category)
+	}
+}
+
 // BuildRecentFileActivityQuery renders normalized parameters with the backend-owned message join.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin, callKey, callJoin string) string {
-	categoryClause := "tc.category IN ('Edit','Write')"
-	if p.Category != "" {
-		categoryClause = "tc.category = " + b.Add(p.Category)
-	}
+	categoryClause := fileCategoryClause(p.Category, b)
 	projectClause := ""
 	if p.Project != "" {
 		projectClause = "AND s.project = " + b.Add(p.Project)
@@ -216,7 +224,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 WITH ranked AS (
   SELECT s.project AS project, tc.file_path AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
-         tc.category AS category, tc.tool_use_id AS tool_use_id,
+         CASE WHEN tc.category = 'PatchFile' THEN 'Edit' ELSE tc.category END AS category, tc.tool_use_id AS tool_use_id,
          tc.call_index AS call_index, m.ordinal AS ordinal,
          m.timestamp AS timestamp, ` + callKey + ` AS call_key,
          ` + rowNumber + ` OVER (

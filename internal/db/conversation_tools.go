@@ -306,7 +306,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.session_id IN (SELECT value FROM json_each(?))`+order, string(encoded))
+		WHERE tc.category <> 'PatchFile' AND tc.session_id IN (SELECT value FROM json_each(?))`+order, string(encoded))
 	if err != nil {
 		return fmt.Errorf("reading session tool calls: %w", err)
 	}

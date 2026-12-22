@@ -145,7 +145,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 		) AS completed ON completed.tool_call_message_ordinal = tc.message_ordinal
 			AND completed.call_index = tc.call_index
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.session_id = ?
+		WHERE tc.category <> 'PatchFile' AND tc.session_id = ?
 		ORDER BY tc.message_id, tc.call_index`, sessionID, sessionID, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse timing calls: %w", err)

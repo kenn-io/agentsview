@@ -128,9 +128,9 @@ func pgFilteredImageText(f db.ContentSearchFilter, pb *paramBuilder, branches []
 // pgToolCallFilter narrows a branch over tool_calls aliased tc.
 func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 	if f.Tool == "" {
-		return ""
+		return " AND tc.category <> 'PatchFile'"
 	}
-	return " AND tc.tool_name = " + pb.add(f.Tool)
+	return " AND tc.category <> 'PatchFile' AND tc.tool_name = " + pb.add(f.Tool)
 }
 
 // pgToolEventFilter narrows a branch over tool_result_events aliased tre. An

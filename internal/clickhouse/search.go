@@ -91,9 +91,9 @@ func chImageTextSearched(f db.ContentSearchFilter) bool {
 // follows every placeholder before it in the branch.
 func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 	if f.Tool == "" {
-		return "", nil
+		return " AND tc.category <> 'PatchFile'", nil
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	return " AND tc.category <> 'PatchFile' AND tc.tool_name = ?", []any{f.Tool}
 }
 
 // chToolEventFilter narrows a branch over tool_result_events aliased tre. An

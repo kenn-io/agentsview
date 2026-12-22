@@ -615,7 +615,7 @@ func (b *directBackend) ToolCalls(
 	}
 	out := []ToolCall{}
 	for _, m := range msgs {
-		for _, tc := range m.ToolCalls {
+		for _, tc := range db.ProviderToolCalls(m.ToolCalls) {
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,
 				Timestamp:         m.Timestamp,

@@ -45,7 +45,7 @@ func PairToolResultsContext(
 		}
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
-			if call.ToolUseID != "" {
+			if call.ToolUseID != "" && call.Category != "PatchFile" {
 				calls[call.ToolUseID] = call
 			}
 		}
@@ -119,7 +119,7 @@ func pairToolCallResultSummaryContext(
 		return err
 	}
 	call.ResultContentLength = len(summary)
-	if blocked[call.Category] {
+	if call.Category == "PatchFile" || blocked[call.Category] {
 		call.ResultContent = ""
 		for k := range call.ResultEvents {
 			call.ResultEvents[k].Content = ""

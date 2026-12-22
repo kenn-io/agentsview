@@ -20,12 +20,12 @@ func scanStoredSecretFindingsTx(
 		SELECT 'tool_input', m.ordinal, COALESCE(tc.call_index, 0), NULL,
 		       COALESCE(tc.input_json, '')
 		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
-		WHERE tc.session_id = ?
+		WHERE tc.category <> 'PatchFile' AND tc.session_id = ?
 		UNION ALL
 		SELECT 'tool_result', m.ordinal, COALESCE(tc.call_index, 0), NULL,
 		       COALESCE(tc.result_content, '')
 		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
-		WHERE tc.session_id = ? AND NOT EXISTS (
+		WHERE tc.category <> 'PatchFile' AND tc.session_id = ? AND NOT EXISTS (
 		 SELECT 1 FROM tool_result_events ev
 		 WHERE ev.session_id = tc.session_id
 		   AND ev.tool_call_message_ordinal = m.ordinal
@@ -33,7 +33,7 @@ func scanStoredSecretFindingsTx(
 		UNION ALL
 		SELECT 'tool_result_event', tool_call_message_ordinal, call_index,
 		       event_index, content
-		FROM tool_result_events WHERE session_id = ?
+		FROM tool_result_events ev WHERE ev.session_id = ? AND NOT EXISTS (SELECT 1 FROM tool_calls tc JOIN messages m ON m.id = tc.message_id WHERE tc.session_id = ev.session_id AND m.ordinal = ev.tool_call_message_ordinal AND tc.call_index = ev.call_index AND tc.category = 'PatchFile')
 	`, sessionID, sessionID, sessionID, sessionID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("querying stripped session for secret scan: %w", err)

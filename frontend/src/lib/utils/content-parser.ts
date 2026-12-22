@@ -611,12 +611,16 @@ function toolInput(json: string): Record<string, unknown> {
   return isRecord(input) ? input : {};
 }
 
+export function providerCalls(calls?: ToolCall[]): ToolCall[] {
+  return calls?.filter((call) => call.category !== "PatchFile") ?? [];
+}
+
 export function enrichSegments(
   segments: ContentSegment[],
   toolCalls?: ToolCall[],
 ): ContentSegment[] {
-  if (!toolCalls?.length) return segments;
-
+  toolCalls = providerCalls(toolCalls);
+  if (!toolCalls.length) return segments;
   const result: ContentSegment[] = [];
   let tcIdx = 0;
 

@@ -65,7 +65,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if m.HasThinking {
 			f.thinkingMessages++
 		}
-		f.toolCalls += len(m.ToolCalls)
+		f.toolCalls += len(db.ProviderToolCalls(m.ToolCalls))
 		if slices.Contains(hooks, m.SourceSubtype) {
 			continue
 		}

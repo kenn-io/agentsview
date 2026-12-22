@@ -216,18 +216,9 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // ProviderCalls counts a patch once, excluding presentation events and
 // extra file rows. Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	calls = slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
-		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
+	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
+		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || c.Category == "PatchFile"
 	})
-	return slices.CompactFunc(calls, func(a, b ToolCallRow) bool {
-		return a.MessageOrdinal == b.MessageOrdinal && a.ToolUseID == b.ToolUseID &&
-			distinctPatchFiles(a, b)
-	})
-}
-
-func distinctPatchFiles(a, b ToolCallRow) bool {
-	return a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath &&
-		(a.ToolUseID != "" || a.InputJSON != "") && a.ToolName == b.ToolName && a.InputJSON == b.InputJSON
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained
@@ -277,7 +268,7 @@ func EditChurnFiles(calls []ToolCallRow) []EditChurn {
 	var order []string
 	byFile := map[string]fileEdits{}
 	for _, c := range calls {
-		if c.Category != "Edit" && c.Category != "Write" {
+		if c.Category != "Edit" && c.Category != "Write" && c.Category != "PatchFile" {
 			continue
 		}
 		path := c.filePath()

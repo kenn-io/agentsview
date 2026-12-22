@@ -36,7 +36,7 @@ func TestPatchEditPaths(t *testing.T) {
 		for i, call := range msg.ToolCalls {
 			assert.Equal(t, want[i], call.FilePath)
 			assert.Equal(t, "id", call.ToolUseID)
-			assert.Equal(t, "Edit", call.Category)
+			assert.Equal(t, []string{"Edit", "PatchFile"}[i], call.Category)
 			require.NotEmpty(t, call.ResultEvents)
 			assert.Equal(t, "completed", call.ResultEvents[len(call.ResultEvents)-1].Status)
 		}

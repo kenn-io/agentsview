@@ -513,12 +513,10 @@ func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 }
 
 func appendPatchFiles(dst []ParsedToolCall, call ParsedToolCall, files []string) []ParsedToolCall {
-	if len(files) == 0 {
-		return append(dst, call)
-	}
 	for _, file := range files {
 		call.FilePath = file
 		dst = append(dst, call)
+		call.Category = "PatchFile"
 	}
 	return dst
 }

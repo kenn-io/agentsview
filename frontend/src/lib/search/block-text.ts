@@ -1,7 +1,7 @@
 /** Collect the searchable text blocks rendered by one transcript message. */
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 import { LRUCache } from "../utils/cache.js";
-import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
+import { enrichSegments, parseMessageContent, providerCalls } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
 import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
@@ -116,7 +116,7 @@ export function collectSearchBlocks(
     });
   };
   if (message.tool_calls?.length) {
-    message.tool_calls.forEach((call, index) => addTool(call, "", index));
+    providerCalls(message.tool_calls).forEach((call, index) => addTool(call, "", index));
   } else {
     segments
       .filter((segment) => segment.type === "tool")

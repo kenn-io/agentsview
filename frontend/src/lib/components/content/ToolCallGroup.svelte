@@ -5,7 +5,7 @@
   import { formatDuration } from "../../utils/duration.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
   import { formatMessageForCopy } from "../../utils/copy-message.js";
-  import { parseMessageContent, enrichSegments } from "../../utils/content-parser.js";
+  import { parseMessageContent, enrichSegments, providerCalls } from "../../utils/content-parser.js";
   import {
     messageToolCount,
     TOOL_GROUP_PAGE_CALLS,
@@ -135,7 +135,7 @@
       {#if divider?.ordinal === message.ordinal}
         <div class="read-progress-divider" role="separator" aria-label={m.read_progress_boundary()}>{divider.label}</div>
       {/if}
-      {@const calls = message.tool_calls ?? []}
+      {@const calls = providerCalls(message.tool_calls)}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}
       <div class="group-member" data-message-ordinal={message.ordinal}>
         {#snippet memberLink()}

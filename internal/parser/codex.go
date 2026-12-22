@@ -1138,10 +1138,9 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	}
 	toolCalls := []ParsedToolCall{call}
 	if name == "apply_patch" {
-		// The patch body is the only place the paths appear, and one
-		// patch can touch several files. Emit a call per file so
-		// file-keyed views such as Recent Edits can group by path.
-		toolCalls = appendPatchFiles(nil, call, codexApplyPatchFiles(payload))
+		if files := codexApplyPatchFiles(payload); len(files) > 0 {
+			toolCalls = appendPatchFiles(nil, call, files)
+		}
 	}
 
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{

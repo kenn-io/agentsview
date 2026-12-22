@@ -239,10 +239,10 @@ func (t *toolset) toolResultContinuation(ctx context.Context, in toolCallsIn) (*
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
-	if len(page.Messages) != 1 || page.Messages[0].Ordinal != cursor.Ordinal || cursor.Position >= len(page.Messages[0].ToolCalls) {
+	if len(page.Messages) != 1 || page.Messages[0].Ordinal != cursor.Ordinal || cursor.Position >= len(db.ProviderToolCalls(page.Messages[0].ToolCalls)) {
 		return nil, toolCallsOut{}, fmt.Errorf("%w: cited tool call no longer exists", service.ErrSourceChanged)
 	}
-	call, err := continueToolResult(ctx, cursor, page.Messages[0].ToolCalls[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
+	call, err := continueToolResult(ctx, cursor, db.ProviderToolCalls(page.Messages[0].ToolCalls)[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
@@ -279,7 +279,7 @@ func toolCallLimit(in toolCallsIn) int {
 // fillToolResult checks that the stored call is the one cited and adds its
 // masked summary and saved events to call.
 func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, position int, in toolCallsIn) error {
-	if position >= len(m.ToolCalls) {
+	if m.ToolCalls = db.ProviderToolCalls(m.ToolCalls); position >= len(m.ToolCalls) {
 		return fmt.Errorf("%w: cited tool call no longer matches", service.ErrSourceChanged)
 	}
 	stored := m.ToolCalls[position]

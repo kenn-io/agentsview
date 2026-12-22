@@ -3,6 +3,11 @@ import { formatMessageForCopy } from "./copy-message.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 
 describe("formatMessageForCopy", () => {
+  it("copies a multi-file patch once", () => {
+    const call = { tool_name: "apply_patch", category: "Edit", result_content: "Updated two files" };
+    const message = { content: "", tool_calls: [call, { ...call, category: "PatchFile" }] } as Message;
+    expect(formatMessageForCopy(message).match(/Updated two files/g)).toHaveLength(1);
+  });
   it.each(["Task", "Agent"])("copies the prompt for a %s call", (tool) => {
     const message = {
       content: "[Task: Inspect the project]",

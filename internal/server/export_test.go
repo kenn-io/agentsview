@@ -1604,8 +1604,8 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 
 func TestGenerateExportMarkdownMultiFilePatch(t *testing.T) {
 	msg := db.Message{Role: "assistant", HasToolUse: true}
-	for _, path := range []string{"a", "b"} {
-		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", Category: "Edit", FilePath: path,
+	for i, path := range []string{"a", "b"} {
+		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", Category: []string{"Edit", "PatchFile"}[i], FilePath: path,
 			InputJSON: `{"input":"*** Begin Patch\n*** Add File: a\n+first\n*** Add File: b\n+second\n*** End Patch"}`})
 	}
 	out := generateExportMarkdown(testSession(), []db.Message{msg}, exportMarkdownOptions{})

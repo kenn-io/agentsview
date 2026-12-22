@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,7 +125,7 @@ func shouldLoadMarkdownChildren(depth string, level int) bool {
 func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 	ids := map[string]bool{}
 	for _, msg := range msgs {
-		for _, tc := range msg.ToolCalls {
+		for _, tc := range db.ProviderToolCalls(msg.ToolCalls) {
 			if tc.SubagentSessionID != "" {
 				ids[tc.SubagentSessionID] = true
 			}
@@ -936,11 +935,7 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	if len(calls) == 0 {
 		return segments
 	}
-	// Each expanded file row carries the entire patch and its result.
-	calls = slices.CompactFunc(slices.Clone(calls), func(a, b db.ToolCall) bool {
-		return a.ToolName == "apply_patch" && b.ToolName == a.ToolName && a.ToolUseID == b.ToolUseID &&
-			a.InputJSON != "" && a.InputJSON == b.InputJSON && a.FilePath != "" && b.FilePath != "" && a.FilePath != b.FilePath
-	})
+	calls = db.ProviderToolCalls(calls)
 	result := make([]markdownSegment, 0, len(segments)+len(calls))
 	tcIdx := 0
 	for i := 0; i < len(segments); i++ {

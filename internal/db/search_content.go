@@ -494,9 +494,9 @@ func (f ContentSearchFilter) imageTextBranches() bool { return !f.FailedOnly }
 // toolCallFilterSQL narrows tool_calls rows aliased tc.
 func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 	if f.Tool == "" {
-		return "", nil
+		return " AND tc.category <> 'PatchFile'", nil
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	return " AND tc.category <> 'PatchFile' AND tc.tool_name = ?", []any{f.Tool}
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event

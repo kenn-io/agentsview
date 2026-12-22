@@ -328,7 +328,7 @@ func accumulateToolMix(
 	ph, args := InPlaceholders(sessionIDs)
 	q := `SELECT session_id, category, COUNT(*)
 		FROM tool_calls
-		WHERE session_id IN ` + ph + `
+		WHERE category <> 'PatchFile' AND session_id IN ` + ph + `
 		GROUP BY session_id, category`
 	rows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {

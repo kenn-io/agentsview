@@ -677,7 +677,7 @@ func requireRecallEvidenceToolUseWithQueryer(
 		SELECT COUNT(*)
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
-		WHERE tc.session_id = ?
+		WHERE tc.category <> 'PatchFile' AND tc.session_id = ?
 		  AND tc.tool_use_id = ?
 		  AND m.ordinal BETWEEN ? AND ?`,
 		evidence.SessionID,

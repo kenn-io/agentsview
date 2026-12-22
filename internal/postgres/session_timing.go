@@ -158,7 +158,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		  ,s_sub.ended_at
 		FROM tool_calls tc
 		`+subagentJoin+`
-		WHERE tc.session_id = $1
+		WHERE tc.category <> 'PatchFile' AND tc.session_id = $1
 		ORDER BY tc.message_ordinal, tc.call_index, tc.id
 	`, sessionID)
 	if err != nil {

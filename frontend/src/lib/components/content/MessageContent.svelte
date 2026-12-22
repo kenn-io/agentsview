@@ -2,7 +2,7 @@
   import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming, DbTurnTiming as TurnTiming } from "../../api/generated/index.js";
-  import { parseMessageContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
+  import { parseMessageContent, parseSkillInvocation, enrichSegments, providerCalls } from "../../utils/content-parser.js";
   import { IMAGE_UNAVAILABLE, isSkillInvocationMessage, splitUserImageLines } from "../../utils/messages.js";
   import { formatTimestamp, formatTokenUsage } from "../../utils/format.js";
   import { formatDuration } from "../../utils/duration.js";
@@ -187,7 +187,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
   let turnSummary = $derived.by(() => {
     if (isUser || !message.has_tool_use) return null;
-    const calls = message.tool_calls?.length ?? 0;
+    const calls = providerCalls(message.tool_calls).length;
     const turn = sessionTiming.index.turnByMessage.get(message.id);
     if (turn?.duration_ms != null) {
       return { text: m.message_content_turn_summary({ duration: formatDuration(turn.duration_ms), count: calls }), slow: false, running: false };
@@ -382,7 +382,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
     {#if blockVisible("tool")}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}
-      {@const structuredCalls = message.tool_calls ?? []}
+      {@const structuredCalls = providerCalls(message.tool_calls)}
       {#if structuredCalls.length === 1}
         {@const soloCall = structuredCalls[0]!}
         <ToolBlock sessionId={message.session_id} ordinal={message.ordinal} toolCall={soloCall} content="" label={displayToolName(soloCall)}

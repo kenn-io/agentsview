@@ -678,8 +678,8 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 
 func TestProviderCallsMultiFilePatch(t *testing.T) {
 	var calls []ToolCallRow
-	for _, path := range []string{"a", "b", "c"} {
-		calls = append(calls, ToolCallRow{ToolName: "apply_patch", InputJSON: "patch", FilePath: path, EventStatus: "errored"})
+	for i, path := range []string{"a", "b", "c"} {
+		calls = append(calls, ToolCallRow{Category: []string{"Edit", "PatchFile", "PatchFile"}[i], ToolName: "apply_patch", InputJSON: "patch", FilePath: path, EventStatus: "errored"})
 	}
 	assert.Equal(t, calls[:1], ProviderCalls(calls))
 	assert.Empty(t, RetryRuns(calls))
@@ -688,8 +688,8 @@ func TestProviderCallsMultiFilePatch(t *testing.T) {
 
 func TestProviderCallsTranscriptPatch(t *testing.T) {
 	var calls []ToolCallRow
-	for _, path := range []string{"a", "b", "c"} {
-		calls = append(calls, ToolCallRow{ToolUseID: "p", ToolName: "apply_patch", FilePath: path, EventStatus: "errored"})
+	for i, path := range []string{"a", "b", "c"} {
+		calls = append(calls, ToolCallRow{Category: []string{"Edit", "PatchFile", "PatchFile"}[i], ToolUseID: "p", ToolName: "apply_patch", FilePath: path, EventStatus: "errored"})
 	}
 	assert.Equal(t, 1, ComputeToolHealth(calls).FailureSignalCount)
 }

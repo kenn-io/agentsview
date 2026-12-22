@@ -1,5 +1,5 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { enrichSegments, parseMessageContent } from "./content-parser.js";
+import { enrichSegments, parseMessageContent, providerCalls } from "./content-parser.js";
 
 /** Tool calls a long tool group shows before its "show more" footer, and how
  *  many more each "show more" adds. */
@@ -8,7 +8,7 @@ export const TOOL_GROUP_PAGE_CALLS = 8;
 /** Calls one message contributes to a tool group: its structured calls, or
  *  the tool segments parsed from its text for agents without them. */
 export function messageToolCount(message: Message): number {
-  const structured = message.tool_calls?.length ?? 0;
+  const structured = providerCalls(message.tool_calls).length;
   if (structured > 0) return structured;
   return enrichSegments(parseMessageContent(message), message.tool_calls).filter(
     (segment) => segment.type === "tool",
