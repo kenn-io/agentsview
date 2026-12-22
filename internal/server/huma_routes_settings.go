@@ -343,11 +343,9 @@ func (s *Server) humaUpdateSettings(
 			s.mu.Unlock()
 			check := s.scanFolderCheck
 			if check == nil {
-				check = func(ctx context.Context, root string) error {
-					return checkScanFolder(ctx, env, root)
-				}
+				check = checkScanFolder
 			}
-			if err := validateScanDirs(ctx, previous, raw, dirs, check); err != nil {
+			if err := validateScanDirs(ctx, env, previous, raw, dirs, check); err != nil {
 				return nil, err
 			}
 			s.mu.Lock()
@@ -370,7 +368,7 @@ func (s *Server) humaUpdateSettings(
 }
 
 // validateScanDirs checks settings-only input before the rollback writer runs.
-func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
+func validateScanDirs(ctx context.Context, env environ.Env, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
 	for name, roots := range raw {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
 		if len(roots) > 0 && len(dirs[agent]) == 0 {
@@ -388,9 +386,13 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 			if slices.Contains(previous[agent], root) {
 				continue
 			}
-			err := check(ctx, root)
+			// Both checks must see the same folder, so expand ~/ here.
+			path, err := pathutil.ExpandHomeIn(env, root)
 			if err == nil {
-				err = parser.CheckScanRootKind(ctx, agent, root)
+				err = check(ctx, path)
+			}
+			if err == nil {
+				err = parser.CheckScanRootKind(ctx, agent, path)
 			}
 			if err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
@@ -402,12 +404,8 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 
 // checkScanFolder verifies that a new local root exists and can be opened,
 // and lists a directory root, without reading its contents.
-func checkScanFolder(ctx context.Context, env environ.Env, root string) error {
+func checkScanFolder(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	path, err := pathutil.ExpandHomeIn(env, root)
-	if err != nil {
 		return err
 	}
 	info, err := os.Stat(path)
@@ -441,7 +439,11 @@ func foundScanDirs(ctx context.Context, env environ.Env, agent parser.AgentType,
 		if strings.HasPrefix(strings.ToLower(dir), "s3://") {
 			continue
 		}
-		if checkScanFolder(ctx, env, dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
+		path, err := pathutil.ExpandHomeIn(env, dir)
+		if err != nil {
+			continue
+		}
+		if checkScanFolder(ctx, path) == nil && parser.CheckScanRootKind(ctx, agent, path) == nil {
 			found = append(found, dir)
 		}
 	}

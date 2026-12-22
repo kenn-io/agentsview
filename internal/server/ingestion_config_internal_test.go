@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -281,4 +282,21 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 2)
 	assert.ElementsMatch(t, []string{savedFolder, startupFolder}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
+}
+
+func TestScanFolderChecksUseTheConfiguredHome(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(home, "sessions"), 0o700))
+	env := environ.Of(map[string]string{"HOME": home, "USERPROFILE": home})
+	roots := []string{"~/sessions"}
+	raw := map[string][]string{string(parser.AgentClaude): roots}
+	dirs := map[parser.AgentType][]string{parser.AgentClaude: roots}
+
+	require.NoError(t, validateScanDirs(t.Context(), env, nil, raw, dirs, checkScanFolder))
+	assert.Equal(t, roots, foundScanDirs(t.Context(), env, parser.AgentClaude, roots))
+
+	elsewhere := environ.Of(map[string]string{"HOME": t.TempDir(), "USERPROFILE": t.TempDir()})
+	require.Error(t, validateScanDirs(t.Context(), elsewhere, nil, raw, dirs, checkScanFolder))
+	assert.Empty(t, foundScanDirs(t.Context(), elsewhere, parser.AgentClaude, roots))
 }

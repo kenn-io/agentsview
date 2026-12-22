@@ -18,7 +18,7 @@ import (
 // directory and returns that home and an environment that uses it.
 func injectedHome(t *testing.T, name string, extra map[string]string) (string, environ.Env) {
 	t.Helper()
-	home := t.TempDir()
+	home := canonicalTempDir(t)
 	require.NoError(t, os.Chmod(home, 0o700), "secret files need a private folder")
 	data := filepath.Join(home, ".agentsview")
 	require.NoError(t, os.Mkdir(data, 0o700))
