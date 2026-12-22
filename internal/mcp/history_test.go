@@ -1074,13 +1074,13 @@ func TestGetToolCalls_EventCursorRejectsReplacement(t *testing.T) {
 }
 
 func TestGetToolCalls_EventCursorReindexedIdenticalResults(t *testing.T) {
-	for _, ids := range [][2]string{{"agent-a", "agent-b"}, {"agent-\xff", "agent-\xfe"}} {
+	for _, ids := range [][4]string{{"agent-a", "agent-b", "", ""}, {"agent-\xff", "agent-\xfe", "", ""}, {"agent-a", "agent-a", "child-a", "child-b"}} {
 		t.Run(fmt.Sprintf("%q", ids), func(t *testing.T) {
 			ts, d := newTestToolset(t)
 			dbtest.SeedSession(t, d, "reindexed", "proj")
 			call := toolCallMsg("reindexed", 0, db.ToolCall{ToolUseID: "one", ToolName: "wait_agent", ResultContent: "summary", ResultEvents: []db.ToolResultEvent{
-				{AgentID: ids[0], Source: "tool_result", Content: "identical result"},
-				{AgentID: ids[1], Source: "tool_result", Content: "identical result"},
+				{AgentID: ids[0], SubagentSessionID: ids[2], Source: "tool_result", Content: "identical result"},
+				{AgentID: ids[1], SubagentSessionID: ids[3], Source: "tool_result", Content: "identical result"},
 			}})
 			dbtest.SeedMessages(t, d, call)
 			_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", IncludeResults: true, MaxResultChars: 4})
@@ -1092,11 +1092,13 @@ func TestGetToolCalls_EventCursorReindexedIdenticalResults(t *testing.T) {
 			_, next, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
 			require.NoError(t, err)
 			assert.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+			assert.Equal(t, ids[2], next.ToolCalls[0].ResultEvents[0].SubagentSessionID)
 			call.ToolCalls[0].ResultEvents[0], call.ToolCalls[0].ResultEvents[1] = call.ToolCalls[0].ResultEvents[1], call.ToolCalls[0].ResultEvents[0]
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "reindexed", []db.Message{call, dbtest.AsstMsg("reindexed", 1, "later")}))
 			_, next, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
 			if err == nil {
 				require.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+				require.Equal(t, ids[2], next.ToolCalls[0].ResultEvents[0].SubagentSessionID)
 			} else {
 				require.ErrorIs(t, err, service.ErrSourceChanged)
 			}
