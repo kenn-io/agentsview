@@ -2820,3 +2820,62 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
 }
+
+func TestImportChatGPTUnknownModels(t *testing.T) {
+	conversation := func(id string, models []string) string {
+		var chain []chatGPTNodeSpec
+		for i := range models {
+			chain = append(chain, chatGPTNodeSpec{"user", "text", fmt.Sprintf("Question %d", i)},
+				chatGPTNodeSpec{"assistant", "text", fmt.Sprintf("Answer %d", i)})
+		}
+		var convs []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(chatGPTChainConvID(id, chain...)), &convs))
+		conv := convs[0]
+		conv["title"] = id
+		nodes := conv["mapping"].(map[string]any)
+		for i := range chain {
+			node := nodes[fmt.Sprintf("n%d", i+1)].(map[string]any)
+			msg := node["message"].(map[string]any)
+			if i%2 == 1 && models[i/2] != "" {
+				msg["metadata"] = map[string]string{"model_slug": models[i/2]}
+			}
+			if i >= 14 {
+				msg["create_time"] = msg["create_time"].(float64) + 21*24*60*60
+			}
+			conv["update_time"] = msg["create_time"]
+		}
+		body, err := json.Marshal(conv)
+		require.NoError(t, err)
+		return string(body)
+	}
+	reference := []string{"o3", "o3", "o3", "o3"}
+	migration := []string{"gpt-4o", "", "", "", "", "", "gpt-4o", "o3"}
+	for _, path := range []string{"fresh", "incremental"} {
+		t.Run(path, func(t *testing.T) {
+			d := testDB(t)
+			dir, data := t.TempDir(), t.TempDir()
+			importPairs := func(n int) int {
+				body := "[" + conversation("reference", reference) + "," + conversation("migration", migration[:n]) + "]"
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(body), 0o600))
+				stats, err := ImportChatGPT(t.Context(), d, dir, data, nil)
+				require.NoError(t, err)
+				return stats.Skipped
+			}
+			if path == "incremental" {
+				importPairs(7)
+			}
+			importPairs(8)
+			require.Equal(t, 2, importPairs(8))
+			for id, want := range map[string][]string{"reference": reference, "migration": migration} {
+				msgs, err := d.GetAllMessages(t.Context(), "chatgpt:"+id)
+				require.NoError(t, err)
+				require.Len(t, msgs, 2*len(want))
+				var got []string
+				for i := range want {
+					got = append(got, msgs[2*i+1].Model)
+				}
+				assert.Equal(t, want, got)
+			}
+		})
+	}
+}
