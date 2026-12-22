@@ -575,6 +575,44 @@ func TestAnalyticsKeptHeldLoad(t *testing.T) {
 	})
 }
 
+func TestCloseWaitsForAbandonedAnalyticsCacheWrite(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		d := openedDB(t)
+		d.trendsPartsDisk()
+		started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := d.analyticsKept.Do(ctx, "panel", "version", func(ctx context.Context) (any, error) {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				<-release
+				d.trendsDisk.Put("panel", "version", []byte("result"))
+				return nil, ctx.Err()
+			})
+			result <- err
+		}()
+		<-started
+		cancel()
+		require.ErrorIs(t, <-result, context.Canceled)
+		<-canceled
+		closed := make(chan error, 1)
+		go func() { closed <- d.Close() }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("database closed while the cache write was still running")
+		default:
+		}
+		releaseOnce.Do(func() { close(release) })
+		require.NoError(t, <-closed)
+	})
+}
+
 // stallDashboardScan inserts one session and stalls the first dashboard scan.
 // It returns the scan count and a func that lets the scan go on.
 func stallDashboardScan(t *testing.T, d *DB) (*atomic.Int32, func()) {
