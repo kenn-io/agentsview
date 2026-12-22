@@ -429,3 +429,27 @@ func bufferedRawJSONContentRevision(structure any) (string, error) {
 	}
 	return rawDigest("normalized-content-v1", string(encoded)), nil
 }
+
+func TestModelSourceRawContentRevisionAndPayload(t *testing.T) {
+	p := ingest.PreparedSession{Messages: []db.Message{{Ordinal: 0, Role: "assistant", Model: "model-a"}}}
+	unknown, err := rawContentRevision(p)
+	require.NoError(t, err)
+	p.Messages[0].ModelSource = "entry"
+	entry, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.NotEqual(t, unknown, entry)
+	encoded, err := encodeRawPayload(p)
+	require.NoError(t, err)
+	restored, err := decodeRawPayload(encoded)
+	require.NoError(t, err)
+	require.Len(t, restored.Messages, 1)
+	assert.Equal(t, "entry", restored.Messages[0].ModelSource)
+	p.Messages[0].ModelSource = "inherited"
+	inherited, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.NotEqual(t, entry, inherited)
+	p.Messages[0].ModelSource = ""
+	empty, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, unknown, empty)
+}

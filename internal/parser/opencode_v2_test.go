@@ -60,6 +60,8 @@ func TestOpenCodeV2BetaWorkflow(t *testing.T) {
 	assert.Contains(t, msgs[4].Content, "[/Thinking]\nbeta")
 	assert.Contains(t, msgs[4].ThinkingText, "recall the second word")
 	assert.Equal(t, "big-pickle", msgs[4].Model)
+	assert.Equal(t, "entry", msgs[4].ModelSource)
+	assert.Empty(t, msgs[0].ModelSource)
 	assert.Equal(t, 26, msgs[4].OutputTokens)
 	assert.Equal(t, 7154, msgs[4].ContextTokens)
 
@@ -855,6 +857,7 @@ func TestOpenCodeV2CompactionUsage(t *testing.T) {
 	assert.True(t, usage.IsSystem)
 	assert.Empty(t, usage.Content)
 	assert.Equal(t, "gpt-5.4", usage.Model)
+	assert.Equal(t, "entry", usage.ModelSource)
 	assert.Equal(t, 1, usage.Ordinal)
 	assert.JSONEq(t, `{"input_tokens":9000,"output_tokens":400,"reasoning_tokens":100,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0,"recorded_cost_microdollars":42000}`, string(usage.TokenUsage))
 	cost, ok := usage.RecordedCost()

@@ -228,6 +228,7 @@ func SanitizeMessage(m *Message) ValidationStats {
 		stats.ModelClamped++
 	}
 	sanitizeStringField(&m.ReasoningEffort, &stats)
+	sanitizeStringField(&m.ModelSource, &stats)
 
 	if clampTokens(&m.ContextTokens) {
 		stats.TokensClamped++

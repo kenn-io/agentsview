@@ -72,6 +72,9 @@ func codexCloudItemMessages(
 		msg.Timestamp = ts
 		msg.Model = meta.Model
 		msg.ReasoningEffort = meta.ReasoningEffort
+		if msg.Model != "" {
+			msg.ModelSource = ModelSourceInherited
+		}
 		msg.ContentLength = len(msg.Content) + len(msg.ThinkingText)
 		return msg
 	}

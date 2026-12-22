@@ -1131,6 +1131,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 				ContentLength: 20,
 				Timestamp:     ts.Add(time.Second),
 				Model:         "claude-op\x00us-4",
+				ModelSource:   "en\x00try",
 				TokenUsage: jsontext.Value(
 					`{"input_tokens":10,"output_tokens":2}`,
 				),

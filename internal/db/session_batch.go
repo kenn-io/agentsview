@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SessionBatchWrite is one full session rewrite for a bulk
@@ -984,17 +985,17 @@ func completeStoredMessagesTx(
 			continue
 		}
 		var id int64
-		var stored, thinking, model, sourceUUID, sourceParentUUID string
+		var stored, thinking, model, modelSource, sourceUUID, sourceParentUUID string
 		var dialogue *string
 		var dialogueIsContent bool
 		var contentLength int
 		err := tx.QueryRow(
-			`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
+			`SELECT id, content, content_length, thinking_text, model, model_source, source_uuid, source_parent_uuid,
 			        dialogue_text, dialogue_is_content
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
-		).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
+		).Scan(&id, &stored, &contentLength, &thinking, &model, &modelSource, &sourceUUID, &sourceParentUUID,
 			&dialogue, &dialogueIsContent)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -1005,10 +1006,14 @@ func completeStoredMessagesTx(
 				sessionID, m.Ordinal, err,
 			)
 		}
+		wantedSource := modelSource
+		if m.Role == string(parser.RoleAssistant) && m.Model != "" && model != m.Model {
+			wantedSource = parser.ModelSourceInherited
+		}
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID && wantedSource == modelSource {
 			continue
 		}
 		if replaceText {
@@ -1016,10 +1021,10 @@ func completeStoredMessagesTx(
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
 		if _, err := tx.Exec(
-			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
+			`UPDATE messages SET content = ?, content_length = ?, model = ?, model_source = ?, source_uuid = ?, source_parent_uuid = ?,
 			        dialogue_text = ?, dialogue_is_content = ?
 			 WHERE id = ?`,
-			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
+			stored, contentLength, cmp.Or(model, m.Model), wantedSource, filledUUID, filledParentUUID,
 			dialogue, dialogueIsContent, id,
 		); err != nil {
 			return 0, fmt.Errorf(

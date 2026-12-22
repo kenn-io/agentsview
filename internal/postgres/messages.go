@@ -58,7 +58,7 @@ func (s *Store) GetMessages(
 
 const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	timestamp, has_thinking, has_tool_use,
-	content_length, is_system, model, reasoning_effort, token_usage,
+	content_length, is_system, model, reasoning_effort, model_source, token_usage,
 	context_tokens, output_tokens, provider_id,
 	has_context_tokens, has_output_tokens,
 	claude_message_id, claude_request_id,
@@ -815,7 +815,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.SessionID, &m.Ordinal, &m.Role,
 			&m.Content, &m.ThinkingText, &ts, &m.HasThinking,
 			&m.HasToolUse, &m.ContentLength, &m.IsSystem,
-			&m.Model, &m.ReasoningEffort, &tokenUsage,
+			&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 			&m.ContextTokens, &m.OutputTokens,
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,

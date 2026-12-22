@@ -1136,3 +1136,57 @@ func TestValidateSegmentToolCallIndexes(t *testing.T) {
 		{ToolName: "Edit", CallIndex: 0},
 	}, false))
 }
+
+func TestSessionPushModelSourceReceipt(t *testing.T) {
+	message := db.Message{Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}
+	encode := func() db.SessionPushReceipt {
+		packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message}})
+		require.NoError(t, err)
+		receipt, _, err := DecodeSessionPush(packet)
+		require.NoError(t, err)
+		return receipt
+	}
+	before := encode()
+	message.ModelSource = "entry"
+	after := encode()
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	message.ModelSource = ""
+	assert.Equal(t, before.PayloadHash, encode().PayloadHash)
+}
+
+func TestSessionPushModelSourceReparse(t *testing.T) {
+	d := testDB(t)
+	write := db.SessionBatchWrite{Session: db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, Messages: []db.Message{{SessionID: "sample", Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}}, ReplaceMessages: true}
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	first, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	before, _, err := DecodeSessionPush(first)
+	require.NoError(t, err)
+	write.Messages[0].ModelSource = "entry"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	second, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	after, decoded, err := DecodeSessionPush(second)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	assert.Equal(t, "entry", decoded.Messages[0].ModelSource)
+}
+
+func TestSegmentModelSourceValidation(t *testing.T) {
+	for _, source := range []string{"entry", "turn", "inherited", "unknown"} {
+		t.Run(source, func(t *testing.T) {
+			data, err := json.Marshal(segmentMessage{Version: 8, Role: "assistant", Model: "m", ModelSource: source})
+			require.NoError(t, err)
+			got, err := decodeSegment(data)
+			if source == "unknown" {
+				require.ErrorContains(t, err, "invalid model_source")
+			} else {
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, source, got[0].ModelSource)
+			}
+		})
+	}
+}

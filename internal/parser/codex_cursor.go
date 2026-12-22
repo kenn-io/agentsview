@@ -22,6 +22,8 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 13 persists the active task ID for model provenance.
+	// Version 12 persists whether the current model came from this turn.
 	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
 	// split between a compaction token_usage_record and its compacted line can
@@ -39,7 +41,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 11
+	codexCursorCheckpointVersion   = 13
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -66,6 +68,7 @@ type codexPendingToolCall struct {
 type codexCursorState struct {
 	model                      string
 	reasoningEffort            string
+	modelFromTurn              bool
 	serviceTierProviderID      string
 	cwd                        string
 	agentPath                  string
@@ -91,6 +94,7 @@ type codexCursorState struct {
 	pendingUsageRecordResponseID       string
 	pendingUsageRecord                 bool
 	forkGate                           codexForkGate
+	activeTurnID                       string
 	lastTaskEvent                      string
 	pendingCalls                       [codexCursorMaxPendingCalls]codexPendingToolCall
 	pendingCallCount                   uint8
@@ -158,6 +162,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if s.importedTurn {
 		flags |= 1 << 8
 	}
+	if s.modelFromTurn {
+		flags |= 1 << 9
+	}
 	if err := write(flags); err != nil {
 		return nil, err
 	}
@@ -188,6 +195,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 		}
 	}
 	if err := writeStr(s.lastTaskEvent); err != nil {
+		return nil, err
+	}
+	if err := writeStr(s.activeTurnID); err != nil {
 		return nil, err
 	}
 	if err := write(s.pendingCallCount); err != nil {
@@ -292,6 +302,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	s.lastTokenCountTotalKnown = flags&(1<<6) != 0
 	s.pendingUsageRecordThreadTotalKnown = flags&(1<<7) != 0
 	s.importedTurn = flags&(1<<8) != 0
+	s.modelFromTurn = flags&(1<<9) != 0
 	if err := read(&s.lastTokenUsageDigest); err != nil {
 		return err
 	}
@@ -320,6 +331,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 		return err
 	}
 	if s.lastTaskEvent, err = readStr(); err != nil {
+		return err
+	}
+	if s.activeTurnID, err = readStr(); err != nil {
 		return err
 	}
 	var count uint8
@@ -471,6 +485,8 @@ func (s *codexCursorState) observeTaskEvent(eventType string) {
 	switch eventType {
 	case "task_started", "task_complete", "turn_aborted":
 		s.lastTaskEvent = eventType
+		s.modelFromTurn = false
+		s.activeTurnID = ""
 		if eventType == "turn_aborted" {
 			s.markFirstUserReplayPossible()
 		}
@@ -771,6 +787,7 @@ func cloneCodexCursorState(state codexCursorState) codexCursorState {
 	state.cwd = strings.Clone(state.cwd)
 	state.agentPath = strings.Clone(state.agentPath)
 	state.lastTaskEvent = strings.Clone(state.lastTaskEvent)
+	state.activeTurnID = strings.Clone(state.activeTurnID)
 	state.lastTokenUsageResponseID = strings.Clone(state.lastTokenUsageResponseID)
 	state.pendingUsageRecordResponseID = strings.Clone(state.pendingUsageRecordResponseID)
 	for i := range state.pendingCallCount {
@@ -795,6 +812,7 @@ func estimateCodexCursorEntryBytes(
 			len(state.cwd)+
 			len(state.agentPath)+
 			len(state.lastTaskEvent)+
+			len(state.activeTurnID)+
 			len(state.lastTokenUsageResponseID)+
 			len(state.pendingUsageRecordResponseID)+
 			codexPendingCallStringBytes(state)+

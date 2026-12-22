@@ -6306,7 +6306,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 	ids := []string{
 		"unchanged", "changed", "tool-changed",
 		"compact-changed", "subtype-changed",
-		"usage-changed", "claude-identity-changed", "source-identity-changed",
+		"usage-changed", "claude-identity-changed", "source-identity-changed", "model-source-changed",
 	}
 	for _, id := range ids {
 		insertSession(t, srcDB, id, "proj")
@@ -6320,6 +6320,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		asstMsg("usage-changed", 0, "same response"),
 		asstMsg("claude-identity-changed", 0, "same response"),
 		asstMsg("source-identity-changed", 0, "same response"),
+		asstMsg("model-source-changed", 0, "same response"),
 	)
 	_, err := srcDB.getWriter().Exec(t.Context(), `
 		UPDATE messages SET is_system = 1
@@ -6361,6 +6362,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		asstMsg("usage-changed", 0, "same response"),
 		asstMsg("claude-identity-changed", 0, "same response"),
 		asstMsg("source-identity-changed", 0, "same response"),
+		asstMsg("model-source-changed", 0, "same response"),
 	)
 	_, err = dstDB.getWriter().Exec(t.Context(), `
 		UPDATE messages
@@ -6375,7 +6377,8 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		SET claude_message_id = 'msg-new', claude_request_id = 'req-new'
 		WHERE session_id = 'claude-identity-changed';
 		UPDATE messages SET source_uuid = 'source-new'
-		WHERE session_id = 'source-identity-changed'`)
+		WHERE session_id = 'source-identity-changed';
+		UPDATE messages SET model_source = 'entry' WHERE session_id = 'model-source-changed'`)
 	requireNoError(t, err, "change destination display fields")
 	_, err = dstDB.getWriter().Exec(t.Context(), `
 		INSERT INTO tool_calls
@@ -6410,7 +6413,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 
 	for _, id := range []string{
 		"compact-changed", "subtype-changed", "usage-changed",
-		"claude-identity-changed", "source-identity-changed",
+		"claude-identity-changed", "source-identity-changed", "model-source-changed",
 	} {
 		session, err := dstDB.GetSession(t.Context(), id)
 		requireNoError(t, err, "GetSession "+id)

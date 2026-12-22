@@ -29,7 +29,7 @@ func messageInsertArgs(m Message) []any {
 		m.ThinkingText, dialogue, dialogueIsContent,
 		m.Timestamp, m.HasThinking, m.HasToolUse,
 		m.ContentLength, m.IsSystem,
-		m.Model, m.ReasoningEffort, string(m.TokenUsage),
+		m.Model, m.ReasoningEffort, m.ModelSource, string(m.TokenUsage),
 		m.ContextTokens, m.OutputTokens, m.ProviderID,
 		m.HasContextTokens, m.HasOutputTokens,
 		m.ClaudeMessageID, m.ClaudeRequestID,
@@ -77,7 +77,7 @@ func messageCoreColumnsEqual(a, b Message) bool {
 		a.ThinkingText == b.ThinkingText && a.Timestamp == b.Timestamp &&
 		a.HasThinking == b.HasThinking && a.HasToolUse == b.HasToolUse &&
 		a.ContentLength == b.ContentLength && a.IsSystem == b.IsSystem &&
-		a.Model == b.Model && a.ReasoningEffort == b.ReasoningEffort &&
+		a.Model == b.Model && a.ModelSource == b.ModelSource && a.ReasoningEffort == b.ReasoningEffort &&
 		a.ContextTokens == b.ContextTokens && a.OutputTokens == b.OutputTokens &&
 		a.ProviderID == b.ProviderID &&
 		a.HasContextTokens == b.HasContextTokens &&

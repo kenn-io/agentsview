@@ -1,0 +1,8 @@
+{"type":"session_meta","payload":{"id":"0198c0de-0000-7000-8000-00000000c0df","cwd":"/work/project","originator":"codex_cli_rs"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}
+{"type":"turn_context","payload":{"model":"model-a","turn_id":"other"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Mismatched context."}]}}
+{"type":"turn_context","payload":{"model":"model-a"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Idless context."}]}}
+{"type":"turn_context","payload":{"model":"model-a","turn_id":"one"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Matching context."}]}}

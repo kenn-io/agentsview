@@ -8,7 +8,7 @@ import (
 )
 
 func TestReasoningEffortUploadConversion(t *testing.T) {
-	result := sessionBatchWriteFromParsed(
+	result, err := sessionBatchWriteFromParsed(
 		parser.ParsedSession{ID: "upload-session"},
 		[]parser.ParsedMessage{{
 			Ordinal:         0,
@@ -18,6 +18,7 @@ func TestReasoningEffortUploadConversion(t *testing.T) {
 			ReasoningEffort: "high",
 		}},
 	)
+	require.NoError(t, err)
 	require.Len(t, result.Messages, 1)
 	require.Equal(t, "high", result.Messages[0].ReasoningEffort)
 }

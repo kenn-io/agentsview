@@ -3,8 +3,10 @@ package sync_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	gosync "sync/atomic"
 	"testing"
@@ -262,6 +264,8 @@ var claudeParallelToolShape = struct {
 }
 
 type splitMessageSnapshot struct {
+	Model            string
+	ModelSource      string
 	Ordinal          int
 	Role             string
 	Content          string
@@ -294,6 +298,8 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 		}
 		out = append(out, splitMessageSnapshot{
 			Ordinal:          m.Ordinal,
+			ModelSource:      m.ModelSource,
+			Model:            m.Model,
 			Role:             m.Role,
 			Content:          m.Content,
 			SourceUUID:       m.SourceUUID,
@@ -628,4 +634,45 @@ func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
 	msgs := fetchMessages(t, env.db, "split-large")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, large+" done", msgs[1].Content)
+}
+
+func TestModelSourceClaudeEverySplit(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"first"}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"id":"reply","model":"model-b","content":[{"type":"text","text":"second"}]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a2","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":"next"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u2","timestamp":"2026-01-01T00:00:04Z","message":{"id":"reply2","model":"model-b","content":[{"type":"text","text":"answer"}]}}`,
+	}
+	for split := 1; split < len(lines); split++ {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 4)
+			assert.Equal(t, "inherited", msgs[1].ModelSource)
+			assert.Equal(t, "entry", msgs[3].ModelSource)
+		})
+	}
+}
+
+func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+	}
+	for i, model := range []string{"model-a", "model-a", ""} {
+		parent := "u"
+		if i > 0 {
+			parent = fmt.Sprintf("a%d", i-1)
+		}
+		lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"%s"}]}}`, i, parent, model, strings.Repeat("chunk ", i+1)))
+	}
+	for split := 1; split < len(lines); split++ {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 2)
+			assert.Empty(t, msgs[1].Model)
+			assert.Empty(t, msgs[1].ModelSource)
+		})
+	}
 }

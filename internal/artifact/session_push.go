@@ -54,6 +54,7 @@ type sessionPushSegment struct {
 // These fields define version 1 of the receipt identity independently of
 // artifact versions, segment boundaries, and usage accounting.
 type sessionPushIdentityMessage struct {
+	ModelSource       string `json:"model_source,omitzero"`
 	Ordinal           int    `json:"ordinal"`
 	Role              string `json:"role"`
 	Content           string `json:"content"`
@@ -100,6 +101,7 @@ func sessionPushIdentity(m segmentMessage) sessionPushIdentityMessage {
 	item := sessionPushIdentityMessage{Ordinal: m.Ordinal, Role: m.Role, Content: m.Content, ThinkingText: m.ThinkingText, Timestamp: m.Timestamp, HasThinking: m.HasThinking, HasToolUse: m.HasToolUse, IsSystem: m.IsSystem, IsSidechain: m.IsSidechain, SourceSubtype: m.SourceSubtype, PromptSource: m.PromptSource, DirectSkills: m.DirectSkills, IsCompactBoundary: m.IsCompactBoundary}
 	message := m.dbMessage()
 	item.Dialogue = message.DialogueText
+	item.ModelSource = message.ModelSource
 	// The offload projection requires a nonempty path; this variant writes no files.
 	projected, _ := db.ProjectToolResultImagesWithoutWriting([]db.Message{message}, config.ToolResultImagesOffload, ".")
 	for i, call := range m.ToolCalls {
@@ -283,6 +285,9 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 		for _, record := range preflight.records {
 			var message segmentMessage
 			if err := json.Unmarshal(record, &message, json.RejectUnknownMembers(true)); err != nil {
+				return zero, noWrite, err
+			}
+			if err := validateSegmentModelSource(message); err != nil {
 				return zero, noWrite, err
 			}
 			if message.Ordinal < 0 {

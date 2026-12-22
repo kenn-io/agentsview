@@ -21,7 +21,8 @@ func TestSessionBatchWriteFromParsedPreservesSessionName(t *testing.T) {
 		ID:          "test-session",
 		SessionName: "My Renamed Session",
 	}
-	result := sessionBatchWriteFromParsed(sess, nil)
+	result, err := sessionBatchWriteFromParsed(sess, nil)
+	require.NoError(t, err)
 	require.NotNil(t, result.Session.SessionName,
 		"SessionName must be persisted on upload")
 	require.Equal(t, "My Renamed Session", *result.Session.SessionName)
@@ -45,7 +46,9 @@ func TestUploadedPromptImageSearch(t *testing.T) {
 	require.Len(t, parsed, 1)
 	database := dbtest.OpenTestDB(t)
 	database.SetAssetsDir(t.TempDir())
-	result, err := database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{sessionBatchWriteFromParsed(parsed[0].Session, parsed[0].Messages)})
+	write, err := sessionBatchWriteFromParsed(parsed[0].Session, parsed[0].Messages)
+	require.NoError(t, err)
+	result, err := database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Empty(t, result.Errors)
 	stored, err := database.GetAllMessages(t.Context(), parsed[0].Session.ID)
@@ -72,7 +75,8 @@ func TestSessionBatchWriteFromParsedPreservesDialogueText(t *testing.T) {
 		{Role: parser.RoleUser, Content: "![image](asset://hash)\n\nDescribe this", DialogueText: new("Describe this")},
 		{Role: parser.RoleUser, Content: "[image unavailable]", DialogueText: new("")},
 	}
-	result := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "upload"}, msgs)
+	result, err := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "upload"}, msgs)
+	require.NoError(t, err)
 	require.Len(t, result.Messages, 2)
 	assert.Equal(t, new("Describe this"), result.Messages[0].DialogueText)
 	assert.Equal(t, new(""), result.Messages[1].DialogueText)
@@ -82,7 +86,8 @@ func TestSessionBatchWriteFromParsedNoSessionName(t *testing.T) {
 	sess := parser.ParsedSession{
 		ID: "test-session-no-name",
 	}
-	result := sessionBatchWriteFromParsed(sess, nil)
+	result, err := sessionBatchWriteFromParsed(sess, nil)
+	require.NoError(t, err)
 	require.Nil(t, result.Session.SessionName,
 		"SessionName must be nil when not set")
 	assert.Nil(t, result.Session.DisplayName,
@@ -97,7 +102,8 @@ func TestSessionBatchWriteFromParsedPreservesSessionIdentity(t *testing.T) {
 		Entrypoint: "claude-sdk",
 	}
 
-	result := sessionBatchWriteFromParsed(sess, nil)
+	result, err := sessionBatchWriteFromParsed(sess, nil)
+	require.NoError(t, err)
 
 	assert.Equal(t, "claude", result.Session.Agent)
 	assert.Equal(t, "Claude Code", result.Session.AgentLabel)
@@ -117,7 +123,8 @@ func TestSessionBatchWriteFromParsedPreservesClaudeProvenance(t *testing.T) {
 		PromptSource: "queued",
 	}}
 
-	result := sessionBatchWriteFromParsed(sess, msgs)
+	result, err := sessionBatchWriteFromParsed(sess, msgs)
+	require.NoError(t, err)
 
 	assert.Equal(t, "bg", result.Session.SessionKind)
 	require.Len(t, result.Messages, 1)
@@ -138,7 +145,8 @@ func TestSessionBatchWriteFromParsedPreservesMessageIdentity(t *testing.T) {
 		IsSidechain:      true,
 	}}
 
-	result := sessionBatchWriteFromParsed(sess, msgs)
+	result, err := sessionBatchWriteFromParsed(sess, msgs)
+	require.NoError(t, err)
 
 	require.Len(t, result.Messages, 1)
 	assert.True(t, result.Messages[0].IsSystem)
@@ -159,8 +167,16 @@ func TestSessionBatchWriteFromParsedPreservesCompactBoundary(t *testing.T) {
 		IsCompactBoundary: true,
 	}}
 
-	result := sessionBatchWriteFromParsed(sess, msgs)
+	result, err := sessionBatchWriteFromParsed(sess, msgs)
+	require.NoError(t, err)
 
 	require.Len(t, result.Messages, 1)
 	assert.True(t, result.Messages[0].IsCompactBoundary)
+}
+
+func TestUploadRejectsInvalidModelSource(t *testing.T) {
+	m := parser.ParsedMessage{Role: parser.RoleAssistant, Model: "m", ModelSource: "bogus"}
+	result, err := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "invalid"}, []parser.ParsedMessage{m})
+	require.ErrorContains(t, err, "invalid model_source")
+	assert.Empty(t, result.Messages, "invalid model_source must not become a write")
 }

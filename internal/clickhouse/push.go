@@ -1649,7 +1649,7 @@ func messageRow(m db.Message, version uint64) []any {
 	return []any{
 		m.ID, m.SessionID, int64(m.Ordinal), m.Role, m.Content, m.ThinkingText, dialogue,
 		timeValue(m.Timestamp), m.HasThinking, m.HasToolUse, int64(m.ContentLength),
-		m.IsSystem, m.Model, m.ReasoningEffort, string(m.TokenUsage),
+		m.IsSystem, m.Model, m.ReasoningEffort, m.ModelSource, string(m.TokenUsage),
 		int64(m.ContextTokens), int64(m.OutputTokens), m.ProviderID,
 		m.HasContextTokens, m.HasOutputTokens, m.ClaudeMessageID, m.ClaudeRequestID,
 		m.SourceType, m.SourceSubtype, m.PromptSource, m.DirectSkills.Encode(), m.SourceUUID, m.SourceParentUUID,
