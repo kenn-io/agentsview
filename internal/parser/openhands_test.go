@@ -215,16 +215,19 @@ func TestParseOpenHandsObservationWithoutToolCallIsMarkedToolOutput(t *testing.T
 func TestParseOpenHandsToolFailures(t *testing.T) {
 	for _, tc := range []struct {
 		kind, field, status string
+		cancelled           bool
 	}{
-		{"AgentErrorEvent", "error", "errored"},
-		{"UserRejectObservation", "rejection_reason", "denied"},
+		{"AgentErrorEvent", "error", "errored", false},
+		{"AgentErrorEvent", "error", "cancelled", true},
+		{"UserRejectObservation", "rejection_reason", "denied", false},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
+		t.Run(tc.status, func(t *testing.T) {
 			dir := t.TempDir()
 			writeSourceFile(t, filepath.Join(dir, "base_state.json"), `{"id":"session"}`)
-			const reason = "Check the \"path\" argument"
-			event, err := json.Marshal(map[string]string{
+			const reason = "  Check the \"path\" argument\n    Missing directory\n"
+			event, err := json.Marshal(map[string]any{
 				"kind": tc.kind, "tool_call_id": "call-1", tc.field: reason,
+				"cancelled": tc.cancelled,
 			})
 			require.NoError(t, err)
 			writeSourceFile(t, filepath.Join(dir, "events", "event-00001.json"), string(event))

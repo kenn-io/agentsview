@@ -378,12 +378,15 @@ func parseOpenHandsObservationEvent(
 	switch ev.Get("kind").Str {
 	case openHandsAgentErrorEvent:
 		display, status, source = ev.Get("error").Str, "errored", openHandsAgentErrorEvent
+		if ev.Get("cancelled").Bool() {
+			status = "cancelled"
+		}
 	case openHandsUserRejectObservation:
 		display, status, source = ev.Get("rejection_reason").Str, "denied", openHandsUserRejectObservation
 	default:
 		raw, display = openHandsObservationContent(observation)
+		display = strings.TrimSpace(display)
 	}
-	display = strings.TrimSpace(display)
 	workingDir := observation.Get(
 		"metadata.working_dir",
 	).Str
