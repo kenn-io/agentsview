@@ -428,7 +428,7 @@ func pgToolResultContentBranch(
 func pgToolResultEventsBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope, "messages")
 	ilikePat := "%" + escapedPat + "%"
 	ilikeParam := pb.add(ilikePat)
 
@@ -768,7 +768,7 @@ func pgToolResultContentCandidateBranch(
 func pgToolResultEventsCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope, "messages")
 	prefilter := pgPrefilterClause("tre.content", lit, pb)
 	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
@@ -819,7 +819,7 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 		JOIN sessions s ON s.id = tre.session_id
 		JOIN scoped sc ON sc.id = tre.session_id
 		%[4]s
-		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, db.LexicalEventAnchorJoinSQL(f.Scope)) +
+		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, db.LexicalEventAnchorJoinSQL(f.Scope, "messages")) +
 		" AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return []string{call, event}
 }

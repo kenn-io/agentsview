@@ -139,15 +139,51 @@ func (s *Store) fetchHybridKeywordBatch(
 ) ([]hybridDisplay, error) {
 	scopeWhere, scopeArgs := db.BuildSessionBaseFilterSQL(db.SemanticContentSessionFilter(f), db.ClickHouseQueryDialect())
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
+	within := contentSessions{where: scopeWhere, args: scopeArgs}
+	// The caller applies f.Scope to the containing units.
 	kf := f
-	kf.Mode = "fts"
+	kf.Mode, kf.Scope, kf.Sources, kf.ExcludeSystem = "fts", "", []string{"messages"}, true
+	// Each batch is read from the first row, so it is cut from the whole.
+	want := offset + k
+	var hits []hybridDisplay
+	var ok bool
+	var err error
+	if ranked {
+		var matches []db.ContentMatch
+		matches, ok, err = s.newestWordMatches(ctx, kf, within, words, want, "m.role IN ('user', 'assistant')", nil,
+			func(body string) string { return body })
+		for _, m := range matches {
+			hits = append(hits, hybridDisplay{
+				sessionID: m.SessionID, ordinal: m.Ordinal, content: m.Snippet, matchedWords: m.MatchedWords,
+			})
+		}
+	} else {
+		hits, ok, err = newestMatches(ctx, s, kf, within, contentSearchText(kf), want,
+			func(ctx context.Context, sessions contentSessions) ([]hybridDisplay, error) {
+				return s.queryHybridKeywords(ctx, kf, sessions, words, false, want, 0)
+			})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return s.queryHybridKeywords(ctx, kf, within, words, ranked, k, offset)
+	}
+	return hits[min(offset, len(hits)):], nil
+}
+
+// queryHybridKeywords reads one batch from every message of sessions.
+func (s *Store) queryHybridKeywords(
+	ctx context.Context, kf db.ContentSearchFilter, sessions contentSessions, words db.ContentWords, ranked bool, k, offset int,
+) ([]hybridDisplay, error) {
+	scopeWhere, scopeArgs := sessions.where, sessions.args
 	var args []any
 	contentPred := contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 	query := `
 		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
-		FROM messages m
+		FROM ` + sessions.rows("messages", messageDialogueColumn) + ` m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + contentPred + `
 			AND m.role IN ('user', 'assistant')

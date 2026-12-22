@@ -106,7 +106,9 @@ type tableSpec struct {
 	name    string
 	columns []columnSpec
 	indexes []indexSpec
-	orderBy []string
+	// textIndexes serve content search; see ensureTextIndexes.
+	textIndexes []indexSpec
+	orderBy     []string
 	// partitionBy is the partition key expression, empty for none.
 	partitionBy string
 }
@@ -117,7 +119,7 @@ func (t tableSpec) createSQL() string {
 		cols = append(cols, c.ddl())
 	}
 	cols = append(cols, pushVersionCol+" "+tVersion)
-	for _, i := range t.indexes {
+	for _, i := range slices.Concat(t.indexes, t.textIndexes) {
 		cols = append(cols, "INDEX "+i.definition())
 	}
 	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n\t" +
@@ -379,6 +381,10 @@ var mirrorTables = []tableSpec{
 			col("is_sidechain", tBool),
 			col("is_compact_boundary", tBool),
 		},
+		textIndexes: []indexSpec{
+			textIndex("dialogue_text_grams", messageDialogueColumn),
+			textIndex("thinking_text_grams", messageThinkingColumn),
+		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
 	{
@@ -625,6 +631,10 @@ var mirrorTables = []tableSpec{
 			col("message_model", tLowString),
 			col("message_facts", tBool),
 		},
+		textIndexes: []indexSpec{
+			textIndex("input_json_grams", toolInputColumn),
+			textIndex("result_content_grams", toolResultColumn),
+		},
 		orderBy: []string{"session_id", "message_ordinal", "call_index"},
 	},
 	{
@@ -642,6 +652,9 @@ var mirrorTables = []tableSpec{
 			col("content_length", tInt),
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
+		},
+		textIndexes: []indexSpec{
+			textIndex("content_grams", resultEventColumn),
 		},
 		orderBy: []string{"session_id", "tool_call_message_ordinal", "call_index", "event_index"},
 	},
@@ -888,6 +901,9 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 		return err
 	}
 	if err := dedupeStoredDialogue(ctx, conn); err != nil {
+		return err
+	}
+	if err := ensureTextIndexes(ctx, conn); err != nil {
 		return err
 	}
 	return writeMetadata(ctx, conn, map[string]string{

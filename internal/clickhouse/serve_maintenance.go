@@ -212,7 +212,8 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 // RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
 // (pending usage/terminal backfills, LowCardinality conversions, skipping
 // indexes, snapshot column materialization and table rebuilds, prepared-usage
-// refresh/projections, rollup checks, and dialogue deduplication)
+// refresh/projections, rollup checks, dialogue deduplication, and text
+// indexes)
 // asynchronously after clickhouse serve is ready.
 func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
 	return runServeMaintenanceOnWithHooks(ctx, conn, base, nil, nil)
@@ -296,6 +297,9 @@ func runServeMaintenanceOnWithHooks(
 		return err
 	}
 	if err := dedupeStoredDialogue(ctx, conn); err != nil {
+		return err
+	}
+	if err := ensureTextIndexes(ctx, conn); err != nil {
 		return err
 	}
 	if err := writeMetadata(ctx, conn, map[string]string{

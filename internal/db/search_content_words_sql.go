@@ -12,15 +12,25 @@ import (
 
 // WordCandidateSQL selects candidates holding prefixes of all or any query words.
 func WordCandidateSQL(b *QueryBuilder, column string, q ContentWords, all bool) string {
-	parts := make([]string, len(q.Terms))
-	for i, term := range q.Terms {
-		parts[i] = b.ContainsPredicate(column, wordCandidatePrefix(term[0]))
+	parts := q.CandidatePrefixes()
+	for i, prefix := range parts {
+		parts[i] = b.ContainsPredicate(column, prefix)
 	}
 	op := " OR "
 	if all {
 		op = " AND "
 	}
 	return "(" + strings.Join(parts, op) + ")"
+}
+
+// CandidatePrefixes returns one literal per query word that every form of the
+// word starts with, as WordCandidateSQL matches them.
+func (q ContentWords) CandidatePrefixes() []string {
+	prefixes := make([]string, len(q.Terms))
+	for i, term := range q.Terms {
+		prefixes[i] = wordCandidatePrefix(term[0])
+	}
+	return prefixes
 }
 
 // WordRegexSQL requires every phrase and, when all is true, every word.

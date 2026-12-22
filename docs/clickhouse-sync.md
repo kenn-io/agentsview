@@ -824,6 +824,13 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   `final=1` hides the stale rows from readers.
 - **No `FINAL` in queries.** The connection setting covers every statement.
   Putting `FINAL` in query text is rejected by this design.
+- **Text indexes.** Content search looks text up in `text` indexes on
+  `messages`, `tool_calls`, and `tool_result_events`. They need ClickHouse
+  26.2 or later and disk space of about 14% of the uncompressed text. The
+  first push or `serve` after upgrading builds them in the background. Until
+  that finishes, searches read all stored text, and a push that deletes rows
+  can wait for the build or fail with a read timeout; the next push completes
+  the work.
 - **Lightweight deletes.** These need ClickHouse 23.3+; the integration suite
   pins `clickhouse/clickhouse-server:26.8`.
 - **Data directory on NFS.** ClickHouse cannot swap tables with
