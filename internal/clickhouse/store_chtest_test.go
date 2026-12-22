@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/readbase/readbasetest"
 )
@@ -691,4 +692,16 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	require.Equal(t, "tie-b", page.Results[0].SessionID)
 	require.Equal(t, 31, page.Results[0].Ordinal)
+}
+
+func TestAdvisorResumeModelUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	id := dbtest.SeedAdvisorUsage(t, local)
+	_, pushErr := syncer.Push(ctx, true, nil)
+	require.NoError(t, pushErr)
+	counts, err := store.GetResumeModelCounts(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ModelCount{{Model: "sonnet", Count: 1}}, counts)
 }

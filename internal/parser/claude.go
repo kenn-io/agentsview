@@ -1316,6 +1316,18 @@ func claudeParseSessionFrom(
 	if sawCostState {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "cost record")
 	}
+	for i, e := range entries {
+		if err := contextErrEvery(ctx, i); err != nil {
+			return nil, nil, time.Time{}, 0, err
+		}
+		if !strings.Contains(e.line, "advisor_") {
+			continue
+		}
+		if e.entryType == "assistant" && (gjson.Get(e.line, `message.usage.iterations.#(type=="advisor_message")`).Exists() ||
+			gjson.Get(e.line, `message.content.#(type=="advisor_tool_result")`).Exists()) {
+			return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "advisor call")
+		}
+	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental
 	// link writer instead of re-parsing the whole transcript. Map-derived
@@ -3363,7 +3375,71 @@ func extractMessagesContext(
 	); err != nil {
 		return nil, time.Time{}, time.Time{}, err
 	}
-	return messages, startedAt, endedAt, nil
+	messages, err = addClaudeAdvisorUsage(ctx, messages)
+	return messages, startedAt, endedAt, err
+}
+
+// Split fragments repeat cumulative iterations. Keep the last snapshot of
+// each consultation and give it a stable request key across transcripts.
+func addClaudeAdvisorUsage(ctx context.Context, messages []ParsedMessage) ([]ParsedMessage, error) {
+	type consultation struct {
+		id    string
+		index int
+	}
+	seen := make(map[consultation]bool)
+	var rows map[int][]ParsedMessage
+	for i, m := range slices.Backward(messages) {
+		if err := contextErrEvery(ctx, i); err != nil {
+			return nil, err
+		}
+		if !bytes.Contains(m.TokenUsage, []byte("advisor_message")) {
+			continue
+		}
+		n := 0
+		for _, it := range gjson.GetBytes(m.TokenUsage, "iterations").Array() {
+			if it.Get("type").Str != "advisor_message" {
+				continue
+			}
+			n++
+			key := consultation{m.ClaudeMessageID, n}
+			if seen[key] && key.id != "" {
+				continue
+			}
+			seen[key] = true
+			row := ParsedMessage{
+				Timestamp:          m.Timestamp,
+				IsSidechain:        m.IsSidechain,
+				ClaudeMessageID:    key.id,
+				ClaudeRequestID:    m.ClaudeRequestID + "/advisor/" + strconv.Itoa(n),
+				Model:              strings.Clone(it.Get("model").Str),
+				tokenPresenceKnown: true,
+			}
+			extractClaudeUsage(&row, it)
+			row, ok := usageOnlyMessage(row)
+			if !ok {
+				continue
+			}
+			// The advisor rereads the conversation outside the executor's context.
+			row.ContextTokens = 0
+			row.HasContextTokens = false
+			if rows == nil {
+				rows = make(map[int][]ParsedMessage)
+			}
+			rows[i] = append(rows[i], row)
+		}
+	}
+	if len(rows) == 0 {
+		return messages, nil
+	}
+	out := make([]ParsedMessage, 0, len(messages)+len(rows))
+	for i, m := range messages {
+		out = append(out, m)
+		out = append(out, rows[i]...)
+	}
+	for i := range out {
+		out[i].Ordinal = i
+	}
+	return out, nil
 }
 
 // claudeBlankUsageMessage keeps the token usage of an assistant record
@@ -3405,7 +3481,10 @@ func extractClaudeTokenFields(msg *ParsedMessage, line string) {
 	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
 	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())
 
-	usageResult := gjson.Get(line, "message.usage")
+	extractClaudeUsage(msg, gjson.Get(line, "message.usage"))
+}
+
+func extractClaudeUsage(msg *ParsedMessage, usageResult gjson.Result) {
 	if usageResult.Exists() {
 		msg.TokenUsage = jsontext.Value(usageResult.Raw)
 		msg.HasOutputTokens = usageResult.Get("output_tokens").Exists()

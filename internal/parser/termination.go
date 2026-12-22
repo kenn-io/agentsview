@@ -119,7 +119,7 @@ func hasOrphanedToolCall(messages []ParsedMessage) bool {
 	}
 
 	resolved := make(map[string]bool)
-	for _, m := range messages[lastAssistantIdx+1:] {
+	for _, m := range messages[lastAssistantIdx:] {
 		for _, tr := range m.ToolResults {
 			if tr.ToolUseID != "" {
 				resolved[tr.ToolUseID] = true

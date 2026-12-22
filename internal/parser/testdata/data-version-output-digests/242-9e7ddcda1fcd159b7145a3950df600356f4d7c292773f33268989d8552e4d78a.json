@@ -1,0 +1,9 @@
+{
+  "version": 242,
+  "digest": "9e7ddcda1fcd159b7145a3950df600356f4d7c292773f33268989d8552e4d78a",
+  "providers": {
+    "claude": {
+      "project/advisor.jsonl": "2649cf1b6e7eb5bb9b25e05bc78bf42c6f4e7dfc2529a3bc96f276e7a03c7e37"
+    }
+  }
+}

@@ -946,6 +946,7 @@ func (db *DB) GetResumeModelCounts(
 			AND role = 'assistant'
 			AND model != ''
 			AND model != '<synthetic>'
+			AND claude_request_id NOT LIKE '%/advisor/%'
 		GROUP BY model`,
 		sessionID,
 	)

@@ -21,6 +21,7 @@ func (s *Store) GetResumeModelCounts(ctx context.Context, sessionID string) ([]d
 			AND role = 'assistant'
 			AND model != ''
 			AND model != '<synthetic>'
+			AND claude_request_id NOT LIKE '%/advisor/%'
 		GROUP BY model
 		ORDER BY model`, sessionID)
 	if err != nil {

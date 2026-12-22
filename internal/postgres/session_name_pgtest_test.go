@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -155,4 +156,24 @@ func TestPGPushUsageOnlyClearsRenamedTitle(t *testing.T) {
 	assert.False(t, display.Valid, "usage-only push must remove the remote rename")
 	assert.False(t, source.Valid)
 	assert.False(t, provider.Valid)
+}
+
+func TestAdvisorResumeModelUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local := testDB(t)
+	pgURL := testPGSchemaURL(t, "agentsview")
+	syncer, err := New(ctx, pgURL, "agentsview", local, "test-machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = syncer.Close() })
+	store, err := NewStore(ctx, pgURL, "agentsview", true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	id := dbtest.SeedAdvisorUsage(t, local)
+	_, pushErr := syncer.Push(ctx, true, nil)
+	require.NoError(t, pushErr)
+	counts, err := store.GetResumeModelCounts(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ModelCount{{Model: "sonnet", Count: 1}}, counts)
 }

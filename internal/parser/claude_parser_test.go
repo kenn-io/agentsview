@@ -3406,3 +3406,16 @@ func TestClaudeAcceptedPlanTag(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeAdvisorAppend(t *testing.T) {
+	t.Parallel()
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", tsEarly))
+	for _, part := range []string{
+		`"usage":{"iterations":[{"type":"advisor_message","model":"claude-opus-4-6","output_tokens":4}]}`,
+		`"content":[{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"advisor_result","text":"Review"}}]`,
+	} {
+		path := createTestFile(t, "advisor.jsonl", initial+`{"type":"assistant","message":{"role":"assistant",`+part+`}}`+"\n")
+		_, _, _, err := callParseClaudeSessionFrom(path, int64(len(initial)), 1, "")
+		require.ErrorIs(t, err, ErrClaudeIncrementalNeedsFullParse)
+	}
+}

@@ -22,7 +22,12 @@ export function computeMainModel(
 ): string {
   const counts = new Map<string, number>();
   for (const m of messages) {
-    if (m.role === "assistant" && m.model && m.model !== "<synthetic>") {
+    if (
+      m.role === "assistant" &&
+      !m.claude_request_id?.includes("/advisor/") &&
+      m.model &&
+      m.model !== "<synthetic>"
+    ) {
       const model = groupModelName(aliases, m.model);
       counts.set(model, (counts.get(model) ?? 0) + 1);
     }
@@ -56,6 +61,7 @@ export function computeMainModelInfo(
   for (const message of messages) {
     if (
       message.role === "assistant" &&
+      !message.claude_request_id?.includes("/advisor/") &&
       message.model &&
       groupModelName(aliases, message.model) === model
     ) {

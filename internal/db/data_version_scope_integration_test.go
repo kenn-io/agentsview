@@ -3998,3 +3998,48 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
+
+func TestAdvisorUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	fixture, err := os.ReadFile("../parser/testdata/data-version-corpus/claude/project/advisor.jsonl")
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "advisor.jsonl"), fixture)
+	for id, block := range map[string]string{"pending": `{"type":"server_tool_use","name":"advisor","id":"srv","input":{}}`, "plain": `{"type":"text","text":"Done"}`} {
+		dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(testjsonl.JoinJSONL(
+			testjsonl.ClaudeUserJSON("Review", "2026-01-10T11:00:00Z"),
+			`{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","content":[`+block+`]}}`)))
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 3, stats.Synced)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=242; UPDATE messages SET content='obsolete'; PRAGMA user_version=242`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+	for _, id := range []string{"advisor", "pending", "plain"} {
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(msgs), 2)
+		if id == "plain" {
+			assert.Equal(t, "obsolete", msgs[1].Content)
+			continue
+		}
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Equal(t, "advisor", msgs[1].ToolCalls[0].ToolName)
+		assert.NotEqual(t, "obsolete", msgs[1].Content)
+	}
+}

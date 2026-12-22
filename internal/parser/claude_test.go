@@ -870,3 +870,27 @@ func TestClaudeRenameSetsDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeAdvisorResults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ kind, fields, want, status string }{
+		{"advisor_result", `"text":"Check limits"`, "Check limits", ""},
+		{"advisor_redacted_result", `"encrypted_content":"opaque"`, "", ""},
+		{"advisor_tool_result_error", `"error_code":"overloaded"`, "overloaded", "errored"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"` + tc.kind + `",` + tc.fields + `}}],"usage":{"iterations":[{"type":"message","output_tokens":4}]}}}`
+			results, err := parseClaudeSession(createTestFile(t, "advisor.jsonl", line+"\n"), "project", "local")
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			msgs := results[0].Messages
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Len(t, msgs[0].ToolResults, 1)
+			result := msgs[0].ToolResults[0]
+			assert.Equal(t, tc.want, result.DecodedContent())
+			assert.Equal(t, tc.status, result.Status)
+			assert.False(t, hasOrphanedToolCall(msgs))
+		})
+	}
+}

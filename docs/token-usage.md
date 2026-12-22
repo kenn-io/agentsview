@@ -594,6 +594,11 @@ recorded next to what AgentsView calculated for the same rows. A large gap
 usually means the agent used different rates or the transcript is missing calls
 the agent billed.
 
+When Claude Code consults an advisor, AgentsView counts each consultation once
+at the advisor model’s rates. The advisor’s input does not raise the main
+model’s peak context. Search tool results for plaintext advice or an error
+code. Encrypted advice appears as a completed call with an empty result.
+
 Claude Code also writes a running total for each session with its own cost
 estimate and token counts per model, including subagents and side calls such as
 title generation that never reach the transcript. AgentsView keeps the latest

@@ -63,6 +63,11 @@ func extractTextContent(
 				parts = append(parts,
 					"[Thinking]\n"+thinking+"\n[/Thinking]")
 			}
+		case "server_tool_use":
+			if block.Get("name").Str != "advisor" {
+				return true
+			}
+			fallthrough
 		case "tool_use", "toolCall":
 			// "tool_use" is the Anthropic block type; "toolCall" is
 			// the camelCase variant emitted by OpenClaw. OpenClaw
@@ -76,6 +81,21 @@ func extractTextContent(
 				toolCalls = append(toolCalls, tc)
 			}
 			parts = append(parts, rendering)
+		case "advisor_tool_result":
+			raw := block.Get("content.text").Raw
+			status := ""
+			switch block.Get("content.type").Str {
+			case "advisor_tool_result_error":
+				raw = block.Get("content.error_code").Raw
+				status = "errored"
+			case "advisor_redacted_result":
+				raw = `""`
+			}
+			toolResults = append(toolResults, ParsedToolResult{
+				ToolUseID: strings.Clone(block.Get("tool_use_id").Str),
+				Source:    "tool_result", Status: status,
+				ContentRaw: raw, ContentLength: rawToolResultContentLength(raw),
+			})
 		case "tool_result":
 			if tr, ok := toolResult(block); ok {
 				toolResults = append(toolResults, tr)
