@@ -3488,3 +3488,17 @@ func TestRemoteSyncS3ListingFailure(t *testing.T) {
 		})
 	}
 }
+
+type readyWatcher struct{ pendingRouteIngestion }
+
+func (*readyWatcher) FlushChanges(context.Context) (bool, error) { return true, nil }
+
+func TestWatcherFlushWithS3(t *testing.T) {
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
+		parser.AgentClaude: {"s3://bucket/sessions"},
+	}))
+	f.srv.ingestionFreshness = &readyWatcher{}
+	body := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sync?changes_only=true", nil).Body.String()
+	require.Contains(t, body, S3ListingFailedCode)
+}

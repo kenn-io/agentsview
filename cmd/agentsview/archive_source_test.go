@@ -654,3 +654,18 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalFolderListingSummary(t *testing.T) {
+	isolateDirectCLISources(t)
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
+	database, _ := openTestWriteDB(t, cfg)
+	var err error
+	out := captureStdout(t, func() {
+		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Target: t.TempDir()})
+	})
+	assert.Contains(t, out, "Sync complete:")
+	require.ErrorContains(t, err, "s3://bucket/sessions")
+	require.IsType(t, sync.ListingError(""), err)
+}
