@@ -1,7 +1,7 @@
 {
   "version": 245,
   "bump": true,
-  "digest": "0e59995d0bf836b58318856c56bddf3e571d0cce1ef31e2de34c294c20fb85b5",
+  "digest": "481f26fc948b7f4218f3de64ca7ee31e7f7a1a2968762799325b5db1b224d11c",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -291,7 +291,7 @@
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"
     },
     "reasonix": {
-      "projects/project/sessions/session-123.jsonl": "9307ab41a3fe4025803972fdaea40c3225f6790af52357296250defdf32be645"
+      "projects/project/sessions/session-123.jsonl": "282afaa3df93c3d7a6d46a9fa20cb57e979b8e1b9c4e3871e01bf311df239696"
     },
     "roocode": {
       "tasks/test-task-tools/history_item.json": "56bfa9410d00edd007ff6b3d29a871bbbbe4d6e5cf56aece3fdbd6d635f38ff6"
