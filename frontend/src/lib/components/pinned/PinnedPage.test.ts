@@ -148,7 +148,7 @@ it("shows a file link in an expanded pin as code", async () => {
   }
 });
 
-it("labels pinned attached output as tool output", async () => {
+it("badges pinned attached output as tool output", async () => {
   vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
   pins.pins = [
     {
@@ -165,7 +165,6 @@ it("labels pinned attached output as tool output", async () => {
   try {
     await tick();
     expect(document.querySelector(".role-badge")?.textContent?.trim()).toBe("T");
-    expect(document.querySelector(".pin-role")?.textContent).toBe("Tool output");
   } finally {
     await unmount(component);
     pins.pins = [];

@@ -166,9 +166,6 @@
             >
               {pin.role === "user" ? "U" : pin.role === "tool" ? "T" : "A"}
             </span>
-            {#if pin.role === "tool"}
-              <span class="pin-role">{m.message_content_role_tool()}</span>
-            {/if}
             <span class="pin-agent">{info.agent}</span>
             <span class="pin-session-name">{truncate(info.name, 60)}</span>
             <span class="pin-ordinal">#{pin.ordinal}</span>
@@ -302,12 +299,6 @@
   .role-badge.tool {
     background: var(--text-muted);
     color: var(--bg-surface);
-  }
-
-  .pin-role {
-    font-size: 11px;
-    color: var(--text-secondary);
-    flex-shrink: 0;
   }
 
   .pin-agent {

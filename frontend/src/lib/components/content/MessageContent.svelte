@@ -162,14 +162,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let showText = $derived(blockVisible(
     isSkillInvocation ? "system" : isUser ? "user" : isToolOutput ? "tool" : "assistant",
   ));
-  let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isToolOutput ? "var(--text-muted)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
-  let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isToolOutput ? "var(--bg-surface)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");
-  let roleInk = $derived(isSkillInvocation ? "var(--accent-teal-ink)" : isToolOutput ? "var(--text-secondary)" : isUser ? "var(--role-user-ink)" : "var(--role-assistant-ink)");
-  let roleBg = $derived(isToolOutput ? "var(--bg-surface)"
-    : isUser && !isSkillInvocation ? "var(--user-bg)" : "var(--assistant-bg)");
+  let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
+  let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");
+  let roleInk = $derived(isSkillInvocation ? "var(--accent-teal-ink)" : isUser ? "var(--role-user-ink)" : "var(--role-assistant-ink)");
+  let roleBg = $derived(isUser && !isSkillInvocation ? "var(--user-bg)" : "var(--assistant-bg)");
   // Every layout draws the role rail at full strength, so the user/assistant
   // distinction reads the same in Default, Compact, Stream, and Skim.
-  let railColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isToolOutput ? "var(--text-muted)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
+  let railColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
   let pinned = $derived(pins.isPinned(message.id));
   let pinFeedback = $state("");
   let pinFailed = $state(false);
