@@ -47,6 +47,23 @@ Read this file before adding or changing tests.
   Windows runs unless `CI=true`. `AGENTSVIEW_TEST_WILDCARD_LISTEN=1` enables
   these tests; `0` skips them on every platform.
 
+### testpool
+
+`t.Setenv`, `t.Chdir`, and replaced package variables rule out `t.Parallel`, so
+`go test` runs most tests in packages such as `cmd/agentsview` and `internal/db`
+one at a time. CI runs those packages with `internal/testutil/cmd/testpool`. It
+builds each test binary once and runs batches of tests in several processes at a
+time:
+
+```bash
+go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/db
+```
+
+The output is `go test -json` events, which `gotestsum --raw-command` can print.
+Batches run at the same time on one machine, so a test must not use a fixed port
+or a fixed path outside `t.TempDir()`. The seed that CI prints as `-shuffle`
+reproduces the same batches when `-p` also matches.
+
 For ClickHouse read tests that need the standard populated mirror, use
 `newClonedReadStore(t)`. Choose the fixture for each test using the
 [ClickHouse storage guide](storage.md#clickhouse-test-fixtures).

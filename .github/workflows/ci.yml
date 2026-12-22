@@ -10,6 +10,9 @@ env:
   # Tests run in random order, seeded by the run ID so a rerun keeps the order.
   # To reproduce a failure, pass the -shuffle value from the step log to go test.
   GOFLAGS: -trimpath -shuffle=${{ github.run_id }}
+  # Packages whose tests run one at a time under go test go through testpool,
+  # which spreads them over several processes. See docs/agents/testing.md.
+  TESTPOOL: go run ./internal/testutil/cmd/testpool -shuffle=${{ github.run_id }} -tags=fts5
 
 on:
   workflow_call:
@@ -330,21 +333,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            name: ubuntu-latest, Sync
-            package: ./internal/sync
-            suite: linux-sync
-            timeout: 29
-          - os: ubuntu-latest
-            name: ubuntu-latest, Other packages
-            testSet: other
-            suite: linux-other
-            timeout: 32
-          - os: ubuntu-latest
-            name: ubuntu-latest, Eval ingest
-            testSet: evalingest
-            # Fixed by the Makefile's test-evalingest target.
-            suite: evalingest
-            timeout: 16
+            name: ubuntu-latest
+            testSet: linux
+            timeout: 40
     steps: &go-test-steps
       - uses: actions/checkout@v7.0.1
         with:
@@ -364,7 +355,7 @@ jobs:
         uses: $/.github/actions/go-cache-restore
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
-          owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
+          owner: &test-cache-owner ${{ matrix.testSet == 'windows-other' || (runner.os == 'Linux' && matrix.testSet == 'linux') || runner.os == 'macOS' }}
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
@@ -406,12 +397,6 @@ jobs:
       # durability after an OS crash, which no test checks. Set it on test
       # steps only: release-style builds such as the x86-64-v2 startup check
       # and desktop sidecar keep real sync.
-      - name: Run Go tests (Linux, single package)
-        if: runner.os == 'Linux' && matrix.package != ''
-        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
-        env:
-          CGO_ENABLED: "1"
-
       - name: Configure Docker Hub mirror
         if: matrix.testSet == 'startup'
         run: &docker-mirror-config |
@@ -478,47 +463,105 @@ jobs:
           kill "$pid"
           EOF
 
-      # Sync runs in a separate normal Linux job.
-      - name: Run other Go tests (Linux)
-        if: runner.os == 'Linux' && matrix.testSet == 'other'
+      # Later test steps run even when an earlier one fails, so one run reports
+      # every failure.
+      - name: Run pooled Go tests (Linux)
+        if: matrix.testSet == 'linux'
         shell: bash
         run: |
-          packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/perfsim|internal/sync)$')"
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/sync ./internal/server
         env:
           CGO_ENABLED: "1"
 
-      - name: Run Go tests (Windows)
-        if: runner.os == 'Windows' && matrix.testSet != 'lint'
-        timeout-minutes: 23
-        shell: pwsh
+      - name: Run other Go tests (Linux)
+        if: ${{ !cancelled() && matrix.testSet == 'linux' }}
+        shell: bash
         run: |
-          # Isolated packages run in their own jobs below so they do not
-          # compete for this runner's package workers and timeout budget.
-          $packages = @(go list ./...)
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-          $isolatedPackages = @(
-            'go.kenn.io/agentsview/cmd/agentsview'
-            'go.kenn.io/agentsview/cmd/perfsim'
-            'go.kenn.io/agentsview/internal/archivesource'
-            'go.kenn.io/agentsview/internal/artifact'
-            'go.kenn.io/agentsview/internal/capture'
-            'go.kenn.io/agentsview/internal/db'
-            'go.kenn.io/agentsview/internal/parser'
-            'go.kenn.io/agentsview/internal/rawarchive'
-            'go.kenn.io/agentsview/internal/rawwatch'
-            'go.kenn.io/agentsview/internal/remotesync'
-            'go.kenn.io/agentsview/internal/server'
-            'go.kenn.io/agentsview/internal/sync'
-          )
-          $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+          packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
+          export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-other.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
-          # Restate Go's default -O2 -g because setting CGO_CFLAGS replaces it.
+
+      - name: Run eval-ingest build-tag tests
+        if: ${{ !cancelled() && matrix.testSet == 'linux' }}
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" make test-evalingest
+
+      # The simulator compares wall times, so it runs after the other tests.
+      - name: Run simulator tests (Linux)
+        if: ${{ !cancelled() && matrix.testSet == 'linux' }}
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-perfsim.json --packages ./cmd/perfsim -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+
+      # Restate Go's default -O2 -g because setting CGO_CFLAGS replaces it.
+      - name: Run pooled Go tests (Windows)
+        if: runner.os == 'Windows' && matrix.pool != ''
+        shell: pwsh
+        run: |
+          $testpool = $env:TESTPOOL -split ' '
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.testSet }}-pool.json --raw-command -- @testpool ${{ matrix.pool }}
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      - name: Run other Go tests (Windows)
+        if: ${{ !cancelled() && matrix.testSet == 'windows-other' }}
+        shell: pwsh
+        run: |
+          $packages = @(go list -tags fts5 ./...)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The pooled steps and the other Windows job run these packages.
+          $packages = $packages -notmatch '/(cmd/(agentsview|perfsim)|internal/(archivesource|artifact|capture|db|parser|rawarchive|rawwatch|remotesync|server|sync))$'
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/windows-other.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      # The Windows system tree and the runner's data volume have parent
+      # permissions that capture deliberately rejects. Give its fixtures a
+      # private directory directly on the system drive.
+      - name: Run capture tests (Windows)
+        if: ${{ !cancelled() && matrix.testSet == 'windows-pool' }}
+        shell: pwsh
+        run: |
+          $testTemp = Join-Path $env:SystemDrive ("agentsview-ci-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $testTemp | Out-Null
+          try {
+            icacls $testTemp /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:TMP = $testTemp
+            $env:TEMP = $testTemp
+            go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/windows-capture.json --packages ./internal/capture -- -tags "fts5" -count=1 -timeout=20m
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $testTemp -Recurse -Force
+          }
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      # The simulator compares wall times, so it runs after the other tests.
+      - name: Run simulator tests (Windows)
+        if: ${{ !cancelled() && matrix.testSet == 'windows-pool' }}
+        shell: pwsh
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/windows-perfsim.json --packages ./cmd/perfsim -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      # The windows-other job owns the Windows cache, so it also builds the test
+      # binaries that only the other Windows job runs.
+      - name: Warm the other Windows job's test builds
+        if: matrix.testSet == 'windows-other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        shell: pwsh
+        run: |
+          $binaries = Join-Path $env:RUNNER_TEMP 'test-binaries'
+          New-Item -ItemType Directory -Force $binaries | Out-Null
+          go test -tags "fts5" -c -o "$binaries/" ./cmd/agentsview ./cmd/perfsim ./internal/archivesource ./internal/artifact ./internal/capture ./internal/db ./internal/rawarchive ./internal/rawwatch ./internal/remotesync
+        env:
+          CGO_ENABLED: "1"
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
 
       # These shards own the shared Linux and Windows caches, and their tests
@@ -527,14 +570,14 @@ jobs:
       # build with the default flags, so build those objects too, or the save
       # prunes them and those jobs recompile SQLite and the packages above it.
       - name: Warm default-flag builds for jobs that share the cache
-        if: ((runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'Windows' && matrix.testSet != 'lint')) && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        if: (matrix.testSet == 'linux' || matrix.testSet == 'windows-other') && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: go build -tags "fts5" ./...
         env:
           CGO_ENABLED: "1"
 
       - name: Resolve linter version
         id: linter_version
-        if: (runner.os == 'macOS' && matrix.testSet != 'cli') || (runner.os == 'Windows' && matrix.testSet == 'lint')
+        if: runner.os == 'macOS' || (runner.os == 'Windows' && matrix.testSet == 'lint')
         shell: bash
         run: |
           version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
@@ -588,51 +631,24 @@ jobs:
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
 
-      - name: Run archive, signing, and volume identity tests (macOS)
-        if: runner.os == 'macOS' && matrix.testSet != 'cli'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
-        env:
-          CGO_ENABLED: "1"
-
-      - name: Run CLI tests (macOS)
-        if: runner.os == 'macOS' && matrix.testSet == 'cli'
-        run: |
-          # The full CLI suite can exceed its package timer before parallel tests start.
-          # Use the same complementary name groups as Windows, keeping every test.
-          cli_prefix='^Test[A-P]'
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-a-p.json --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-rest.json --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
+      - name: Run pooled Go tests (macOS)
+        if: runner.os == 'macOS'
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid
         env:
           CGO_ENABLED: "1"
 
       - name: Run file identity and signing race tests (macOS)
-        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
-      - name: Run eval-ingest build-tag tests
-        if: matrix.testSet == 'evalingest'
-        run: make test-evalingest
-
       - name: Upload gotestsum results
-        if: always() && matrix.suite != ''
+        if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
-          path: |
-            gotestsum/${{ matrix.suite }}.json
-            gotestsum/${{ matrix.suite }}-a-p.json
-            gotestsum/${{ matrix.suite }}-rest.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Upload gotestsum macos-race results
-        if: always() && runner.os == 'macOS' && matrix.testSet != 'cli'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gotestsum-macos-race-attempt-${{ github.run_attempt }}
-          path: gotestsum/macos-race.json
+          name: gotestsum-${{ matrix.testSet || 'macos' }}-attempt-${{ github.run_attempt }}
+          path: gotestsum/*.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -650,15 +666,15 @@ jobs:
         if: *test-cache-owner
         uses: $/.github/actions/go-cache-save
 
-      # The CLI shard owns the shared macOS test cache; this shard owns the macOS linter cache.
+      # The test cache is saved above, so the linter cache can reuse its variables.
       - name: Restore macOS linter cache
-        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        if: runner.os == 'macOS'
         uses: $/.github/actions/go-cache-restore
         with: *linter-cache
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter
-        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        if: runner.os == 'macOS'
         run: |
           export PATH="$GOBIN:$PATH"
           # The cache key validates the binary without checkout timestamps.
@@ -672,7 +688,7 @@ jobs:
           GOBIN: ${{ runner.temp }}/golangci-lint/bin
 
       - name: Run Go linters (macOS)
-        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        if: runner.os == 'macOS'
         run: '"$GOBIN/custom-gcl" run ./internal/volumeid ./internal/rawcapture ./internal/requestsign'
         env:
           CGO_ENABLED: "1"
@@ -701,308 +717,49 @@ jobs:
             name: ubuntu-latest, x86-64-v2 startup
             testSet: startup
             timeout: 20
-          # The simulator compares wall times and needs the runner to itself.
-          - os: ubuntu-latest
-            name: ubuntu-latest, Simulator
-            package: ./cmd/perfsim
-            suite: linux-perfsim
-            timeout: 20
           - os: windows-latest
-            name: windows-latest
-            suite: windows
-            timeout: 34
+            name: windows-latest, CLI, Database, and raw archive
+            testSet: windows-pool
+            timeout: 40
+            pool: ./cmd/agentsview ./internal/db ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
+          - os: windows-latest
+            name: windows-latest, Sync, Server, and other packages
+            testSet: windows-other
+            timeout: 40
+            pool: ./internal/sync ./internal/server ./internal/parser
           - os: windows-latest
             name: windows-latest
             testSet: lint
             timeout: 21
           - os: macos-latest
             name: macos-latest
-            suite: macos
-            timeout: 29
-          - os: macos-latest
-            name: macos-latest, CLI
-            testSet: cli
-            suite: macos-cli
-            timeout: 30
+            timeout: 40
     steps: *go-test-steps
-
-  # Isolated Windows suites share setup; each matrix entry gets its own runner.
-  test-isolated-packages-windows:
-    needs: changes
-    if: *go-lane-outside-queue
-    name: Go Test (windows-latest, ${{ matrix.name }})
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: CLI A-P
-            suite: windows-cli-a-p
-            package: ./cmd/agentsview
-            run: &cli-test-prefix '^Test[A-P]'
-          - name: CLI remaining
-            suite: windows-cli-rest
-            package: ./cmd/agentsview
-            skip: *cli-test-prefix
-          - name: Capture
-            suite: windows-capture
-            package: ./internal/capture
-          - name: Simulator
-            suite: windows-perfsim
-            package: ./cmd/perfsim
-          - name: Parser
-            suite: windows-parser
-            package: ./internal/parser
-          # Match the update check; the full database suite exceeds 20 minutes.
-          - name: Database A-M
-            suite: windows-db-a-m
-            package: ./internal/db
-            run: &db-test-prefix '^Test[A-M]'
-          - name: Database remaining
-            suite: windows-db-rest
-            package: ./internal/db
-            skip: *db-test-prefix
-          # Complementary filters keep every sync test in exactly one job.
-          - name: Sync A-R
-            suite: windows-sync-a-r
-            package: ./internal/sync
-            run: &sync-test-prefix '^Test[A-R]'
-          - name: Sync remaining
-            suite: windows-sync-rest
-            package: ./internal/sync
-            skip: *sync-test-prefix
-          # Heavy integration packages split off Go Test (windows-latest) so
-          # neither shard approaches the 23m step cap on I/O-throttled runners.
-          - name: Server and raw sync
-            suite: windows-server-raw
-            package: ./internal/server ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Prepare Windows Go paths
-        uses: $/.github/actions/windows-go-paths
-
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Restore Go caches
-        uses: $/.github/actions/go-cache-restore
-        with:
-          group: test-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup MinGW
-        id: setup_mingw
-        continue-on-error: true
-        uses: msys2/setup-msys2@v2.33.0
-        with:
-          msystem: MINGW64
-          update: false
-          install: mingw-w64-x86_64-gcc
-          path-type: inherit
-
-      - name: Setup MinGW (retry on transient failure)
-        if: steps.setup_mingw.outcome == 'failure'
-        uses: msys2/setup-msys2@v2.33.0
-        with:
-          release: false
-          msystem: MINGW64
-          update: false
-          install: mingw-w64-x86_64-gcc
-          path-type: inherit
-
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
-
-      - name: Restore pricing snapshot
-        shell: bash
-        run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
-
-      # The Windows system tree and the runner's data volume have parent
-      # permissions that capture deliberately rejects. Use a private directory
-      # directly on the system drive for this job's fixtures.
-      - name: Prepare capture test temporary directory
-        if: contains(matrix.package, './internal/capture')
-        shell: pwsh
-        run: |
-          $testTemp = Join-Path $env:SystemDrive ("agentsview-ci-" + [guid]::NewGuid().ToString("N"))
-          New-Item -ItemType Directory -Path $testTemp | Out-Null
-          icacls $testTemp /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "TMP=$testTemp" >> $env:GITHUB_ENV
-          "TEMP=$testTemp" >> $env:GITHUB_ENV
-          "AGENTSVIEW_CI_TEMP=$testTemp" >> $env:GITHUB_ENV
-
-      # Windows test steps build SQLite with SQLITE_NO_SYNC, turning its
-      # FlushFileBuffers calls into no-ops. Restate Go's default -O2 -g
-      # because setting CGO_CFLAGS replaces it.
-      - name: Run ${{ matrix.name }} tests
-        timeout-minutes: 23
-        shell: pwsh
-        run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
-        env:
-          CGO_ENABLED: "1"
-          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
-
-      - name: Remove capture test temporary directory
-        if: always() && contains(matrix.package, './internal/capture') && env.AGENTSVIEW_CI_TEMP != ''
-        shell: pwsh
-        run: Remove-Item -LiteralPath $env:AGENTSVIEW_CI_TEMP -Recurse -Force
-
-      - name: Upload gotestsum results
-        if: always() && matrix.suite != ''
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
-          path: gotestsum/${{ matrix.suite }}.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-      # Diagnostics only: the test step decides the job result. The runner
-      # turns a timed-out step into a success when continue-on-error is set,
-      # so a stalled summary cannot fail a job whose tests passed.
-      - name: Summarize ${{ matrix.name }} test timing
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 2
-        shell: pwsh
-        run: |
-          $eventsPath = "gotestsum/${{ matrix.suite }}.json"
-          if (-not (Test-Path $eventsPath)) {
-            Write-Warning "Go test event log was not created"
-            exit 0
-          }
-
-          $events = @(
-            Get-Content $eventsPath | ForEach-Object {
-              try {
-                $_ | ConvertFrom-Json -ErrorAction Stop
-              } catch {
-                # Keep the raw artifact authoritative if a killed process left
-                # one incomplete line at the end of the stream.
-              }
-            }
-          )
-          if ($events.Count -eq 0) {
-            Write-Warning "Go test event log contains no complete JSON events"
-            exit 0
-          }
-
-          $terminal = @{}
-          $completed = @(
-            $events | Where-Object {
-              $_.Test -and $_.Action -in @("pass", "fail", "skip")
-            }
-          )
-          foreach ($event in $completed) {
-            $terminal["$($event.Package) $($event.Test)"] = $event.Action
-          }
-
-          $seenActive = @{}
-          $active = @(
-            $events |
-              Where-Object { $_.Test -and $_.Action -eq "run" } |
-              Sort-Object Time -Descending |
-              Where-Object {
-                $key = "$($_.Package) $($_.Test)"
-                if ($terminal.ContainsKey($key) -or $seenActive.ContainsKey($key)) {
-                  return $false
-                }
-                $seenActive[$key] = $true
-                return $true
-              }
-          )
-
-          $summary = [System.Collections.Generic.List[string]]::new()
-          $summary.Add("## ${{ matrix.name }} Go test diagnostics")
-          $summary.Add("")
-          $summary.Add("### Tests active when the process ended")
-          $summary.Add("")
-          if ($active.Count -eq 0) {
-            $summary.Add("None.")
-          } else {
-            foreach ($event in $active | Select-Object -First 25) {
-              $summary.Add("- ``$($event.Test.Replace('|', '\|'))`` (started $($event.Time))")
-            }
-          }
-
-          $summary.Add("")
-          $summary.Add("### Slowest completed tests")
-          $summary.Add("")
-          $summary.Add("| Test | Result | Seconds |")
-          $summary.Add("| --- | --- | ---: |")
-          foreach ($event in $completed |
-            Sort-Object { [double]$_.Elapsed } -Descending |
-            Select-Object -First 25) {
-            $name = $event.Test.Replace('|', '\|')
-            $elapsed = "{0:N3}" -f [double]$event.Elapsed
-            $summary.Add("| ``$name`` | $($event.Action) | $elapsed |")
-          }
-
-          $summary.Add("")
-          $summary.Add("### Last completed tests")
-          $summary.Add("")
-          $summary.Add("| Completed | Test | Result | Seconds |")
-          $summary.Add("| --- | --- | --- | ---: |")
-          foreach ($event in $completed |
-            Sort-Object Time -Descending |
-            Select-Object -First 25) {
-            $name = $event.Test.Replace('|', '\|')
-            $elapsed = "{0:N3}" -f [double]$event.Elapsed
-            $summary.Add("| $($event.Time) | ``$name`` | $($event.Action) | $elapsed |")
-          }
-
-          $summary | Write-Output
-          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
   test-race:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
+      # A race binary sleeps for a second before it exits, so that goroutines
+      # still running can report races. CLI tests start hundreds of short-lived
+      # child processes, so shorten the sleep.
+      GORACE: atexit_sleep_ms=50
     needs: changes
     if: *go-lane-outside-queue
     name: Go Test (race detector, ${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Sync A-R
-            suite: race-sync-a-r
-            runner: ubuntu-latest
-            package: ./internal/sync
-            run: *sync-test-prefix
-          - name: Sync remaining
-            suite: race-sync-rest
-            runner: ubuntu-latest
-            package: ./internal/sync
-            skip: *sync-test-prefix
-          - name: CLI A-P
-            suite: race-cli-a-p
-            runner: ubuntu-latest
-            package: ./cmd/agentsview
-            run: *cli-test-prefix
-          - name: CLI remaining
-            suite: race-cli-rest
-            runner: ubuntu-latest
-            package: ./cmd/agentsview
-            skip: *cli-test-prefix
-          - name: Database and Server
-            suite: race-db-server
-            runner: ubuntu-latest
-            package: ./internal/db ./internal/server
-          - name: Simulator
-            suite: race-perfsim
-            runner: ubuntu-latest
-            package: ./cmd/perfsim
+          - name: CLI and Server
+            suite: race-cli-server
+            pool: ./cmd/agentsview ./internal/server
+          - name: Database and Sync
+            suite: race-db-sync
+            pool: ./internal/db ./internal/sync
           - name: Other packages
             suite: race-other
-            runner: ubuntu-latest
             testSet: other
     steps:
       - uses: actions/checkout@v7.0.1
@@ -1045,8 +802,15 @@ jobs:
           CGO_ENABLED: "1"
 
       - name: Run ${{ matrix.name }} tests (race detector)
-        if: matrix.package != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -race -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
+        if: matrix.pool != ''
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --raw-command -- $TESTPOOL -race ${{ matrix.pool }}
+        env:
+          CGO_ENABLED: "1"
+
+      # The simulator compares wall times, so it runs after the other tests.
+      - name: Run simulator tests (race detector)
+        if: ${{ !cancelled() && matrix.testSet == 'other' }}
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/race-perfsim.json --packages ./cmd/perfsim -- -tags "fts5" -race -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -1055,7 +819,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
-          path: gotestsum/${{ matrix.suite }}.json
+          path: gotestsum/*.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -1066,7 +830,7 @@ jobs:
         if: matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/race-test-binaries"
-          go test -p 4 -tags "fts5" -race -c -o "$RUNNER_TEMP/race-test-binaries/" ./cmd/agentsview ./internal/db ./internal/server
+          go test -p 4 -tags "fts5" -race -c -o "$RUNNER_TEMP/race-test-binaries/" ./cmd/agentsview ./internal/db ./internal/server ./internal/sync
         env:
           CGO_ENABLED: "1"
 
