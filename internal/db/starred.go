@@ -60,9 +60,13 @@ func (db *DB) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
 	rows, err := db.getReader().QueryContext(ctx,
+		// EXISTS keeps the few stars driving the lookup. Without row statistics,
+		// SQLite can plan a join as a scan of every session.
 		`SELECT ss.session_id FROM starred_sessions ss
-		 JOIN sessions s ON s.id = ss.session_id
-		 WHERE s.deleted_at IS NULL
+		 WHERE EXISTS (
+			SELECT 1 FROM sessions s
+			WHERE s.id = ss.session_id AND s.deleted_at IS NULL
+		 )
 		 ORDER BY ss.created_at DESC`,
 	)
 	if err != nil {

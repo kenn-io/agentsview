@@ -84,8 +84,10 @@ func (s *Store) ListStarredSessionIDs(
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT ss.session_id
 		FROM starred_sessions ss
-		JOIN sessions s ON s.id = ss.session_id
-		WHERE s.deleted_at IS NULL
+		WHERE EXISTS (
+			SELECT 1 FROM sessions s
+			WHERE s.id = ss.session_id AND s.deleted_at IS NULL
+		)
 		ORDER BY ss.created_at DESC, ss.session_id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing starred sessions: %w", err)
