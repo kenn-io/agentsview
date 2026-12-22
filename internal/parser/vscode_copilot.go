@@ -257,7 +257,16 @@ func parseVSCodeCopilotData(
 			}
 		}
 
-		if displayContent == "" && thinking == "" && !hasToolUse {
+		var dialogue *string
+		if thinking != "" {
+			dialogue = &respText
+			block := "[Thinking]\n" + thinking + "\n[/Thinking]"
+			if displayContent != "" {
+				block += "\n\n" + displayContent
+			}
+			displayContent = block
+		}
+		if displayContent == "" && !hasToolUse {
 			continue
 		}
 
@@ -272,6 +281,7 @@ func parseVSCodeCopilotData(
 			SourceUUID:    assistantUUID,
 			Content:       displayContent,
 			ThinkingText:  thinking,
+			DialogueText:  dialogue,
 			HasThinking:   thinking != "",
 			Timestamp:     req.Timestamp.Time(),
 			HasToolUse:    hasToolUse,
