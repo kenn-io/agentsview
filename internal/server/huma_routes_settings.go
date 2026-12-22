@@ -172,11 +172,12 @@ func (s *Server) humaGetSettings(
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
 	}
+	env := s.cfg.Env()
 	s.mu.RUnlock()
 	// Checking folders touches the disk, so it runs after the lock is released.
 	for i := range resp.SessionProviders {
 		provider := &resp.SessionProviders[i]
-		provider.FoundDirs = foundScanDirs(ctx, provider.ID, provider.Dirs)
+		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
 	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken) != ""
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
@@ -338,10 +339,13 @@ func (s *Server) humaUpdateSettings(
 			for agent := range dirs {
 				previous[agent], _ = s.cfg.ScanDirs(agent)
 			}
+			env := s.cfg.Env()
 			s.mu.Unlock()
 			check := s.scanFolderCheck
 			if check == nil {
-				check = checkScanFolder
+				check = func(ctx context.Context, root string) error {
+					return checkScanFolder(ctx, env, root)
+				}
 			}
 			if err := validateScanDirs(ctx, previous, raw, dirs, check); err != nil {
 				return nil, err
@@ -431,13 +435,13 @@ func checkScanFolder(ctx context.Context, env environ.Env, root string) error {
 
 // foundScanDirs returns the local roots in dirs that a scan could read: they
 // pass the same checks as saving a scan folder. S3 roots are left out.
-func foundScanDirs(ctx context.Context, agent parser.AgentType, dirs []string) []string {
+func foundScanDirs(ctx context.Context, env environ.Env, agent parser.AgentType, dirs []string) []string {
 	found := []string{}
 	for _, dir := range dirs {
 		if strings.HasPrefix(strings.ToLower(dir), "s3://") {
 			continue
 		}
-		if checkScanFolder(ctx, s.cfg.Env(), dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
+		if checkScanFolder(ctx, env, dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
 			found = append(found, dir)
 		}
 	}
