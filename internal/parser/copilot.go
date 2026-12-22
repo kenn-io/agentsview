@@ -501,8 +501,8 @@ func (b *copilotSessionBuilder) handleShutdown(
 	}
 
 	if hasReportedCost {
-		hasModels := len(events) > 0
-		if !hasModels {
+		modelCount := len(events)
+		if len(events) == 0 {
 			events = append(events, ParsedUsageEvent{
 				Source:     "shutdown",
 				Model:      "copilot",
@@ -511,7 +511,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 		}
 		cost := copilotCost(totalNanoAiu.Int())
 		b.charges = append(b.charges, copilotCharge{
-			end: len(b.usageEvents) + len(events), total: cost, hasModels: hasModels,
+			end: len(b.usageEvents) + len(events), total: cost, hasModels: modelCount > 0,
 		})
 		// Carry the session-wide total on exactly one stable row so storage
 		// and sync remain row-oriented without multiplying it by model count.

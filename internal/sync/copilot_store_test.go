@@ -474,8 +474,17 @@ func TestCopilotResumedCostInputOnly(t *testing.T) {
 {"type":"session.shutdown","timestamp":"2026-09-01T10:00:03Z","data":{"totalNanoAiu":15000000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":10}}}}}
 {"type":"assistant.message","timestamp":"2026-09-02T10:00:01Z","data":{"content":"Later","model":"claude-sonnet-4.6","outputTokens":100}}
 `))
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-09-01", To: "2026-09-02", Agent: "copilot"})
-	require.NoError(t, err)
-	assert.Equal(t, 10100, daily.Totals.OutputTokens)
-	assert.Equal(t, int64(151500), daily.Totals.TotalCost.Microdollars)
+	for _, day := range []struct {
+		date   string
+		output int
+		cost   int64
+	}{
+		{"2026-09-01", 10000, 150000},
+		{"2026-09-02", 100, 1500},
+	} {
+		daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: day.date, To: day.date, Agent: "copilot"})
+		require.NoError(t, err)
+		assert.Equal(t, day.output, daily.Totals.OutputTokens, day.date)
+		assert.Equal(t, day.cost, daily.Totals.TotalCost.Microdollars, day.date)
+	}
 }

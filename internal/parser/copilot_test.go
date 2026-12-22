@@ -1384,12 +1384,15 @@ func TestCopilotResumedCharges(t *testing.T) {
 		require.NotNil(t, rows[0].Cost)
 		assert.Equal(t, int64(120000), rows[0].Cost.Microdollars)
 		assert.Equal(t, copilotReportedCostSource, rows[0].CostSource)
-		assert.NotEmpty(t, msgs[0].TokenUsage)
+		assert.JSONEq(t, `{"output_tokens":7}`, string(msgs[0].TokenUsage))
 	})
 	t.Run("input only after shutdown output", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, reply, `{"type":"session.shutdown","data":{"modelMetrics":{"m":{"usage":{"inputTokens":12}}}}}`)
-		session, _, _ := parseCopilotFull(t, path, "local")
+		session, msgs, rows := parseCopilotFull(t, path, "local")
 		assert.Equal(t, 14, session.TotalOutputTokens)
+		require.Len(t, rows, 3)
+		assert.Equal(t, 7, rows[2].OutputTokens)
+		assert.Empty(t, msgs[0].TokenUsage)
 	})
 }
 
@@ -1412,18 +1415,22 @@ func TestCopilotResumedChargeOwnership(t *testing.T) {
 			path := writeCopilotJSONL(t,
 				`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}`,
 				`{"type":"user.message","data":{"content":"Hello"}}`,
-				`{"type":"session.shutdown","timestamp":"2026-09-01T10:00:02Z","data":{"totalNanoAiu":8000000000}}`,
+				`{"type":"session.shutdown","timestamp":"2026-09-01T10:00:02Z","data":{"totalNanoAiu":8000000000,"modelMetrics":{"m":{"usage":{"outputTokens":3}}}}}`,
 				`{"type":"subagent.started","agentId":"worker","data":{"toolCallId":"launch"}}`,
 				fmt.Sprintf(`{"type":"assistant.message","agentId":%q,"timestamp":"2026-09-02T10:00:00Z","data":{"model":"m","content":"later","outputTokens":7}}`, tc.agent),
 			)
 			results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", tc.store)
 			require.NoError(t, err)
 			require.NotEmpty(t, results)
-			var reported bool
-			for _, row := range results[0].UsageEvents {
-				reported = reported || row.CostSource == copilotReportedCostSource
+			rows := results[0].UsageEvents
+			require.NotEmpty(t, rows)
+			if tc.store != "" {
+				assert.Equal(t, "session-store", rows[0].Source)
 			}
-			assert.True(t, reported)
+			report := rows[len(rows)-1]
+			require.NotNil(t, report.Cost)
+			assert.Equal(t, int64(80000), report.Cost.Microdollars)
+			assert.Equal(t, copilotReportedCostSource, report.CostSource)
 		})
 	}
 }
