@@ -124,7 +124,7 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 	// the rows written come from the same slice. A chat with fewer messages
 	// than stored is not an append even when its retained rows match.
 	if stored != nil && len(stored) >= len(archived) && len(msgs) >= existing.MessageCount {
-		if completed, prefix := compareSyncedPrefix(result.Session.Agent, archived, stored[:len(archived)], true); prefix {
+		if completed, prefix := compareSyncedPrefix(archived, stored[:len(archived)], true); prefix {
 			rows := syncedFillRows(archived, stored, completed, true)
 			rows = append(rows, stored[len(archived):]...)
 			err := appendSyncedMessages(ctx, store, importedSession(result.Session), rows)

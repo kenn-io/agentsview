@@ -490,7 +490,7 @@ func upsertChatGPTConversation(
 			"export history diverges from the archived messages",
 		))
 	}
-	filled, ok := compareSyncedPrefix(s.Agent, archived, canonical[:len(archived)], sync)
+	filled, ok := compareSyncedPrefix(archived, canonical[:len(archived)], sync)
 	if !ok {
 		return importNew, refuse(RefusalDiverged, errors.New(
 			"export history diverges from the archived messages",
@@ -550,7 +550,7 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
 	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(result.Session.Agent, archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
+		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
 			return result
 		}
 	}
@@ -796,7 +796,9 @@ func storedFormMessages(store db.Store, msgs []db.Message) []db.Message {
 
 // sameTurn reports whether two stored rows hold the same turn of the conversation.
 func sameTurn(a, b db.Message) bool {
-	return a.Ordinal == b.Ordinal && a.Role == b.Role && a.IsSystem == b.IsSystem && a.Timestamp == b.Timestamp
+	// Older ChatGPT imports stored hidden instructions as empty user turns.
+	emptyUser := a.Role == "user" && a.Content == "" && b.Content == ""
+	return a.Ordinal == b.Ordinal && a.Role == b.Role && (a.IsSystem == b.IsSystem || emptyUser) && a.Timestamp == b.Timestamp
 }
 
 func sameMessages(existing, incoming []db.Message) bool {
@@ -873,15 +875,14 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
 func compareSyncedPrefix(
-	agent parser.AgentType, existing, incoming []db.Message, sync bool,
+	existing, incoming []db.Message, sync bool,
 ) (completed []int, ok bool) {
 	if len(existing) != len(incoming) {
 		return nil, false
 	}
 	for i := range existing {
 		a, b := existing[i], incoming[i]
-		repair := db.RestoresHiddenChatGPTMessage(string(agent), a, b)
-		if !repair && !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
+		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
 		replaceText := db.CompletesStoredText(a.Content, b)
@@ -901,7 +902,7 @@ func compareSyncedPrefix(
 				fill = true
 			}
 		}
-		if repair || fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
+		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
 			completed = append(completed, i)
 		}
 	}

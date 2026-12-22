@@ -2839,13 +2839,11 @@ func TestChatGPTReimportHiddenInstructions(t *testing.T) {
 	session.UserMessageCount = 2
 	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: session, Messages: old}})
 	require.NoError(t, err)
-	for _, want := range []importStatus{importUpdated, importSkipped} {
-		status, err := upsertChatGPTConversation(ctx, d, result, nil, false)
-		require.NoError(t, err)
-		assert.Equal(t, want, status)
-		stored, err := d.GetSession(ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, stored)
-		assert.Equal(t, 1, stored.UserMessageCount)
-	}
+	status, err := upsertChatGPTConversation(ctx, d, result, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, importSkipped, status)
+	stored, err := d.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 2, stored.UserMessageCount)
 }

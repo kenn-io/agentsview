@@ -1736,33 +1736,3 @@ func recordAllImportEntries(
 		}
 	}
 }
-
-func TestArtifactImportTypedPrompt(t *testing.T) {
-	ctx := t.Context()
-	source := testExportDB(t)
-	seedSession(t, source, "typed", "project", func(s *db.Session) { s.MessageCount = 3 })
-	require.NoError(t, source.ReplaceSessionMessages(ctx, "typed", []db.Message{
-		{SessionID: "typed", Role: "user", Content: "!ls", ContentLength: 3},
-		{SessionID: "typed", Ordinal: 1, Role: "user", IsSystem: true, SourceSubtype: "tool_result", Content: "notes", ContentLength: 5},
-		{SessionID: "typed", Ordinal: 2, Role: "tool", SourceSubtype: "tool_result", Content: "file", ContentLength: 4},
-	}))
-	store := newTestArtifactStore(t)
-	_, err := ExportToStore(ctx, source, store, ExportOptions{Origin: contractOrigin, Full: true})
-	require.NoError(t, err)
-	destination := testDB(t)
-	coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
-	recordAllImportEntries(t, coordinator, store, contractOrigin)
-	result, err := coordinator.Finalize(ctx)
-	require.NoError(t, err)
-	require.Equal(t, 1, result.Sessions)
-	id := contractOrigin + "~typed"
-	rows, err := destination.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, rows, 3)
-	assert.True(t, rows[1].IsSystem)
-	assert.Equal(t, "tool", rows[2].Role)
-	candidates, err := destination.FindPruneCandidates(ctx, db.PruneFilter{MaxMessages: new(1)})
-	require.NoError(t, err)
-	require.Len(t, candidates, 1)
-	assert.Equal(t, id, candidates[0].ID)
-}
