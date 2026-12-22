@@ -9,6 +9,7 @@ import type { ServiceMessageList as MessagesResponse } from "../api/generated/in
 import { ApiError, TransportError } from "../api/runtime.js";
 
 const api = vi.hoisted(() => ({
+  changes: vi.fn(),
   getMessages: vi.fn(),
   getSession: vi.fn(),
 }));
@@ -44,6 +45,7 @@ vi.mock("./sessions.svelte.js", () => ({
 
 vi.mock("../api/generated/index", () => ({
   SessionsService: {
+    postApiV1SessionsByIdMessagesChanges: api.changes,
     getApiV1SessionsById: vi.fn(({ id }, options) => api.getSession(id, options)),
     getApiV1SessionsByIdMessages: vi.fn((path, params, options) =>
       api.getMessages(
@@ -151,6 +153,86 @@ describe("MessagesStore", () => {
     readProgress.reset();
     vi.clearAllMocks();
     runtimeMocks.signals.length = 0;
+  });
+
+  it("reuses unchanged rows when a tool finishes and a reply arrives", async () => {
+    const rows = [0, 1, 2].map(makeMessage);
+    const digests = ["a", "b", "c"];
+    api.getSession.mockResolvedValue(makeSession("s1", 3));
+    api.getMessages.mockResolvedValueOnce({ ...makeMessagesResponse(rows), digests });
+    await messages.loadSession("s1");
+
+    const changed = { ...rows[1]!, tool_calls: [{ result_content: "done" }] };
+    api.getSession.mockResolvedValue(makeSession("s1", 4));
+    api.changes.mockResolvedValueOnce({
+      messages: [changed, makeMessage(3)],
+      digests: ["d", "e"],
+      unchanged: [0, 2],
+    });
+    await messages.reload();
+
+    expect(api.changes).toHaveBeenCalledOnce();
+    expect(api.changes.mock.calls[0]).toContainEqual({ known: digests });
+    expect(messages.messages).toEqual([rows[0], changed, rows[2], makeMessage(3)]);
+    expect(messages.messages[0]).toBe(rows[0]);
+    expect(messages.messages[2]).toBe(rows[2]);
+  });
+
+  it("keeps the second page's digests across a full reload", async () => {
+    const rows = Array.from({ length: 1002 }, (_, i) => makeMessage(i));
+    api.getSession.mockResolvedValue(makeSession("s1", 1002));
+    api.getMessages
+      .mockResolvedValueOnce({
+        messages: rows.slice(0, 1000),
+        digests: rows.slice(0, 1000).map((m) => String(m.ordinal)),
+      })
+      .mockResolvedValueOnce({ messages: rows.slice(1000), digests: ["1000", "1001"] });
+    await messages.loadSession("s1");
+    api.getSession.mockResolvedValue(makeSession("s1", 1001));
+    api.changes
+      .mockResolvedValueOnce({ messages: [], unchanged: rows.slice(0, 1000).map((m) => m.ordinal) })
+      .mockResolvedValueOnce({ messages: [], unchanged: [1000] });
+    await messages.reload();
+    expect(api.changes.mock.calls[1]?.[1]).toEqual({ known: ["1000", "1001"] });
+    expect(messages.messages).toHaveLength(1001);
+    expect(messages.messages[1000]).toBe(rows[1000]);
+  });
+
+  it.each([false, true])("refreshes the full large window (truncated: %s)", async (truncated) => {
+    const rows = Array.from({ length: 2000 }, (_, i) => makeMessage(3000 + i));
+    const page = (start: number) => {
+      const messages = rows.slice(start, start + 1000).reverse();
+      return { messages, digests: messages.map((m) => String(m.ordinal)) };
+    };
+    api.getSession.mockResolvedValue(makeSession("s1", 5001));
+    api.getMessages.mockResolvedValueOnce(page(1000)).mockResolvedValueOnce(page(0));
+    await messages.loadSession("s1");
+    await messages.loadOlder();
+    api.getSession.mockResolvedValue(makeSession("s1", 4999));
+    if (truncated) {
+      api.changes.mockResolvedValueOnce({ messages: [] });
+      api.getMessages.mockResolvedValueOnce({ messages: [makeMessage(99)] });
+    } else {
+      api.changes
+        .mockResolvedValueOnce({
+          messages: [],
+          unchanged: rows.slice(0, 1000).map((m) => m.ordinal),
+        })
+        .mockResolvedValueOnce({ messages: [], unchanged: rows.slice(1000).map((m) => m.ordinal) });
+      api.getMessages.mockResolvedValueOnce({ messages: [] });
+    }
+    await messages.reload();
+    expect(api.changes.mock.calls[0]?.[2]).toMatchObject({ from: 3000, direction: "asc" });
+    expect(api.changes.mock.calls[0]?.[1]).toEqual({ known: rows.map((m) => String(m.ordinal)) });
+    expect(messages.hasOlder).toBe(true);
+    if (truncated) {
+      expect(messages.messages).toEqual([makeMessage(99)]);
+      expect(api.getMessages.mock.calls.at(-1)?.[1].direction).toBe("desc");
+    } else {
+      expect(messages.messages).toHaveLength(2000);
+      expect(messages.messages[0]).toBe(rows[0]);
+      expect(messages.messages[1999]).toBe(rows[1999]);
+    }
   });
 
   it("reports a failed transcript load and recovers through retryLoad", async () => {

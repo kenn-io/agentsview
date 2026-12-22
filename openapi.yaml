@@ -6411,6 +6411,16 @@ components:
         - machine_labels
         - machine_aliases
       type: object
+    MessageChangesInputBody:
+      additionalProperties: false
+      properties:
+        known:
+          items:
+            type: string
+          type: array
+      required:
+        - known
+      type: object
     ModelTotal:
       additionalProperties: false
       properties:
@@ -8055,6 +8065,11 @@ components:
             type: string
           description: Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification.
           type: object
+        digests:
+          description: Digests in messages order
+          items:
+            type: string
+          type: array
         evidence_source:
           type: string
         first_ordinal:
@@ -8069,6 +8084,12 @@ components:
           type: array
         transcript_revision:
           type: string
+        unchanged:
+          description: Ordinals omitted because the caller already has their digests
+          items:
+            format: int64
+            type: integer
+          type: array
       required:
         - messages
         - count
@@ -24700,6 +24721,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-messages
       parameters:
+        - description: Include a digest for each message
+          explode: false
+          in: query
+          name: include_digests
+          schema:
+            description: Include a digest for each message
+            type: boolean
         - description: Include classified dialogue text keyed by message ordinal
           explode: false
           in: query
@@ -24871,6 +24899,196 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List session messages
+      tags:
+        - Sessions
+  /api/v1/sessions/{id}/messages/changes:
+    post:
+      operationId: post-api-v1-sessions-id-messages-changes
+      parameters:
+        - description: Include a digest for each message
+          explode: false
+          in: query
+          name: include_digests
+          schema:
+            description: Include a digest for each message
+            type: boolean
+        - description: Include classified dialogue text keyed by message ordinal
+          explode: false
+          in: query
+          name: include_dialogue
+          schema:
+            description: Include classified dialogue text keyed by message ordinal
+            type: boolean
+        - description: Only compact boundary messages
+          explode: false
+          in: query
+          name: compact_boundary
+          schema:
+            description: Only compact boundary messages
+            type: boolean
+        - description: Session ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Session ID
+            type: string
+        - description: Maximum number of messages
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum number of messages
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Message ordering direction
+          explode: false
+          in: query
+          name: direction
+          schema:
+            description: Message ordering direction
+            enum:
+              - asc
+              - desc
+            type: string
+        - description: Starting message ordinal
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Starting message ordinal
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Center a symmetric window on this ordinal (mutually exclusive with from/direction)
+          explode: false
+          in: query
+          name: around
+          schema:
+            description: Center a symmetric window on this ordinal (mutually exclusive with from/direction)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Messages before the around anchor (default 5)
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Messages before the around anchor (default 5)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Messages after the around anchor (default 5)
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Messages after the around anchor (default 5)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Comma-separated roles to include, e.g. user,assistant
+          explode: false
+          in: query
+          name: roles
+          schema:
+            description: Comma-separated roles to include, e.g. user,assistant
+            type: string
+        - description: Reject the read when the transcript revision no longer matches
+          explode: false
+          in: query
+          name: expected_revision
+          schema:
+            description: Reject the read when the transcript revision no longer matches
+            type: string
+        - description: Opaque archive binding returned by an earlier evidence read
+          explode: false
+          in: query
+          name: evidence_source
+          schema:
+            description: Opaque archive binding returned by an earlier evidence read
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageChangesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceMessageList"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List changed session messages
       tags:
         - Sessions
   /api/v1/sessions/{id}/messages/{messageId}/pin:

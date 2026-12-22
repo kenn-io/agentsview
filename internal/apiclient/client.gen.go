@@ -27739,6 +27739,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDigests Include a digest for each message
+	IncludeDigests *bool `json:"include_digests,omitempty"`
+
 	// IncludeDialogue Include classified dialogue text keyed by message ordinal
 	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
 

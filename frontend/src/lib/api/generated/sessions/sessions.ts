@@ -38,11 +38,14 @@ import type {
   GetApiV1SessionsByIdWatchPathParameters,
   GetApiV1SessionsParams,
   GetApiV1SessionsSidebarIndexParams,
+  MessageChangesInputBody,
   OpenRequest,
   OpenSessionResponse,
   OrdinalsResponse,
   PatchApiV1SessionsByIdLabelsPathParameters,
   PatchApiV1SessionsByIdRenamePathParameters,
+  PostApiV1SessionsByIdMessagesChangesParams,
+  PostApiV1SessionsByIdMessagesChangesPathParameters,
   PostApiV1SessionsByIdOpenPathParameters,
   PostApiV1SessionsByIdPublishParams,
   PostApiV1SessionsByIdPublishPathParameters,
@@ -590,6 +593,64 @@ export const getApiV1SessionsByIdMessages = async (
     ...options,
     method: "GET",
   });
+};
+
+export const getPostApiV1SessionsByIdMessagesChangesUrl = (
+  { id }: PostApiV1SessionsByIdMessagesChangesPathParameters,
+  params?: PostApiV1SessionsByIdMessagesChangesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sessions/${encodeURIComponent(String(id))}/messages/changes?${stringifiedParams}`
+    : `/api/v1/sessions/${encodeURIComponent(String(id))}/messages/changes`;
+};
+
+/**
+ * @summary List changed session messages
+ */
+export const postApiV1SessionsByIdMessagesChanges = async (
+  { id }: PostApiV1SessionsByIdMessagesChangesPathParameters,
+  messageChangesInputBody: MessageChangesInputBody,
+  params?: PostApiV1SessionsByIdMessagesChangesParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ServiceMessageList> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ServiceMessageList>(
+    getPostApiV1SessionsByIdMessagesChangesUrl({ id }, params),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+      body: JSON.stringify(messageChangesInputBody),
+    },
+  );
 };
 
 export const getPostApiV1SessionsByIdOpenUrl = ({
