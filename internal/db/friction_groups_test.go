@@ -26,7 +26,7 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 			insertSession(t, archive, "s1", "project")
 			key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "build failed")
 			var findings []FrictionFinding
-			for ordinal := 0; ordinal < 3; ordinal++ {
+			for ordinal := range 3 {
 				message := asstMsg("s1", ordinal, "build")
 				message.ToolCalls = []ToolCall{{ToolName: "Bash", Category: "Bash"}}
 				if ordinal == 2 {
