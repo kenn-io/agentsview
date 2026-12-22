@@ -334,6 +334,14 @@ func TestCommandCodeProviderForkUsage(t *testing.T) {
 			assert.Equal(t, tt.wantParent, result.Session.ParentSessionID)
 			require.Len(t, result.Messages, tt.wantMessages)
 			if tt.wantParent != "" {
+				assert.Equal(t, SourceTypeInherited, result.Messages[0].SourceType)
+				if tt.wantMessages == 1 {
+					assert.Equal(t, result.Messages[0].Timestamp, result.Session.StartedAt)
+					assert.Equal(t, result.Session.StartedAt, result.Session.EndedAt)
+				} else {
+					assert.Equal(t, result.Messages[1].Timestamp, result.Session.StartedAt)
+					assert.Empty(t, result.Messages[1].SourceType)
+				}
 				assert.Equal(t, RelFork, result.Session.RelationshipType)
 				assert.Empty(t, result.Messages[0].TokenUsage)
 				assert.False(t, result.Messages[0].HasContextTokens)

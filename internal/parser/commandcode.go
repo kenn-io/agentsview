@@ -109,6 +109,7 @@ func (p *commandCodeProvider) parseSessionContext(
 		text, thinking, hasThinking, hasToolUse, toolCalls, toolResults := extractCommandCodeContent(content)
 		text = strings.TrimSpace(text)
 
+		inherited := parentSession != "" && !ts.After(forkTime)
 		switch role {
 		case "user":
 			if text == "" && len(toolResults) == 0 {
@@ -138,9 +139,7 @@ func (p *commandCodeProvider) parseSessionContext(
 			}
 
 		case "assistant":
-			// Forks retain their parent's turns and timestamps. Count only
-			// usage produced after the fork.
-			hasUsage := root.Get("usage").Exists() && (parentSession == "" || ts.After(forkTime))
+			hasUsage := !inherited && root.Get("usage").Exists()
 			if text == "" && !hasThinking &&
 				len(toolCalls) == 0 && len(toolResults) == 0 && !hasUsage {
 				continue
@@ -180,7 +179,9 @@ func (p *commandCodeProvider) parseSessionContext(
 		default:
 			continue
 		}
-		if !ts.IsZero() {
+		if inherited {
+			messages[len(messages)-1].markInherited()
+		} else if !ts.IsZero() {
 			if startedAt.IsZero() || ts.Before(startedAt) {
 				startedAt = ts
 			}
@@ -197,6 +198,9 @@ func (p *commandCodeProvider) parseSessionContext(
 		return nil, nil, nil
 	}
 
+	if startedAt.IsZero() && parentSession != "" {
+		startedAt, endedAt = forkTime, forkTime
+	}
 	if cwd == "" {
 		cwd = commandCodeFirstNonEmpty(meta.Cwd, meta.ProjectPath)
 	}

@@ -1578,6 +1578,16 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceTypeInherited marks transcript rows copied from a fork's parent.
+const SourceTypeInherited = "inherited"
+
+func (m *ParsedMessage) markInherited() {
+	m.SourceType = SourceTypeInherited
+	m.TokenUsage = nil
+	m.ContextTokens, m.OutputTokens = 0, 0
+	m.HasContextTokens, m.HasOutputTokens = false, false
+}
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop

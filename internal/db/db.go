@@ -825,9 +825,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
 // (241: reparse Pi-family tool results in place to retain explicit outcomes.)
+// (242: distinguish copied Command Code and Pi fork messages.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 241
+	dataVersion                         = 242
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4952,7 +4953,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype",
+	"model", "is_system", "source_subtype", "source_type",
 }
 
 var usageSessionCoveringIndexColumns = []string{
