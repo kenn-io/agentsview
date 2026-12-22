@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -7073,14 +7074,33 @@ func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
 	}
 }
 
-func TestUploadSession_BlockedToolResult(t *testing.T) {
-	te := setup(t, func(c *config.Config) {
-		c.ResultContentBlockedCategories = []string{"Bash"}
-	})
-	const transcript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
 {"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
 `
-	w := te.upload(t, "blocked.jsonl", transcript, "project=myproj&machine=remote")
+
+func TestUploadSession_ReplacesLegacyToolResult(t *testing.T) {
+	te := setup(t)
+	const id = "legacy-tools"
+	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
+		ID: id, Project: "myproj", Machine: "remote", Agent: "claude", MessageCount: 2,
+	}))
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{
+		{SessionID: id, Ordinal: 0, Role: "assistant"},
+		{SessionID: id, Ordinal: 1, Role: "user"},
+	}))
+	w := te.upload(t, id+".jsonl", toolResultTranscript, "project=myproj&machine=remote")
+	assertStatus(t, w, http.StatusOK)
+	msgs, err := te.db.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Equal(t, "example.txt", msgs[0].ToolCalls[0].ResultContent)
+}
+
+func TestUploadSession_BlockedToolResult(t *testing.T) {
+	te := setup(t)
+	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsFromMessages)
+	w := te.upload(t, "blocked.jsonl", toolResultTranscript, "project=myproj&machine=remote")
 	assertStatus(t, w, http.StatusOK)
 	msgs, err := te.db.GetAllMessages(t.Context(), "blocked")
 	require.NoError(t, err)

@@ -174,13 +174,13 @@ func sessionBatchWriteFromParsed(
 	ctx context.Context,
 	sess parser.ParsedSession,
 	msgs []parser.ParsedMessage,
-	blocked map[string]bool,
 ) (db.SessionBatchWrite, error) {
 	hasTotal, hasPeak := sess.TokenCoverage(msgs)
 	dbSess := db.Session{
 		ID:                   sess.ID,
 		Project:              sess.Project,
 		Machine:              sess.Machine,
+		Cwd:                  sess.Cwd,
 		UserMessageCount:     sess.UserMessageCount,
 		ParentSessionID:      strPtr(sess.ParentSessionID),
 		RelationshipType:     string(sess.RelationshipType),
@@ -206,7 +206,7 @@ func sessionBatchWriteFromParsed(
 		dbSess.EndedAt = timeutil.Ptr(sess.EndedAt)
 	}
 
-	dbMsgs, err := ingest.ConvertMessagesContext(ctx, sess.ID, sess.Agent, msgs, blocked)
+	dbMsgs, err := ingest.ConvertMessagesContext(ctx, sess.ID, sess.Agent, msgs, nil)
 	if err != nil {
 		return db.SessionBatchWrite{}, err
 	}

@@ -1855,9 +1855,8 @@ func (s *Server) humaUploadSession(
 		results[i].Session.File.Path = upload.finalPath
 	}
 	writes := make([]db.SessionBatchWrite, len(results))
-	blocked := ingest.BlockedCategorySet(s.activeBlockedCategories)
 	for i, pr := range results {
-		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages, blocked)
+		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages)
 		if err != nil {
 			return nil, err
 		}
