@@ -731,12 +731,13 @@ func TestCompleteLateReply(t *testing.T) {
 		}})
 		require.NoError(t, err)
 	}
+	m.IsSystem = true
+	m.OutputTokens, m.HasOutputTokens = 25, true
 	write()
+	m = asstMsg(id, 0, "")
 	m.Content, m.ContentLength = "answer", 6
 	m.HasToolUse = true
 	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a", ResultEvents: []ToolResultEvent{{Content: "done"}}}}
-	m.TokenUsage = []byte(`{"output_tokens":25}`)
-	m.OutputTokens, m.HasOutputTokens = 25, true
 	write()
 	write()
 	rows, err := d.GetAllMessages(ctx, id)
@@ -744,7 +745,8 @@ func TestCompleteLateReply(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "answer", rows[0].Content)
 	assert.True(t, rows[0].HasToolUse)
-	assert.Equal(t, []storedUsageCounters{{25, 0}}, readStoredUsageCounters(t, d, id))
+	assert.False(t, rows[0].IsSystem)
+	assert.Equal(t, 25, rows[0].OutputTokens)
 	require.Len(t, rows[0].ToolCalls, 1)
 	require.Len(t, rows[0].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)

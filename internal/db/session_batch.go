@@ -997,16 +997,16 @@ func completeStoredMessageTx(tx transactionQueries, sessionID string, m Message)
 	var id int64
 	var stored, thinking, model, sourceUUID, sourceParentUUID string
 	var dialogue *string
-	var dialogueIsContent, hasToolUse, missingUsage bool
+	var dialogueIsContent, hasToolUse, isSystem bool
 	var contentLength int
 	err := tx.QueryRow(
 		`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content, has_tool_use, token_usage = ''
+			        dialogue_text, dialogue_is_content, has_tool_use, is_system
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 		sessionID, m.Ordinal,
 	).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-		&dialogue, &dialogueIsContent, &hasToolUse, &missingUsage)
+		&dialogue, &dialogueIsContent, &hasToolUse, &isSystem)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1017,12 +1017,6 @@ func completeStoredMessageTx(tx transactionQueries, sessionID string, m Message)
 	if err != nil {
 		return false, err
 	}
-	if missingUsage && len(m.TokenUsage) > 0 {
-		if err := fillStoredUsageTx(tx, id, m); err != nil {
-			return false, err
-		}
-		added = true
-	}
 	replaceText := CompletesStoredText(stored, m) || stored == "" && m.Content != ""
 	toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 	filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
@@ -1031,32 +1025,26 @@ func completeStoredMessageTx(tx transactionQueries, sessionID string, m Message)
 		return added, nil
 	}
 	if replaceText {
+		if stored == "" {
+			isSystem = m.IsSystem
+		}
 		stored, contentLength = m.Content, m.ContentLength
 		dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 	}
 	if _, err := tx.Exec(
 		`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, has_tool_use = ?
+			        dialogue_text = ?, dialogue_is_content = ?, has_tool_use = ?, is_system = ?
 			 WHERE id = ?`,
 		stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-		dialogue, dialogueIsContent, toolUse, id,
+		dialogue, dialogueIsContent, toolUse, isSystem, id,
 	); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func fillStoredUsageTx(tx transactionQueries, id int64, m Message) error {
-	usage := string(m.TokenUsage)
-	output, searches := storedMessageUsageCounters(usage)
-	_, err := tx.Exec(`UPDATE messages SET token_usage = ?, context_tokens = ?, output_tokens = ?,
- has_context_tokens = ?, has_output_tokens = ?, usage_output_tokens = ?, usage_web_search_requests = ?
- WHERE id = ?`, usage, m.ContextTokens, m.OutputTokens, m.HasContextTokens, m.HasOutputTokens, output, searches, id)
-	return err
-}
-
 func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
-	var missing []ToolCall
+	var missing, withEvents []ToolCall
 	for i, call := range m.ToolCalls {
 		call.CallIndex = ResolvedToolCallIndex(i, call)
 		var exists bool
@@ -1066,8 +1054,20 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		if !exists {
 			missing = append(missing, call)
 		}
+		if len(call.ResultEvents) == 0 {
+			continue
+		}
+		var hasEvents bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tool_result_events
+			WHERE session_id = ? AND tool_call_message_ordinal = ? AND call_index = ?)`,
+			m.SessionID, m.Ordinal, call.CallIndex).Scan(&hasEvents); err != nil {
+			return false, err
+		}
+		if !hasEvents {
+			withEvents = append(withEvents, call)
+		}
 	}
-	if len(missing) == 0 {
+	if len(missing) == 0 && len(withEvents) == 0 {
 		return false, nil
 	}
 	m.ToolCalls = missing
@@ -1075,6 +1075,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 	if err := insertToolCallsTx(tx, resolveToolCalls(msgs, []int64{id})); err != nil {
 		return false, err
 	}
+	msgs[0].ToolCalls = withEvents
 	return true, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
 }
 

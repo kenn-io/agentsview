@@ -66,9 +66,10 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				msgs, err := database.GetAllMessages(t.Context(), string(tc.agent)+":"+tc.id)
 				require.NoError(t, err)
 				require.GreaterOrEqual(t, len(msgs), 2)
-				if i == 1 {
+				switch i {
+				case 1:
 					archived = msgs
-				} else if i == 2 {
+				case 2:
 					require.Equal(t, archived, msgs)
 				}
 				if tc.agent == parser.AgentGemini {
@@ -94,6 +95,48 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 					require.Contains(t, result, tc.want)
 				}
 			}
+		})
+	}
+}
+
+func TestLatePiResultEvents(t *testing.T) {
+	data, err := os.ReadFile("../parser/testdata/pi/session.jsonl")
+	require.NoError(t, err)
+	lines := strings.Split(string(data), "\n")
+	initial := strings.Join(lines[:3], "\n") + "\n"
+	importEvents := func(files ...string) []db.ToolResultEvent {
+		t.Helper()
+		root := t.TempDir()
+		path := filepath.Join(root, "encoded-cwd/session-123.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local", DisableSignalRecomputation: true})
+		defer engine.Close()
+		for _, file := range files {
+			require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+		}
+		msgs, err := database.GetAllMessages(t.Context(), "pi:pi-test-session-uuid")
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(msgs), 2)
+		require.NotEmpty(t, msgs[1].ToolCalls)
+		return msgs[1].ToolCalls[0].ResultEvents
+	}
+	for _, status := range []string{"completed", "errored"} {
+		t.Run(status, func(t *testing.T) {
+			result := lines[3]
+			if status == "errored" {
+				result = strings.Replace(result, `"isError":false`, `"isError":true`, 1)
+				result = strings.Replace(result, `package auth\nfunc Login() {}`, "", 1)
+			}
+			complete := initial + result + "\n"
+			want := importEvents(complete)
+			require.Len(t, want, 1)
+			require.Equal(t, status, want[0].Status)
+			if status == "errored" {
+				require.Empty(t, want[0].Content)
+			}
+			require.Equal(t, want, importEvents(initial, complete))
 		})
 	}
 }
