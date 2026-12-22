@@ -548,3 +548,17 @@ func TestWorkBuddyPromptCacheUsage(t *testing.T) {
 		assert.Equal(t, 100000, msgs[i].ContextTokens, "message %d", i)
 	}
 }
+
+func TestWorkBuddyPromptCacheAliases(t *testing.T) {
+	for _, tc := range []struct{ name, usage, want string }{
+		{"prompt total and largest mirror first", `{"prompt_tokens":100,"input_tokens":90,"cacheReadInputTokens":60,"prompt_cache_hit_tokens":20,"cache_creation_input_tokens":10}`, `{"input_tokens":30,"cache_read_input_tokens":60,"cache_creation_input_tokens":10}`},
+		{"negative cache counts", `{"prompt_tokens":100,"cache_read_input_tokens":-5,"cache_creation_input_tokens":-10}`, `{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var msg ParsedMessage
+			applyWorkBuddyUsage(&msg, gjson.Parse(`{"providerData":{"rawUsage":`+tc.usage+`}}`))
+			assert.JSONEq(t, tc.want, string(msg.TokenUsage))
+			assert.Equal(t, 100, msg.ContextTokens)
+		})
+	}
+}

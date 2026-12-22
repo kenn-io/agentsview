@@ -272,11 +272,7 @@ func applyWorkBuddyUsage(msg *ParsedMessage, root gjson.Result) {
 		return
 	}
 
-	inputField := firstExisting(usage, "inputTokens", "input_tokens")
-	promptTotal := !inputField.Exists()
-	if promptTotal {
-		inputField = usage.Get("prompt_tokens")
-	}
+	inputField := firstExisting(usage, "prompt_tokens", "inputTokens", "input_tokens")
 	outputField := firstExisting(usage, "outputTokens", "output_tokens", "completion_tokens")
 	// Upstreams mirror cache reads and may leave one counter at zero.
 	var cacheReadField gjson.Result
@@ -295,10 +291,10 @@ func applyWorkBuddyUsage(msg *ParsedMessage, root gjson.Result) {
 
 	input := int(inputField.Int())
 	output := int(outputField.Int())
-	cacheRead := int(cacheReadField.Int())
-	cacheCreate := int(cacheCreateField.Int())
+	cacheRead := max(int(cacheReadField.Int()), 0)
+	cacheCreate := max(int(cacheCreateField.Int()), 0)
 	reasoning := int(reasoningField.Int())
-	if promptTotal {
+	if usage.Get("prompt_tokens").Exists() {
 		input = max(input-cacheRead-cacheCreate, 0)
 	}
 	normalized := map[string]int{}
