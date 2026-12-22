@@ -61,7 +61,7 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 }
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
-	return browserFreshness(strconv.FormatInt(updatedAt.UnixMilli(), 10), session)
+	return browserFreshness("code-input:"+strconv.FormatInt(updatedAt.UnixMilli(), 10), session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -379,9 +379,12 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		return false
 	}
 	for i := range min(len(archived), len(incoming)) {
+		if missingCodeCall(archived[i], incoming[i]) {
+			continue
+		}
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {
 			return a.ToolName == b.ToolName && a.Category == b.Category &&
-				a.InputJSON == b.InputJSON && (emptyToolResult(a) ||
+				(a.InputJSON == b.InputJSON || a.ToolName == "code_interpreter" && a.InputJSON == "") && (emptyToolResult(a) ||
 				a.ResultContent == b.ResultContent && a.ResultContentLength == b.ResultContentLength)
 		}) {
 			return true

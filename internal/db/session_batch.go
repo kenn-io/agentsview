@@ -54,7 +54,7 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with text that completes it (CompletesStoredText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
+	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it fills missing tool results and ChatGPT programs, replaces stored text with text that completes it (CompletesStoredText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
 	// Results come from ToolCall.ResultContent and ResultContentLength; result events are not written.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -1004,6 +1004,39 @@ func completeStoredMessagesTx(
 				"completing message for %s ordinal %d: %w",
 				sessionID, m.Ordinal, err,
 			)
+		}
+		if strings.HasPrefix(sessionID, "chatgpt:") {
+			for j, call := range m.ToolCalls {
+				if call.ToolName != "code_interpreter" {
+					continue
+				}
+				res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
+WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, nilIfEmpty(call.InputJSON), id, j, call.ToolName)
+				if err != nil {
+					return 0, err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return 0, err
+				}
+				completed += int(n)
+			}
+			if len(m.ToolCalls) == 1 && m.ToolCalls[0].ToolName == "code_interpreter" && strings.HasPrefix(stored, "```") {
+				res, err := tx.Exec(`UPDATE messages SET has_tool_use = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE message_id = ?)`, id, id)
+				if err != nil {
+					return 0, err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return 0, err
+				}
+				if n > 0 {
+					if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {
+						return 0, err
+					}
+					completed++
+				}
+			}
 		}
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)

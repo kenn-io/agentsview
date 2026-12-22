@@ -231,6 +231,7 @@ func TestParseChatGPTExport_ToolCalls(t *testing.T) {
 	assert.True(t, asst.HasToolUse)
 	require.Len(t, asst.ToolCalls, 1)
 	assert.Equal(t, "code_interpreter", asst.ToolCalls[0].ToolName)
+	assert.JSONEq(t, `{"command":"print(42)"}`, asst.ToolCalls[0].InputJSON)
 	assert.Equal(t, "Bash", asst.ToolCalls[0].Category)
 
 	// execution_output is paired as a result event.

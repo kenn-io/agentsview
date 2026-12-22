@@ -40,6 +40,7 @@ type chatGPTNode struct {
 type chatGPTMessage struct {
 	ID         string         `json:"id"`
 	CreateTime *float64       `json:"create_time"`
+	Recipient  string         `json:"recipient"`
 	Author     chatGPTAuthor  `json:"author"`
 	Content    chatGPTContent `json:"content"`
 	Status     string         `json:"status"`
@@ -322,6 +323,9 @@ func buildChatGPTMessages(
 			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
+			if msg.Content.ContentType == "code" && msg.Recipient != "" && msg.Recipient != "all" {
+				attachToolToAssistant(&msgs, lastAsstID, msg, content)
+			}
 			ordinal++
 
 		case "system":
@@ -385,9 +389,11 @@ func attachToolToAssistant(
 
 	switch ct {
 	case "code":
+		input, _ := json.Marshal(map[string]string{"command": msg.Content.Text})
 		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
-			ToolName: "code_interpreter",
-			Category: NormalizeToolCategory("code_interpreter"),
+			ToolName:  "code_interpreter",
+			InputJSON: string(input),
+			Category:  NormalizeToolCategory("code_interpreter"),
 		})
 
 	case "execution_output":
