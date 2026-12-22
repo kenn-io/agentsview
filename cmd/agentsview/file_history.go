@@ -67,7 +67,11 @@ func newFileCommand() *cobra.Command {
 			return err
 		}
 		base := browserURL(cfg)
-		if rt := FindDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken); rt != nil {
+		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		}
+		if rt != nil {
 			base = rt.BrowserURL
 			if base == "" {
 				base = urlFromDaemonRuntime(rt)

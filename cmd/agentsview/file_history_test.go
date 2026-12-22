@@ -37,6 +37,25 @@ func TestFileHistoryCommand(t *testing.T) {
 	require.Len(t, result.Calls, 1)
 	assert.Equal(t, "codex:unc", result.Calls[0].SessionID)
 	assert.Equal(t, "http://"+host+":"+strconv.Itoa(port)+"/sessions/codex/unc?msg=1", result.Calls[0].WebURL)
+	for _, tc := range []struct {
+		name     string
+		write    func(*testing.T, string, string, int, string, bool)
+		readOnly bool
+		want     string
+	}{
+		{"replica", writeDaemonRuntimeForTest, true, "http://127.0.0.1:8080"},
+		{"different API version", writeIncompatibleDaemonRuntime, false, "http://" + host + ":" + strconv.Itoa(port)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			RemoveDaemonRuntime(dir)
+			tc.write(t, dir, host, port, "test", tc.readOnly)
+			out, err := executeCommand(newRootCommand(), "file", "history", `//Server/Share/CFG.toml`, "--json")
+			require.NoError(t, err)
+			result := decodeCLIJSON[fileHistoryOutput](t, out)
+			require.Len(t, result.Calls, 1)
+			assert.Equal(t, tc.want+"/sessions/codex/unc?msg=1", result.Calls[0].WebURL)
+		})
+	}
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
 	require.NoError(t, err)
 	result = decodeCLIJSON[fileHistoryOutput](t, out)
