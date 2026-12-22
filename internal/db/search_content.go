@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -454,6 +455,34 @@ func hasSource(f ContentSearchFilter, name string) bool {
 	return slices.Contains(f.Sources, name)
 }
 
+// DialoguePredicate excludes standalone tool output from conversation searches.
+func DialoguePredicate(alias string) string {
+	return alias + ".source_subtype <> '" + parser.SourceSubtypeToolResult + "'"
+}
+
+const ToolOutputPredicate = "m.source_subtype = '" + parser.SourceSubtypeToolResult + "' AND COALESCE(m.dialogue_text, m.content) <> ''"
+const MessageLocationSQL = "CASE WHEN m.source_subtype = '" + parser.SourceSubtypeToolResult + "' THEN 'tool_result' ELSE 'message' END"
+
+// SearchToolOutput includes standalone output only when no call metadata is needed.
+func (f ContentSearchFilter) SearchToolOutput() bool {
+	return (f.Mode == "" || f.Mode == "substring" || f.Mode == "regex") &&
+		hasSource(f, "tool_result") && !f.FailedOnly && f.Tool == ""
+}
+
+// MessageRowPredicate returns an empty string when neither source reads messages.
+func (f ContentSearchFilter) MessageRowPredicate() string {
+	if hasSource(f, "messages") {
+		if f.SearchToolOutput() {
+			return "(" + DialoguePredicate("m") + " OR COALESCE(m.dialogue_text, m.content) <> '')"
+		}
+		return DialoguePredicate("m")
+	}
+	if f.SearchToolOutput() {
+		return ToolOutputPredicate
+	}
+	return ""
+}
+
 // ApplyToolFilters checks FailedOnly and Tool, and limits Sources to the tool
 // sources they describe: tool results for FailedOnly, tool inputs and results
 // for Tool. Only substring and regex search read those sources row by row.
@@ -592,11 +621,11 @@ func substringUnion(
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") && !candidates.message.empty {
+	if rows := f.MessageRowPredicate(); rows != "" && !candidates.message.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
-				'message' AS location,
+				`+MessageLocationSQL+` AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
 				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
@@ -605,7 +634,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
+			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, rows+" AND "+sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like)
 		args = append(args, candidates.message.args...)
@@ -1310,7 +1339,7 @@ func regexCandidateRows(
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") && !candidates.message.empty {
+	if rows := f.MessageRowPredicate(); rows != "" && !candidates.message.empty {
 		args = append(args, scopeArgs...)
 		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.message.sql
 		args = append(args, candidates.message.args...)
@@ -1318,7 +1347,7 @@ func regexCandidateRows(
 			SELECT m.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
 				s.transcript_revision AS transcript_revision,
-				'message' AS location,
+				`+MessageLocationSQL+` AS location,
 				m.role AS role, '' AS tool_name,
 				m.ordinal AS ordinal, COALESCE(m.timestamp,'') AS ts,
 				%s AS body,
@@ -1327,7 +1356,7 @@ func regexCandidateRows(
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND %s`,
-			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
+			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, rows+" AND "+sysPred))
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		args = append(args, scopeArgs...)
@@ -1701,6 +1730,7 @@ func (db *DB) searchContentFTS(
 	if f.ExcludeSystem {
 		sysPred = "m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
+	sysPred += " AND " + DialoguePredicate("m")
 	// A row can match OR and NOT queries without every operand, so ask SQLite
 	// which operands this row matched. Snippets then follow a branch the row
 	// actually satisfied. Unquoted input never carries these operators. Syntax
@@ -2508,7 +2538,7 @@ func (db *DB) hybridWordHits(
 	sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
 	filter := contentWordFilter{
 		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
-		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
+		where: DialoguePredicate("m") + " AND m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
 	matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, 0, limit)
 	if err != nil {
@@ -2541,7 +2571,7 @@ func (db *DB) fetchHybridFTSBatch(
 		  AND m.is_system = 0 AND %s
 		  AND m.%s
 		ORDER BY f.rank, m.id LIMIT ? OFFSET ?`,
-		SystemPrefixSQL("m.content", "m.role"), scope)
+		DialoguePredicate("m")+" AND "+SystemPrefixSQL("m.content", "m.role"), scope)
 	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
 
 	args := []any{ftsQuery.match}

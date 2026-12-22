@@ -2021,7 +2021,7 @@ func wordPreview(f ContentSearchFilter, body string, targets []string, fallback 
 // search applies to messages.
 func lexicalMessageFilter(f ContentSearchFilter) contentWordFilter {
 	sessionsWhere, sessionsArgs := contentScopeWhere(f)
-	where := LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
+	where := DialoguePredicate("m") + " AND " + LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
 	if f.ExcludeSystem {
 		where += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}

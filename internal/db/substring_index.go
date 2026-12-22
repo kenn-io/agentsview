@@ -736,7 +736,7 @@ func (db *DB) substringCandidates(
 	if !ok {
 		return out, nil
 	}
-	messageIndex := (hasSource(f, "messages") || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
+	messageIndex := (f.MessageRowPredicate() != "" || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
 	branchLimit := limit
 	if messageIndex {
 		scopeMessages, exact, err := sessions.messagesAtLeast(ctx, limit*substringIndexMaxShare)
@@ -748,15 +748,15 @@ func (db *DB) substringCandidates(
 		}
 	}
 	for _, branch := range []struct {
-		table  string
-		temp   string
-		source string
-		filter *substringFilter
+		table   string
+		temp    string
+		enabled bool
+		filter  *substringFilter
 	}{
-		{"message_trigram_fts", "content_sub_cands_msg", "messages", &out.message},
-		{"thinking_trigram_fts", "content_sub_cands_think", "thinking", &out.thinking},
+		{"message_trigram_fts", "content_sub_cands_msg", f.MessageRowPredicate() != "", &out.message},
+		{"thinking_trigram_fts", "content_sub_cands_think", hasSource(f, "thinking"), &out.thinking},
 	} {
-		if !messageIndex || !hasSource(f, branch.source) {
+		if !messageIndex || !branch.enabled {
 			continue
 		}
 		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
@@ -886,7 +886,7 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups
 		read   bool
 		filter substringFilter
 	}{
-		{hasSource(f, "messages"), c.message},
+		{f.MessageRowPredicate() != "", c.message},
 		{hasSource(f, "thinking"), c.thinking},
 		{hasSource(f, "tool_input"), c.toolInput},
 		{hasSource(f, "tool_result") && f.toolResultLegacyBranches(), c.toolResult},

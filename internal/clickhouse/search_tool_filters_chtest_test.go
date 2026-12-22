@@ -13,6 +13,7 @@ import (
 func TestSearchContentToolFilters(t *testing.T) {
 	local, target := seedFixture(t)
 	dbtest.SeedToolFilters(t, local)
+	dbtest.SeedToolOutput(t, local)
 	syncer := newTestSync(t, local, target, storage.PusherOptions{})
 	_, err := syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
@@ -20,4 +21,5 @@ func TestSearchContentToolFilters(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertToolFilters(t, store)
+	dbtest.AssertToolOutput(t, store)
 }

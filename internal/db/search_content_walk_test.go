@@ -351,6 +351,7 @@ func TestSubstringSessionNarrowerBranches(t *testing.T) {
 		{"missing tool index", ContentSearchFilter{Sources: []string{"messages", "tool_input"}}, substringCandidateFilters{message: materialized}, false},
 		{"too many rows", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{message: substringFilter{sessions: "SELECT session_id FROM messages", rows: substringMaterializeLimit + 1}}, false},
 		{"combined rows", ContentSearchFilter{Sources: []string{"messages", "thinking"}}, substringCandidateFilters{message: substringFilter{sessions: "SELECT session_id FROM messages", rows: substringMaterializeLimit}, thinking: substringFilter{sessions: "SELECT session_id FROM messages", rows: 1}}, false},
+		{"standalone output needs message candidates", ContentSearchFilter{Sources: []string{"tool_result"}}, substringCandidateFilters{toolResult: materialized, toolEvent: materialized}, false},
 		{"failed events only", ContentSearchFilter{Sources: []string{"tool_result"}, FailedOnly: true}, substringCandidateFilters{toolEvent: materialized}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -486,6 +486,22 @@ func (s *Store) collectContentSubstringMatches(
 	return s.collectContentSubstringPass(ctx, f, words, ranked, false)
 }
 
+// Search standalone output literally, even when dialogue also matches loose words.
+func toolOutputBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra string) string {
+	system := "true"
+	if f.ExcludeSystem {
+		system = embeddableMessagePredicate("m")
+	}
+	return `SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
+			'tool_result' AS location, m.role AS role, '' AS tool_name, m.ordinal AS ordinal,
+			m.timestamp AS ts, COALESCE(m.dialogue_text, m.content) AS body,
+			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
+			0 AS src, m.id AS row_id, toInt64(0) AS call_index, toInt64(0) AS event_index` + extra + `
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE ` + db.ToolOutputPredicate + " AND " + system + " AND " + predicate + `
+			AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
+}
+
 func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked, all bool,
 ) ([]db.ContentMatch, error) {
@@ -508,6 +524,7 @@ func (s *Store) collectContentSubstringPass(
 			if f.ExcludeSystem {
 				sysPred = embeddableMessagePredicate("m")
 			}
+			sysPred += " AND " + db.DialoguePredicate("m")
 			var contentPred string
 			if ranked {
 				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
@@ -573,6 +590,9 @@ func (s *Store) collectContentSubstringPass(
 					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
 			args = append(args, callArgs...)
 		case "tool_result":
+			if f.SearchToolOutput() {
+				branches = append(branches, toolOutputBranch(f, scopeWhere, addSearchArgs("COALESCE(m.dialogue_text, m.content)"), ""))
+			}
 			if !f.FailedOnly {
 				contentPred := addSearchArgs("tc.result_content")
 				branches = append(branches, `
@@ -637,7 +657,7 @@ func (s *Store) collectContentSubstringPass(
 	}
 	args = append(args, f.Limit+1, f.Cursor)
 	materialize := ranked && !all
-	if f.ExcludeSystem && (slices.Contains(f.Sources, "messages") || slices.Contains(f.Sources, "thinking")) {
+	if f.ExcludeSystem && (f.SearchToolOutput() || slices.Contains(f.Sources, "messages") || slices.Contains(f.Sources, "thinking")) {
 		query += systemPrefixSettings
 		if materialize {
 			query += ", enable_materialized_cte = 1"
@@ -754,7 +774,7 @@ func (s *Store) collectContentSource(
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += prefixFilter("COALESCE(m.dialogue_text, m.content)")
+		query += " AND " + db.DialoguePredicate("m") + prefixFilter("COALESCE(m.dialogue_text, m.content)")
 		args = append(args, scopeArgs...)
 		imageFilter := prefixFilter("it.text")
 		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
@@ -791,6 +811,11 @@ func (s *Store) collectContentSource(
 		// Each branch repeats the scope, so its arguments restart from it.
 		args = nil
 		var parts []string
+		if f.SearchToolOutput() {
+			predicate := "true" + prefixFilter("COALESCE(m.dialogue_text, m.content)")
+			args = append(args, scopeArgs...)
+			parts = append(parts, toolOutputBranch(f, scopeWhere, predicate, ", false AS legacy_thinking"))
+		}
 		if !f.FailedOnly {
 			args = append(args, scopeArgs...)
 			resultFilter := prefixFilter("tc.result_content")
@@ -843,7 +868,7 @@ func (s *Store) collectContentSource(
 	default:
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: unknown source %q", source)}
 	}
-	if f.ExcludeSystem && (source == "messages" || source == "thinking") {
+	if f.ExcludeSystem && (source == "messages" || source == "thinking" || (source == "tool_result" && f.SearchToolOutput())) {
 		query += systemPrefixSettings
 	}
 	rows, err := s.queryContext(ctx, query, args...)
