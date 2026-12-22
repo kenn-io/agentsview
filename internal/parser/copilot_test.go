@@ -1377,6 +1377,16 @@ func TestCopilotResumedCharges(t *testing.T) {
 		assert.Equal(t, int64(30000), rows[2].Cost.Microdollars)
 		assert.Equal(t, int64(10000), rows[3].Cost.Microdollars)
 	})
+	t.Run("no model charges", func(t *testing.T) {
+		const bill = `{"type":"session.shutdown","data":{"totalNanoAiu":%d,"modelMetrics":{"claude-opus-4.6":{"usage":{"inputTokens":1000000,"outputTokens":100000,"cacheReadTokens":900000,"cacheWriteTokens":50000}},"claude-haiku-4.5":{"usage":{"outputTokens":10}}}}}`
+		path := writeCopilotJSONL(t, start, fmt.Sprintf(bill, int64(100000000000)), fmt.Sprintf(bill, int64(200000000000)), reply)
+		_, _, rows := parseCopilotFull(t, path, "local")
+		require.Len(t, rows, 4)
+		for i, want := range []int64{9, 999991, 9, 999991} {
+			require.NotNil(t, rows[i].Cost)
+			assert.Equal(t, want, rows[i].Cost.Microdollars)
+		}
+	})
 	t.Run("no model rows", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000}}`, reply)
 		_, msgs, rows := parseCopilotFull(t, path, "local")

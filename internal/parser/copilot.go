@@ -521,14 +521,14 @@ func (b *copilotSessionBuilder) hasUncoveredReply() bool {
 // A resumed session needs row costs so later replies can still be priced.
 // Work backward because a later cumulative bill can correct an earlier one.
 func (b *copilotSessionBuilder) settleCoveredRows() {
-	// Model totals are cumulative too. Only their increases weight this bill.
+	// Weigh by the rise in a model's cumulative charge, else by the row's tokens.
 	last := make(map[string]int64)
 	weights := make([]money.Money, len(b.shutdownWeights))
-	for i, total := range b.shutdownWeights {
-		if total != nil {
-			model := b.usageEvents[i].Model
-			weights[i].Microdollars = max(0, *total-last[model])
-			last[model] = *total
+	for i, row := range b.usageEvents[:len(b.shutdownWeights)] {
+		weights[i].Microdollars = int64(row.InputTokens + row.OutputTokens + row.CacheReadInputTokens + row.CacheCreationInputTokens)
+		if total := b.shutdownWeights[i]; total != nil {
+			weights[i].Microdollars = max(0, *total-last[row.Model])
+			last[row.Model] = *total
 		}
 	}
 	for i, charge := range slices.Backward(b.charges) {
