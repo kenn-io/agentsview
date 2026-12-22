@@ -699,3 +699,20 @@ func TestParseGeminiSession_Summary(t *testing.T) {
 		})
 	}
 }
+
+func TestParseGeminiSession_ToolErrors(t *testing.T) {
+	content := loadFixture(t, "data-version-corpus/gemini/tmp/project/chats/session-2026-06-20T12-00-errors.json")
+	sess, msgs := runGeminiParserTest(t, content)
+	require.NotNil(t, sess)
+	assert.Equal(t, "gemini:tool-errors", sess.ID)
+	assert.True(t, strings.HasSuffix(sess.File.Path, "session.json"))
+	require.Len(t, msgs, 2)
+	results := msgs[1].ToolResults
+	require.Len(t, results, 2)
+	for i, want := range []struct{ id, text string }{{"read", "File not found"}, {"run", "User cancelled"}} {
+		assert.Equal(t, want.id, results[i].ToolUseID)
+		assert.Equal(t, "errored", results[i].Status)
+		assert.Equal(t, want.text, results[i].DecodedContent())
+		assert.Equal(t, len(want.text), results[i].ContentLength)
+	}
+}

@@ -449,13 +449,15 @@ func extractGeminiContent(
 					InputJSON: tc.Get("args").Raw,
 					Rendering: rendering,
 				})
-				// Extract inline tool results from
-				// result[].functionResponse.response.output
 				tc.Get("result").ForEach(
 					func(_, r gjson.Result) bool {
-						output := r.Get(
-							"functionResponse.response.output",
-						)
+						response := r.Get("functionResponse.response")
+						output := response.Get("output")
+						status := ""
+						if !output.Exists() {
+							output = response.Get("error")
+							status = "errored"
+						}
 						if !output.Exists() {
 							return true
 						}
@@ -465,6 +467,7 @@ func extractGeminiContent(
 						}
 						results = append(results, ParsedToolResult{
 							ToolUseID:     rid,
+							Status:        status,
 							ContentLength: toolResultContentLength(output),
 							ContentRaw:    output.Raw,
 						})
