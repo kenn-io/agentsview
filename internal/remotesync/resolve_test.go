@@ -1707,12 +1707,12 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 			var want []string
 			for _, name := range tc.inputs {
 				path := filepath.Join(root, name)
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-				require.NoError(t, os.WriteFile(path, []byte("session"), 0600))
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte("session"), 0o600))
 				want = append(want, path)
 			}
 			login := filepath.Join(root, tc.login)
-			require.NoError(t, os.WriteFile(login, []byte("private login"), 0600))
+			require.NoError(t, os.WriteFile(login, []byte("private login"), 0o600))
 			targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
 			manifest, err := remotesync.BuildManifest(t.Context(), targets)
 			require.NoError(t, err)
@@ -1742,8 +1742,8 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 	for _, names := range [][]string{inputs, excluded} {
 		for i, name := range names {
 			path := filepath.Join(root, name)
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-			require.NoError(t, os.WriteFile(path, []byte(name), 0600))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(name), 0o600))
 			names[i] = path
 		}
 	}
@@ -1767,7 +1767,7 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 func TestRemoteSyncVanishedWAL(t *testing.T) {
 	root := t.TempDir()
 	wal := filepath.Join(root, "opencode.db-wal")
-	require.NoError(t, os.WriteFile(wal, []byte("wal"), 0600))
+	require.NoError(t, os.WriteFile(wal, []byte("wal"), 0o600))
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}}
 	targets := resolveTargetsForTest(t, cfg)
 	manifest, err := remotesync.BuildManifest(t.Context(), targets)
@@ -1786,7 +1786,7 @@ func TestRemoteSyncVanishedWAL(t *testing.T) {
 func TestRemoteSyncUnreadableAntigravityContainer(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "agy-sessions")
 	require.NoError(t, os.Mkdir(root, 0))
-	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0700)) })
+	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
 	if _, err := os.ReadDir(root); err == nil {
 		t.Skip("can read mode 000")
 	}
@@ -1798,12 +1798,12 @@ func TestRemoteSyncUnreadableSiblingHome(t *testing.T) {
 	root := t.TempDir()
 	for _, home := range []string{"good", "bad"} {
 		dir := filepath.Join(root, home, "conversations")
-		require.NoError(t, os.MkdirAll(dir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.pb"), []byte(home), 0600))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.pb"), []byte(home), 0o600))
 	}
 	bad := filepath.Join(root, "bad")
 	require.NoError(t, os.Chmod(bad, 0))
-	t.Cleanup(func() { require.NoError(t, os.Chmod(bad, 0700)) })
+	t.Cleanup(func() { require.NoError(t, os.Chmod(bad, 0o700)) })
 	if _, err := os.ReadDir(bad); err == nil {
 		t.Skip("can read mode 000")
 	}
