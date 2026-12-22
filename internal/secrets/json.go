@@ -220,11 +220,16 @@ func RedactJSONString(value string) string {
 }
 
 func redactJSONString(value string, secretKey bool) string {
-	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+	if looksLikeJSON(value) {
 		return redactJSON(value, secretKey)
 	}
 	return redactWithContext(value, secretKey)
+}
+
+// looksLikeJSON reports whether a decoded string holds a JSON object or array.
+func looksLikeJSON(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 }
 
 // isJSONValue reports whether text is exactly one JSON value.
@@ -305,8 +310,7 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 		start := prev + strings.IndexByte(text[prev:end], '"') + 1
 		raw, value := text[start:end-1], tok.String()
 		var found []Match
-		trimmed := strings.TrimSpace(value)
-		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if looksLikeJSON(value) {
 			found = ScanField(location, value, scan)
 		} else {
 			found = scan(value)
@@ -346,13 +350,4 @@ func rawStringOffset(raw, value string, pos int) int {
 		j += n
 	}
 	return i
-}
-
-// RevealToolInput checks the stored span against the same decoded scan
-// before returning the stored bytes.
-func RevealToolInput(text, rule string, start, end int) (string, bool) {
-	if hasMatch(ScanField("tool_input", text, Scan), rule, start, end) {
-		return text[start:end], true
-	}
-	return "", false
 }

@@ -690,25 +690,33 @@ func looksLikePEMHeaderStart(body string) bool {
 const rulesAlgorithmVersion = 8
 
 // Verify reports whether the named rule still produces a finding at exactly
-// [start:end) within source. Used by --reveal to confirm a stored finding's
-// coordinates still resolve to the same secret before printing a full value.
-// It re-runs the canonical Scan (the same function that produces findings, so
-// overlap suppression is applied identically) and matches grouped rules by
-// their captured-group span.
-func Verify(ruleName, source string, start, end int) bool {
-	if start < 0 || end > len(source) || start >= end {
-		return false
-	}
-	return hasMatch(Scan(source), ruleName, start, end)
-}
-
-func hasMatch(matches []Match, ruleName string, start, end int) bool {
-	for _, m := range matches {
+// [start:end) within a stored field, and returns the string the rule matched,
+// which for tool input is the decoded text rather than the stored escapes.
+// Used by --reveal before printing a full value. It re-runs the same scan that
+// produces findings, so overlap suppression is applied identically, and matches
+// grouped rules by their captured-group span.
+func Verify(ruleName, location, source string, start, end int) (string, bool) {
+	matches, values := scanFieldValues(location, source)
+	for i, m := range matches {
 		if m.Rule == ruleName && m.Start == start && m.End == end {
-			return true
+			return values[i], true
 		}
 	}
-	return false
+	return "", false
+}
+
+// scanFieldValues runs Scan over a stored field and also returns, for each
+// match, the string the detector matched.
+func scanFieldValues(location, source string) ([]Match, []string) {
+	values := []string{}
+	matches := ScanField(location, source, func(text string) []Match {
+		found := Scan(text)
+		for _, m := range found {
+			values = append(values, text[m.Start:m.End])
+		}
+		return found
+	})
+	return matches, values
 }
 
 // RulesVersion is a stable hex SHA-256 over the algorithm version and the full

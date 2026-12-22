@@ -79,7 +79,7 @@ func TestScanSecretsFromMessagesEscapedToolInput(t *testing.T) {
 		for i, stored := range []string{aws, pat, `\u0041KIA7QHWN2DKR4FYPLJM`, `\\u0041KIA7QHWN2DKR4FYPLJM`, aws} {
 			assert.Equal(t, stored, input[found[i].MatchStart:found[i].MatchEnd])
 			assert.Equal(t, i, found[i].MatchIndex)
-			value, ok := secrets.RevealToolInput(input, found[i].RuleName, found[i].MatchStart, found[i].MatchEnd)
+			value, ok := secrets.Verify(found[i].RuleName, "tool_input", input, found[i].MatchStart, found[i].MatchEnd)
 			require.True(t, ok)
 			assert.Equal(t, []string{aws, pat, aws, aws, aws}[i], value)
 		}

@@ -1811,17 +1811,13 @@ func (b *directBackend) revealFinding(
 	if err != nil || !ok {
 		return secretSourceChanged
 	}
-	if f.LocationKind == "tool_input" {
-		value, ok := secrets.RevealToolInput(src, f.RuleName, f.MatchStart, f.MatchEnd)
-		if !ok {
-			return secretSourceChanged
-		}
-		return value
-	}
-	if !secrets.Verify(f.RuleName, src, f.MatchStart, f.MatchEnd) {
+	value, ok := secrets.Verify(
+		f.RuleName, f.LocationKind, src, f.MatchStart, f.MatchEnd,
+	)
+	if !ok {
 		return secretSourceChanged
 	}
-	return src[f.MatchStart:f.MatchEnd]
+	return value
 }
 
 // Stats delegates to db.GetSessionStats on the underlying *db.DB.
