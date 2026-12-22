@@ -234,6 +234,14 @@ func TestChatGPTRecoverVoiceKeepsImageAfterSpeech(t *testing.T) {
 			assert.Contains(t, after[0].Content, "Look at this")
 			assert.Contains(t, after[0].Content, link)
 			assert.NotContains(t, after[0].Content, "[image unavailable]")
+
+			details := 0
+			_, err = syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745720", strings.Trim(voice, "[]"), &details), BrowserSyncOptions{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, details)
+			again, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, messageContents(after), messageContents(again), "a later sync keeps the recovered image")
 		})
 	}
 }

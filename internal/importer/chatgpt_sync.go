@@ -479,8 +479,11 @@ func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
 			continue
 		}
 		next := 0
-		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(string) string {
+		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
 			next++
+			if image != "[image unavailable]" {
+				return image
+			}
 			return kept[next-1]
 		})
 		message.ContentLength = len(message.Content)
