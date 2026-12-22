@@ -262,12 +262,26 @@ func TestCodexPageUpgradeRetiresMissingPostgresHead(t *testing.T) {
 			}
 			require.NotNil(t, pageRow.DisplayName)
 			assert.Equal(t, wantTitle, *pageRow.DisplayName)
+			// Retirement moves stored curation even when the surviving page is
+			// in Trash. A visible-list read cannot distinguish a hidden star
+			// from a star that was lost or incorrectly kept on the old anchor.
+			var storedStars, storedPageStars int
+			require.NoError(t, syncer.pg.QueryRowContext(ctx, `
+				SELECT count(*), count(CASE WHEN session_id = $1 THEN 1 END)
+				FROM starred_sessions`, page).Scan(&storedStars, &storedPageStars))
+			wantStored := 1
+			if tc.newerPage {
+				wantStored = 0 // The newer explicit unstar wins.
+			}
+			assert.Equal(t, wantStored, storedStars, "no star remains on the old anchor")
+			assert.Equal(t, wantStored, storedPageStars, "the page retains the correct stored curation")
+
 			stars, err := store.ListStarredSessionIDs(ctx)
 			require.NoError(t, err)
-			if tc.newerPage {
-				assert.Empty(t, stars, "an existing unstarred page keeps its newer choice")
-			} else {
+			if wantStored > 0 && pageRow.DeletedAt == nil {
 				assert.Equal(t, []string{page}, stars)
+			} else {
+				assert.Empty(t, stars, "trashed or unstarred pages are not listed")
 			}
 			pins, err := store.ListPinnedMessages(ctx, page, "")
 			require.NoError(t, err)
@@ -334,6 +348,13 @@ func TestCodexPageUpgradeRetiresMissingPostgresHead(t *testing.T) {
 				n, err := store.RestoreSession(ctx, restoredID)
 				require.NoError(t, err)
 				assert.EqualValues(t, 1, n)
+				stars, err := store.ListStarredSessionIDs(ctx)
+				require.NoError(t, err)
+				if restoredID == page {
+					assert.Equal(t, []string{page}, stars, "restoring the page shows its retained star")
+				} else {
+					assert.Empty(t, stars, "restoring only the anchor does not show the trashed page's star")
+				}
 			}
 			returning := thread + "_33333333-3333-4333-8333-333333333333"
 			err = rebuilt.UpsertSession(ctx, db.Session{ID: returning, Agent: "codex", Project: "sample", Machine: "machine"})
