@@ -2280,22 +2280,22 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Resumed charges:** `data.totalNanoAiu` on `session.shutdown` is cumulative
   and covers work up to that event's position in the file. Without store rows
-  or receipts, a parent reply with output or an uncharged shutdown's token
-  rows after the latest charged shutdown turn the single `copilot-reported`
-  cost into one `exact` cost per covered token row, with source
-  `copilot-settled`. Each charged shutdown's rows get the increase over the
-  previous charge. Earlier totals are capped at later ones, so the rows add up
-  to the latest total. `data.modelMetrics.<model>.totalNanoAiu` is cumulative
-  too, so each increase is split by the growth in each model's total, or
-  evenly when no row's total grew. Later replies and later uncharged shutdowns
-  keep catalog estimates. If the latest charged shutdown has no usable model
-  rows, the charge is dropped, unless its total equals that of the preceding
-  charge and that charge was tied to model rows. A later subagent reply alone
-  leaves the parent's `copilot-reported` cost in place. With store rows or
-  receipts, later replies never settle or drop the charge; the next charged
-  shutdown includes them. Only the later receipts and store requests described
-  above clear it. Verified 2026-12-22 against the generated types in the
-  published
+  or receipts, and when the latest charged shutdown has model rows, a parent
+  reply with output or an uncharged shutdown's token rows after it turn the
+  single `copilot-reported` cost into one `exact` cost per covered token row,
+  with source `copilot-settled`. Each charged shutdown's rows get the increase
+  over the previous charge. Earlier totals are capped at later ones, so the
+  rows add up to the latest total. `data.modelMetrics.<model>.totalNanoAiu` is
+  cumulative too, so each increase is split by the growth in each model's
+  total, or evenly when no row's total grew. Later replies and later uncharged
+  shutdowns keep catalog estimates. If the latest charged shutdown has no
+  usable model rows, its total stays as the single `copilot-reported` cost,
+  which suppresses catalog estimates for the whole session, later usage
+  included. A later subagent reply alone leaves the parent's
+  `copilot-reported` cost in place. With store rows or receipts, later replies
+  never settle or drop the charge; the next charged shutdown includes them. Only
+  the later receipts and store requests described above clear it. Verified
+  2026-12-22 against the generated types in the published
   [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
   (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`
   describes its `totalNanoAiu` as "Session-wide accumulated nano-AI units
@@ -2304,10 +2304,13 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Session output totals:** With store rows or receipts, the session total
   counts the usage rows plus uncovered replies. Without them, it counts
-  shutdown output plus replies after the last shutdown that reported output. A
-  shutdown whose model rows have no output covers no replies, so their
-  `data.outputTokens` still count. Data version 241 reparses available Copilot
-  CLI sources in place for these totals and resumed charges.
+  shutdown output plus replies after the last shutdown with usable model rows.
+  Each such shutdown covers all earlier parent and subagent replies. For a
+  normalized model with no output in its rows, the `data.outputTokens` of
+  replies since the previous such shutdown fill one row, or a new row when the
+  model is missing. These rows belong to the parent, so subagent sessions
+  don't count the covered output again. Data version 241 reparses available
+  Copilot CLI sources in place for these totals and resumed charges.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)

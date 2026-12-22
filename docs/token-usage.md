@@ -820,8 +820,9 @@ per-message `assistant.message.outputTokens`. AgentsView can still use complete
 aggregate model totals from those records, though it cannot reconstruct
 per-message output-token rows. Session, Analytics, and Top Sessions output
 totals count that shutdown output plus any reply after the last shutdown that
-reported output. A shutdown that lists token usage with no output doesn't
-replace the transcript's own output counts. Since 0.35.1, the CLI reports that
+listed token usage. If such a shutdown gives no output for a model, AgentsView
+fills it in from that model's replies since the previous one, including subagent
+replies, and counts it on the shutdown's day. Since 0.35.1, the CLI reports that
 limit directly instead of implying that the session has no usage data at all.
 
 ### VS Code Copilot token metrics
@@ -856,14 +857,15 @@ earlier totals, including an authoritative final zero.
 
 A reported charge covers the work up to its shutdown. When you resume a session
 that has no per-call usage from `session-store.db` or receipts, and Copilot's
-main agent replies again, AgentsView keeps the charge for the earlier work and
-adds a catalog estimate for the later replies. For example, a session billed
+main agent replies again, AgentsView keeps the charge for the earlier work. If
+that charge came with per-model token usage, AgentsView also adds a catalog
+estimate for the later replies. For example, a session billed
 $0.15 on Monday and resumed on Tuesday for a reply estimated at $0.0015 shows
 $0.1515, labeled `mixed`. The next shutdown that reports a charge replaces both
 amounts with its new total. Token usage from a later shutdown that reports no
 charge is estimated the same way.
 
-Until the next reported charge, in these sessions:
+Until the next reported charge, in sessions with an added estimate:
 
 - Each day keeps its own cost. A shutdown's day gets the increase over the
   previous reported total. If a later total is lower, the earlier amounts are
@@ -872,10 +874,10 @@ Until the next reported charge, in these sessions:
   model grew, or evenly if none grew or it recorded none.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.
-- If the latest charge came without per-model token usage, AgentsView can't tie
-  it to specific work, so it drops the charge and estimates the whole session.
-  It keeps the charge if the total is unchanged from an earlier shutdown that
-  had per-model usage.
+
+If the latest charge came without per-model token usage, AgentsView can't tie it
+to specific work. It shows that charge as the session's cost and adds nothing
+for later usage until the next reported charge.
 
 When a session has per-call usage from `session-store.db` or receipts, a later
 reply alone doesn't change the reported charge. The reply's cost is added when
