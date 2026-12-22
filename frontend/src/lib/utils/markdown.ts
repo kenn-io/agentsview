@@ -931,6 +931,7 @@ function showLiteralTags(raw: string): string {
 function disclosureAfterElements(raw: string): number | undefined {
   const template = document.createElement("template");
   for (const match of raw.matchAll(/^ {0,3}<details(?=[\s>])/gim)) {
+    // kit-ui-check-ignore: a parser probe that never renders.
     template.innerHTML = raw.slice(0, match.index) + "<details>";
     if (match.index && template.content.lastElementChild?.tagName === "DETAILS") {
       return match.index;
