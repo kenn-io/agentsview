@@ -350,7 +350,10 @@ func (s *Server) humaCheckUpdate(
 	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[updateCheckResponse], error) {
-	if s.cfg.DisableUpdateCheck {
+	s.mu.RLock()
+	disabled := s.cfg.DisableUpdateCheck
+	s.mu.RUnlock()
+	if disabled {
 		return &jsonOutput[updateCheckResponse]{
 			Body: updateCheckResponse{CurrentVersion: s.version.Version},
 		}, nil
