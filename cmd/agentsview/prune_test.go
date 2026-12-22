@@ -601,3 +601,23 @@ func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer
 	}
 	return p, &buf
 }
+
+func TestPruneHelpWarnsAboutFiles(t *testing.T) {
+	for _, args := range [][]string{{"prune", "--help"}, {"session", "prune", "--help"}} {
+		out, err := executeCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		assert.Contains(t, out, "deletes the agents' original transcript files from disk")
+	}
+}
+
+func TestPruneCountsInaccessibleTranscript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.Stat(path); !os.IsPermission(err) {
+		t.Skip("directory permissions don't prevent stat")
+	}
+	assert.Equal(t, []string{path}, pruneFilePaths([]db.Session{{FilePath: &path}}, nil))
+}
