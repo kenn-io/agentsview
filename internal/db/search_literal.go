@@ -158,14 +158,13 @@ func literalHoldsContainer(value string) bool {
 	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"')
 }
 
-// A decoded assignment already supplies its own redaction context. Separate
-// its field name with a newline so it cannot turn the assignment's identifier
-// into a high-entropy value assigned to the enclosing field.
+// Quote the field name so redaction sees the enclosing JSON key without
+// treating the assignment's identifier as a secret.
 var literalAssignment = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
 func literalFieldPrefix(key, value string) string {
 	if literalAssignment.MatchString(value) {
-		return key + "\n"
+		return `"` + key + `": `
 	}
 	return key + ": "
 }

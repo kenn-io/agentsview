@@ -110,6 +110,13 @@ func TestLiteralAssignmentSnippetRedaction(t *testing.T) {
 	}
 }
 
+func TestLiteralPasswordHashRedaction(t *testing.T) {
+	hash := strings.Repeat("0123456789abcdef", 4)
+	text, start, end, ok := LiteralSpan(1, `{"password":"sha256=`+hash+`"}`, hash)
+	require.True(t, ok)
+	assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), hash)
+}
+
 func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 	const pattern = `model_reasoning_effort = "xhigh"`
 	for _, body := range []string{
