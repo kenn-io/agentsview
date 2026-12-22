@@ -4206,7 +4206,9 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
 }
 
 it("ties equal activity instants regardless of trailing zeros", () => {
-  expect(recencyKey({ ended_at: "2026-06-01T12:00:00.310Z" })).toBe(recencyKey({ ended_at: "2026-06-01T12:00:00.31Z" }));
+  expect(recencyKey({ ended_at: "2026-06-01T12:00:00.310Z" })).toBe(
+    recencyKey({ ended_at: "2026-06-01T12:00:00.31Z" }),
+  );
 });
 
 describe("buildSessionGroups", () => {
