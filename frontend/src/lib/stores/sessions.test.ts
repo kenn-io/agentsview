@@ -1838,8 +1838,8 @@ describe("SessionsStore", () => {
 
       await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
 
-      expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
-      expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
+      expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-b");
+      expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-a");
       expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
       expect(starred.isStarred("restore-a")).toBe(true);
       expect(starred.isStarred("restore-b")).toBe(false);
@@ -1914,9 +1914,9 @@ describe("SessionsStore", () => {
         "Failed to restore 1 session",
       );
 
-      expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
+      expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-c");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
-      expect((api as any).restoreSession).toHaveBeenNthCalledWith(3, "restore-c");
+      expect((api as any).restoreSession).toHaveBeenNthCalledWith(3, "restore-a");
       expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
       expect(sessions.recentlyDeleted).toHaveLength(1);
       expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-b"]);
