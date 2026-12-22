@@ -143,7 +143,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) in
 		if s.DeletedAt != nil {
 			trashed++
 		}
-		if s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
+		if keepSourceFile(s, shared) {
 			continue
 		}
 		if s.FileSize != nil {
@@ -177,10 +177,14 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, pluralSuffix(count))
 }
 
+func keepSourceFile(s db.Session, shared map[string]bool) bool {
+	return s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
+}
+
 func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	kept := map[string]struct{}{}
 	for _, s := range sessions {
-		if s.FilePath == nil || (!shared[*s.FilePath] && !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
+		if !keepSourceFile(s, shared) {
 			continue
 		}
 		path := parser.ResolveSourceFilePath(*s.FilePath)
@@ -203,10 +207,13 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []string {
 			continue
 		}
 		path := *s.FilePath
-		if seen[path] || shared[path] || parser.OwnsAppStore(parser.AgentType(s.Agent), path) {
+		if seen[path] || keepSourceFile(s, shared) {
 			continue
 		}
 		seen[path] = true
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		paths = append(paths, path)
 	}
 	return paths

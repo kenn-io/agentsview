@@ -495,6 +495,20 @@ func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
 	assert.Contains(t, out.String(), "left 1 source file in place")
 }
 
+func TestPrunerDatabaseEntry(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	require.NoError(t, os.WriteFile(path, []byte("app data"), 0o600))
+	dbtest.SeedSession(t, d, "entry", "test", func(s *db.Session) {
+		s.Agent = "opencode"
+		s.FilePath = new(path + "#entry")
+	})
+	pruner, out := newTestPruner(t, d, "y\n")
+	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"entry"}}}))
+	assert.Contains(t, out.String(), "and 0 original transcript files from disk?")
+	assert.FileExists(t, path)
+}
+
 func TestPrunerFilterSharedPaths(t *testing.T) {
 	for _, pathCount := range []int{2, 1001} {
 		t.Run(fmt.Sprintf("paths=%d", pathCount), func(t *testing.T) {
@@ -518,8 +532,7 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 			pruner, out := newTestPruner(t, d, "")
 			filter := db.PruneFilter{Agent: "codex"}
 			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, DryRun: true}))
-			count := pathCount - 1
-			assert.Contains(t, out.String(), fmt.Sprintf("Pruning would delete %d original transcript file%s from disk.", count, pluralSuffix(count)))
+			assert.Contains(t, out.String(), "Pruning would delete 1 original transcript file from disk.")
 			assert.FileExists(t, removed)
 			out.Reset()
 			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, Yes: true}))
