@@ -374,12 +374,12 @@ func parseOpenHandsObservationEvent(
 	ts time.Time,
 ) (ParsedMessage, bool, string) {
 	observation := ev.Get("observation")
-	var raw, display, status string
+	var raw, display, status, source string
 	switch ev.Get("kind").Str {
 	case openHandsAgentErrorEvent:
-		display, status = ev.Get("error").Str, "failed"
+		display, status, source = ev.Get("error").Str, "errored", openHandsAgentErrorEvent
 	case openHandsUserRejectObservation:
-		display, status = ev.Get("rejection_reason").Str, "rejected"
+		display, status, source = ev.Get("rejection_reason").Str, "denied", openHandsUserRejectObservation
 	default:
 		raw, display = openHandsObservationContent(observation)
 	}
@@ -420,6 +420,7 @@ func parseOpenHandsObservationEvent(
 		Timestamp: ts,
 		ToolResults: []ParsedToolResult{{
 			ToolUseID:     toolUseID,
+			Source:        source,
 			Status:        status,
 			ContentLength: contentLength,
 			ContentRaw:    raw,

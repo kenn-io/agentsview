@@ -216,8 +216,8 @@ func TestParseOpenHandsToolFailures(t *testing.T) {
 	for _, tc := range []struct {
 		kind, field, status string
 	}{
-		{"AgentErrorEvent", "error", "failed"},
-		{"UserRejectObservation", "rejection_reason", "rejected"},
+		{"AgentErrorEvent", "error", "errored"},
+		{"UserRejectObservation", "rejection_reason", "denied"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			dir := t.TempDir()
