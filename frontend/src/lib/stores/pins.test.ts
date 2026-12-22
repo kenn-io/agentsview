@@ -52,6 +52,19 @@ const PIN_BETA = {
 };
 
 describe("PinsStore mutations", () => {
+  it("ignores a delayed pin response after the same session replaces its reply", async () => {
+    const store = createPinsStore();
+    await store.loadForSession("s1");
+    const write = Promise.withResolvers<{ id: number }>();
+    pinsService.postApiV1SessionsByIdMessagesByMessageIdPin.mockReturnValueOnce(write.promise);
+    const pending = store.togglePin("s1", 10, 1);
+    await store.loadForSession("s1");
+    pinsService.getApiV1SessionsByIdPins.mockRejectedValueOnce(new Error("offline"));
+    write.resolve({ id: 1 });
+    await pending;
+    expect(store.isPinned(10)).toBe(false);
+  });
+
   it.each(["pin", "unpin", "reference"])(
     "propagates %s failure and keeps persisted state",
     async (operation) => {

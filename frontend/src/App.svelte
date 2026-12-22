@@ -181,9 +181,9 @@
     if (router.route !== "sessions") return;
     const id = sessions.activeSessionId;
     // A replacement transcript can reuse a pinned row ID for a different reply.
-    // Drop old IDs before rendering the new revision, even if the read fails.
-    pins.clearSession();
-    if (id && messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
+    if (!id) {
+      pins.clearSession();
+    } else if (messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
       void pins.loadForSession(id);
     }
   });
