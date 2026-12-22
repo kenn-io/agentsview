@@ -188,3 +188,28 @@ func TestCLIRecoveryInvalidFormatRetainsJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIInvalidSessionFilters(t *testing.T) {
+	for _, args := range [][]string{
+		{"secrets", "list", "--confidence", "defnite"},
+		{"session", "list", "--outcome", "success"},
+		{"session", "list", "--outcome", "completed,failure"},
+		{"session", "list", "--health-grade", "A,Z"},
+		{"session", "list", "--date", "2026-12-41"},
+		{"export", "sessions", "--outcome", "failure"},
+		{"export", "sessions", "--health-grade", "Z"},
+		{"export", "sessions", "--date", "2026-12-41"},
+		{"export", "sessions", "--date-from", "12/01/2026"},
+		{"export", "sessions", "--date-to", "2026-02-29"},
+		{"export", "sessions", "--active-since", "yesterday"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), args[2])
+		})
+	}
+}
