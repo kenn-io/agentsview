@@ -18,10 +18,17 @@ export function compareMoney(left: Money, right: Money): number {
   return left.microdollars - right.microdollars;
 }
 
-export function formatMoney(value: Money, options: { exactCents?: boolean; fractionDigits?: number } = {}): string {
+export function formatMoney(
+  value: Money,
+  options: { exactCents?: boolean; fractionDigits?: number } = {},
+): string {
   const dollars = value.microdollars / 1_000_000;
   const absoluteMicrodollars = Math.abs(value.microdollars);
-  if (options.fractionDigits === undefined && absoluteMicrodollars > 0 && absoluteMicrodollars < 10_000) {
+  if (
+    options.fractionDigits === undefined &&
+    absoluteMicrodollars > 0 &&
+    absoluteMicrodollars < 10_000
+  ) {
     const cents = new Intl.NumberFormat(getLocale(), {
       style: "currency",
       currency: "USD",

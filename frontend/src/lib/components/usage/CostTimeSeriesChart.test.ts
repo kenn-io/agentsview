@@ -200,26 +200,33 @@ describe("CostTimeSeriesChart", () => {
     const component = mountChart();
     await tick();
 
-    const labels = Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim());
+    const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+      label.textContent?.trim(),
+    );
     expect(labels.at(-1)).toBe("1");
     unmount(component);
   });
 
-  it.each([8_000, 20_000, 40_000, 1])("shows distinct cost ticks for a %i microdollar peak", async (peak) => {
-    const entry = dailyEntry(0);
-    entry.totalCost = { microdollars: peak };
-    entry.projectBreakdowns![0]!.cost = { microdollars: peak };
-    usage.summary = usageSummary([entry]);
-    for (const locale of ["en", "fr"] as const) {
-      setLocale(locale);
-      const component = mountChart();
-      await tick();
-      const labels = Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim());
-      expect(labels.length).toBeGreaterThan(1);
-      expect(new Set(labels).size).toBe(labels.length);
-      unmount(component);
-    }
-  });
+  it.each([8_000, 20_000, 40_000, 1])(
+    "shows distinct cost ticks for a %i microdollar peak",
+    async (peak) => {
+      const entry = dailyEntry(0);
+      entry.totalCost = { microdollars: peak };
+      entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+      usage.summary = usageSummary([entry]);
+      for (const locale of ["en", "fr"] as const) {
+        setLocale(locale);
+        const component = mountChart();
+        await tick();
+        const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+          label.textContent?.trim(),
+        );
+        expect(labels.length).toBeGreaterThan(1);
+        expect(new Set(labels).size).toBe(labels.length);
+        unmount(component);
+      }
+    },
+  );
 
   it("announces a tiny daily cost independently of axis precision", async () => {
     const entries = [dailyEntry(0), dailyEntry(1)];
@@ -231,7 +238,9 @@ describe("CostTimeSeriesChart", () => {
     const component = mountChart();
     await tick();
 
-    expect(document.querySelectorAll(".slot-hit")[1]?.getAttribute("aria-label")).toContain("<$0.01");
+    expect(document.querySelectorAll(".slot-hit")[1]?.getAttribute("aria-label")).toContain(
+      "<$0.01",
+    );
     unmount(component);
   });
 
@@ -250,7 +259,9 @@ describe("CostTimeSeriesChart", () => {
     setLocale(locale);
     const component = mountChart();
     await tick();
-    expect(Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim())).toEqual(expected);
+    expect(
+      Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim()),
+    ).toEqual(expected);
     unmount(component);
   });
 
