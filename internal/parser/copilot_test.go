@@ -897,7 +897,7 @@ func TestParseCopilotSession_MultiShutdown_MissingTotalPreservesReportedCost(
 	require.NotNil(t, usage[0].Cost,
 		"shutdown without totalNanoAiu must preserve the last reported total")
 	assert.Equal(t, money.MustParseDollars("0.0125"), *usage[0].Cost)
-	assert.Equal(t, copilotReportedCostSource, usage[0].CostSource)
+	assert.Equal(t, "copilot-settled", usage[0].CostSource)
 	assert.Nil(t, usage[1].Cost)
 	assert.Empty(t, usage[1].CostSource)
 }
@@ -927,7 +927,7 @@ func TestParseCopilotSession_MultiShutdown_InvalidTotalPreservesReportedCost(
 			require.Len(t, usage, 2)
 			require.NotNil(t, usage[0].Cost)
 			assert.Equal(t, money.MustParseDollars("0.0125"), *usage[0].Cost)
-			assert.Equal(t, copilotReportedCostSource, usage[0].CostSource)
+			assert.Equal(t, "copilot-settled", usage[0].CostSource)
 			assert.Nil(t, usage[1].Cost)
 			assert.Empty(t, usage[1].CostSource)
 		})
@@ -1358,6 +1358,24 @@ func TestCopilotResumedCharges(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unchanged bill on quit", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000}}`, reply)
+		_, _, rows := parseCopilotFull(t, path, "local")
+		require.Len(t, rows, 3)
+		for i, want := range []int64{20000, 60000, 0} {
+			require.NotNil(t, rows[i].Cost)
+			assert.Equal(t, want, rows[i].Cost.Microdollars)
+		}
+	})
+	t.Run("model increases", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000,"modelMetrics":{"a":{"totalNanoAiu":5000000000,"usage":{"outputTokens":3}},"z":{"totalNanoAiu":7000000000,"usage":{"outputTokens":1}}}}}`, reply)
+		_, _, rows := parseCopilotFull(t, path, "local")
+		require.Len(t, rows, 4)
+		require.NotNil(t, rows[2].Cost)
+		require.NotNil(t, rows[3].Cost)
+		assert.Equal(t, int64(30000), rows[2].Cost.Microdollars)
+		assert.Equal(t, int64(10000), rows[3].Cost.Microdollars)
+	})
 	t.Run("no model rows", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, `{"type":"session.shutdown","data":{"totalNanoAiu":90000000}}`, reply)
 		_, msgs, rows := parseCopilotFull(t, path, "local")
@@ -1365,10 +1383,10 @@ func TestCopilotResumedCharges(t *testing.T) {
 		assert.Nil(t, rows[0].Cost)
 		assert.NotEmpty(t, msgs[0].TokenUsage)
 	})
-	t.Run("input only", func(t *testing.T) {
-		path := writeCopilotJSONL(t, start, reply, `{"type":"session.shutdown","data":{"modelMetrics":{"m":{"usage":{"inputTokens":12}}}}}`)
+	t.Run("input only after shutdown output", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, first, reply, `{"type":"session.shutdown","data":{"modelMetrics":{"m":{"usage":{"inputTokens":12}}}}}`)
 		session, _, _ := parseCopilotFull(t, path, "local")
-		assert.Equal(t, 7, session.TotalOutputTokens)
+		assert.Equal(t, 14, session.TotalOutputTokens)
 	})
 }
 
@@ -1382,11 +1400,10 @@ func TestCopilotResumedChargeOwnership(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, agent, store string
-		wantReported       bool
 	}{
-		{"parent with store", "", filepath.Join(root, "session-store.db"), false},
-		{"child with store", "worker", filepath.Join(root, "session-store.db"), false},
-		{"child without store", "worker", "", true},
+		{"parent with store", "", filepath.Join(root, "session-store.db")},
+		{"child with store", "worker", filepath.Join(root, "session-store.db")},
+		{"child without store", "worker", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeCopilotJSONL(t,
@@ -1403,7 +1420,7 @@ func TestCopilotResumedChargeOwnership(t *testing.T) {
 			for _, row := range results[0].UsageEvents {
 				reported = reported || row.CostSource == copilotReportedCostSource
 			}
-			assert.Equal(t, tc.wantReported, reported)
+			assert.True(t, reported)
 		})
 	}
 }

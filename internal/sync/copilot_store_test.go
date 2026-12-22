@@ -447,7 +447,7 @@ func TestCopilotShutdownOutputAcrossReports(t *testing.T) {
 	archive, _, _ := syncCopilotTranscript(t, []byte(`{"type":"session.start","timestamp":"2026-06-15T10:00:00Z","data":{"sessionId":"usage"}}
 {"type":"user.message","timestamp":"2026-06-15T10:00:01Z","data":{"content":"Hello"}}
 {"type":"assistant.message","timestamp":"2026-06-15T10:00:02Z","data":{"content":"Hi"}}
-{"type":"session.shutdown","timestamp":"2026-06-15T10:01:00Z","data":{"totalNanoAiu":1750000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":931647,"outputTokens":7150,"cacheReadTokens":873267,"cacheWriteTokens":51438,"reasoningTokens":432}}}}}
+{"type":"session.shutdown","timestamp":"2026-06-15T10:01:00Z","data":{"modelMetrics":{"claude-sonnet-4.6":{"usage":{"outputTokens":7150}}}}}
 `))
 	filter := db.AnalyticsFilter{From: "2026-06-15", To: "2026-06-15", Timezone: "UTC"}
 	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: filter.From, To: filter.To})
