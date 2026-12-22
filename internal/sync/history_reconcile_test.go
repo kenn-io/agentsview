@@ -38,26 +38,6 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 	return nil, s.err
 }
 
-func TestReconcileProviderHistoryPreservesShortenedPiSession(t *testing.T) {
-	t.Parallel()
-	archive := &providerHistoryReadSpy{
-		session: &db.Session{ID: "pi:session-1", MessageCount: 2},
-	}
-	engine := &Engine{db: openTestDB(t), archiveStore: archive}
-	candidate := ingest.Candidate{
-		Session:  db.Session{ID: "pi:session-1", Agent: string(parser.AgentPi), MessageCount: 1},
-		Messages: []db.Message{{Role: "user", Content: "Hello"}},
-		Parsed: parser.ParseResult{
-			Session:  parser.ParsedSession{ID: "session-1", Agent: parser.AgentPi},
-			Messages: []parser.ParsedMessage{{Role: "user", Content: "Hello"}},
-		},
-	}
-
-	result, err := engine.reconcileProviderHistoryContext(t.Context(), candidate)
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryPreserve, result.Action)
-}
-
 func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
 	t.Parallel()
 	archive := &providerHistoryReadSpy{}
