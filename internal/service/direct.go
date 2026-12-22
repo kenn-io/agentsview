@@ -1316,10 +1316,27 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && len(rankingResult.UnpricedModels) == 0 && result.Totals.TotalCost.Microdollars != 0 {
-			return result, nil
+		result, ok := rankingResult.Pairwise.Side(dimension, values)
+		if !ok || result.Totals.TotalCost.Microdollars == 0 {
+			return b.db.GetDailyUsage(ctx, filter)
 		}
-		return b.db.GetDailyUsage(ctx, filter)
+		// Ranked sides omit pricing marks. Check only the selected models or project labels.
+		if dimension == "model" {
+			for _, model := range rankingResult.UnpricedModels {
+				if slices.Contains(values, model) {
+					return b.db.GetDailyUsage(ctx, filter)
+				}
+			}
+		} else if len(rankingResult.UnpricedModels) > 0 {
+			for _, day := range rankingResult.Daily {
+				for _, project := range day.ProjectBreakdowns {
+					if project.Unpriced && slices.Contains(values, project.Project) {
+						return b.db.GetDailyUsage(ctx, filter)
+					}
+				}
+			}
+		}
+		return result, nil
 	}
 	group, groupCtx := errgroup.WithContext(ctx)
 	if !leftEmpty {
