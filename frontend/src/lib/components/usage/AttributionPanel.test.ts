@@ -1049,28 +1049,56 @@ describe("AttributionPanel branch mode", () => {
   });
 });
 
-describe("AttributionPanel unpriced models", () => {
+describe("AttributionPanel unpriced rows", () => {
+  const cost = { inputTokens: 40, outputTokens: 20, cacheCreationTokens: 0, cacheReadTokens: 0 };
+
+  function amounts(rowSelector: string, costSelector: string) {
+    return [...document.querySelectorAll(rowSelector)].map((row) =>
+      row.querySelector(costSelector)!.textContent!.trim(),
+    );
+  }
+
   it.each([
     ["list", ".list-row", ".list-cost"],
     ["treemap", ".rail-row", ".rail-cost"],
   ] as const)(
-    "reads Unpriced only for a zero-cost listed model in the %s view",
+    "reads Unpriced only for a zero-cost unpriced model in the %s view",
     async (view, rowSelector, costSelector) => {
       const summary = summaryWithModels();
-      summary.modelTotals[1]!.cost = testMoney(0);
+      summary.modelTotals[1] = { ...summary.modelTotals[1]!, model: "group", cost: testMoney(0) };
       summary.modelTotals.push({ ...summary.modelTotals[1]!, model: "free-model" });
-      // gpt-5.6-sol is listed too: some of its cost is known, so it keeps it.
-      summary.unpricedModels = ["claude-opus-5", "gpt-5.6-sol"];
+      // The summary list has the raw name; only the day rows carry the group's.
+      summary.unpricedModels = ["raw-name"];
+      // gpt-5.6-sol is flagged too: some of its cost is known, so it keeps it.
+      summary.daily = [
+        {
+          date: "2024-01-01",
+          ...cost,
+          totalCost: testMoney(8),
+          modelsUsed: [],
+          projectBreakdowns: [],
+          agentBreakdowns: [],
+          branchBreakdowns: [],
+          machineBreakdowns: [],
+          modelBreakdowns: ["group", "gpt-5.6-sol"].map((modelName) => ({
+            ...cost,
+            modelName,
+            cost: testMoney(0),
+            unpriced: true,
+          })),
+        },
+      ];
       usage.summary = summary;
       usage.toggles.attribution.groupBy = "model";
       usage.toggles.attribution.view = view;
       const component = mountPanel();
       await tick();
 
-      const amounts = [...document.querySelectorAll(rowSelector)].map((row) =>
-        row.querySelector(costSelector)!.textContent!.trim(),
-      );
-      expect(amounts).toEqual([formatMoney(testMoney(8)), "Unpriced", formatMoney(testMoney(0))]);
+      expect(amounts(rowSelector, costSelector)).toEqual([
+        formatMoney(testMoney(8)),
+        "Unpriced",
+        formatMoney(testMoney(0)),
+      ]);
       if (view === "list") {
         const unpriced = document.querySelectorAll(rowSelector)[1]!;
         expect(unpriced.querySelector(".list-pct")!.textContent!.trim()).toBe("");
@@ -1079,4 +1107,65 @@ describe("AttributionPanel unpriced models", () => {
       await unmount(component);
     },
   );
+
+  it.each(["project", "agent", "branch"] as const)(
+    "reads Unpriced for a zero-cost unpriced %s row",
+    async (groupBy) => {
+      const summary = summaryWithAgents([]);
+      const rows = [
+        { ...cost, cost: testMoney(12) },
+        { ...cost, cost: testMoney(0), unpriced: true },
+      ];
+      summary.projectTotals = rows.map((row, i) => ({
+        ...row,
+        project_key: `p${i}`,
+        project: `p${i}`,
+      }));
+      summary.agentTotals = rows.map((row, i) => ({ ...row, agent: `a${i}` }));
+      summary.branchTotals = rows.map((row, i) => ({
+        ...row,
+        project_key: "p",
+        project: "p",
+        branch: `b${i}`,
+      }));
+      usage.summary = summary;
+      usage.toggles.attribution.groupBy = groupBy;
+      usage.toggles.attribution.view = "list";
+      const component = mountPanel();
+      await tick();
+
+      expect(amounts(".list-row", ".list-cost")).toEqual([formatMoney(testMoney(12)), "Unpriced"]);
+      await unmount(component);
+    },
+  );
+
+  it("reads Unpriced for a zero-cost unpriced session in an opened project", async () => {
+    usage.summary = summaryWithDuplicateProjectLabels();
+    const session = {
+      ...cost,
+      agent: "claude",
+      project: "demo",
+      startedAt: "2024-01-01T00:00:00Z",
+      totalTokens: 60,
+    };
+    usageServiceMocks.getApiV1UsageTopSessions.mockResolvedValue([
+      { ...session, sessionId: "known", displayName: "Known", cost: testMoney(8) },
+      {
+        ...session,
+        sessionId: "missing",
+        displayName: "Missing",
+        cost: testMoney(0),
+        unpriced: true,
+      },
+    ]);
+    usage.toggles.attribution.groupBy = "project";
+    usage.toggles.attribution.view = "list";
+    const component = mountPanel();
+    await tick();
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() =>
+      expect(amounts(".list-row", ".list-cost")).toEqual([formatMoney(testMoney(8)), "Unpriced"]),
+    );
+    await unmount(component);
+  });
 });

@@ -119,6 +119,7 @@
           id,
           label: zoomRowText(row, zoomRows).label,
           value: isTokenMode ? sumSelectedTokens(row, usage.selectedTokenTypes) : row.cost.microdollars,
+          unpriced: row.unpriced,
         };
       });
     } else if (groupBy === "project") {
@@ -129,9 +130,15 @@
         value: isTokenMode
           ? sumSelectedTokens(p, usage.selectedTokenTypes)
           : p.cost.microdollars,
+        unpriced: p.unpriced,
       }));
     } else if (groupBy === "model") {
-      const unpriced = new Set(s!.unpricedModels);
+      // Day rows carry the group names shown here; unpricedModels has raw names.
+      const unpriced = new Set(
+        s!.daily.flatMap((day) =>
+          (day.modelBreakdowns ?? []).filter((b) => b.unpriced).map((b) => b.modelName),
+        ),
+      );
       items = s!.modelTotals.map((total) => {
         // In cost mode a tokenless row with a reported cost keeps its cost:
         // another agent can report only a dollar total under the same model
@@ -146,11 +153,8 @@
           value: isTokenMode
             ? sumSelectedTokens(total, usage.selectedTokenTypes)
             : total.cost.microdollars,
-          placeholder: planOnly
-            ? m.plan_usage_title()
-            : !isTokenMode && total.cost.microdollars === 0 && unpriced.has(total.model)
-              ? m.usage_unpriced()
-              : undefined,
+          placeholder: planOnly ? m.plan_usage_title() : undefined,
+          unpriced: unpriced.has(total.model),
         };
       });
     } else if (groupBy === "branch") {
@@ -165,6 +169,7 @@
         value: isTokenMode
           ? sumSelectedTokens(b, usage.selectedTokenTypes)
           : b.cost.microdollars,
+        unpriced: b.unpriced,
       }));
       const attributed = items.reduce((sum, item) => sum + item.value, 0);
       const total = isTokenMode
@@ -186,6 +191,7 @@
         value: isTokenMode
           ? sumSelectedTokens(a, usage.selectedTokenTypes)
           : a.cost.microdollars,
+        unpriced: a.unpriced,
       }));
     }
 
@@ -233,6 +239,7 @@
     label: string;
     value: number;
     placeholder?: string;
+    unpriced?: boolean;
     selectable?: boolean;
   }
 
@@ -247,6 +254,7 @@
         id: OTHER_ID,
         label: m.shared_other(),
         value: omitted.reduce((sum, item) => sum + item.value, 0),
+        unpriced: omitted.some((item) => item.unpriced),
         selectable: false,
       },
       ...unattributed,
@@ -270,7 +278,10 @@
         zoomedProject ? styleMap.get(zoomedProject.key) : styleMap.get(d.id),
       ),
       pct: total > 0 ? d.value / total : 0,
-      placeholder: d.placeholder,
+      // Zero cost with a missing price is unknown, not free.
+      placeholder:
+        d.placeholder ??
+        (!isTokenMode && d.value === 0 && d.unpriced ? m.usage_unpriced() : undefined),
       selectable: d.selectable ?? true,
     }));
   });
