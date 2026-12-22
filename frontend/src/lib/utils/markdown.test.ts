@@ -149,7 +149,8 @@ describe("renderMarkdown", () => {
     });
 
     it("preserves literal break tags and line breaks in a script inside details", () => {
-      const source = '<details><summary>x</summary>\n<script>\nconst x = "<br>";\n</script>\n</details>';
+      const source =
+        '<details><summary>x</summary>\n<script>\nconst x = "<br>";\n</script>\n</details>';
       const dom = parseHTML(renderMarkdown(source));
       expect(dom.querySelector("pre code")?.textContent).toBe(source);
     });
@@ -162,6 +163,15 @@ describe("renderMarkdown", () => {
       expect(dom.querySelector("details summary")?.textContent).toBe("More");
       expect(dom.querySelector("details")?.textContent).toBe("More" + source);
       expect(dom.querySelector("b, script")).toBeNull();
+    });
+
+    it("keeps a disclosure that follows a literal element interactive", () => {
+      const dom = parseHTML(
+        renderMarkdown("<div>Hello</div>\n<details><summary>More</summary>\nText\n</details>"),
+      );
+      expect(dom.querySelector("details summary")?.textContent).toBe("More");
+      expect(dom.querySelector("div")).toBeNull();
+      expect(dom.querySelector("pre code")?.textContent).toBe("<div>Hello</div>");
     });
 
     it("shows entities as typed in tags inside a paragraph", () => {

@@ -919,7 +919,33 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
-const LITERAL_TAG = /(<\/?(?:img|details|summary|p|br)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)|<[^<>]*/gi;
+const LITERAL_TAG =
+  /(<\/?(?:img|details|summary|p|br)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)|<[^<>]*/gi;
+
+function showLiteralTags(raw: string): string {
+  return raw.replace(LITERAL_TAG, (match, kept) => kept ?? escapeHTML(match));
+}
+
+// Offset of the first disclosure that follows the preceding elements rather than
+// sitting inside one of them.
+function disclosureAfterElements(raw: string): number | undefined {
+  const template = document.createElement("template");
+  for (const match of raw.matchAll(/^ {0,3}<details(?=[\s>])/gim)) {
+    template.innerHTML = raw.slice(0, match.index) + "<details>";
+    if (match.index && template.content.lastElementChild?.tagName === "DETAILS") {
+      return match.index;
+    }
+  }
+  return undefined;
+}
+
+// A literal block shows as source, but a disclosure following it stays interactive.
+function renderHtmlBlock(raw: string, shown = showLiteralTags(raw)): string {
+  if (!shown.trimStart().startsWith("&lt;") && !/^\s*<(script|style)\b/im.test(raw)) return shown;
+  const split = disclosureAfterElements(raw);
+  if (split === undefined) return renderSourceBlock(raw.trimEnd());
+  return renderSourceBlock(raw.slice(0, split).trimEnd()) + renderHtmlBlock(raw.slice(split));
+}
 
 function toEscapedTextToken(raw: string): MarkdownToken {
   return {
@@ -957,17 +983,12 @@ function escapeTokenValue(value: unknown): unknown {
 
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
   if (token.type === "html") {
-    const shown = token.raw.replace(LITERAL_TAG, (match, kept) => kept ?? escapeHTML(match));
+    const shown = showLiteralTags(token.raw);
     if (shown === token.raw) return token;
     if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
       return toEscapedTextToken(token.raw);
     }
-    return {
-      ...token,
-      text: shown.trimStart().startsWith("&lt;") || /^\s*<(script|style)\b/im.test(token.raw)
-        ? renderSourceBlock(token.raw.trimEnd())
-        : shown,
-    };
+    return { ...token, text: renderHtmlBlock(token.raw, shown) };
   }
 
   // Marked passes text inside inline script and code tags through unescaped.
