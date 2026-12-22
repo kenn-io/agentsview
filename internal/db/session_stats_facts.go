@@ -378,7 +378,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		return err
 	}
 	for _, id := range rootPeers {
-		facts[id].cache = rootFacts[id].cache
+		facts.session(id).cache = rootFacts.session(id).cache
 	}
 	return nil
 }
