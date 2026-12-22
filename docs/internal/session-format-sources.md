@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # Session Format Source Inventory
@@ -6772,6 +6772,18 @@ schemas keep their existing ordering behavior.
   that gptme removes before sending the model to the API. Agentsview strips
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
+- **Tool output:** gptme writes tool output as `system` messages; its only
+  roles are `system`, `user`, and `assistant`. Injected `system` messages can
+  carry `pinned`, `hide`, or `ui_only`, each written only when true. Agentsview
+  skips `system` messages with any of these flags and stores the rest as tool
+  output, including notices gptme leaves unmarked. Verified 2026-12-22 against
+  gptme commit `e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5`:
+  [roles](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L563),
+  [flags](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L658-L679),
+  and
+  [tool results](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/tools/base.py#L1043).
+  Parser data version 241 reparses unchanged gptme sources in place to import
+  this output without changing source or session identities.
 - **Agentsview:** `internal/parser/gptme.go` and
   `internal/parser/gptme_provider.go`.
 
