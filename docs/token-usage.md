@@ -870,9 +870,14 @@ Until the next reported charge, in sessions with an added estimate:
   previous reported total. If a later total is lower, the earlier amounts are
   reduced to match it.
 - Models split each increase by how much Copilot's recorded charge for each
-  model grew, or evenly if none grew or it recorded none.
+  model grew. A usage row without a recorded model charge is weighted by its
+  token count instead: input, output, cache read, and cache write. If every
+  weight is zero, the split is even.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.
+- If a later reply's model has no price, session usage shows no cost and lists
+  the unpriced model, while daily usage still shows the billed amount. This
+  lasts until the next reported charge or until the model is priced.
 
 If the latest charge came without per-model token usage, AgentsView can't tie it
 to specific work. It shows that charge as the session's cost and adds nothing
