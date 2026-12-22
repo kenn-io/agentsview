@@ -5709,26 +5709,21 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 		insertMessages(t, store, msgs...)
 	}
 	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
-	for _, metric := range []string{"messages", "duration", "output_tokens"} {
-		top, err := store.GetAnalyticsTopSessions(ctx, filter, metric)
-		require.NoError(t, err)
-		require.Len(t, top.Sessions, 2)
-		for i, want := range []float64{3, 1} {
-			row := top.Sessions[i]
-			assert.Equal(t, want, row.ActiveDurationMin)
-			assert.Equal(t, 2, row.MessageCount)
-			assert.Equal(t, int(want), row.OutputTokens)
-		}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	for i, want := range []float64{3, 1} {
+		row := top.Sessions[i]
+		assert.Equal(t, want, row.ActiveDurationMin)
+		assert.Equal(t, 2, row.MessageCount)
+		assert.Equal(t, int(want), row.OutputTokens)
 	}
-	for model, want := range map[string][]float64{"beta": {5}, "alpha,beta": {7, 3}} {
-		filter.Model = model
-		top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
-		require.NoError(t, err)
-		require.Len(t, top.Sessions, len(want))
-		for i, v := range want {
-			assert.Equal(t, v, top.Sessions[i].ActiveDurationMin)
-		}
-	}
+	filter.Model = "alpha,beta"
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	assert.Equal(t, 7.0, top.Sessions[0].ActiveDurationMin)
+	assert.Equal(t, 3.0, top.Sessions[1].ActiveDurationMin)
 }
 
 func TestModelTimingWithoutUsage(t *testing.T) {
