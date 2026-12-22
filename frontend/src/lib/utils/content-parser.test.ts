@@ -1568,7 +1568,16 @@ describe("transcript markers", () => {
     expect(parseContent(text).map((s) => s.type)).toEqual([close.toLowerCase(), "tool", "code"]);
   });
 
-  it.each(["Read more", "Edit on GitHub", "Task force"])(
+  it("ends Bash at a CRLF blank line before a fence", () => {
+    const text = "[Bash]\r\n$ pwd\r\n\r\n~~~txt\r\nexample\r\n~~~\r\nNext.";
+    expect(parseContent(text)).toMatchObject([
+      { type: "tool", label: "Bash", content: "$ pwd" },
+      { type: "code", content: "example\r\n" },
+      { type: "text", content: "\nNext." },
+    ]);
+  });
+
+  it.each(["Read more", "Edit on GitHub", "Task force", "Find: examples"])(
     "keeps the %s link before Bash",
     (caption) => {
       const prose = `[${caption}](https://example.org/guide) explains this.`;

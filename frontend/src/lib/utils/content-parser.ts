@@ -218,7 +218,7 @@ const TOOL_ALIASES: Record<string, string> = {
 };
 
 const TOOL_RE = new RegExp(
-  String.raw`\[(${TOOL_NAMES})\b(?!(?!:)[^\n]*\][(:\[])([^\]]*)\]([\s\S]*?)(?=\n\[|\n\n|$)`,
+  String.raw`\[(${TOOL_NAMES})\b(?!(?:[^\[\]\n]|\[[^\]\n]*\])*\][(:\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
   "g",
 );
 
