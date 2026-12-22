@@ -187,7 +187,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (ParsedToolCall
 	case "webSearch":
 		call.ToolName, call.Category = "web_search", "Tool"
 		call.InputJSON = codexCloudJSON(map[string]string{"query": item.Query})
-		call.Rendering = codexCloudMarker(formatToolHeader("Tool", call.ToolName), item.Query)
+		call.Rendering = codexToolMarker(formatToolHeader("Tool", call.ToolName), item.Query)
 	case "functionCallOutput":
 		call.ToolName = firstNonEmpty(item.Name, item.Type)
 		call.Category = NormalizeToolCategory(call.ToolName)
@@ -226,14 +226,6 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (ParsedToolCall
 		call.InputJSON = "{}"
 	}
 	return call, result
-}
-
-// codexCloudMarker puts detail on the line after a tool marker header.
-func codexCloudMarker(header, detail string) string {
-	if strings.TrimSpace(detail) == "" {
-		return header
-	}
-	return header + "\n" + detail
 }
 
 func codexCloudNote(text string, ts time.Time) ParsedMessage {

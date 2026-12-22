@@ -1,7 +1,7 @@
 {
   "version": 244,
   "bump": true,
-  "digest": "ddec65ab630639e2c54b7af97345905ae05eb5253ed3e5a7be9c5f877612aa63",
+  "digest": "481f26fc948b7f4218f3de64ca7ee31e7f7a1a2968762799325b5db1b224d11c",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -82,6 +82,7 @@
       "2026/12/01/rollout-2026-12-01T10-00-00-0198c0de-0000-7000-8000-00000000c0de.jsonl": "b8b7b0b28586c0a2c6979335b40c6bdf35c2144637da49de0748fed181797439",
       "2026/12/13/rollout-2026-12-13T10-00-00-0198c0de-0000-7000-8000-000000000225.jsonl": "8184927907c5b9b002916023c0faeb1906288f7518778cdfd058fc20b302e403",
       "2026/12/21/rollout-2026-12-21T00-00-00-12345678-1234-4234-8234-123456789abc.jsonl": "78392a39b293ff033da9e7888b699f6488f9c064c0f5729cfb0c752073f33b22",
+      "2026/12/21/rollout-2026-12-21T01-00-00-12345678-1234-4234-8234-123456789abd.jsonl": "5d08c382a8061f58797d53b72913ac7f5a3704361eedfc03f36697e9fbf2f187",
       "experiment/case/.codex-run-v1-fixture/sessions/2026/01/01/rollout-2026-01-01T10-00-00-77777777-7777-4777-8777-777777777777.jsonl": "275b260de063c554d8e1ded9d548b4a091e3e2689f11085c8647a259f42a3ddc",
       "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c"
     },
@@ -146,13 +147,14 @@
       "v2/parent-v2/log.jsonl": "7e1f9a153d851c5c603a8fac147529fdaedc4f55deb91784d3610b4ef810f37d"
     },
     "gemini": {
-      "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d"
+      "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
+      "tmp/project/chats/session-2026-06-20T12-00-errors.json": "12c8a084dea48be2bf34e773ffc989ea5980113a6117131bc0a00c48d86627d4"
     },
     "goose": {
       "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9"
     },
     "gptme": {
-      "2026-06-13-write-hello-world/conversation.jsonl": "7028a16179c441eb43b20eb80e041669a7dde605a49730da6482a6c9f0e30792"
+      "2026-06-13-shell-output/conversation.jsonl": "07d91c1103875507aa12b3c3fd25c256fd182f5213ae16f5e8ee448202107dae"
     },
     "grok": {
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"
@@ -188,7 +190,7 @@
       "wd_agentsview_e901f41e2366/conv-3fac68340656963a67a35ba9/agents/main/wire.jsonl": "20d57e151e895449cd470b60c23d48bbc3f77cd7d119dea3733a1680062924d3"
     },
     "kiro": {
-      "data.sqlite3": "3545705cff755d31f642e8f565f7c072e0d67d9f764ed62d6388c2f5972aa7a6",
+      "data.sqlite3": "9065f5fff8fe3b7338ae50414274f8ed934748c7b6396114b401d599a47b8f42",
       "session.jsonl": "d0f68983ebcc3a4c3c597170c74466375023cdf37c70ad23782c182fdf8bbc19"
     },
     "kiro-ide": {
@@ -249,6 +251,7 @@
     },
     "pi": {
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
+      "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"
     },
@@ -280,7 +283,9 @@
       "project/11111111-1111-4111-8111-111111111111.jsonl": "dc5e79ea96a5f5eb611a7765ff1271c777e135bce0499c7739862bde14ddd746"
     },
     "qwen": {
-      "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4"
+      "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4",
+      "project/chats/session-error.jsonl": "b0950b0ca570b1c443321fd8b79aeb432672051512d800856325385e0803c90a",
+      "project/chats/session-tools.jsonl": "8d3a58397a930a3ef7a819b300d51d098607efd63a05d5f7ff8003fa806f0d9f"
     },
     "qwenpaw": {
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"
@@ -324,8 +329,7 @@
       "workspaceStorage/workspace-hash/state.vscdb#session-1": "c41a7a7a052d06c18677d08458cac9ef18b7d050f6b0cd292cbbe36d599e575c"
     },
     "workbuddy": {
-      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6",
-      "proj/22222222-2222-4222-8222-222222222222.jsonl": "875e8b3b05913b0d233a778fb5a6ba81e07f393602b1fb81ecf70c95ad152499"
+      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6"
     },
     "zcode": {
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
