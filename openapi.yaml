@@ -9245,6 +9245,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Whether automatic update checks are turned off
+          type: boolean
         disabled_agents:
           items:
             type: string
@@ -9325,6 +9328,7 @@ components:
         - sync_include_cwd_prefixes
         - result_content_blocked_categories
         - tool_result_images
+        - disable_update_check
         - insight_default_agent
         - recall_extract
         - require_auth
@@ -9353,6 +9357,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Turns automatic update checks off or on
+          type: boolean
         disabled_agents:
           items:
             type: string

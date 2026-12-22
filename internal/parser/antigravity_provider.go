@@ -783,3 +783,20 @@ func antigravityProviderCapabilities() Capabilities {
 		},
 	}
 }
+
+// AntigravitySessionEntry reports whether a home entry holds session data.
+func AntigravitySessionEntry(agent AgentType, name string, dir bool) bool {
+	spec := antigravityContainerSpec
+	if agent == AgentAntigravityCLI {
+		spec = antigravityCLIContainerSpec
+	}
+	if !slices.Contains(spec.SessionRootEntries, name) {
+		return false
+	}
+	switch name {
+	case AntigravitySummariesDBName, AntigravitySummariesDBName + "-wal", AntigravitySummariesDBName + "-shm", "history.jsonl":
+		return !dir
+	default:
+		return dir
+	}
+}
