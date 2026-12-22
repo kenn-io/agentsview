@@ -18,11 +18,12 @@ type GenerateRequest struct {
 	Type           string
 	DateFrom       string
 	DateTo         string
+	Timezone       string
 	Project        string
 	Prompt         string
 	SessionID      string
 	AutomatedScope string
-	Summary        *RangeSummary // non-nil only for multi-day ranges
+	Summary        *RangeSummary // optional activity summary for the requested days
 	// MaxPromptBytes caps the prompt for agents that take it as one
 	// command-line argument; zero means no cap.
 	MaxPromptBytes int
@@ -58,6 +59,7 @@ func buildPrompt(
 	filter := db.SessionFilter{
 		DateFrom:       req.DateFrom,
 		DateTo:         req.DateTo,
+		Timezone:       req.Timezone,
 		Limit:          maxSessions + 1,
 		AutomatedScope: automatedScope,
 	}

@@ -280,6 +280,7 @@ func (s *Server) humaGenerateInsight(
 			Type:           req.Type,
 			DateFrom:       req.DateFrom,
 			DateTo:         req.DateTo,
+			Timezone:       req.Timezone,
 			Project:        req.Project,
 			Prompt:         req.Prompt,
 			SessionID:      req.SessionID,
@@ -560,9 +561,7 @@ func insightStringValue(s *string) string {
 // shows rather than a UTC-shifted one. It applies the same automated-session
 // scope as BuildPrompt's session list so the summary reflects the same work the
 // prompt focuses on. Both use session activity windows instead of start dates,
-// including the latest-message fallback for open sessions. The report resolves
-// its bounds in the requested timezone, so it remains a range-level overview
-// rather than a row-for-row mirror of BuildPrompt's UTC calendar-date filter.
+// including the latest-message fallback for open sessions.
 func (s *Server) activityRangeSummary(
 	ctx context.Context, req generateInsightRequest,
 ) (*insight.RangeSummary, error) {
