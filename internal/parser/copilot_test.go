@@ -1362,10 +1362,11 @@ func TestCopilotResumedCharges(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000}}`, reply)
 		_, _, rows := parseCopilotFull(t, path, "local")
 		require.Len(t, rows, 3)
-		for i, want := range []int64{20000, 60000, 0} {
-			require.NotNil(t, rows[i].Cost)
-			assert.Equal(t, want, rows[i].Cost.Microdollars)
-		}
+		assert.Nil(t, rows[0].Cost)
+		assert.Nil(t, rows[1].Cost)
+		require.NotNil(t, rows[2].Cost)
+		assert.Equal(t, int64(80000), rows[2].Cost.Microdollars)
+		assert.Equal(t, copilotReportedCostSource, rows[2].CostSource)
 	})
 	t.Run("model increases", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000,"modelMetrics":{"a":{"totalNanoAiu":5000000000,"usage":{"outputTokens":3}},"z":{"totalNanoAiu":7000000000,"usage":{"outputTokens":1}}}}}`, reply)
@@ -1377,10 +1378,12 @@ func TestCopilotResumedCharges(t *testing.T) {
 		assert.Equal(t, int64(10000), rows[3].Cost.Microdollars)
 	})
 	t.Run("no model rows", func(t *testing.T) {
-		path := writeCopilotJSONL(t, start, `{"type":"session.shutdown","data":{"totalNanoAiu":90000000}}`, reply)
+		path := writeCopilotJSONL(t, start, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000}}`, reply)
 		_, msgs, rows := parseCopilotFull(t, path, "local")
 		require.Len(t, rows, 1)
-		assert.Nil(t, rows[0].Cost)
+		require.NotNil(t, rows[0].Cost)
+		assert.Equal(t, int64(120000), rows[0].Cost.Microdollars)
+		assert.Equal(t, copilotReportedCostSource, rows[0].CostSource)
 		assert.NotEmpty(t, msgs[0].TokenUsage)
 	})
 	t.Run("input only after shutdown output", func(t *testing.T) {
@@ -1421,6 +1424,41 @@ func TestCopilotResumedChargeOwnership(t *testing.T) {
 				reported = reported || row.CostSource == copilotReportedCostSource
 			}
 			assert.True(t, reported)
+		})
+	}
+}
+
+func TestCopilotShutdownMissingOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent, metrics string
+	}{
+		{"subagent", "worker", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}}`},
+		{"missing model", "", `"other":{"usage":{"inputTokens":10}}`},
+		{"model aliases", "", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}},"claude-sonnet-4-5":{"usage":{"inputTokens":5}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeCopilotJSONL(t,
+				`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"missing"}}`,
+				`{"type":"user.message","data":{"content":"Hello"}}`,
+				`{"type":"subagent.started","agentId":"worker","data":{"toolCallId":"launch"}}`,
+				fmt.Sprintf(`{"type":"assistant.message","agentId":%q,"data":{"content":"reply","model":"claude-sonnet-4.5","outputTokens":100}}`, tc.agent),
+				fmt.Sprintf(`{"type":"session.shutdown","data":{"modelMetrics":{%s}}}`, tc.metrics),
+			)
+			results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			assert.Equal(t, 100, results[0].Session.TotalOutputTokens)
+			var output int
+			for _, row := range results[0].UsageEvents {
+				if row.Model == "claude-sonnet-4-5" {
+					output += row.OutputTokens
+				}
+			}
+			assert.Equal(t, 100, output)
+			if tc.agent != "" {
+				require.Len(t, results, 2)
+				assert.Zero(t, results[1].Session.TotalOutputTokens)
+			}
 		})
 	}
 }

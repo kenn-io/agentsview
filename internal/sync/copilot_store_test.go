@@ -465,3 +465,17 @@ func TestCopilotShutdownOutputAcrossReports(t *testing.T) {
 	require.Len(t, top.Sessions, 1)
 	assert.Equal(t, 7150, top.Sessions[0].OutputTokens)
 }
+
+func TestCopilotResumedCostInputOnly(t *testing.T) {
+	t.Parallel()
+	archive, _, _ := syncCopilotTranscript(t, []byte(`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}
+{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Hello"}}
+{"type":"assistant.message","timestamp":"2026-09-01T10:00:02Z","data":{"content":"First","model":"claude-sonnet-4.6","outputTokens":10000}}
+{"type":"session.shutdown","timestamp":"2026-09-01T10:00:03Z","data":{"totalNanoAiu":15000000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":10}}}}}
+{"type":"assistant.message","timestamp":"2026-09-02T10:00:01Z","data":{"content":"Later","model":"claude-sonnet-4.6","outputTokens":100}}
+`))
+	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-09-01", To: "2026-09-02", Agent: "copilot"})
+	require.NoError(t, err)
+	assert.Equal(t, 10100, daily.Totals.OutputTokens)
+	assert.Equal(t, int64(151500), daily.Totals.TotalCost.Microdollars)
+}

@@ -59,7 +59,6 @@ type copilotCharge struct {
 type copilotSessionBuilder struct {
 	charges                  []copilotCharge
 	shutdownWeights          []*int64
-	chargedMessages          int
 	pendingSkills            []SkillInvocation
 	children                 map[string]*copilotSessionBuilder
 	skillCompleteEvents      map[string]string
@@ -451,7 +450,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 	if hasReportedCost {
 		b.clearReportedCost()
 		b.receiptAfterReportedCost = false
-		b.chargedMessages = len(b.messages)
 	}
 
 	occurredAt := timeString(ts, b.startedAt)
@@ -472,11 +470,29 @@ func (b *copilotSessionBuilder) handleShutdown(
 			return true
 		},
 	)
-	if slices.ContainsFunc(events, func(e ParsedUsageEvent) bool { return e.OutputTokens > 0 }) {
-		// Transcript order identifies covered messages even without timestamps.
-		b.shutdownCoveredMessages = len(b.messages)
+	if len(events) > 0 {
+		// Shutdown totals include subagents. Fill missing output once per
+		// normalized model, even if the shutdown lists multiple aliases.
+		output := make(map[string]int)
+		b.coverReplies(output)
 		for _, child := range b.children {
-			child.shutdownCoveredMessages = len(child.messages)
+			child.coverReplies(output)
+		}
+		for _, event := range events {
+			if event.OutputTokens > 0 {
+				delete(output, event.Model)
+			}
+		}
+		for i, event := range events {
+			if tokens := output[event.Model]; tokens > 0 {
+				events[i].OutputTokens = tokens
+				delete(output, event.Model)
+			}
+		}
+		for model, tokens := range output {
+			events = append(events, ParsedUsageEvent{
+				Source: "shutdown", Model: model, OccurredAt: occurredAt, OutputTokens: tokens,
+			})
 		}
 	}
 	sort.Slice(events, func(i, j int) bool {
@@ -499,10 +515,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 			})
 		}
 		cost := copilotCost(totalNanoAiu.Int())
-		if n := len(b.charges); n > 0 {
-			previous := b.charges[n-1]
-			hasModels = hasModels || (previous.hasModels && previous.total == cost)
-		}
 		b.charges = append(b.charges, copilotCharge{
 			end: len(b.usageEvents) + len(events), total: cost, hasModels: hasModels,
 		})
@@ -518,8 +530,17 @@ func (b *copilotSessionBuilder) handleShutdown(
 	b.usageEvents = append(b.usageEvents, events...)
 }
 
-func (b *copilotSessionBuilder) repliedAfterCharge() bool {
-	return slices.ContainsFunc(b.messages[b.chargedMessages:], func(m ParsedMessage) bool {
+func (b *copilotSessionBuilder) coverReplies(output map[string]int) {
+	for _, m := range b.messages[b.shutdownCoveredMessages:] {
+		if m.Role == RoleAssistant && m.OutputTokens > 0 {
+			output[m.Model] += m.OutputTokens
+		}
+	}
+	b.shutdownCoveredMessages = len(b.messages)
+}
+
+func (b *copilotSessionBuilder) hasUncoveredReply() bool {
+	return slices.ContainsFunc(b.messages[b.shutdownCoveredMessages:], func(m ParsedMessage) bool {
 		return m.Role == RoleAssistant && m.OutputTokens > 0
 	})
 }
@@ -527,10 +548,6 @@ func (b *copilotSessionBuilder) repliedAfterCharge() bool {
 // A resumed session needs row costs so later replies can still be priced.
 // Work backward because a later cumulative bill can correct an earlier one.
 func (b *copilotSessionBuilder) settleCoveredRows() {
-	if !b.charges[len(b.charges)-1].hasModels {
-		b.clearReportedCost()
-		return
-	}
 	// Model totals are cumulative too. Only their increases weight this bill.
 	last := make(map[string]int64)
 	weights := make([]money.Money, len(b.shutdownWeights))
@@ -879,8 +896,11 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 			b.clearReportedCost()
 		}
 		b.applyRequests(requests)
-	} else if len(b.charges) > 0 && (b.repliedAfterCharge() || len(b.usageEvents) > b.charges[len(b.charges)-1].end) {
-		b.settleCoveredRows()
+	} else if len(b.charges) > 0 {
+		latest := b.charges[len(b.charges)-1]
+		if latest.hasModels && (len(b.usageEvents) > latest.end || b.hasUncoveredReply()) {
+			b.settleCoveredRows()
+		}
 	}
 	if len(requests) == 0 || len(b.children) == 0 {
 		b.applyMessageUsageFallback()
