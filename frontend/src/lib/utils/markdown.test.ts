@@ -177,6 +177,16 @@ describe("renderMarkdown", () => {
       expect(dom.querySelector("p")?.textContent).toBe('<a href="x"></a>');
     });
 
+    it("keeps paragraph text after a quoted less-than sign", () => {
+      const dom = parseHTML(renderMarkdown('<p title="a < b">Hello world</p>'));
+      expect(dom.querySelector("p")?.textContent).toBe("Hello world");
+    });
+
+    it("keeps inline images with quoted tags in alt text", () => {
+      const dom = parseHTML(renderMarkdown('See <img src="x" alt="Use <span>"> now'));
+      expect(dom.querySelector("img")?.getAttribute("alt")).toBe("Use <span>");
+    });
+
     it("renders formatting blocks even with tag names in attributes", () => {
       const details = '<details title="Use <span>"><summary>More</summary>Text</details>';
       const dom = parseHTML(renderMarkdown(details));

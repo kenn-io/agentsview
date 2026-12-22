@@ -919,7 +919,7 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
-const LITERAL_TAG = /<(?!\/?(?:img|details|summary|p|br)(?=[\s/>]))[^<>]*/gi;
+const LITERAL_TAG = /(<\/?(?:img|details|summary|p|br)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)|<[^<>]*/gi;
 
 function toEscapedTextToken(raw: string): MarkdownToken {
   return {
@@ -957,7 +957,7 @@ function escapeTokenValue(value: unknown): unknown {
 
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
   if (token.type === "html") {
-    const shown = token.raw.replace(LITERAL_TAG, escapeHTML);
+    const shown = token.raw.replace(LITERAL_TAG, (match, kept) => kept ?? escapeHTML(match));
     if (shown === token.raw) return token;
     if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
       return toEscapedTextToken(token.raw);
