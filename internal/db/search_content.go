@@ -1667,7 +1667,7 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
 // SearchRebuildReason says why search is unavailable while the index rebuilds.
-const SearchRebuildReason = "AgentsView is rebuilding its search index after an upgrade, which can take several minutes"
+const SearchRebuildReason = "AgentsView is rebuilding its search index, which can take several minutes"
 
 // ErrSearchRebuilding means search will work again once the pending index
 // rebuild finishes.
