@@ -1105,8 +1105,9 @@ fixtures retain this field; missing identities remain source-local.
   normal tool result with no status or agent link. JSON results keep their
   existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
   Open Interpreter sources in place. The corpus uses synthetic text.
-  `TestParseCodexSession_FunctionCalls` and
-  `TestCodexRefusedLaunchUpgradeReparsesInPlace` cover this behavior.
+  `TestParseCodexSession_FunctionCalls` covers the stored results, and
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` checks which agents
+  version 240 reparses.
 
 - **Code-mode waits (checked 2026-11-03 at
   `b34808060a51e98b8cb3dcf77824703757737cda`):** The pinned
