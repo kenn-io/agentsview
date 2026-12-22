@@ -1815,8 +1815,8 @@ type openCodeToolData struct {
 // openCodeToolState holds the nested state of a tool call.
 type openCodeToolState struct {
 	Input    jsontext.Value `json:"input"`
-	Output   string         `json:"output"`
-	Error    string         `json:"error"`
+	Output   jsontext.Value `json:"output"`
+	Error    jsontext.Value `json:"error"`
 	Metadata jsontext.Value `json:"metadata"`
 	Status   string         `json:"status"`
 	Time     struct {
@@ -1894,9 +1894,10 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	}
 
 	terminal := stateValid && (state.Status == "completed" || state.Status == "error")
-	content := state.Output
-	if state.Error != "" {
-		content = state.Error
+	content := gjson.ParseBytes(state.Output).Str
+	errorText := gjson.ParseBytes(state.Error).Str
+	if errorText != "" {
+		content = errorText
 	}
 	status := "completed"
 	if state.Status == "error" || isFailure {
@@ -1908,8 +1909,8 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	if interrupted {
 		if output := gjson.GetBytes(state.Metadata, "output").Str; output != "" {
 			content = output
-			if state.Error != "" {
-				content += "\n" + state.Error
+			if errorText != "" {
+				content += "\n" + errorText
 			}
 		}
 	}

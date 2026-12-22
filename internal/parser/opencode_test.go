@@ -1478,6 +1478,18 @@ func TestParseOpenCodeDB_ToolResults(t *testing.T) {
 	}
 }
 
+func TestOpenCodeStructuredToolResult(t *testing.T) {
+	for _, field := range []string{`"output":{}`, `"error":{"message":"failed"}`} {
+		data := `{"tool":"bash","state":{"status":"completed","input":{"command":"build"},"metadata":{"exit":1},"time":{"start":1000,"end":2000},` + field + `}}`
+		call := extractOpenCodeToolCall(t.Context(), data, "")
+		assert.JSONEq(t, `{"command":"build"}`, call.InputJSON)
+		require.Len(t, call.ResultEvents, 2)
+		assert.Equal(t, time.UnixMilli(1000), call.ResultEvents[0].Timestamp)
+		assert.Equal(t, time.UnixMilli(2000), call.ResultEvents[1].Timestamp)
+		assert.Equal(t, "errored", call.ResultEvents[1].Status)
+	}
+}
+
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
