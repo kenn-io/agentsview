@@ -228,7 +228,7 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 		defer ticker.Stop()
 		var sourceTicks <-chan time.Time
 		// Check once even if a write happened just before the stream opened.
-		var checkedMtime int64
+		var checked os.FileInfo
 		for {
 			if sourcePath == "" {
 				sourceTicks = nil
@@ -240,11 +240,11 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 			case <-ctx.Done():
 				return
 			case <-sourceTicks:
-				mtime := StatMtime(sourcePath)
-				if mtime == 0 || mtime == checkedMtime {
+				info, err := os.Stat(sourcePath)
+				if err != nil || (checked != nil && info.Size() == checked.Size() && info.ModTime().Equal(checked.ModTime())) {
 					continue
 				}
-				checkedMtime = mtime
+				checked = info
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
 				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
 					log.Printf("watch sync error: %v", err)

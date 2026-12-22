@@ -701,8 +701,12 @@ func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 		assert.Equal(t, content, msgs[count-1].Content)
 	}
 	waitForReply(2, "reply")
+	path := filepath.Join(root, "project", "watched.jsonl")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
 	b.AddClaudeAssistant("2026-01-01T00:00:02Z", "second reply")
 	write()
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 	waitForReply(3, "second reply")
 	count, _, ok := database.GetSessionVersion(ctx, "other")
 	require.True(t, ok)
