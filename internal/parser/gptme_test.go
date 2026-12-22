@@ -260,8 +260,6 @@ func TestGptmeSystemOutput(t *testing.T) {
 		{"consecutive", `{"role":"user","content":"run jobs"}
 {"role":"system","content":"first"}
 {"role":"system","content":"second"}`, []string{"run jobs", "first", "second"}},
-		{"shell", `{"role":"user","content":"/shell ls"}
-{"role":"system","content":"hello.py"}`, []string{"/shell ls", "hello.py"}},
 		{"injected", `{"role":"system","content":"prompt","pinned":true}
 {"role":"user","content":"hi"}
 {"role":"system","content":"context","hide":true}
@@ -275,10 +273,6 @@ func TestGptmeSystemOutput(t *testing.T) {
 			require.Len(t, msgs, len(tc.want))
 			for i, content := range tc.want {
 				assert.Equal(t, content, msgs[i].Content)
-			}
-			if tc.name == "command" {
-				assert.Equal(t, RoleAssistant, msgs[2].Role)
-				assert.Equal(t, SourceSubtypeToolResult, msgs[2].SourceSubtype)
 			}
 		})
 	}

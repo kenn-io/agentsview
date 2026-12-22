@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,18 +15,40 @@ import (
 
 func TestGptmeModelUpgradeReparsesUnchangedSource(t *testing.T) {
 	t.Parallel()
-	const (
-		sessionID       = "gptme:2026-10-19-routed-model"
-		routedModel     = "openrouter/z-ai/glm-5.3-flash@z-ai"
-		wantModel       = "openrouter/z-ai/glm-5.3-flash"
-		previousVersion = 139
-	)
-	root := t.TempDir()
-	path := filepath.Join(root, "2026-10-19-routed-model", "conversation.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	const routedModel = "openrouter/z-ai/glm-5.3-flash@z-ai"
 	content := []byte(`{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00.000000"}
 {"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01.000000","metadata":{"model":"openrouter/z-ai/glm-5.3-flash@z-ai","usage":{"input_tokens":10,"output_tokens":2}}}
 `)
+	stale, repaired := upgradeGptmeArchive(t, 139, content, func(conn *sql.DB, sessionID string) {
+		_, err := conn.ExecContext(t.Context(), "UPDATE messages SET model = ? WHERE session_id = ? AND role = 'assistant'", routedModel, sessionID)
+		require.NoError(t, err)
+	})
+	require.Len(t, stale, 2)
+	assert.Equal(t, routedModel, stale[1].Model)
+	assert.Equal(t, "openrouter/z-ai/glm-5.3-flash", repaired[1].Model)
+}
+
+func TestGptmeToolOutputUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
+	content := []byte(`{"role":"user","content":"/shell ls"}
+{"role":"system","content":"hello.py"}
+`)
+	stale, repaired := upgradeGptmeArchive(t, 240, content, func(conn *sql.DB, sessionID string) {
+		_, err := conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND source_subtype = ?", sessionID, parser.SourceSubtypeToolResult)
+		require.NoError(t, err)
+	})
+	assert.Len(t, stale, 1)
+	assert.Equal(t, "hello.py", repaired[1].Content)
+	assert.Equal(t, parser.SourceSubtypeToolResult, repaired[1].SourceSubtype)
+}
+
+func upgradeGptmeArchive(t *testing.T, previousVersion int, content []byte, downgrade func(*sql.DB, string)) (stale, repaired []db.Message) {
+	t.Helper()
+	const name = "2026-10-19-upgrade"
+	const sessionID = "gptme:" + name
+	root := t.TempDir()
+	path := filepath.Join(root, name, "conversation.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, content, 0o600))
 	infoBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -46,28 +69,24 @@ func TestGptmeModelUpgradeReparsesUnchangedSource(t *testing.T) {
 	engine.Close()
 	require.NoError(t, database.Close())
 
-	// Model an archive written before normalization, without touching its source.
 	conn, err := sql.Open("sqlite3", archivePath)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "UPDATE messages SET model = ? WHERE session_id = ? AND role = 'assistant'", routedModel, sessionID)
-	require.NoError(t, err)
+	downgrade(conn, sessionID)
 	_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET data_version = ? WHERE id = ?", previousVersion, sessionID)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 139")
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", previousVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
 	assert.Equal(t, []parser.AgentType{parser.AgentGptme}, db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
-		"the model repair must reparse only gptme sources in place")
+		"the repair must reparse only gptme sources in place")
 	reopened, err := db.Open(t.Context(), archivePath)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	upgraded := NewEngine(t.Context(), reopened, config)
 	defer upgraded.Close()
-	stale, err := reopened.GetAllMessages(t.Context(), sessionID)
+	stale, err = reopened.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
-	require.Len(t, stale, 2)
-	require.Equal(t, routedModel, stale[1].Model)
 	require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced,
 		"the version bump must bypass freshness checks on unchanged sources")
 
@@ -81,7 +100,7 @@ func TestGptmeModelUpgradeReparsesUnchangedSource(t *testing.T) {
 	messages, err := reopened.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
-	assert.Equal(t, wantModel, messages[1].Model)
+
 	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), sessionID))
 	page, err := reopened.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
@@ -92,4 +111,6 @@ func TestGptmeModelUpgradeReparsesUnchangedSource(t *testing.T) {
 	unchanged, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, content, unchanged)
+	assert.Equal(t, 0, upgraded.SyncAll(t.Context(), nil).Synced, "the repaired source is fresh")
+	return stale, messages
 }
