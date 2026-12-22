@@ -1916,6 +1916,109 @@ func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
 		"saving matches usage daily")
 }
 
+func TestGetSessionStats_BillableResponses(t *testing.T) {
+	const ts = "2026-08-10T09:00:00Z"
+	const model = "claude-sonnet-4-5"
+	for _, tc := range []struct {
+		agent    string
+		events   int
+		distinct bool
+		cost     string
+		output   int64
+	}{
+		{"gptme", 0, false, "0.066", 2000},
+		{"gptme", 4, false, "0.066", 2000},
+		{"gptme", 8, false, "0.066", 2000},
+		{"gptme", 10, false, "0.066", 2000},
+		{"claude", 0, false, "0.186", 1200},
+		{"claude", 0, true, "0.204", 1800},
+		{"copilot", 1, false, "0.40", 200},
+	} {
+		t.Run(fmt.Sprintf("%s/events=%d/distinct=%t", tc.agent, tc.events, tc.distinct), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			d.SetEffectivePricing(map[string]export.ModelRates{model: {
+				InputPerMTok: money.MustParseDollars("3"), OutputPerMTok: money.MustParseDollars("15"), CacheReadPerMTok: money.MustParseDollars("0.30"), Source: export.PricingRowSourceFetched,
+			}})
+			insertSessionFixture(t, d, sessionFixture{id: "s", agent: tc.agent, userMsgs: 3, startedAt: ts})
+			msg := Message{SessionID: "s", Role: "assistant", Timestamp: ts, Model: model, OutputTokens: 200, TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":2000}`)}
+			var events []UsageEvent
+			switch tc.agent {
+			case "gptme":
+				for i := range 10 {
+					m := msg
+					m.Ordinal = i
+					if i < tc.events {
+						m.TokenUsage = nil
+						events = append(events, UsageEvent{
+							SessionID: "s", MessageOrdinal: Ptr(i), Source: "provider_event", OccurredAt: ts, Model: model, DedupKey: itoa(i),
+							InputTokens: 1000, OutputTokens: 200, CacheReadInputTokens: 2000, Cost: Ptr(money.MustParseDollars("0.0066")),
+						})
+					}
+					insertMessages(t, d, m)
+				}
+			case "claude":
+				for turn := range 3 {
+					for i := range 3 {
+						m := msg
+						m.Ordinal = turn*3 + i
+						m.ClaudeMessageID = itoa(turn)
+						m.ClaudeRequestID = "request"
+						searches := 5
+						if tc.distinct {
+							m.ClaudeMessageID = itoa(m.Ordinal)
+							searches = 2 + i
+						}
+						if i == 2 {
+							m.ClaudeMessageID = "final-" + itoa(turn)
+							searches = 0
+						}
+						m.TokenUsage = jsontext.Value(fmt.Sprintf(`{"input_tokens":1000,"output_tokens":200,"server_tool_use":{"web_search_requests":%d}}`, searches))
+						insertMessages(t, d, m)
+					}
+				}
+			case "copilot":
+				insertMessages(t, d, msg)
+				events = []UsageEvent{{SessionID: "s", Source: "copilot_usage", OccurredAt: ts, Model: model, CostSource: CopilotReportedCostSource, Cost: Ptr(money.MustParseDollars("0.40"))}}
+			}
+			require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s", events))
+			stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC"})
+			require.NoError(t, err)
+			require.NotNil(t, stats.CacheEconomics)
+			daily, err := d.GetDailyUsage(ctx, UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"})
+			require.NoError(t, err)
+			assert.Equal(t, money.MustParseDollars(tc.cost), stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.TotalCost, stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.CacheSavings, stats.CacheEconomics.DollarsSavedVsUncached)
+			assert.Equal(t, tc.output, stats.ModelMix.ByTokens[model])
+			if tc.agent == "gptme" {
+				assert.InDelta(t, 2.0/3, stats.CacheEconomics.CacheHitRatio.Overall, 1e-9)
+			}
+		})
+	}
+}
+
+func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
+	d := testDB(t)
+	d.SetEffectivePricing(map[string]export.ModelRates{"test-model": {OutputPerMTok: money.MustParseDollars("15"), Source: export.PricingRowSourceFetched}})
+	for i, id := range []string{"first", "child", "resume"} {
+		ts := fmt.Sprintf("2026-08-%02dT09:00:00Z", 10+i)
+		f := sessionFixture{id: id, agent: "claude", userMsgs: 3, startedAt: ts}
+		if id == "child" {
+			f.relationshipType = "subagent"
+		}
+		insertSessionFixture(t, d, f)
+		insertMessages(t, d, Message{SessionID: id, Role: "assistant", Timestamp: ts, Model: "test-model", ClaudeMessageID: "response", ClaudeRequestID: "request", OutputTokens: 200, TokenUsage: jsontext.Value(`{"output_tokens":200}`)})
+	}
+	for _, since := range []string{"2026-08-10", "2026-08-11", "2026-08-12", "2026-08-10"} {
+		stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: since, Until: "2026-08-13", Timezone: "UTC"})
+		require.NoError(t, err)
+		require.NotNil(t, stats.CacheEconomics)
+		assert.Equal(t, money.MustParseDollars("0.003"), stats.CacheEconomics.DollarsSpent)
+		assert.Equal(t, int64(200), stats.ModelMix.ByTokens["test-model"])
+	}
+}
+
 // TestGetSessionStats_CacheEconomics_NoTokenUsage verifies that the
 // pointer remains nil when no session in the window records per-message
 // token usage. A zero-valued *StatsCacheEconomics would emit
