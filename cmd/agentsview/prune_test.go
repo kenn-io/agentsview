@@ -178,7 +178,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 		{Agent: "hermes", FilePath: new(filepath.Join(t.TempDir(), "state.db") + "#three")},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
@@ -192,7 +192,7 @@ func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
 		{Agent: "hermes", FilePath: new(filepath.Join(prefix+"#one", "state.db"))},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Zero(t, kept)
@@ -380,7 +380,7 @@ func TestPruner_PruneScenarios(t *testing.T) {
 			name:       "abort",
 			input:      "n\n",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}},
-			wantOutput: []string{"Aborted"},
+			wantOutput: []string{"Delete 1 session from the archive and 0 original transcript files from disk?", "Aborted"},
 			wantKept:   true,
 		},
 		{
@@ -516,7 +516,13 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 			dbtest.SeedSession(t, d, "trashed", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(kept) })
 			require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 			pruner, out := newTestPruner(t, d, "")
-			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: "codex"}, Yes: true}))
+			filter := db.PruneFilter{Agent: "codex"}
+			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, DryRun: true}))
+			count := pathCount - 1
+			assert.Contains(t, out.String(), fmt.Sprintf("Pruning would delete %d original transcript file%s from disk.", count, pluralSuffix(count)))
+			assert.FileExists(t, removed)
+			out.Reset()
+			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, Yes: true}))
 			assert.NoFileExists(t, removed)
 			assert.FileExists(t, kept)
 			assert.Contains(t, out.String(), fmt.Sprintf("Found %d sessions (20 B on disk)", pathCount+1))
@@ -539,7 +545,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 		{ID: "s1", FilePath: new(f)},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 1, removed)
 	assert.Equal(t, int64(9), reclaimed)
 
@@ -557,7 +563,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 		{ID: "s1", FilePath: new("/nonexistent/path/file.jsonl")},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
@@ -567,7 +573,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 		{ID: "s1", FilePath: nil},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }

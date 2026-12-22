@@ -74,6 +74,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	if err != nil {
 		return fmt.Errorf("checking source files: %w", err)
 	}
+	removable := pruneFilePaths(candidates, shared)
 	filesKept := writeSummary(p.Out, candidates, shared)
 	if len(cfg.Filter.IDs) > 0 {
 		fmt.Fprintln(p.Out, "\nSession IDs:")
@@ -82,14 +83,16 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		}
 	}
 
+	files := fmt.Sprintf("%d original transcript file%s from disk", len(removable), pluralSuffix(len(removable)))
 	if cfg.DryRun {
+		fmt.Fprintf(p.Out, "\nPruning would delete %s.\n", files)
 		fmt.Fprintln(p.Out, "\nDry run: no changes made.")
 		return nil
 	}
 
 	if !cfg.Yes {
 		msg := fmt.Sprintf(
-			"\nDelete %d sessions?", len(candidates),
+			"\nDelete %d session%s from the archive and %s?", len(candidates), pluralSuffix(len(candidates)), files,
 		)
 		if !confirm(p.In, p.Out, msg) {
 			fmt.Fprintln(p.Out, "Aborted.")
@@ -102,12 +105,6 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("deleting sessions: %w", err)
 	}
 
-	var removable []db.Session
-	for _, s := range candidates {
-		if s.FilePath == nil || !shared[*s.FilePath] {
-			removable = append(removable, s)
-		}
-	}
 	filesRemoved, bytesReclaimed := deleteFiles(removable)
 
 	fmt.Fprintf(p.Out,
@@ -198,16 +195,28 @@ func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	return count
 }
 
-func deleteFiles(sessions []db.Session) (int, int64) {
-	removed := 0
-	var reclaimed int64
-
+func pruneFilePaths(sessions []db.Session, shared map[string]bool) []string {
+	var paths []string
+	seen := map[string]bool{}
 	for _, s := range sessions {
-		if s.FilePath == nil || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath == nil {
 			continue
 		}
 		path := *s.FilePath
+		if seen[path] || shared[path] || parser.OwnsAppStore(parser.AgentType(s.Agent), path) {
+			continue
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	return paths
+}
 
+func deleteFiles(paths []string) (int, int64) {
+	removed := 0
+	var reclaimed int64
+
+	for _, path := range paths {
 		info, err := os.Stat(path)
 		size := int64(0)
 		if err == nil {
