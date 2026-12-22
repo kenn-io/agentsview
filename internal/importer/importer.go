@@ -902,7 +902,7 @@ func compareSyncedPrefix(
 				return nil, false
 			}
 			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
-				if tc.InputJSON != "" || !emptyToolResult(tc) && !emptyToolResult(in) && !compatibleChatGPTResult(tc, in) {
+				if tc.InputJSON != "" {
 					return nil, false
 				}
 				fill = true

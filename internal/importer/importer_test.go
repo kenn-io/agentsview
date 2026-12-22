@@ -2860,14 +2860,18 @@ func TestImportChatGPTMissingProgram(t *testing.T) {
 		require.NoError(t, err)
 		return stats
 	}
-	body := chatGPTToolRunConv("42", false)
+	body := chatGPTToolRunConv(`\"42\"`, false)
 	require.Equal(t, 1, load(strings.Replace(body, `"print(42)"`, `""`, 1)).Imported)
 	rows, err := d.GetAllMessages(ctx, "chatgpt:cg-tool")
 	require.NoError(t, err)
 	require.Len(t, rows[1].ToolCalls, 1)
 	assert.Empty(t, rows[1].ToolCalls[0].InputJSON)
-	assert.Equal(t, 1, load(chatGPTToolRunConv("43", false)).Errors)
-	assert.Equal(t, 1, load(body).Updated)
+	require.Equal(t, 1, load(chatGPTToolRunConv("“42”", true)).Updated)
+	rows, err = d.GetAllMessages(ctx, "chatgpt:cg-tool")
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	assert.Contains(t, rows[1].ToolCalls[0].InputJSON, "print(42)")
+	assert.Equal(t, "```\n\"42\"\n```", rows[1].ToolCalls[0].ResultContent)
 }
 
 func TestImportChatGPTBrowserCode(t *testing.T) {
