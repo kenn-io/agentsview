@@ -3999,3 +3999,103 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
+
+func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(243))
+	const secret = "synthetic-file-body-7f3a"
+	const start = "2026-10-08T12:00:00Z"
+	for _, agent := range []parser.AgentType{parser.AgentGemini, parser.AgentQwen} {
+		t.Run(string(agent), func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			write := func(sessionID string) string {
+				if agent == parser.AgentGemini {
+					path := filepath.Join(root, "tmp", "app", "chats", "session-"+sessionID+".json")
+					dbtest.WriteTestFile(t, path, []byte(testjsonl.GeminiSessionJSON(sessionID, "app", start, start, []map[string]any{
+						testjsonl.GeminiUserMsg("u1", start, "read the files"),
+						testjsonl.GeminiAssistantMsg("a1", start, "done", &testjsonl.GeminiMsgOpts{ToolCalls: []testjsonl.GeminiToolCall{
+							{ID: "call", Name: "read_many_files", ResultOutput: secret},
+						}}),
+					})))
+					return path
+				}
+				path := filepath.Join(root, "app", "chats", sessionID+".jsonl")
+				head := `"sessionId":"` + sessionID + `","timestamp":"` + start + `","cwd":"/work/app"`
+				dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+					`{"uuid":"u1","type":"user",`+head+`,"message":{"role":"user","parts":[{"text":"read the files"}]}}`,
+					`{"uuid":"a1","type":"assistant",`+head+`,"message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_many_files","args":{}}}]}}`,
+					`{"uuid":"t1","type":"user",`+head+`,"message":{"role":"user","parts":[{"functionResponse":{"id":"call","name":"read_many_files","response":{"output":"`+secret+`"}}}]}}`,
+				)))
+				return path
+			}
+			present := write("11111111-2222-4333-8444-555555555555")
+			missing := write("66666666-7777-4888-8999-000000000000")
+
+			// An older build stored these results as "Other", which is not blocked.
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET category='Other'; UPDATE sessions SET data_version=242; PRAGMA user_version=242`)
+				return err
+			}))
+
+			type archived struct {
+				session  string
+				messages []int64
+				result   string
+			}
+			read := func(source string) archived {
+				var a archived
+				require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path=?", source).Scan(&a.session))
+				messages, err := database.GetAllMessages(ctx, a.session)
+				require.NoError(t, err)
+				for _, m := range messages {
+					a.messages = append(a.messages, m.ID)
+					for _, call := range m.ToolCalls {
+						a.result += call.ResultContent
+						for _, event := range call.ResultEvents {
+							a.result += event.Content
+						}
+					}
+				}
+				return a
+			}
+			search := func() []string {
+				page, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: secret, Sources: []string{"tool_result"}, IncludeOneShot: true})
+				require.NoError(t, err)
+				var ids []string
+				for _, match := range page.Matches {
+					ids = append(ids, match.SessionID)
+				}
+				return ids
+			}
+			before, kept := read(present), read(missing)
+			require.Contains(t, before.result, secret)
+			require.Contains(t, kept.result, secret)
+			require.ElementsMatch(t, []string{before.session, kept.session}, search())
+			require.NoError(t, os.Remove(missing))
+
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			cfg.BlockedResultCategories = []string{"Read", "Glob"}
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+
+			after := read(present)
+			assert.Equal(t, before.session, after.session)
+			assert.Equal(t, before.messages, after.messages)
+			assert.NotContains(t, after.result, secret)
+			assert.Equal(t, kept, read(missing))
+			assert.Equal(t, []string{kept.session}, search())
+		})
+	}
+}
