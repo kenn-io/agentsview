@@ -487,12 +487,13 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 	for _, tt := range []struct {
 		name, messages, leaf string
 		want                 []string
+		lastUUID             string
 	}{
-		{"null leaf 1", `{"uuid":"q","sender":"human","text":"Question"},{"uuid":"a","sender":"assistant","text":"Answer"}`, "null", []string{"Question", "Answer"}},
-		{"null leaf 3", `{"sender":"human","text":"Question","parent_message_uuid":null},{"sender":"assistant","text":"Answer","parent_message_uuid":null}`, "null", []string{"Question", "Answer"}},
-		{"tree fields 1", `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"q","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
-		{"tree fields 2", `{"uuid":"same","sender":"human","text":"Question"},{"uuid":"same","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"missing","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
-		{"tree fields 3", `{"uuid":"q","parent_message_uuid":"b","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"a","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
+		{"null leaf 1", `{"uuid":"q","sender":"human","text":"Question"},{"uuid":"a","sender":"assistant","text":"Answer"}`, "null", []string{"Question", "Answer"}, "a"},
+		{"null leaf 3", `{"sender":"human","text":"Question","parent_message_uuid":null},{"sender":"assistant","text":"Answer","parent_message_uuid":null}`, "null", []string{"Question", "Answer"}, ""},
+		{"tree fields 1", `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"q","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
+		{"tree fields 2", `{"uuid":"same","sender":"human","text":"Question"},{"uuid":"same","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"missing","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
+		{"tree fields 3", `{"uuid":"q","parent_message_uuid":"b","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"a","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			input := `[null,{"uuid":"export","created_at":"2026-03-01T10:00:00Z","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":` + tt.leaf + `,"chat_messages":[` + tt.messages + `]}]`
@@ -503,7 +504,7 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 			for i, want := range tt.want {
 				assert.Equal(t, want, results[0].Messages[i].Content)
 			}
-			assert.Empty(t, results[0].Messages[len(tt.want)-1].SourceUUID)
+			assert.Equal(t, tt.lastUUID, results[0].Messages[len(tt.want)-1].SourceUUID)
 		})
 	}
 }
