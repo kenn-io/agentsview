@@ -1,0 +1,9 @@
+{
+  "version": 240,
+  "digest": "1e51f015968a35b22c15601d836546a6e05709a57955f1dc01dfaab8f1b03c5a",
+  "providers": {
+    "kimi": {
+      "abc123/steer/wire.jsonl": "1834ec5ed9c6133ad66435055af5d9f3a2e3012a68fda6f3ba10b23eb8b87103"
+    }
+  }
+}
