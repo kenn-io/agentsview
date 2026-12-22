@@ -194,6 +194,77 @@ describe("CostTimeSeriesChart", () => {
     document.body.innerHTML = "";
   });
 
+  it("scales an unused token type to one token", async () => {
+    usage.mode = "token";
+    usage.setSelectedTokenTypes(["cache_read"]);
+    const component = mountChart();
+    await tick();
+
+    const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+      label.textContent?.trim(),
+    );
+    expect(labels.at(-1)).toBe("1");
+    unmount(component);
+  });
+
+  it.each([8_000, 20_000, 40_000, 1])(
+    "shows distinct cost ticks for a %i microdollar peak",
+    async (peak) => {
+      const entry = dailyEntry(0);
+      entry.totalCost = { microdollars: peak };
+      entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+      usage.summary = usageSummary([entry]);
+      for (const locale of ["en", "fr"] as const) {
+        setLocale(locale);
+        const component = mountChart();
+        await tick();
+        const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+          label.textContent?.trim(),
+        );
+        expect(labels.length).toBeGreaterThan(1);
+        expect(new Set(labels).size).toBe(labels.length);
+        unmount(component);
+      }
+    },
+  );
+
+  it("announces a tiny daily cost independently of axis precision", async () => {
+    const entries = [dailyEntry(0), dailyEntry(1)];
+    for (const [index, cost] of [8_000, 1].entries()) {
+      entries[index]!.totalCost = { microdollars: cost };
+      entries[index]!.projectBreakdowns![0]!.cost = { microdollars: cost };
+    }
+    usage.summary = usageSummary(entries);
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelectorAll(".slot-hit")[1]?.getAttribute("aria-label")).toContain(
+      "<$0.01",
+    );
+    unmount(component);
+  });
+
+  it.each([
+    [0, "en", ["$0.00", "$0.01"]],
+    [0, "fr", ["0,00 $US", "0,01 $US"]],
+    [8_000, "en", ["$0.000", "$0.002", "$0.004", "$0.006", "$0.008"]],
+    [8_000, "fr", ["0,000 $US", "0,002 $US", "0,004 $US", "0,006 $US", "0,008 $US"]],
+    [20_000, "en", ["$0.000", "$0.005", "$0.010", "$0.015", "$0.020"]],
+    [20_000, "fr", ["0,000 $US", "0,005 $US", "0,010 $US", "0,015 $US", "0,020 $US"]],
+  ] as const)("formats a %i microdollar peak in %s", async (peak, locale, expected) => {
+    const entry = dailyEntry(0);
+    entry.totalCost = { microdollars: peak };
+    entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+    usage.summary = usageSummary([entry]);
+    setLocale(locale);
+    const component = mountChart();
+    await tick();
+    expect(
+      Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim()),
+    ).toEqual(expected);
+    unmount(component);
+  });
+
   it("renders localized French currency labels", async () => {
     setLocale("fr");
     const component = mountChart();
