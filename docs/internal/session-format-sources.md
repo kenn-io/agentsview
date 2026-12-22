@@ -4138,6 +4138,13 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Tool results (2026-12-19):** Pi's
+  [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
+  writes `isError` on each `toolResult`. The
+  [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
+  stores it under `message`. Data version 241 reparses the Pi family so
+  explicit success or failure takes precedence over text in tool output.
+  Results without a flag keep content-based detection.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
   and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
   Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical

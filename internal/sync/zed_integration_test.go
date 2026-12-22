@@ -347,7 +347,7 @@ func TestZedMentionUpgrade(t *testing.T) {
 		id: "mention", summary: "Review", updatedAt: "2026-06-09T02:30:00Z", dataType: "json",
 		data: []byte(`{"messages":[{"User":{"content":[{"Mention":{"uri":{"File":{"abs_path":"/src/auth.go"}},"content":"private body"}}]}}]}`),
 	}})
-	require.Equal(t, []parser.AgentType{parser.AgentZed}, dbpkg.ScopedDataVersionProviders(240, 241))
+	require.Equal(t, []parser.AgentType{parser.AgentZed}, dbpkg.ScopedDataVersionProviders(241, 242))
 	archive := filepath.Join(t.TempDir(), "archive.db")
 	database, err := dbpkg.OpenIsolated(ctx, archive)
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func TestZedMentionUpgrade(t *testing.T) {
 	engine.Close()
 	// Preserve the source fingerprint while restoring the old empty prompt.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE messages SET content='', content_length=0; UPDATE sessions SET first_message='', data_version=240; PRAGMA user_version=240`)
+		_, err := tx.ExecContext(ctx, `UPDATE messages SET content='', content_length=0; UPDATE sessions SET first_message='', data_version=241; PRAGMA user_version=241`)
 		return err
 	}))
 	require.NoError(t, database.Close())
