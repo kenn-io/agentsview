@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -109,13 +110,16 @@ func antigravityBrainTranscriptConversation(path string) (string, string, bool) 
 // conversations/<uuid>.db. A transcript whose conversation does have one is
 // left out here and folded into that database's session instead, so one
 // conversation never becomes two sessions.
-func antigravityBrainTranscriptSources(root string) []string {
+func antigravityBrainTranscriptSources(root string) ([]string, error) {
 	if root == "" {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "brain"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var paths []string
 	for _, entry := range entries {
@@ -136,7 +140,7 @@ func antigravityBrainTranscriptSources(root string) []string {
 		paths = append(paths, path)
 	}
 	slices.Sort(paths)
-	return paths
+	return paths, nil
 }
 
 // antigravityBrainTranscriptEntry is one logged step.

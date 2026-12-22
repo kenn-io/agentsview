@@ -6153,6 +6153,25 @@ schemas keep their existing ordering behavior.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/antigravity.ts).
 
+- **Orca homes (checked 2026-12-21):** Orca 1.4.214 resolves its
+  [desktop profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/cli/runtime/profile/metadata.ts#L72-L102)
+  and
+  [headless profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/orcad/host-runtime/orcad-app-paths.ts#L17-L24)
+  separately. Its
+  [session store](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-store.ts#L129-L144)
+  runs `agy acp` with a per-chat `--app-data-dir` under
+  [`agy-sessions`](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/agy-stranded-login.ts#L239-L240).
+  Its
+  [history scanner](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/ai-vault/discovery/ai-vault-scan-roots.ts#L96-L98)
+  includes the
+  [shared ACP home](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-chat-home.ts)
+  and the
+  [Windows cross-drive fallback](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-slot-lookup.ts#L72-L89).
+  AgentsView uses the Antigravity IDE provider for these homes, matching the
+  [reported imports](https://github.com/kenn-io/agentsview/issues/4032) and
+  preserving their session IDs. Orca's source establishes the directory layout
+  only.
+
 - **Usage and cost:** Decoded generation metadata or sidecars provide uncached
   input, output (including thinking), cache-read, and model data. There is no
   separate reliable reasoning counter or reported USD cost; Agentsview

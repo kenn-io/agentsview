@@ -69,8 +69,9 @@ func (p *antigravityProvider) ChangedPathRelevance(
 	if err := ctx.Err(); err != nil {
 		return ChangedPathUnclassified, err
 	}
-	for _, root := range p.sources.roots {
-		if req.WatchRoot != "" && !antigravityWatchRootMatches(root, req.WatchRoot) {
+	for _, configured := range p.sources.roots {
+		root, ok := antigravityChangedRoot(configured, req, antigravityContainerSpec, antigravityWatchRootMatches)
+		if !ok {
 			continue
 		}
 		rel, ok := relUnder(root, filepath.Clean(req.Path))
@@ -204,14 +205,78 @@ func newAntigravitySourceSet(cfg ProviderConfig) antigravitySourceSet {
 	}
 }
 
+var antigravityContainerSpec = InstanceContainerSpec{
+	Agent:              AgentAntigravity,
+	DirectMarkers:      []string{"conversations", "brain"},
+	SessionRootEntries: []string{"annotations", "conversations", "brain", AntigravitySummariesDBName, AntigravitySummariesDBName + "-wal", AntigravitySummariesDBName + "-shm"},
+	// Watch Orca's container before the first chat exists, including its
+	// cross-drive fallback on Windows.
+	IsKnownContainer: func(root string) bool {
+		return filepath.Base(root) == "agy-sessions" ||
+			(filepath.Base(root) == "sessions" && filepath.Base(filepath.Dir(root)) == ".gemini")
+	},
+}
+
+// ExpandAntigravityRoot returns the IDE home or its immediate child homes.
+func ExpandAntigravityRoot(root string) ([]string, error) {
+	roots, _, err := antigravityContainerSpec.ExpandRoot(root)
+	return roots, err
+}
+
+// ExpandAntigravityRoots expands each configured root for agent into its
+// homes, joining the errors of roots that could not be fully read.
+func ExpandAntigravityRoots(agent AgentType, configured []string) ([]string, error) {
+	spec := antigravityContainerSpec
+	if agent == AgentAntigravityCLI {
+		spec = antigravityCLIContainerSpec
+	}
+	return expandedAntigravityRoots(configured, spec)
+}
+
+func antigravityChangedRoot(root string, req ChangedPathRequest, spec InstanceContainerSpec, matches func(string, string) bool) (string, bool) {
+	if child, ok := spec.InstanceRootForPath(root, req.Path); ok {
+		return child, req.WatchRoot == "" || samePath(root, req.WatchRoot) || matches(child, req.WatchRoot)
+	}
+	return root, req.WatchRoot == "" || matches(root, req.WatchRoot)
+}
+
+func expandedAntigravityRoots(configured []string, spec InstanceContainerSpec) ([]string, error) {
+	var roots []string
+	var expandErr error
+	seen := make(map[string]struct{}, len(configured))
+	for _, root := range configured {
+		expanded, _, err := spec.ExpandRoot(root)
+		if err != nil {
+			expandErr = errors.Join(expandErr, err)
+		}
+		for _, candidate := range expanded {
+			if _, dup := seen[candidate]; dup {
+				continue
+			}
+			seen[candidate] = struct{}{}
+			roots = append(roots, candidate)
+		}
+	}
+	return roots, expandErr
+}
+
+func (s antigravitySourceSet) expandedRoots() ([]string, error) {
+	return expandedAntigravityRoots(s.roots, antigravityContainerSpec)
+}
+
 func (s antigravitySourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
-	for _, root := range s.roots {
+	roots, incomplete := s.expandedRoots()
+	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, path := range s.discoverSessionPaths(root) {
+		paths, err := s.discoverSessionPaths(root)
+		if err != nil {
+			incomplete = errors.Join(incomplete, err)
+		}
+		for _, path := range paths {
 			source, ok := s.sourceRef(ctx, root, path, false)
 			if ok {
 				addJSONLSource(source, &sources, seen)
@@ -219,11 +284,15 @@ func (s antigravitySourceSet) Discover(ctx context.Context) ([]SourceRef, error)
 		}
 	}
 	sortJSONLSources(sources)
+	if incomplete != nil {
+		return sources, incompleteDiscoveryError(AgentAntigravity, "discover antigravity roots", incomplete)
+	}
 	return sources, nil
 }
 
 func (s antigravitySourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) error) error {
-	for _, root := range s.roots {
+	roots, incomplete := s.expandedRoots()
+	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -236,13 +305,19 @@ func (s antigravitySourceSet) DiscoverEach(ctx context.Context, yield func(Sourc
 			}
 			if source, ok := s.sourceRef(ctx, root, filepath.Join(dir, name), false); ok {
 				if err := yield(source); err != nil {
-					return err
+					return discoveryYieldError{cause: err}
 				}
 			}
 			return nil
 		})
 		if err != nil {
-			return err
+			if cause, ok := discoveryYieldCause(err); ok {
+				return cause
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			incomplete = errors.Join(incomplete, err)
 		}
 		err = streamDirectoryEntries(ctx, filepath.Join(root, "brain"), func(entry os.DirEntry) error {
 			id := entry.Name()
@@ -251,13 +326,24 @@ func (s antigravitySourceSet) DiscoverEach(ctx context.Context, yield func(Sourc
 				return nil
 			}
 			if source, ok := s.sourceRef(ctx, root, antigravityBrainTranscriptPath(root, id), false); ok {
-				return yield(source)
+				if err := yield(source); err != nil {
+					return discoveryYieldError{cause: err}
+				}
 			}
 			return nil
 		})
 		if err != nil {
-			return err
+			if cause, ok := discoveryYieldCause(err); ok {
+				return cause
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			incomplete = errors.Join(incomplete, err)
 		}
+	}
+	if incomplete != nil {
+		return incompleteDiscoveryError(AgentAntigravity, "discover antigravity roots", incomplete)
 	}
 	return nil
 }
@@ -266,16 +352,16 @@ func (s antigravitySourceSet) DiscoverEach(ctx context.Context, yield func(Sourc
 // path: every conversations/<uuid>.db, plus the brain transcript of every
 // conversation that has no database of its own. It owns the on-disk discovery
 // the package-level DiscoverAntigravitySessions free function used to provide.
-func (s antigravitySourceSet) discoverSessionPaths(root string) []string {
-	if root == "" {
-		return nil
-	}
-	paths := antigravityBrainTranscriptSources(root)
+func (s antigravitySourceSet) discoverSessionPaths(root string) ([]string, error) {
+	paths, brainErr := antigravityBrainTranscriptSources(root)
 	dir := filepath.Join(root, "conversations")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		slices.Sort(paths)
-		return paths
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		return paths, errors.Join(brainErr, err)
 	}
 	for _, e := range entries {
 		if e.IsDir() {
@@ -292,7 +378,7 @@ func (s antigravitySourceSet) discoverSessionPaths(root string) []string {
 		paths = append(paths, filepath.Join(dir, name))
 	}
 	slices.Sort(paths)
-	return paths
+	return paths, brainErr
 }
 
 // findSourceFile locates the database or standalone brain transcript for a
@@ -313,9 +399,22 @@ func (s antigravitySourceSet) findSourceFile(root, id string) string {
 	return ""
 }
 
+func antigravityContainerWatchRoot(root string) WatchRoot {
+	return WatchRoot{
+		Path: root, Recursive: true, MaxDepth: 1,
+		ExtraDirectories: []string{"*/annotations", "*/conversations", "*/brain/*", "*/brain/*/" + antigravityBrainGeneratedDir + "/" + antigravityBrainLogsDir},
+		IncludeGlobs:     []string{"*.pbtxt", "*.db", "*.db-wal", "*.trajectory.json", "*.md", "*.md.metadata.json", antigravityBrainTranscriptName, AntigravitySummariesDBName, AntigravitySummariesDBName + "-wal"},
+		DebounceKey:      string(AgentAntigravity) + ":container:" + root,
+	}
+}
+
 func (s antigravitySourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 	roots := make([]WatchRoot, 0, len(s.roots)*4)
 	for _, root := range s.roots {
+		if antigravityContainerSpec.IsContainer(root) {
+			roots = append(roots, antigravityContainerWatchRoot(root))
+			continue
+		}
 		roots = append(roots,
 			WatchRoot{
 				Path:         filepath.Join(root, "annotations"),
@@ -366,8 +465,9 @@ func (s antigravitySourceSet) SourcesForChangedPath(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, root := range s.roots {
-		if req.WatchRoot != "" && !antigravityWatchRootMatches(root, req.WatchRoot) {
+	for _, configured := range s.roots {
+		root, ok := antigravityChangedRoot(configured, req, antigravityContainerSpec, antigravityWatchRootMatches)
+		if !ok {
 			continue
 		}
 		source, ok := s.sourceForChangedPath(ctx, root, req.Path)
@@ -385,13 +485,17 @@ func (s antigravitySourceSet) FindSource(
 	if err := ctx.Err(); err != nil {
 		return SourceRef{}, false, err
 	}
+	roots, expandErr := s.expandedRoots()
+	if expandErr != nil {
+		expandErr = incompleteDiscoveryError(AgentAntigravity, "expand container root", expandErr)
+	}
 	freshStoredSource := req.RequireFreshSource &&
 		(req.StoredFilePath != "" || req.FingerprintKey != "")
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
 			continue
 		}
-		for _, root := range s.roots {
+		for _, root := range roots {
 			if source, ok := s.sourceRef(ctx, root, path, true); ok {
 				src := source.Opaque.(antigravitySource)
 				if req.RawSessionID != "" && src.ID != req.RawSessionID {
@@ -405,12 +509,12 @@ func (s antigravitySourceSet) FindSource(
 		}
 	}
 	if freshStoredSource {
-		return SourceRef{}, false, nil
+		return SourceRef{}, false, expandErr
 	}
 	if req.RawSessionID == "" {
-		return SourceRef{}, false, nil
+		return SourceRef{}, false, expandErr
 	}
-	for _, root := range s.roots {
+	for _, root := range roots {
 		path := s.findSourceFile(root, req.RawSessionID)
 		if path == "" {
 			continue
@@ -419,7 +523,7 @@ func (s antigravitySourceSet) FindSource(
 			return source, true, nil
 		}
 	}
-	return SourceRef{}, false, nil
+	return SourceRef{}, false, expandErr
 }
 
 func (s antigravitySourceSet) Fingerprint(
@@ -463,8 +567,9 @@ func (s antigravitySourceSet) sourceFromRef(source SourceRef) (antigravitySource
 			return *src, true
 		}
 	}
+	roots, _ := s.expandedRoots()
 	for _, candidate := range []string{source.DisplayPath, source.FingerprintKey, source.Key} {
-		for _, root := range s.roots {
+		for _, root := range roots {
 			if src, ok := s.resolveSource(root, candidate, true); ok {
 				return src, true
 			}
@@ -672,6 +777,7 @@ func antigravityProviderCapabilities() Capabilities {
 		// The fingerprint covers the summary store's workspace and parent,
 		// which change without touching the conversation's own files.
 		Sync: ProviderSyncSemantics{
+			PartialDiscovery:                    true,
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
