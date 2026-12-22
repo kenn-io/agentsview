@@ -457,10 +457,9 @@ func TestGenerateInsight_LocalDay(t *testing.T) {
 		"tokyo-today":    "2025-11-01T20:00:00Z",
 		"tokyo-tomorrow": "2025-11-02T20:00:00Z",
 	} {
-		dbtest.SeedSession(t, te.db, id, "my-app", func(s *db.Session) {
+		te.seedSession(t, id, "my-app", 3, func(s *db.Session) {
 			s.StartedAt = &at
 			s.EndedAt = &at
-			s.MessageCount = 3
 		})
 	}
 
@@ -1227,7 +1226,7 @@ func TestGenerateCannedInsight_CoachSummaryUsesTimezone(t *testing.T) {
 			localDayPrompt := "Implement local-day filtering with acceptance criteria and verification steps"
 			previousLocalDayPrompt := "Implement previous-day filtering with acceptance criteria and verification steps"
 			te.seedSession(t, "local-day-match", "my-app", 4, func(s *db.Session) {
-				started := "2025-01-15T07:55:00Z"
+				started := "2025-01-16T07:30:00Z"
 				ended := "2025-01-16T07:45:00Z"
 				s.StartedAt = &started
 				s.EndedAt = &ended
