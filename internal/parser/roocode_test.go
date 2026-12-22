@@ -288,7 +288,7 @@ func TestParseRooCodeSessionWithAPIConfigModel(t *testing.T) {
 	require.Len(t, sess.UsageEvents, 1)
 	assert.Equal(t, "anthropic/claude-sonnet-4", sess.UsageEvents[0].Model)
 	assert.Equal(t, "session", sess.UsageEvents[0].Source)
-	assert.Equal(t, 100, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 20, sess.UsageEvents[0].InputTokens)
 	assert.Equal(t, 200, sess.UsageEvents[0].OutputTokens)
 	assert.Equal(t, 50, sess.UsageEvents[0].CacheReadInputTokens)
 	assert.Equal(t, 30, sess.UsageEvents[0].CacheCreationInputTokens)
@@ -1991,11 +1991,8 @@ func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 	sess, _, err := parseRooCodeSession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
-	// PeakContextTokens should be the max of tokensIn + cacheReads
-	// across api_req_started entries, NOT the cumulative history_item
-	// tokensIn. The three entries sum to 22997, 98000, 157569.
-	assert.Equal(t, 157569, sess.PeakContextTokens,
-		"peak context should be tokensIn + cacheReads from api_req_started")
+	assert.Equal(t, 79569, sess.PeakContextTokens,
+		"peak context should be tokensIn from api_req_started")
 	assert.True(t, sess.HasPeakContextTokens)
 
 	// Cumulative tokensIn still goes to usage event for cost.
@@ -2093,9 +2090,8 @@ func TestParseRooCodeSessionPeakContextIncludesCacheWrites(t *testing.T) {
 	sess, _, err := parseRooCodeSession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
-	// Peak context = tokensIn + cacheReads + cacheWrites = 5000 + 3000 + 2000.
-	assert.Equal(t, 10000, sess.PeakContextTokens,
-		"peak context should include cache reads and writes")
+	assert.Equal(t, 5000, sess.PeakContextTokens,
+		"peak context should already include cache reads and writes")
 	assert.True(t, sess.HasPeakContextTokens)
 }
 

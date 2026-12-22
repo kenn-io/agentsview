@@ -422,7 +422,7 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
 
 	payload := make(map[string]int)
 	if hasPrompt {
-		payload["input_tokens"] = int(prompt.Int())
+		payload["input_tokens"] = uncachedInput(int(prompt.Int()), int(cached.Int()), 0)
 	}
 	if hasCached {
 		payload["cache_read_input_tokens"] = int(cached.Int())
@@ -431,7 +431,7 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
 		payload["output_tokens"] = int(completion.Int())
 	}
 	raw, _ := json.Marshal(payload, json.Deterministic(true))
-	return raw, int(prompt.Int()) + int(cached.Int()), int(completion.Int()), hasContext, hasOutput
+	return raw, max(int(prompt.Int()), int(cached.Int())), int(completion.Int()), hasContext, hasOutput
 }
 
 func applyForgeMetrics(sess *ParsedSession, metricsRaw string) {
@@ -447,7 +447,7 @@ func applyForgeMetrics(sess *ParsedSession, metricsRaw string) {
 		sess.HasTotalOutputTokens = true
 	}
 	if input.Exists() || cached.Exists() {
-		sess.PeakContextTokens = int(input.Int()) + int(cached.Int())
+		sess.PeakContextTokens = max(int(input.Int()), int(cached.Int()))
 		sess.HasPeakContextTokens = true
 	}
 	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens

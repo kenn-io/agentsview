@@ -744,15 +744,15 @@ func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 170, sess.TotalOutputTokens,
 		"output tokens are summed across api_req_started events")
-	assert.Equal(t, 2500+400, sess.PeakContextTokens,
-		"peak = max(tokensIn + cacheReads across events)")
+	assert.Equal(t, 2500, sess.PeakContextTokens,
+		"peak = max(tokensIn across events)")
 	assert.True(t, sess.HasPeakContextTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.True(t, sess.aggregateTokenPresenceKnown)
 	require.Len(t, sess.UsageEvents, 1)
 	ev := sess.UsageEvents[0]
 	assert.Equal(t, 170, ev.OutputTokens)
-	assert.Equal(t, 1000+2500, ev.InputTokens,
+	assert.Equal(t, 800+2100, ev.InputTokens,
 		"input tokens are summed across api_req_started events")
 	require.NotNil(t, ev.Cost,
 		"present-positive cost should populate Cost")
@@ -857,7 +857,7 @@ func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
 	require.Len(t, sess.UsageEvents, 1)
 	assert.Empty(t, sess.UsageEvents[0].Model,
 		"usage event omits model when multiple distinct models observed")
-	assert.Equal(t, 1000+2500, sess.UsageEvents[0].InputTokens,
+	assert.Equal(t, 800+2100, sess.UsageEvents[0].InputTokens,
 		"input tokens are summed across api_req_started events")
 
 	// Every assistant turn carries the session's effective model.

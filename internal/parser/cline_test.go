@@ -239,9 +239,8 @@ func TestParseClineSession_Full(t *testing.T) {
 	assert.Equal(t, 5, sess.MessageCount)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
-	// Peak context tokens = max(5000+4000, 6000+5000) = 11000
 	assert.True(t, sess.HasPeakContextTokens)
-	assert.Equal(t, 11000, sess.PeakContextTokens)
+	assert.Equal(t, 6000, sess.PeakContextTokens)
 
 	// Total output tokens from usage (capped/extended by metadata usage)
 	assert.True(t, sess.HasTotalOutputTokens)
@@ -297,11 +296,11 @@ func TestParseClineSession_Full(t *testing.T) {
 	assert.Equal(t, "Skill loaded successfully.", tc1.ResultEvents[0].Content)
 
 	require.NotEmpty(t, msgs[2].TokenUsage)
-	assert.JSONEq(t, `{"input_tokens":5000,"output_tokens":200,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0}`, string(msgs[2].TokenUsage))
+	assert.JSONEq(t, `{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0}`, string(msgs[2].TokenUsage))
 	assert.True(t, msgs[2].HasOutputTokens)
 	assert.Equal(t, 200, msgs[2].OutputTokens)
 	assert.True(t, msgs[2].HasContextTokens)
-	assert.Equal(t, 9000, msgs[2].ContextTokens)
+	assert.Equal(t, 5000, msgs[2].ContextTokens)
 
 	// msg 3: tool results only -> system flag and subtype
 	assert.Equal(t, RoleUser, msgs[3].Role)
@@ -316,11 +315,11 @@ func TestParseClineSession_Full(t *testing.T) {
 	assert.Equal(t, RoleAssistant, msgs[4].Role)
 	assert.Equal(t, "Spectrometer optics calibrated to 432.0nm and telemetry frequency is locked.", msgs[4].Content)
 	require.NotEmpty(t, msgs[4].TokenUsage)
-	assert.JSONEq(t, `{"input_tokens":6000,"output_tokens":100,"cache_read_input_tokens":5000,"cache_creation_input_tokens":0}`, string(msgs[4].TokenUsage))
+	assert.JSONEq(t, `{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":5000,"cache_creation_input_tokens":0}`, string(msgs[4].TokenUsage))
 	assert.True(t, msgs[4].HasOutputTokens)
 	assert.Equal(t, 100, msgs[4].OutputTokens)
 	assert.True(t, msgs[4].HasContextTokens)
-	assert.Equal(t, 11000, msgs[4].ContextTokens)
+	assert.Equal(t, 6000, msgs[4].ContextTokens)
 }
 
 func TestParseClineSession_FallbackUsageEvent(t *testing.T) {
@@ -360,7 +359,7 @@ func TestParseClineSession_FallbackUsageEvent(t *testing.T) {
 	ue := sess.UsageEvents[0]
 	assert.Equal(t, "cline:"+sessionID, ue.SessionID)
 	assert.Equal(t, "deepseek/deepseek-v4-flash", ue.Model)
-	assert.Equal(t, 20000, ue.InputTokens)
+	assert.Equal(t, 5000, ue.InputTokens)
 	assert.Equal(t, 500, ue.OutputTokens)
 	assert.Equal(t, 15000, ue.CacheReadInputTokens)
 	require.NotNil(t, ue.Cost)
@@ -1421,7 +1420,7 @@ func TestParseClineSession_TeammateSubagents(t *testing.T) {
 	assert.Equal(t, 1, child.Session.UserMessageCount)
 	assert.Equal(t, "Collect git status. taskId: task_0001", child.Session.FirstMessage)
 	assert.Equal(t, 80, child.Session.TotalOutputTokens)
-	assert.Equal(t, 250, child.Session.PeakContextTokens)
+	assert.Equal(t, 200, child.Session.PeakContextTokens)
 
 	// Verify child messages
 	require.Len(t, child.Messages, 3)

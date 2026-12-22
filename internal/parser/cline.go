@@ -396,7 +396,7 @@ func parseClineSessionWithTeammates(
 		}
 		if !hasMessageUsage && usage != nil {
 			if usage.InputTokens > 0 {
-				event.InputTokens = usage.InputTokens
+				event.InputTokens = uncachedInput(usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
 			}
 			if usage.OutputTokens > 0 {
 				event.OutputTokens = usage.OutputTokens
@@ -648,7 +648,7 @@ func parseClineRawMessages(
 				rawMsg.Metrics.CacheReadTokens > 0 ||
 				rawMsg.Metrics.CacheWriteTokens > 0
 
-			ctx := rawMsg.Metrics.InputTokens + rawMsg.Metrics.CacheReadTokens + rawMsg.Metrics.CacheWriteTokens
+			ctx := max(rawMsg.Metrics.InputTokens, rawMsg.Metrics.CacheReadTokens+rawMsg.Metrics.CacheWriteTokens)
 			if ctx > 0 {
 				msg.ContextTokens = ctx
 				msg.HasContextTokens = true
@@ -663,7 +663,7 @@ func parseClineRawMessages(
 
 			if hasTokens {
 				normalized := map[string]int{
-					"input_tokens":                rawMsg.Metrics.InputTokens,
+					"input_tokens":                uncachedInput(ctx, rawMsg.Metrics.CacheReadTokens, rawMsg.Metrics.CacheWriteTokens),
 					"output_tokens":               rawMsg.Metrics.OutputTokens,
 					"cache_read_input_tokens":     rawMsg.Metrics.CacheReadTokens,
 					"cache_creation_input_tokens": rawMsg.Metrics.CacheWriteTokens,

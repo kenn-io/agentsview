@@ -243,7 +243,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	assert.Equal(t, fixture.dbPath+"#child", session.File.Path)
 	assert.Equal(t, fingerprint.Hash, session.File.Hash)
 	assert.Equal(t, 25, session.TotalOutputTokens)
-	assert.Equal(t, 140, session.PeakContextTokens)
+	assert.Equal(t, 100, session.PeakContextTokens)
 
 	require.Len(t, result.Messages, 4)
 	assistant := result.Messages[1]
@@ -270,7 +270,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	firstUsage := result.UsageEvents[0]
 	assert.Nil(t, firstUsage.MessageOrdinal)
 	assert.Equal(t, "goose-request", firstUsage.Source)
-	assert.Equal(t, 100, firstUsage.InputTokens)
+	assert.Equal(t, 60, firstUsage.InputTokens)
 	assert.Equal(t, 20, firstUsage.OutputTokens)
 	assert.Equal(t, 30, firstUsage.CacheReadInputTokens)
 	assert.Equal(t, 10, firstUsage.CacheCreationInputTokens)
@@ -307,7 +307,7 @@ func TestGooseUsesAccumulatedUsageWhenLedgerIsUnavailable(t *testing.T) {
 	require.Len(t, result.UsageEvents, 1)
 	event := result.UsageEvents[0]
 	assert.Equal(t, "session", event.Source)
-	assert.Equal(t, 90, event.InputTokens)
+	assert.Equal(t, 80, event.InputTokens)
 	assert.Equal(t, 10, event.OutputTokens)
 	assert.Equal(t, 8, event.CacheReadInputTokens)
 	assert.Equal(t, 2, event.CacheCreationInputTokens)

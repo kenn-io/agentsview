@@ -504,7 +504,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 	assert.Len(t, result.Result.UsageEvents, 2)
 	assert.Equal(t, 275, sess.TotalOutputTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
-	assert.Equal(t, 1075, sess.PeakContextTokens)
+	assert.Equal(t, 1000, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
 
 	first := result.Result.UsageEvents[0]
@@ -516,7 +516,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 	assert.Equal(t, "zcode:session-001", first.SessionID)
 	assert.Equal(t, "session", first.Source)
 	assert.Equal(t, "claude-sonnet-4-6", first.Model)
-	assert.Equal(t, 1000, first.InputTokens)
+	assert.Equal(t, 925, first.InputTokens)
 	assert.Equal(t, 200, first.OutputTokens)
 	assert.Equal(t, 40, first.ReasoningTokens)
 	assert.Equal(t, 50, first.CacheCreationInputTokens)
@@ -580,7 +580,7 @@ func TestZCodeUsageEventMapping(t *testing.T) {
 	assert.Equal(t, "zcode:session-usage", event.SessionID)
 	assert.Nil(t, event.MessageOrdinal)
 	assert.Equal(t, "claude-sonnet-4-6", event.Model)
-	assert.Equal(t, 1000, event.InputTokens)
+	assert.Equal(t, 925, event.InputTokens)
 	assert.Equal(t, 200, event.OutputTokens)
 	assert.Equal(t, 40, event.ReasoningTokens)
 	assert.Equal(t, 50, event.CacheCreationInputTokens)

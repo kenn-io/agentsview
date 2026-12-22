@@ -1507,9 +1507,8 @@ func kiloToolResultContent(toolName, text string) (string, bool) {
 
 // kiloExtractAPIRequestStats decodes the per-request token and
 // cost values stored in the text field of an api_req_started
-// Cline message. Returns the full context window (input +
-// cache reads + cache writes) for that request, the output
-// token count, the summed cost, and whether cost was present.
+// Cline message. Returns the full prompt size, uncached
+// input, output, cost, and whether cost was present.
 // Treats an explicit cost of 0 as present (the provider reported
 // 0; it is authoritative, not absent). validPayload reports
 // whether the text was valid JSON (i.e. a real API request
@@ -1541,8 +1540,8 @@ func kiloExtractAPIRequestStats(text string) (
 	tokensOut := JSONFloatInt(data.TokensOut)
 	cacheReads = JSONFloatInt(data.CacheReads)
 	cacheWrites = JSONFloatInt(data.CacheWrites)
-	contextWindow = tokensIn + cacheReads + cacheWrites
-	inputTokens = tokensIn
+	contextWindow = max(tokensIn, cacheReads+cacheWrites)
+	inputTokens = uncachedInput(tokensIn, cacheReads, cacheWrites)
 
 	// Cline records a cost even when the provider returned a free
 	// response; missing fields are absent (not zero). Use raw

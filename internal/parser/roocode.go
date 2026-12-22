@@ -245,9 +245,8 @@ func parseRooCodeSession(
 	// history_item's tokensIn and tokensOut are CUMULATIVE totals
 	// across all API requests. We map tokensOut to TotalOutputTokens
 	// (cumulative output) and use the peak from api_req_started
-	// entries (extracted above) for PeakContextTokens. Cumulative
-	// tokensIn is still reported through the usage event's
-	// InputTokens field for cost accounting.
+	// entries (extracted above) for PeakContextTokens. Split cached tokens out of the
+	// cumulative input count for pricing.
 	if peakCtx > 0 {
 		sess.PeakContextTokens = peakCtx
 		sess.HasPeakContextTokens = true
@@ -287,7 +286,7 @@ func parseRooCodeSession(
 			DedupKey: "session:" + sessionID,
 		}
 		if historyItem.TokensIn > 0 {
-			event.InputTokens = historyItem.TokensIn
+			event.InputTokens = uncachedInput(historyItem.TokensIn, historyItem.CacheReads, historyItem.CacheWrites)
 		}
 		if historyItem.TokensOut > 0 {
 			event.OutputTokens = historyItem.TokensOut
@@ -403,9 +402,7 @@ func parseRooCodeMessages(
 			if msg.Say == "api_req_started" && msg.Text != "" {
 				var reqData map[string]any
 				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
-					ctx := floatInt(reqData["tokensIn"]) +
-						floatInt(reqData["cacheReads"]) +
-						floatInt(reqData["cacheWrites"])
+					ctx := max(floatInt(reqData["tokensIn"]), floatInt(reqData["cacheReads"])+floatInt(reqData["cacheWrites"]))
 					if ctx > peakCtx {
 						peakCtx = ctx
 					}

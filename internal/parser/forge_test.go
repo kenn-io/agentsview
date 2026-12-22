@@ -185,7 +185,7 @@ func TestParseForgeDB_StandardConversation(t *testing.T) {
 	assertEq(t, "HasTotalOutputTokens", s.Session.HasTotalOutputTokens, true)
 	assertEq(t, "TotalOutputTokens", s.Session.TotalOutputTokens, 55)
 	assertEq(t, "HasPeakContextTokens", s.Session.HasPeakContextTokens, true)
-	assertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 445)
+	assertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 360)
 
 	assertEq(t, "messages len", len(s.Messages), 4)
 	assertEq(t, "tool result role", s.Messages[2].Role, RoleUser)
@@ -350,9 +350,8 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		assertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
 		assertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 25) // 10+15
 		assertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, true)
-		// Peak is max(50+20=70, 80+30=110) = 110
-		assert.Contains(t, []int{110, 70}, s.PeakContextTokens,
-			"PeakContextTokens = %d, want 110", s.PeakContextTokens)
+		assert.Equal(t, 80, s.PeakContextTokens)
+		assert.JSONEq(t, `{"input_tokens":50,"output_tokens":15,"cache_read_input_tokens":30}`, string(sessions[0].Messages[1].TokenUsage))
 	})
 
 	// Case 2: metrics has only output_tokens (no input, no cached).
