@@ -43,7 +43,7 @@ type machinesInput struct {
 type sessionStatsInput struct {
 	BoolIncludeInput
 	Since                 string   `query:"since" doc:"Start of window"`
-	Until                 string   `query:"until" doc:"End of window"`
+	Until                 string   `query:"until" doc:"End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."`
 	Agent                 string   `query:"agent" doc:"Filter by agent"`
 	IncludeProjects       []string `query:"include_project" doc:"Restrict to these projects"`
 	ExcludeProjects       []string `query:"exclude_project" doc:"Exclude these projects"`
