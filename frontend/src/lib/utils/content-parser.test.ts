@@ -477,6 +477,15 @@ describe("parseContent - thinking blocks", () => {
     expect(textSegs[0]!.content).toBe("The answer is 42.");
   });
 
+  it("keeps all reasoning after a fenced thinking example", () => {
+    const text = "~~~\n[Thinking]\n~~~\n[Thinking]\nfirst\n\nsecond\n[/Thinking]\nReply";
+    expect(parseContent(text)).toMatchObject([
+      { type: "code", content: "[Thinking]\n" },
+      { type: "thinking", content: "first\n\nsecond" },
+      { type: "text", content: "\nReply" },
+    ]);
+  });
+
   it("uses [/Thinking] end marker to delimit content", () => {
     const text = "[Thinking]\nmy thoughts\n[/Thinking]\n\nResponse text";
     const segments = parseContent(text, false);
@@ -675,6 +684,12 @@ describe("parseContent - hasToolUse flag", () => {
   it("parses tool blocks normally when hasToolUse is true (default)", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     expect(segments[0]!.type).toBe("tool");
+  });
+
+  it.each(["Find: *.[ch]", "Read: app/[id]/page.tsx"])("keeps brackets in %s", (tool) => {
+    expect(parseContent(`[${tool}]\noutput`)).toMatchObject([
+      { type: "tool", label: tool.replace(":", " :"), content: "output" },
+    ]);
   });
 
   it("does not cross-contaminate cache between modes", () => {

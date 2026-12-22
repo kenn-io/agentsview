@@ -218,7 +218,7 @@ const TOOL_ALIASES: Record<string, string> = {
 };
 
 const TOOL_RE = new RegExp(
-  String.raw`\[(${TOOL_NAMES})\b(?!(?:[^\[\]\n]|\[[^\]\n]*\])*(?<!\\)\][(:\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
+  String.raw`\[(${TOOL_NAMES})\b(?!(?:[^\[\]\n]|\[[^\]\n]*\])*(?<!\\)\][(:\[])((?:\[[^\[\]\n]*\]|[^\]])*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
   "g",
 );
 
@@ -457,16 +457,18 @@ function extractMatches(text: string, parseTools: boolean, isUser: boolean): Mat
   scanGap(text.length);
 
   if (!isUser) {
-    // Marked blocks (explicit [/Thinking] delimiters)
-    for (const m of thinking) {
-      if (insideInlineCode(m.index!, codeSpans)) continue;
+    const marked = new RegExp(THINKING_MARKED_RE);
+    let m: RegExpExecArray | null;
+    while ((m = marked.exec(text))) {
+      const start = m.index;
+      if (insideInlineCode(start, codeSpans)) {
+        marked.lastIndex = start + 1;
+        continue;
+      }
       matches.push({
-        start: m.index!,
-        end: m.index! + m[0].length,
-        segment: {
-          type: "thinking",
-          content: (m[1] ?? "").trim(),
-        },
+        start,
+        end: marked.lastIndex,
+        segment: { type: "thinking", content: (m[1] ?? "").trim() },
       });
     }
 
@@ -480,10 +482,7 @@ function extractMatches(text: string, parseTools: boolean, isUser: boolean): Mat
       matches.push({
         start,
         end,
-        segment: {
-          type: "thinking",
-          content: (m[1] ?? "").trim(),
-        },
+        segment: { type: "thinking", content: (m[1] ?? "").trim() },
       });
     }
   }
