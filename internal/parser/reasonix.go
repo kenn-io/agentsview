@@ -179,6 +179,18 @@ func (b *reasonixSessionBuilder) processToolResult(
 	return nil
 }
 
+func (b *reasonixSessionBuilder) extendsReplay(replayed []ParsedMessage) bool {
+	if len(b.messages) <= len(replayed) {
+		return false
+	}
+	for i, msg := range replayed {
+		if b.messages[i].Role != msg.Role || b.messages[i].Content != msg.Content {
+			return false
+		}
+	}
+	return true
+}
+
 func reasonixEventPath(path string) string {
 	return strings.TrimSuffix(path, ".jsonl") + ".events.jsonl"
 }
@@ -319,7 +331,7 @@ func parseReasonixSession(
 				_ = checkpoint.processLine(line)
 			}
 		}
-		if len(checkpoint.messages) > len(b.messages) {
+		if checkpoint.extendsReplay(b.messages) {
 			b = &checkpoint
 		}
 	}

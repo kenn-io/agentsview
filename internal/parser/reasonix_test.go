@@ -476,3 +476,13 @@ func TestReasonixDamagedReplayUsesLongerCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestReasonixDamagedReplayKeepsReplacement(t *testing.T) {
+	path := writeReasonixJSONL(t, `{"role":"user","content":"question"}`, `{"role":"assistant","content":"old answer"}`, `{"role":"user","content":"follow-up"}`)
+	writeSourceFile(t, reasonixEventPath(path), `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"question"},{"role":"assistant","content":"new answer"}]}
+{`)
+	_, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "new answer", msgs[1].Content)
+}
