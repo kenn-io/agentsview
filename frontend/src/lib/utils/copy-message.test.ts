@@ -23,9 +23,7 @@ describe("formatMessageForCopy", () => {
     const prompt = "Read every file.\nReport the result.";
     const message = {
       content: `[Task: ${prompt}]`,
-      tool_calls: [
-        { tool_name: "Task", category: "Task", input_json: JSON.stringify({ prompt }) },
-      ],
+      tool_calls: [{ tool_name: "Task", category: "Task", input_json: JSON.stringify({ prompt }) }],
     } as Message;
     expect(formatMessageForCopy(message)).toBe(`[Task: ${prompt}]\n\n[Task]`);
   });
