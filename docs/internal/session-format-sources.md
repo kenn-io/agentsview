@@ -7082,6 +7082,7 @@ schemas keep their existing ordering behavior.
   [event records and replay](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_events.go),
   [schemas 4 and 5](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/composition_events.go),
   [log ownership](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_event_probe.go),
+  [checkpoint recovery](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_checkpoint_agreement.go),
   [message times](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_content.go),
   and the
   [message type](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/contract/provider/provider.go).
@@ -7113,13 +7114,17 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/reasonix.go` and
   `internal/parser/reasonix_provider.go`; discovery spans multiple roots and
   uses metadata sidecars for identity. The parser replays schemas 1, 3, 4, and
-  5 in place of the checkpoint, without loading schema 3's external images. As
-  upstream does, it keeps the valid prefix when the log has a torn tail or a
-  mismatched `message_index`. It reads the checkpoint when the log is missing,
-  has no decodable record, or starts with an unknown record type, which covers
-  schema 2 and the v0.x event streams that legacy imports leave at the same
-  path. A schema above 5, or an unknown type after a replayed record, is an
-  error, so newer turns aren't silently dropped.
+  5 in place of the checkpoint, without loading schema 3's external images. A
+  torn or corrupt record, or a mismatched `message_index`, stops the replay. As
+  upstream does, it then keeps the valid prefix unless the checkpoint has more
+  messages. Upstream also requires that checkpoint to begin with the replayed
+  messages; Agentsview compares only the counts of messages it imports. It
+  reads the checkpoint when the log is missing, has no decodable record, or
+  starts with an unknown record type or a record without `schema_version`,
+  which covers schema 2 and the v0.x event streams that legacy imports leave at
+  the same path. A schema above 5, or an unknown type or missing
+  `schema_version` after a replayed record, is an error, so newer turns aren't
+  silently dropped.
 
 ## Omnigent (`omnigent`)
 
