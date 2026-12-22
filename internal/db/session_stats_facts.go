@@ -1,14 +1,18 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"hash/maphash"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 	"unsafe"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -20,6 +24,7 @@ type sessionStatsFacts struct {
 	toolCalls, assistantTurns int
 	tools                     map[string]int
 	models                    map[string]int64
+	usageKeys                 []uint64
 	velocity                  velocityAccumulator
 	cache                     *sessionCacheTotals
 	planMode                  bool
@@ -42,7 +47,7 @@ func (f *sessionStatsFacts) size() int64 {
 	// Include the retained slice's pointer and three estimated map headers.
 	size := int64(unsafe.Sizeof(*f)+unsafe.Sizeof(f)) + 3*64 + int64(len(f.id))
 	size += int64(cap(f.velocity.turnCycles)+cap(f.velocity.firstResponses)) * 8
-	size += int64(unsafe.Sizeof(sessionCacheTotals{}))
+	size += int64(unsafe.Sizeof(sessionCacheTotals{})) + int64(cap(f.usageKeys))*8
 	for key := range f.tools {
 		size += int64(len(key) + 64)
 	}
@@ -235,29 +240,13 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 			addSessionVelocity([]*velocityAccumulator{&facts.session(id).velocity}, ComputeSessionVelocity(msgs[id]), 0)
 		}
 	}
-	// Cache economics covers every agent's root sessions; adoption counts
-	// Claude Code tool names, so it reads only Claude sessions.
-	if len(rootMiss) > 0 {
-		pricing, e := db.loadPricingMapFrom(ctx, tx)
-		if e != nil {
-			return nil, nil, nil, e
-		}
-		resolver := export.NewPricingResolver(pricing)
-		cache := map[string]*sessionCacheTotals{}
-		err = queryChunked(rootMiss, func(chunk []string) error {
-			return accumulateCacheTotals(ctx, tx, chunk, resolver, cache)
-		})
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		for _, id := range rootMiss {
-			facts.session(id).cache = cache[id]
-		}
-	}
 	err = queryChunked(claudeMiss, func(chunk []string) error {
 		return accumulateAdoption(ctx, tx, chunk, facts)
 	})
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err = db.loadStatsUsage(ctx, tx, ids, missing, rootIDs, facts); err != nil {
 		return nil, nil, nil, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -272,9 +261,6 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 func loadSessionStatsCountsAndMix(ctx context.Context, tx *sql.Tx, ids []string, facts sessionStatsFactsByID) error {
 	return queryChunked(ids, func(chunk []string) error {
 		if err := accumulateToolMix(ctx, tx, facts, chunk); err != nil {
-			return err
-		}
-		if err := accumulateModelMix(ctx, tx, facts, chunk); err != nil {
 			return err
 		}
 		ph, args := InPlaceholders(chunk)
@@ -294,4 +280,106 @@ func loadSessionStatsCountsAndMix(ctx context.Context, tx *sql.Tx, ids []string,
 		}
 		return rows.Err()
 	})
+}
+
+// A hash collision only triggers an extra read. Selection compares the original IDs.
+var statsUsageSeed = maphash.MakeSeed()
+
+func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []string, roots map[string]bool, facts sessionStatsFactsByID) error {
+	var resolver *export.PricingResolver
+	var memo *usageRateMemo
+	load := func(chunk []string) ([]usageScanRow, error) {
+		if resolver == nil {
+			pricing, err := db.loadPricingMapFrom(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			resolver = export.NewPricingResolver(pricing)
+			memo = newUsageRateMemo(resolver)
+		}
+		return querySessionExportUsageForSessions(ctx, tx, chunk, nil)
+	}
+	// Memoize each session independently of the current window.
+	err := queryChunked(missing, func(chunk []string) error {
+		rows, err := load(chunk)
+		if err != nil {
+			return err
+		}
+		for len(rows) > 0 {
+			id := rows[0].sessionID
+			f := facts.session(id)
+			keys := map[uint64]struct{}{}
+			n := 0
+			for n < len(rows) && rows[n].sessionID == id {
+				r := &rows[n]
+				// Usage event keys include the session ID.
+				if key, ok := activity.SessionUsageDedupTokenForRow(r.UsageIdentity()); ok && key.Kind != "usage" {
+					keys[maphash.Comparable(statsUsageSeed, key)] = struct{}{}
+				}
+				n++
+			}
+			f.usageKeys = slices.Collect(maps.Keys(keys))
+			if err := accumulateStatsUsage(rows[:n], []string{id}, facts, resolver, memo); err != nil {
+				return err
+			}
+			rows = rows[n:]
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	first := map[uint64]string{}
+	shared := map[string]bool{}
+	for _, id := range ids {
+		for _, key := range facts.session(id).usageKeys {
+			if other, ok := first[key]; !ok {
+				first[key] = id
+			} else if other != id {
+				shared[id], shared[other] = true, true
+			}
+		}
+	}
+	if len(shared) == 0 {
+		return nil
+	}
+	// Recompute on copies so window-specific attribution never enters the memo.
+	var peers, rootPeers []string
+	rootFacts := sessionStatsFactsByID{}
+	for _, id := range ids {
+		if !shared[id] {
+			continue
+		}
+		peers = append(peers, id)
+		if roots[id] {
+			rootPeers = append(rootPeers, id)
+			rootFacts[id] = &sessionStatsFacts{models: map[string]int64{}}
+		}
+		f := *facts.session(id)
+		f.models = map[string]int64{}
+		f.cache = nil
+		facts[id] = &f
+	}
+	rows, err := load(peers)
+	if err != nil {
+		return err
+	}
+	// Daily Usage counts a copied reply at its earliest time.
+	slices.SortStableFunc(rows, func(a, b usageScanRow) int { return cmp.Compare(a.ts, b.ts) })
+	if err := accumulateStatsUsage(rows, peers, facts, resolver, memo); err != nil {
+		return err
+	}
+	if len(rootPeers) == 0 || len(rootPeers) == len(peers) {
+		return nil
+	}
+	// A subagent may own the response for model mix, but not root economics.
+	rows = slices.DeleteFunc(rows, func(r usageScanRow) bool { return !roots[r.sessionID] })
+	if err := accumulateStatsUsage(rows, rootPeers, rootFacts, resolver, memo); err != nil {
+		return err
+	}
+	for _, id := range rootPeers {
+		facts.session(id).cache = rootFacts.session(id).cache
+	}
+	return nil
 }
