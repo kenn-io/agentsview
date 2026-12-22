@@ -149,8 +149,8 @@ func (db *DB) applyArtifactImportedSession(
 		return ArtifactImportedSessionResult{},
 			fmt.Errorf("committing artifact imported session: %w", err)
 	}
-	if result.Written {
-		db.notifyUsageSessions([]string{write.Session.ID, copyID})
+	if copyID != "" {
+		db.notifyUsageSessions([]string{copyID})
 	}
 	pendingRecallRevocations.flush()
 	return result, nil

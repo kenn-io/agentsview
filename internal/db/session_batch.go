@@ -260,7 +260,10 @@ func (db *DB) WriteSessionBatchContext(
 			result.WrittenSessions++
 			result.WrittenMessages += messagesWritten
 			result.WrittenIndexes = append(result.WrittenIndexes, i)
-			writtenUsageIDs = appendWrittenSessions(writtenUsageIDs, write.Session.ID, copyID)
+			writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
+			if copyID != "" {
+				writtenUsageIDs = append(writtenUsageIDs, copyID)
+			}
 		case errors.Is(err, ErrSessionExcluded),
 			errors.Is(err, ErrSessionTrashed):
 			if rerr := rollbackSavepoint(ctxTx, savepoint); rerr != nil {
@@ -321,14 +324,6 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	return n, copyID, err
 }
 
-func appendWrittenSessions(ids []string, id, copyID string) []string {
-	ids = append(ids, id)
-	if copyID != "" {
-		ids = append(ids, copyID)
-	}
-	return ids
-}
-
 // WriteSessionBatchAtomic writes all sessions in one
 // transaction. Any rejected or failed row rolls back the whole
 // batch.
@@ -364,7 +359,9 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
-			result = SessionBatchResult{}
+			result.WrittenSessions = 0
+			result.WrittenMessages = 0
+			result.WrittenIndexes = nil
 			switch {
 			case errors.Is(err, ErrSessionExcluded),
 				errors.Is(err, ErrSessionTrashed):
@@ -383,7 +380,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		result.WrittenSessions++
 		result.WrittenMessages += messagesWritten
 		result.WrittenIndexes = append(result.WrittenIndexes, i)
-		writtenUsageIDs = appendWrittenSessions(writtenUsageIDs, write.Session.ID, copyID)
+		writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
+		if copyID != "" {
+			writtenUsageIDs = append(writtenUsageIDs, copyID)
+		}
 	}
 
 	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -392,7 +392,9 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 
 	if len(beforeCommit) > 0 && beforeCommit[0] != nil {
 		if err := beforeCommit[0](); err != nil {
-			result = SessionBatchResult{}
+			result.WrittenSessions = 0
+			result.WrittenMessages = 0
+			result.WrittenIndexes = nil
 			return result, err
 		}
 	}
@@ -650,7 +652,7 @@ func (db *DB) writeOneSessionBatchTx(
 			// The rows keep their pins, but a caller that copies the old
 			// transcript still needs them for the copy. That includes a
 			// usage-only replace whose retained rows are all unchanged.
-			if pinSnapshot != nil && !write.KeepTrashedCopyOnlyOnPinLoss {
+			if pinSnapshot != nil {
 				snapshot, err := savePinsTx(queries, write.Session.ID, msgs)
 				if err != nil {
 					return 0, err

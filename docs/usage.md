@@ -1258,6 +1258,10 @@ notes. Pins on messages that survive the rewind stay on the current session. Pin
 on the trashed copy don't appear on the Pinned page, and emptying Trash
 permanently deletes them and their notes.
 
+Very large Codex sessions, and Codex forks with saved tool calls, are an
+exception. AgentsView writes them in stages, and syncing a rewind can still
+delete a pin and its note without keeping a copy in Trash.
+
 ### Session resume menu
 
 Select a session and open **Resume** in the detail header. For supported local

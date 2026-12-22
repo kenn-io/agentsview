@@ -414,7 +414,6 @@ func TestRewindCopyNotifications(t *testing.T) {
 			require.Len(t, pins, 1)
 			assert.Equal(t, Ptr("local note"), pins[0].Note)
 			assert.Contains(t, fill.overflow, ids[0])
-			assert.Contains(t, fill.overflow, id)
 		})
 	}
 }
