@@ -393,9 +393,10 @@ const pgToolCallWithoutEvents = `NOT EXISTS (
 			WHERE tre.session_id = tc.session_id
 			  AND tre.tool_call_message_ordinal = tc.message_ordinal
 			  AND tre.call_index = tc.call_index
+			  AND tre.content <> ''
 		  )`
 
-// pgToolResultContentBranch matches result_content when the call has no events.
+// pgToolResultContentBranch matches result_content when no event holds output.
 func pgToolResultContentBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {

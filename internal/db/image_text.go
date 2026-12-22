@@ -230,7 +230,7 @@ func sessionImageTextRows(ctx context.Context, q messageRowsQuerier, ids []strin
 	}
 	rows, err := q.QueryContext(ctx, `SELECT o.session_id,
 		CASE WHEN o.message_id IS NOT NULL THEN 'message' WHEN o.event_id IS NULL THEN 'tool_call' ELSE 'event' END,
-		COALESCE(e.tool_call_message_ordinal,m.ordinal),COALESCE(e.call_index,tc.call_index,0),COALESCE(e.event_index,0),
+		COALESCE(e.tool_call_message_ordinal,m.ordinal),COALESCE(e.call_index,`+toolResultCallIndexSQL+`),COALESCE(e.event_index,0),
 		o.image_index,o.image_hash,c.processor,c.provider,c.model,c.revision,c.text
 		FROM image_text_occurrences o
 		JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1 AND c.text<>''

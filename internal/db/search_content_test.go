@@ -361,6 +361,32 @@ func TestSearchContentEmptyToolUseIDNotSuppressed(t *testing.T) {
 	assert.Len(t, ev.Matches, 1, "event content not found")
 }
 
+func TestSearchContentLegacyCallPositions(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "old", "proj")
+	insertMessages(t, d, Message{SessionID: "old", Role: "assistant", Content: "work", ToolCalls: []ToolCall{
+		{ToolName: "Read", ToolUseID: "a", ResultEvents: []ToolResultEvent{{Source: "tool", Status: "completed", Content: "hit read"}}},
+		{ToolName: "Edit", ToolUseID: "b", ResultContent: "hit edit"},
+		{ToolName: "Write", ToolUseID: "c", ResultEvents: []ToolResultEvent{{Source: "tool", Status: "completed", Content: "hit write"}}},
+		{ToolName: "Bash", CallIndex: 5, ResultEvents: []ToolResultEvent{{Source: "tool", Status: "completed", Content: "hit bash"}}},
+	}})
+	// Older archives can have repeated zero indexes alongside explicit gaps.
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE tool_calls SET call_index=0 WHERE session_id='old' AND call_index<3")
+	require.NoError(t, err)
+	for _, mode := range []string{"substring", "regex"} {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "hit", Mode: mode, SessionID: "old", Sources: []string{"tool_result"}, Limit: 10, IncludeOneShot: true,
+		})
+		require.NoError(t, err)
+		var got []string
+		for _, m := range page.Matches {
+			got = append(got, m.ToolName+" "+m.Snippet)
+		}
+		assert.ElementsMatch(t, []string{"Read hit read", "Edit hit edit", "Write hit write", "Bash hit bash"}, got, mode)
+	}
+}
+
 // TestSearchContentPaginationStableAcrossTies seeds one message ordinal that
 // produces three hits tying on (session, ordinal) — the message body, the tool
 // input, and the tool result. Without a stable tie-break, OFFSET paging over

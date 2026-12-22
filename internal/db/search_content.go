@@ -499,13 +499,23 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 	return " AND tc.tool_name = ?", []any{f.Tool}
 }
 
+// Mirror the fingerprint reader's ordering and ResolvedToolCallIndex.
+// Old messages can store zero for every call. Keep explicit gaps.
+const toolResultCallIndexSQL = `max(COALESCE(tc.call_index, 0), (
+	SELECT count(*) FROM tool_calls prior
+	WHERE prior.message_id = tc.message_id
+	  AND (COALESCE(prior.call_index, 2147483647), prior.id) < (COALESCE(tc.call_index, 2147483647), tc.id)
+))`
+
 // A tool_use_id can be empty or reused. Match an event (tre) to its call
 // (tc) by the call's position in the session.
 const toolResultPositionSQL = `tre.session_id = tc.session_id
-	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = tc.call_index`
+	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = ` + toolResultCallIndexSQL
 
-// Prefer events over result_content and images stored on the same call.
-const noToolResultEventsSQL = `NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE ` + toolResultPositionSQL + `)`
+// Only a content-bearing event replaces its call's stored result. A
+// timing-only event leaves the result as the sole searchable payload.
+const noToolResultEventsSQL = `NOT EXISTS (SELECT 1 FROM tool_result_events tre
+	WHERE ` + toolResultPositionSQL + ` AND tre.content <> '')`
 
 // A scalar lookup keeps one row per event, including orphans with no tool name.
 const toolEventNameSQL = `COALESCE((SELECT tc.tool_name

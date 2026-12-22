@@ -43,7 +43,7 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	readFailed.ResultEvents = event("read-failed", "errored", "TS2322 read failed")
 	emptyID := call("Bash", "", `{"command":"npm test"}`)
 	emptyID.ResultEvents = event("", "errored", "TS2322 bash empty id")
-	emptyID.ResultContent = emptyID.ResultEvents[0].Content
+	emptyID.ResultContent = "TS2322 bash summary replaced by event"
 	emptyID.ResultContentLength = len(emptyID.ResultContent)
 	// The Read event must not hide the Edit result with the same ID.
 	reusedEdit := call("Edit", "reused", `{"note":"other"}`)
@@ -55,6 +55,7 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	legacy := call("Bash", "", `{"command":"make"}`)
 	legacy.ResultContent = "TS2322 bash legacy result"
 	legacy.ResultContentLength = len(legacy.ResultContent)
+	legacy.ResultEvents = []db.ToolResultEvent{{Source: "tool_execution", Status: "started"}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "fix the build"},
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "editing", HasToolUse: true, ToolCalls: []db.ToolCall{earlier}},
