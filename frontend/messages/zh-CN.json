@@ -3365,6 +3365,7 @@
   "settings_updates_label": "更新检查",
   "settings_updates_automatic": "自动检查更新",
   "settings_updates_hint": "桌面应用会在打开时检查。你仍可从其菜单中手动检查。",
+  "settings_updates_remote_hint": "此设置只更改已连接的服务器。要更改这台计算机上的 AgentsView，请先断开连接。",
   "settings_recall_description": "选择将已结束会话转换为召回条目的模型。",
   "settings_search_keywords_recall": "召回 提取 模型 服务器 ollama api 密钥 经验",
   "settings_recall_unavailable": "无法在此服务器上更改召回设置。",

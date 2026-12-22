@@ -444,16 +444,19 @@ pub fn run() {
                 Err(DataVersionPreflightError::TooNew(message)) => {
                     eprintln!("[agentsview] data version preflight rejected archive: {message}");
                     let window = main_window(app)?;
+                    let auto_update = auto_update_enabled();
                     spawn_preflight_error_render(
                         window,
                         "AgentsView needs an update",
                         too_new_archive_status_message(message.as_str()).as_str(),
-                        too_new_archive_footer_message(),
+                        too_new_archive_footer_message(auto_update),
                     );
-                    let handle = app.handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        check_for_updates(&handle, false).await;
-                    });
+                    if auto_update {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            check_for_updates(&handle, false).await;
+                        });
+                    }
                 }
                 Err(DataVersionPreflightError::Failed(message)) => {
                     let window = main_window(app)?;
@@ -2156,7 +2159,10 @@ fn too_new_archive_status_message(_detail: &str) -> String {
         .to_string()
 }
 
-fn too_new_archive_footer_message() -> &'static str {
+fn too_new_archive_footer_message(auto_update: bool) -> &'static str {
+    if !auto_update {
+        return "Automatic update checks are off. Use Check for Updates from the AgentsView menu or install the latest release manually.";
+    }
     "AgentsView is checking for updates now. If no update appears, use Check for Updates from the AgentsView menu or install the latest release manually."
 }
 
@@ -3705,11 +3711,15 @@ impl Drop for UpdateGuard {
     }
 }
 
+fn auto_update_enabled() -> bool {
+    let desktop_override = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE").ok();
+    auto_update::enabled(desktop_override.as_deref(), sidecar_env())
+}
+
 fn schedule_auto_update_check(handle: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let desktop_override = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE").ok();
-        if auto_update::enabled(desktop_override.as_deref(), sidecar_env()) {
+        if auto_update_enabled() {
             check_for_updates(&handle, true).await;
         }
     });
@@ -4935,13 +4945,16 @@ mod tests {
         let message = too_new_archive_status_message(
             "fatal: database data version 59 is newer than this agentsview binary's data version 49",
         );
-        let footer = too_new_archive_footer_message();
+        let footer = too_new_archive_footer_message(true);
+        let opted_out = too_new_archive_footer_message(false);
 
         assert!(message.contains("updated by a newer version of AgentsView"));
         assert!(!message.contains("database data version"));
         assert!(!message.contains("bundled backend"));
         assert!(footer.contains("checking for updates now"));
         assert!(footer.contains("Check for Updates"));
+        assert!(!opted_out.contains("checking for updates now"));
+        assert!(opted_out.contains("Check for Updates"));
     }
 
     #[test]

@@ -3368,6 +3368,7 @@
   "settings_updates_label": "更新檢查",
   "settings_updates_automatic": "自動檢查更新",
   "settings_updates_hint": "桌面應用程式會在開啟時檢查。你仍可從其選單中手動檢查。",
+  "settings_updates_remote_hint": "此設定只會變更已連線的伺服器。若要變更這台電腦上的 AgentsView，請先中斷連線。",
   "settings_recall_description": "選擇將已結束工作階段轉換為召回條目的模型。",
   "settings_search_keywords_recall": "召回 擷取 模型 伺服器 ollama api 金鑰 經驗",
   "settings_recall_unavailable": "無法在此伺服器上變更召回設定。",

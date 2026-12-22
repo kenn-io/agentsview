@@ -288,6 +288,18 @@ describe("PrivacyStorageSettings", () => {
       await vi.waitFor(() => expect(checkbox().checked).toBe(true));
     });
 
+    it("says a remote server's setting leaves this computer unchanged", () => {
+      settings.disableUpdateCheck = false;
+      localStorage.setItem("agentsview-server-url", "https://viewer.example.test");
+      try {
+        render(PrivacyStorageSettings);
+        const hint = document.getElementById(checkbox().getAttribute("aria-describedby")!);
+        expect(hint?.textContent).toContain("changes the connected server only");
+      } finally {
+        localStorage.removeItem("agentsview-server-url");
+      }
+    });
+
     it("is locked in read-only mode and hidden for older servers", async () => {
       settings.disableUpdateCheck = true;
       settings.readOnly = true;

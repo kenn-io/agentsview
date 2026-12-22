@@ -3441,6 +3441,7 @@
   "settings_updates_label": "アップデートの確認",
   "settings_updates_automatic": "アップデートを自動的に確認する",
   "settings_updates_hint": "デスクトップアプリは起動時に確認します。メニューからはいつでも確認できます。",
+  "settings_updates_remote_hint": "接続中のサーバーだけが変更されます。このコンピューターの AgentsView を変更するには、先に接続を解除してください。",
   "settings_recall_description": "終了したセッションをリコールのエントリーに変えるモデルを選びます。",
   "settings_search_keywords_recall": "リコール 抽出 モデル サーバー ollama api キー 教訓",
   "settings_recall_unavailable": "このサーバーではリコールを変更できません。",

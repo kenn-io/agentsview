@@ -3492,6 +3492,7 @@
   "settings_updates_label": "Update checks",
   "settings_updates_automatic": "Check for updates automatically",
   "settings_updates_hint": "On desktop, AgentsView checks when it opens. You can still check from the app menu.",
+  "settings_updates_remote_hint": "This changes the connected server only. To change AgentsView on this computer, disconnect first.",
   "settings_recall_description": "Choose the model that turns finished sessions into Recall entries.",
   "settings_search_keywords_recall": "recall extraction model server ollama api key lessons",
   "settings_recall_unavailable": "Recall can't be changed on this server.",

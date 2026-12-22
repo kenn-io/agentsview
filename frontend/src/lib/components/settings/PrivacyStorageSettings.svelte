@@ -2,6 +2,7 @@
   import { Button, Checkbox, IconButton, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import { tick } from "svelte";
   import { XIcon } from "../../icons.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
   import { settings, type ArchiveContentPolicy } from "../../stores/settings.svelte.js";
   import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
@@ -352,7 +353,9 @@
             ariaDescribedby="privacy-updates-hint"
             onchange={(checked) => void saveAutoUpdate(checked)}
           />
-          <p class="setting-hint" id="privacy-updates-hint">{m.settings_updates_hint()}</p>
+          <p class="setting-hint" id="privacy-updates-hint">
+            {isRemoteConnection() ? m.settings_updates_remote_hint() : m.settings_updates_hint()}
+          </p>
         </div>
       </div>
     </section>
