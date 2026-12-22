@@ -10,7 +10,7 @@ import (
 
 // syncReplacing writes a synced chat by replacing its stored messages when
 // they differ. It keeps a Trash copy only when the replacement would lose a
-// pin or note.
+// pin or note. Rows keep no models.
 func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResult) (importStatus, error) {
 	id := result.Session.ID
 	existing, err := store.GetSessionFull(ctx, id)
@@ -35,7 +35,8 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 	matchClaudeAIMessages(archived, msgs, result.Messages)
 	same := sameClaudeAIMessages(store)
 	if same(archived, storedFormMessages(store, msgs)) {
-		if len(msgs) < existing.MessageCount {
+		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages, same)
+		if refusalReason(err) == RefusalShorterExport {
 			// Stored messages already match; update the selected branch's counts
 			// without replacing rows that may have pins.
 			_, err = store.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
@@ -47,9 +48,7 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 			}
 			return importUpdated, err
 		}
-		sess := importedSession(result.Session)
-		unchanged := existing.MessageCount == sess.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
-		return writeConversation(ctx, store, sess, msgs, nil, false, unchanged)
+		return status, err
 	}
 	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
 	if errors.Is(err, db.ErrReplaceUnchanged) {

@@ -270,41 +270,50 @@ func upsertConversation(
 		))
 	}
 
-	sess := importedSession(s)
+	sess := db.Session{
+		ID:               s.ID,
+		Project:          s.Project,
+		Machine:          s.Machine,
+		FirstMessage:     strPtr(s.FirstMessage),
+		SessionName:      db.ParsedSessionName(s),
+		StartedAt:        timeStr(s.StartedAt),
+		EndedAt:          timeStr(s.EndedAt),
+		MessageCount:     s.MessageCount,
+		UserMessageCount: s.UserMessageCount,
+	}
+	db.ApplyParsedSessionIdentity(&sess, s)
 
 	// Skip expensive message replacement when the conversation
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
-	unchanged := existing != nil && existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
-	if unchanged || !isNew && s.Agent == parser.AgentClaudeAI {
-		existingMsgs, err := store.GetAllMessages(ctx, s.ID)
-		if err != nil {
-			return importNew,
-				fmt.Errorf("loading existing messages: %w", err)
-		}
-		// Compare in stored form: the write path sanitizes and
-		// projects rows, so raw parser output can differ from an
-		// unchanged archived copy.
-		unchanged = unchanged && same(existingMsgs, storedFormMessages(store, msgs))
-		if !unchanged && s.Agent == parser.AgentClaudeAI {
-			matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
-		}
-	}
-	return writeConversation(ctx, store, sess, msgs, fts, isNew, unchanged)
-}
-
-func writeConversation(ctx context.Context, store db.Store, sess db.Session, msgs []db.Message, fts *lazyFTS, isNew, unchanged bool) (importStatus, error) {
-	if unchanged {
-		if err := store.UpsertSession(ctx, sess); err != nil {
-			if errors.Is(err, db.ErrSessionExcluded) {
+	if !isNew && existing != nil {
+		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
+		if unchanged || s.Agent == parser.AgentClaudeAI {
+			existingMsgs, err := store.GetAllMessages(ctx, s.ID)
+			if err != nil {
+				return importNew,
+					fmt.Errorf("loading existing messages: %w", err)
+			}
+			// Compare in stored form: the write path sanitizes and
+			// projects rows, so raw parser output can differ from an
+			// unchanged archived copy.
+			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
+				if err := store.UpsertSession(ctx, sess); err != nil {
+					if errors.Is(err, db.ErrSessionExcluded) {
+						return importSkipped, nil
+					}
+					return importNew, fmt.Errorf("upserting session: %w", err)
+				}
+				bumpImportedSession(ctx, store, s.ID)
 				return importSkipped, nil
 			}
-			return importNew, fmt.Errorf("upserting session: %w", err)
+			if s.Agent == parser.AgentClaudeAI {
+				matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
+			}
 		}
-		bumpImportedSession(ctx, store, sess.ID)
-		return importSkipped, nil
 	}
+
 	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
@@ -313,7 +322,7 @@ func writeConversation(ctx context.Context, store db.Store, sess db.Session, msg
 	}
 	// Keep search intact if the first write fails; suspend it for later writes.
 	fts.suspend(ctx)
-	bumpImportedSession(ctx, store, sess.ID)
+	bumpImportedSession(ctx, store, s.ID)
 
 	if isNew {
 		return importNew, nil
@@ -815,7 +824,7 @@ func sameMessages(existing, incoming []db.Message) bool {
 // empty error.
 func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) bool {
 	return func(existing, incoming []db.Message) bool {
-		if !sameMessages(existing, incoming) {
+		if !sameMessages(existing, incoming) || sourceIdentityChanged(existing, incoming) {
 			return false
 		}
 		if localDB, ok := store.(*db.DB); ok {
@@ -827,9 +836,6 @@ func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) 
 			return false
 		}
 		for i, in := range incoming {
-			if id := existing[i].SourceUUID; id != "" && in.SourceUUID != "" && id != in.SourceUUID {
-				return false
-			}
 			if !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
 				return false
 			}
