@@ -1252,6 +1252,10 @@ shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
 
+If you rewind a session and a pinned message is no longer part of it, the
+previous version of the session stays in [Trash](#trash) with its pins and
+notes. Pins on messages that survive the rewind stay on the current session.
+
 ### Session resume menu
 
 Select a session and open **Resume** in the detail header. For supported local
