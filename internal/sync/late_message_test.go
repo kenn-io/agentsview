@@ -129,6 +129,13 @@ func TestSyncKeepsStoredMessagesWhenSourceShrinks(t *testing.T) {
 		require.Contains(t, msgs[1].Content, long)
 	})
 
+	t.Run("smaller file with new messages", func(t *testing.T) {
+		_, msgs := syncEach(t, config.ArchiveContentFull, full,
+			header+user("m1")+reply("m2", "cut", 5)+user("m3")+reply("m4", "second", 7)+user("m5"))
+		require.Len(t, msgs, 5)
+		require.Contains(t, msgs[1].Content, "cut")
+	})
+
 	t.Run("fewer messages still updates session details", func(t *testing.T) {
 		session, msgs := syncEach(t, config.ArchiveContentFull, full,
 			header+user("m1")+reply("m2", "cut", 5)+`{"$set":{"summary":"renamed"}}`+"\n")

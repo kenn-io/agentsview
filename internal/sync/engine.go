@@ -13553,8 +13553,9 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 	return false
 }
 
-// reconcileRevisedHistory keeps the stored messages when the source shrank or
-// parses to fewer messages than are stored. The rest of the session updates.
+// reconcileRevisedHistory keeps the stored messages when the source parses to
+// fewer messages than are stored, or shrank without adding any. The rest of the
+// session updates.
 func (e *Engine) reconcileRevisedHistory(
 	ctx context.Context, candidate ingest.Candidate,
 	prior *ingest.PriorSession, options ingest.ContentOptions,
@@ -13572,7 +13573,7 @@ func (e *Engine) reconcileRevisedHistory(
 		return ingest.HistoryResult{}, err
 	}
 	shrunk := stored.FileSize != nil && candidate.Parsed.Session.File.Size < *stored.FileSize
-	if !shrunk && len(candidate.Messages) >= len(messages) {
+	if len(candidate.Messages) >= len(messages) && (!shrunk || len(candidate.Messages) > stored.MessageCount) {
 		return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
 	}
 	log.Printf("preserve %s %s: source looks incomplete (%d stored messages, %d parsed messages)",

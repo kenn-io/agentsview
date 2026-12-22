@@ -2987,12 +2987,20 @@ func identifyIncomingPins(pins []savedPin, incoming []Message) {
 		} else if m.Role == "assistant" {
 			// A reply completed in place gains its ID and more text.
 			pin = legacy[m.Ordinal]
-			same = pin != nil && IsTextExtension(pin.content, m.Content)
+			same = pin != nil && extendsPinnedReply(*pin, m.Content, incoming)
 		}
 		if same && pin.role == m.Role {
 			pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 		}
 	}
+}
+
+// extendsPinnedReply reports whether content completes the pinned text and no
+// incoming message still holds that text for the content restore to find.
+func extendsPinnedReply(pin savedPin, content string, incoming []Message) bool {
+	return IsTextExtension(pin.content, content) && !slices.ContainsFunc(incoming, func(m Message) bool {
+		return !m.IsSystem && m.Role == pin.role && m.Content == pin.content
+	})
 }
 
 // LegacyVSCodeReplyAnchor identifies a request by its prompt and timestamp.
