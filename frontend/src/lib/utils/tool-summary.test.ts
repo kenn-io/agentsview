@@ -34,6 +34,21 @@ describe("summarizeToolCall", () => {
     ).toBeNull();
   });
 
+  it.each([
+    ["web_search", { type: "search", query: "fts5 syntax" }, "fts5 syntax"],
+    ["web_search", { type: "search", queries: ["fts5 syntax", "fts5 rank"] }, "fts5 syntax"],
+    [
+      "web_search",
+      { type: "open_page", url: "https://sqlite.org/fts5.html" },
+      "https://sqlite.org/fts5.html",
+    ],
+    ["tool_search", { query: "lookup manual", limit: 8 }, "lookup manual"],
+  ])("shows what %s searched for", (tool_name, input, want) => {
+    expect(
+      summarizeToolCall(call({ tool_name, category: "Tool", input_json: JSON.stringify(input) })),
+    ).toBe(want);
+  });
+
   describe("Bash", () => {
     it("shows the command", () => {
       expect(
