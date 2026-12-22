@@ -1348,7 +1348,7 @@ func TestPiSkillExpansionUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(188))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1394,7 +1394,7 @@ review the auth module`
 	require.NotZero(t, pinID)
 
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=187; PRAGMA user_version=187")
 		return err
 	}))
 	path := database.Path()
@@ -2839,7 +2839,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
 			before, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
-			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gptme", Project: "notes"}))
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
 			unaffected, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)

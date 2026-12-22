@@ -824,7 +824,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
-// (241: recover late replies and tool results.)
+// (241: reparse Pi-family tool results in place to retain explicit outcomes.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 241

@@ -36315,9 +36315,12 @@ type SettingsResponse struct {
 	AuthToken              *string                        `json:"auth_token,omitempty"`
 	BackgroundSyncInterval string                         `json:"background_sync_interval" validate:"required"`
 	ChartPalette           string                         `json:"chart_palette" validate:"required"`
-	DisabledAgents         []string                       `json:"disabled_agents" validate:"required"`
-	GithubConfigured       bool                           `json:"github_configured"`
-	Host                   string                         `json:"host" validate:"required"`
+
+	// DisableUpdateCheck Whether automatic update checks are turned off
+	DisableUpdateCheck bool     `json:"disable_update_check"`
+	DisabledAgents     []string `json:"disabled_agents" validate:"required"`
+	GithubConfigured   bool     `json:"github_configured"`
+	Host               string   `json:"host" validate:"required"`
 
 	// InsightDefaultAgent Agent CLI used when an insight generation request does not choose one
 	InsightDefaultAgent            string                    `json:"insight_default_agent" validate:"required"`
@@ -36412,13 +36415,16 @@ func (s SettingsResponse) Validate() error {
 }
 
 type SettingsUpdateRequest struct {
-	AgentHomes             map[string][]string                   `json:"agent_homes,omitempty"`
-	ArchiveContent         *SettingsUpdateRequestArchiveContent  `json:"archive_content,omitempty"`
-	AuthToken              *string                               `json:"auth_token,omitempty"`
-	BackgroundSyncInterval *string                               `json:"background_sync_interval,omitempty"`
-	ChartPalette           *string                               `json:"chart_palette,omitempty"`
-	DisabledAgents         []string                              `json:"disabled_agents,omitempty"`
-	FrictionEnabled        *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
+	AgentHomes             map[string][]string                  `json:"agent_homes,omitempty"`
+	ArchiveContent         *SettingsUpdateRequestArchiveContent `json:"archive_content,omitempty"`
+	AuthToken              *string                              `json:"auth_token,omitempty"`
+	BackgroundSyncInterval *string                              `json:"background_sync_interval,omitempty"`
+	ChartPalette           *string                              `json:"chart_palette,omitempty"`
+
+	// DisableUpdateCheck Turns automatic update checks off or on
+	DisableUpdateCheck *bool                                 `json:"disable_update_check,omitempty"`
+	DisabledAgents     []string                              `json:"disabled_agents,omitempty"`
+	FrictionEnabled    *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
 
 	// FrictionRunDate With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
 	FrictionRunDate                *string              `json:"friction_run_date,omitempty"`

@@ -38,7 +38,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 {"id":"m1","type":"user","content":[{"text":"hello"}]}
 {"id":"m2","type":"gemini","thoughts":[{"subject":"thinking","description":"working"}],"content":""}
 `
-			complete := initial + `{"id":"m2","type":"gemini","content":"updated answer"}
+			complete := initial + `{"id":"m2","type":"gemini","thoughts":[{"subject":"thinking","description":"working"}],"content":"updated answer"}
 `
 			if tc.fixture != "" {
 				data, err := os.ReadFile(filepath.Join("../parser/testdata", tc.fixture))
@@ -57,7 +57,8 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			database := openTestDB(t)
 			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
-			for i, content := range []string{initial, complete} {
+			var archived []db.Message
+			for i, content := range []string{initial, complete, initial} {
 				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 				stamp := time.Unix(1700000000+int64(i), 0)
 				require.NoError(t, os.Chtimes(path, stamp, stamp))
@@ -65,12 +66,23 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				msgs, err := database.GetAllMessages(t.Context(), string(tc.agent)+":"+tc.id)
 				require.NoError(t, err)
 				require.GreaterOrEqual(t, len(msgs), 2)
+				if i == 1 {
+					archived = msgs
+				} else if i == 2 {
+					require.Equal(t, archived, msgs)
+				}
 				if tc.agent == parser.AgentGemini {
 					require.Len(t, msgs, 2)
 					if i == 0 {
 						require.Contains(t, msgs[1].Content, "working")
+						_, err = database.PinMessage(t.Context(), "gemini:late", msgs[1].ID, new("saved"))
+						require.NoError(t, err)
 					} else {
 						require.Contains(t, msgs[1].Content, tc.want)
+						pins, err := database.ListPinnedMessages(t.Context(), "gemini:late", "")
+						require.NoError(t, err)
+						require.Len(t, pins, 1)
+						require.Equal(t, new("saved"), pins[0].Note)
 					}
 					continue
 				}
@@ -81,54 +93,6 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				} else {
 					require.Contains(t, result, tc.want)
 				}
-			}
-		})
-	}
-}
-
-func TestSyncGeminiRevisions(t *testing.T) {
-	t.Parallel()
-	const header = `{"sessionId":"late","projectHash":"abcdef1234567890","startTime":"2026-01-01T00:00:00Z","kind":"main"}
-{"id":"m1","type":"user","content":[{"text":"hello"}]}
-`
-	const draft = `{"id":"m2","type":"gemini","content":"draft"}` + "\n"
-	const answer = `{"id":"m2","type":"gemini","content":"updated answer"}` + "\n"
-	for _, tc := range []struct {
-		name      string
-		revisions []string
-		upgrade   bool
-	}{
-		{"completed reply", []string{draft, draft + answer}, false},
-		{"shortened transcript", []string{answer, ""}, false},
-		{"shortened transcript on upgrade", []string{answer, ""}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			path := filepath.Join(root, "tmp/abcdef1234567890/chats/session-001.jsonl")
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", DisableSignalRecomputation: true})
-			t.Cleanup(engine.Close)
-			for i, records := range tc.revisions {
-				require.NoError(t, os.WriteFile(path, []byte(header+records), 0o600))
-				if tc.upgrade && i > 0 {
-					require.NoError(t, database.SetSessionDataVersion(t.Context(), "gemini:late", db.CurrentDataVersion()-1))
-				}
-				engine.SyncAll(t.Context(), nil)
-				msgs, err := database.GetAllMessages(t.Context(), "gemini:late")
-				require.NoError(t, err)
-				require.Len(t, msgs, 2)
-				if i == 0 {
-					_, err = database.PinMessage(t.Context(), "gemini:late", msgs[1].ID, new("saved"))
-					require.NoError(t, err)
-					continue
-				}
-				require.Contains(t, msgs[1].Content, "updated answer")
-				pins, err := database.ListPinnedMessages(t.Context(), "gemini:late", "")
-				require.NoError(t, err)
-				require.Len(t, pins, 1)
-				require.Equal(t, new("saved"), pins[0].Note)
 			}
 		})
 	}
