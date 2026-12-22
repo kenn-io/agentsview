@@ -6758,12 +6758,12 @@ func TestEventsSyncWatchedReply(t *testing.T) {
 			b := testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "initial")
 			path := te.writeSessionFile(t, "watch-proj", "watch-sess.jsonl", b)
 			te.engine.SyncAll(t.Context(), nil)
-			appendReply := func() {
-				b.AddClaudeAssistant(tsZeroS5, "response")
+			appendReply := func(content string) {
+				b.AddClaudeAssistant(tsZeroS5, content)
 				require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 			}
 			if timing == "before" {
-				appendReply()
+				appendReply("response")
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/events?session=watch-sess", nil)
@@ -6773,13 +6773,23 @@ func TestEventsSyncWatchedReply(t *testing.T) {
 			defer func() { cancel(); <-done }()
 			te.waitForSSEEvent(t, w, "events_ready", 5*time.Second)
 			if timing == "after" {
-				appendReply()
+				appendReply("response")
 			}
 			te.waitForSSEEvent(t, w, "session_updated", 5*time.Second)
 			msgs, err := te.db.GetMessages(t.Context(), "watch-sess", 0, 10, true)
 			require.NoError(t, err)
 			require.Len(t, msgs, 2)
 			assert.Equal(t, "response", msgs[1].Content)
+			if timing == "after" {
+				appendReply("second reply")
+				require.Eventually(t, func() bool {
+					return strings.Count(w.BodyString(), "event: session_updated\n") >= 2
+				}, 5*time.Second, 10*time.Millisecond)
+				msgs, err = te.db.GetMessages(t.Context(), "watch-sess", 0, 10, true)
+				require.NoError(t, err)
+				require.Len(t, msgs, 3)
+				assert.Equal(t, "second reply", msgs[2].Content)
+			}
 		})
 	}
 }

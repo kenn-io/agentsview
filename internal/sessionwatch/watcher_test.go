@@ -659,53 +659,6 @@ func TestCheckDBForChangesKiroSubagentAppendFallsBackToSync(t *testing.T) {
 	assert.Equal(t, []string{"working", "subtask done"}, contents)
 }
 
-func TestEventsPollWhileBusyAndRetryWithoutAnotherWrite(t *testing.T) {
-	t.Cleanup(SetTimingsForTest(750*time.Millisecond, time.Hour))
-	root := t.TempDir()
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
-		Machine:   "test",
-	})
-	t.Cleanup(engine.Close)
-	path := filepath.Join(root, "project", "watched.jsonl")
-	b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
-	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
-	dbtest.WriteTestFile(t, path, []byte(b.String()))
-	seed := func(count int) {
-		dbtest.SeedSession(t, database, "watched", "project", func(s *db.Session) {
-			s.FilePath = &path
-			s.MessageCount = count
-		})
-	}
-	seed(0)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var events <-chan struct{}
-	require.NoError(t, engine.RunExclusive(func() error {
-		events = New(database, engine).Events(ctx, "watched")
-		seed(1)
-		// The first file check runs before the first database poll.
-		select {
-		case <-events:
-			return nil
-		case <-time.After(5 * time.Second):
-			return errors.New("database update blocked by sync lock")
-		}
-	}))
-	select {
-	case <-events:
-		count, _, ok := database.GetSessionVersion(ctx, "watched")
-		require.True(t, ok)
-		assert.Equal(t, 2, count)
-	case <-time.After(5 * time.Second):
-		t.Fatal("busy sync wasn't retried")
-	}
-	cancel()
-	for range events {
-	}
-}
-
 func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 	t.Cleanup(SetTimingsForTest(100*time.Millisecond, time.Second))
 	root := t.TempDir()

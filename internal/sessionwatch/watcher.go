@@ -5,7 +5,6 @@ package sessionwatch
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"slices"
@@ -222,28 +221,27 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 
 		ticker := time.NewTicker(pollInterval())
 		defer ticker.Stop()
-		sourceTicker := time.NewTicker(sourceCheckInterval)
-		defer sourceTicker.Stop()
+		var sourceTicks <-chan time.Time
 		// Check once even if a write happened just before the stream opened.
 		var checkedMtime int64
 		for {
+			if sourcePath == "" {
+				sourceTicks = nil
+			} else if sourceTicks == nil {
+				sourceTicks = time.Tick(sourceCheckInterval)
+			}
 			var syncMtime int64
 			select {
 			case <-ctx.Done():
 				return
-			case <-sourceTicker.C:
-				if sourcePath == "" {
-					continue
-				}
+			case <-sourceTicks:
 				mtime := StatMtime(sourcePath)
 				if mtime == 0 || mtime == checkedMtime {
 					continue
 				}
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
-				if err := w.engine.TrySyncPathsContext(ctx, []string{sourcePath}); err != nil {
-					if !errors.Is(err, sync.ErrSyncInProgress) {
-						log.Printf("watch sync error: %v", err)
-					}
+				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
+					log.Printf("watch sync error: %v", err)
 					continue
 				}
 				checkedMtime = mtime
@@ -383,12 +381,10 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	// sync.
 	if !fileMtimeChangedAt.IsZero() &&
 		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
-		if err := w.engine.TrySyncSingleSessionContext(
+		if err := w.engine.SyncSingleSessionContext(
 			ctx, sessionID,
 		); err != nil {
-			if !errors.Is(err, sync.ErrSyncInProgress) {
-				log.Printf("watch sync error: %v", err)
-			}
+			log.Printf("watch sync error: %v", err)
 			return changed
 		}
 		*fileMtimeChangedAt = time.Time{}
