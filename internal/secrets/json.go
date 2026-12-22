@@ -290,7 +290,13 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 			return matches
 		}
 		if err != nil {
-			return scan(text)
+			for _, m := range scan(text[prev:]) {
+				m.Start += prev
+				m.End += prev
+				m.Index = len(matches)
+				matches = append(matches, m)
+			}
+			return matches
 		}
 		if tok.Kind() != '"' {
 			continue
@@ -298,9 +304,16 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 		end := int(dec.InputOffset())
 		start := prev + strings.IndexByte(text[prev:end], '"') + 1
 		raw, value := text[start:end-1], tok.String()
+		var found []Match
+		trimmed := strings.TrimSpace(value)
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			found = ScanField(location, value, scan)
+		} else {
+			found = scan(value)
+		}
 		// Matches are sorted by start but may overlap.
 		rawPos, decodedPos := 0, 0
-		for _, m := range scan(value) {
+		for _, m := range found {
 			rawPos += rawStringOffset(raw[rawPos:], value[decodedPos:], m.Start-decodedPos)
 			decodedPos = m.Start
 			m.End = start + rawPos + rawStringOffset(raw[rawPos:], value[decodedPos:], m.End-decodedPos)
@@ -336,17 +349,10 @@ func rawStringOffset(raw, value string, pos int) int {
 }
 
 // RevealToolInput checks the stored span against the same decoded scan
-// before returning the original argument value.
+// before returning the stored bytes.
 func RevealToolInput(text, rule string, start, end int) (string, bool) {
-	for _, m := range ScanField("tool_input", text, Scan) {
-		if m.Rule == rule && m.Start == start && m.End == end {
-			span := text[start:end]
-			var value string
-			if json.Unmarshal([]byte(`"`+span+`"`), &value, jsonScanOptions...) == nil {
-				return value, true
-			}
-			return span, true
-		}
+	if hasMatch(ScanField("tool_input", text, Scan), rule, start, end) {
+		return text[start:end], true
 	}
 	return "", false
 }

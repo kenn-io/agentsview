@@ -699,7 +699,11 @@ func Verify(ruleName, source string, start, end int) bool {
 	if start < 0 || end > len(source) || start >= end {
 		return false
 	}
-	for _, m := range Scan(source) {
+	return hasMatch(Scan(source), ruleName, start, end)
+}
+
+func hasMatch(matches []Match, ruleName string, start, end int) bool {
+	for _, m := range matches {
 		if m.Rule == ruleName && m.Start == start && m.End == end {
 			return true
 		}
