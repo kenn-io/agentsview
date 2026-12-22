@@ -2221,6 +2221,7 @@ func (db *DB) LastClaudeAssistantOrdinal(
 // follows a message across ordinal shifts that leave the group
 // intact, where a saved ordinal would name a different occurrence.
 type savedPin struct {
+	timestamp           string
 	sourceUUID          string
 	role                string
 	content             string
@@ -3140,7 +3141,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	// the old message before it is deleted.
 	pinRows, err := tx.Query(fmt.Sprintf(`
 		SELECT p.ordinal, COALESCE(m.source_uuid, ''),
-			COALESCE(m.role, ''), COALESCE(m.content, ''),
+			COALESCE(m.role, ''), COALESCE(m.content, ''), COALESCE(m.timestamp, ''),
 			CASE WHEN m.id IS NULL THEN 0 ELSE 1 END,
 			(
 				SELECT COUNT(*)
@@ -3216,7 +3217,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	for pinRows.Next() {
 		var sp savedPin
 		if err := pinRows.Scan(
-			&sp.ordinal, &sp.sourceUUID, &sp.role, &sp.content,
+			&sp.ordinal, &sp.sourceUUID, &sp.role, &sp.content, &sp.timestamp,
 			&sp.messageFound, &sp.sourceUUIDCount,
 			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
 			&sp.legacyIdentityCount, &sp.legacyIdentityRank,
@@ -3351,38 +3352,35 @@ func restorePinBySourceUUIDTx(
 // edit to the pinned message itself — means the pinned message can no
 // longer be identified and the pin is dropped. For a prompt without an
 // attachment, match by text and rank if the prompt group retains its size.
+// Splitting out an attachment can change both the path and the text.
+// Fall back to a unique attached prompt at the original timestamp.
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
 		_, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT id, ordinal, content, agentsview_prompt_pin_text(content) AS text
+				SELECT id, ordinal, timestamp, agentsview_prompt_pin_text(content) AS text
 				FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
 			), matching AS (
-				SELECT id, ordinal, content,
-					COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
+				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
 			), attached AS (
-				SELECT p.id, p.ordinal, a.content = '' OR ? IN (p.content || char(10) || a.content, p.content || char(10, 10) || a.content) AS starts_prompt
+				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
 				JOIN sessions s ON s.id = a.session_id
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND ((a.content != '' AND substr(?, -length(a.content)) = a.content)
-						OR (a.content = '' AND s.agent IN ('gemini', 'qwen') AND instr(?, p.content || char(10)) = 1))
-			), candidates AS (
-				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank FROM attached
-				WHERE starts_prompt OR (SELECT COUNT(*) FROM attached) = 1
+					AND p.timestamp != '' AND p.timestamp = ?
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
-			SELECT ?, id, ordinal, ?, ? FROM matching
-			WHERE size = ? AND rank = ?
+			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
-			SELECT ?, id, ordinal, ?, ? FROM candidates WHERE size = ? AND rank = ?`,
-			sessionID, promptPinText(sp.content), sp.content, sessionID, sp.content, sp.content, sessionID, sp.note, sp.createdAt,
-			sp.promptIdentityCount, sp.promptIdentityRank, sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
+			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = 1`,
+			sessionID, promptPinText(sp.content), sessionID, sp.timestamp,
+			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
+			sessionID, sp.note, sp.createdAt,
 		)
 		if err != nil {
 			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)

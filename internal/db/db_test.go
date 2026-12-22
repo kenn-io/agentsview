@@ -10447,9 +10447,9 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 			path := d.Path()
 			setAgent := func(s *Session) { s.Agent = tc.agent }
 			insertSession(t, d, "s", "project", setAgent)
-			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
 			if tc.repeated {
-				insertMessages(t, d, Message{SessionID: "s", Ordinal: 1, Role: "user", Content: tc.old})
+				insertMessages(t, d, Message{SessionID: "s", Ordinal: 1, Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:01:00Z"})
 			}
 			msgs, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
@@ -10460,11 +10460,12 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 			rows := []Message{
 				{SessionID: "s", Role: "user", Content: "other @notes"},
 				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: "other contents"},
-				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes"},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"},
 				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: "file contents"},
 			}
 			if tc.repeated {
 				rows[0].Content = rows[2].Content
+				rows[0].Timestamp, rows[2].Timestamp = rows[2].Timestamp, "2026-01-01T10:01:00Z"
 			}
 			if tc.agent == "codex" {
 				rows[2].Content, rows[3].Content = "!git status", tc.old
@@ -10492,7 +10493,7 @@ func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
 	for _, tc := range []struct {
 		agent, old, prompt, output string
 	}{
-		{"gemini", "review @notes\n\nfile contents", "review @notes", ""},
+		{"gemini", "review @notes.txt\n\nfile contents", "review @/home/me/proj/notes.txt", ""},
 		{"qwen", "review @notes\nfile contents", "review @notes", ""},
 		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", "!git status", ""},
 		{"qwen", "review @notes\nfile contents", "review @notes", "file contents"},
@@ -10501,7 +10502,7 @@ func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
 			ctx := t.Context()
 			d := testDB(t)
 			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
-			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
 			msgs, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
 			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
@@ -10509,7 +10510,7 @@ func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
 			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
 				{SessionID: "s", Role: "user", Content: "review"},
 				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
-				{SessionID: "s", Ordinal: 2, Role: "user", Content: tc.prompt},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: tc.prompt, Timestamp: "2026-01-01T10:00:00Z"},
 				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
 			}))
 			pins, err := d.ListPinnedMessages(ctx, "s", "")
