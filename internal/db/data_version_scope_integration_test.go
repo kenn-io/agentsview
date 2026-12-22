@@ -1348,7 +1348,7 @@ func TestPiSkillExpansionUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(188))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1394,7 +1394,7 @@ review the auth module`
 	require.NotZero(t, pinID)
 
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=187; PRAGMA user_version=187")
 		return err
 	}))
 	path := database.Path()
@@ -4000,10 +4000,10 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(241))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(242))
 	ctx := t.Context()
 	root := t.TempDir()
-	const id = "c0000000-0000-4000-8000-000000000241"
+	const id = "c0000000-0000-4000-8000-000000000242"
 	source := filepath.Join(root, "project", id+".jsonl")
 	body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Edit notebook", id).String()
 	dbtest.WriteTestFile(t, source, []byte(body+"\n"+`{"type":"assistant","timestamp":"2026-10-08T12:00:01Z","message":{"content":[{"type":"tool_use","name":"NotebookEdit","id":"edit","input":{"notebook_path":"/work/a.ipynb"}}]}}`+"\n"))
@@ -4015,7 +4015,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	var session string
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions").Scan(&session))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=''; UPDATE sessions SET data_version=240; PRAGMA user_version=240`)
+		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=''; UPDATE sessions SET data_version=241; PRAGMA user_version=241`)
 		return err
 	}))
 	path := database.Path()
