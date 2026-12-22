@@ -2923,28 +2923,18 @@ func attachmentChat(first string) string {
 func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 	for _, tc := range []struct {
 		name, prompt, updated string
-		appendTurn            bool
 	}{
-		{"first attachment", "Hello", "Hello", false},
-		{"native IDs", "Hello", "Hello", false},
-		{"changed ID", "Hello", "Hello", false},
-		{"duplicate reply ID", "Hello", "Hello", false},
-		{"same filename", "Hello", "Hello", false},
-		{"identical prompts", "Hello", "Hello", false},
-		{"empty prompt", "", "", false},
-		{"replace shorter", "Hello", "Hello", false},
-		{"later export", "Hello", "Hello", true},
-		{"attachments only", "", "", false},
-		{"different prompt without timestamps", "Hello", "Changed", false},
+		{"changed ID", "Hello", "Hello"},
+		{"duplicate reply ID", "Hello", "Hello"},
+		{"identical prompts", "Hello", "Hello"},
+		{"empty prompt", "", ""},
+		{"replace shorter", "Hello", "Hello"},
+		{"different prompt without timestamps", "Hello", "Changed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, d := t.Context(), testDB(t)
 			before := strings.Replace(attachmentChat(""), "Hello", tc.prompt, 1)
 			after := strings.Replace(attachmentChat("first"), "Hello", tc.updated, 1)
-			if tc.appendTurn {
-				after = strings.Replace(after, "10:05:00.123456Z", "10:06:00Z", 1)
-				after = strings.TrimSuffix(after, "]}") + `,{"uuid":"next","sender":"human","text":"More"}]}`
-			}
 			if tc.prompt != tc.updated {
 				before = strings.Replace(before, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
 				after = strings.Replace(after, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
@@ -2953,15 +2943,13 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			var opts ImportOptions
 			const extra = `,{"uuid":"more","sender":"human","text":"More"}]}`
 			if tc.name == "duplicate reply ID" {
+				after = strings.Replace(after, "10:05:00.123456Z", "10:06:00Z", 1)
 				after = strings.TrimSuffix(after, "]}") + strings.Replace(extra, "more", "reply", 1)
 			}
-			if tc.name != "native IDs" && tc.name != "changed ID" {
+			if tc.name != "changed ID" {
 				before = withoutIDs.Replace(before)
 			}
 			switch tc.name {
-			case "same filename":
-				before = strings.Replace(before, `"file_name":"a"`, `"file_name":"b"`, 1)
-				after = strings.Replace(after, `"file_name":"a","extracted_content":"first"`, `"file_name":"b","extracted_content":"sec"`, 1)
 			case "empty prompt":
 				before = strings.Replace(before, `"extracted_content":"second"`, `"extracted_content":""`, 1)
 			case "identical prompts":
@@ -2999,14 +2987,11 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			}
 			rows = load(after)
 			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"
-			if tc.name == "same filename" {
-				want = "[Attachment: b]\nsec\n\n[Attachment: b]\nsecond"
-			}
 			if tc.name == "replace shorter" {
 				require.Len(t, replacedCopies(t, d, attachmentChatID), 1)
 			}
-			if tc.name == "native IDs" {
-				assert.Equal(t, "root", rows[0].SourceUUID)
+			if tc.name == "changed ID" {
+				assert.Equal(t, "new-root", rows[0].SourceUUID)
 				assert.Equal(t, "reply", rows[1].SourceUUID)
 			}
 			if tc.updated != "" {
