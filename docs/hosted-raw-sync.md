@@ -1396,10 +1396,14 @@ Each conversation uploads with whole copies of the shared `history.jsonl`,
 `cache/last_conversations.json`, `conversation_summaries.db`, and
 `conversation_summaries.db-wal` files that exist, including rows about other
 conversations. Changes to these files reach a conversation on its next write or
-when an audit pass reaches it. Large roots take several audit passes. A damaged
-`conversation_summaries.db` does not block the upload.
+when an audit pass reaches it. Large roots take several audit passes. One change
+to a shared file therefore makes the audit submit every conversation in that
+root again, and the server parses each one again. File contents the server
+already has are not sent again. A damaged `conversation_summaries.db` does not
+block the upload.
 
-A damaged conversation database is not uploaded. The laptop names it in a
+A conversation database is not uploaded when it is damaged, including when only
+its conversation steps are corrupt. The laptop names it in a
 `raw capture rejected damaged SQLite source` warning, reports the backfill or
 watch pass incomplete, continues with other conversations, and keeps the
 generations already uploaded for it.
