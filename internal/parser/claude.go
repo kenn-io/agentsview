@@ -3806,12 +3806,10 @@ func wrappedText(text, tag string) (string, bool) {
 
 func classifyClaudeUserText(msg *ParsedMessage) {
 	text := strings.TrimSpace(msg.Content)
-	if before, after, ok := strings.Cut(text, "</bash-stdout>"); ok && strings.HasPrefix(before, "<bash-stdout>") && strings.TrimSpace(after) != "" {
-		text = strings.TrimSpace(after)
-	}
 	_, stdout := wrappedText(text, "bash-stdout")
 	_, stderr := wrappedText(text, "bash-stderr")
-	if stdout || stderr {
+	before, after, combined := strings.Cut(text, "</bash-stdout><bash-stderr>")
+	if stdout || stderr || (combined && strings.HasPrefix(before, "<bash-stdout>") && strings.HasSuffix(after, "</bash-stderr>")) {
 		msg.Role, msg.IsSystem = RoleTool, false
 		msg.SourceSubtype = SourceSubtypeToolResult
 	} else if isHarnessMessage(msg.Content) {

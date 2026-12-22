@@ -110,6 +110,13 @@ func TestTypedPrompt(t *testing.T) {
 		require.Len(t, m, 1)
 		assert.Equal(t, "ordinary prompt", s.FirstMessage)
 	})
+	t.Run("Claude literal closing tag", func(t *testing.T) {
+		for _, suffix := range []string{"", "<bash-stderr>warning</bash-stderr>"} {
+			m := ParsedMessage{Role: RoleUser, Content: "<bash-stdout></bash-stdout></bash-stdout>" + suffix}
+			classifyClaudeUserText(&m)
+			assert.Equal(t, RoleTool, m.Role)
+		}
+	})
 	t.Run("quoted shell markers", func(t *testing.T) {
 		for _, tag := range []string{"session_context", "hook_context"} {
 			rows := parseGeminiMessage(gjson.Parse(`{"type":"user","content":"<`+tag+`> means what?"}`), 0)
