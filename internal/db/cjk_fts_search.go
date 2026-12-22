@@ -105,7 +105,7 @@ func containsCJK(text string) bool {
 
 func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	var predicates []string
+	predicates := make([]string, 0, len(q.literals))
 	for _, term := range q.literals {
 		if uncasedCJKTerm(term) {
 			// These scripts have no case variants. Keep the scan inside SQLite.

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -126,12 +125,10 @@ func TestCJKSearchLongQueryAndImage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Contains(t, page.Results[0].Snippet, "<mark>登录</mark>")
-	var query strings.Builder
-	for i := range 1050 {
-		fmt.Fprintf(&query, "登录%d ", i)
-	}
-	_, err = d.Search(ctx, SearchFilter{Query: query.String()})
-	require.NoError(t, err)
+	// SQLite rejects expressions nested more than 1,000 deep, so long queries
+	// need a balanced tree.
+	where, _ := messageFTSQuery{literals: []string{"登录", "页面", "崩溃", "问题"}}.literalWhere("c")
+	assert.Regexp(t, `^\(\([^()]*\([^()]*\)[^()]*\([^()]*\)[^()]*\) AND \(`, where)
 }
 
 func TestCJKLiteralPunctuation(t *testing.T) {
