@@ -75,6 +75,12 @@ printf 'package a\n' > internal/a/a_windows_arm64.go
 check false 'Windows file for another architecture'
 printf 'package a\n' > internal/a/a_windows_test.go
 check true 'Windows test file'
+printf 'package a\n\nconst fixture = `\n//go:build linux\n`\n' > internal/a/fixture_windows_test.go
+check true 'Windows file with a constraint in a string'
+printf '/* Example:\n//go:build linux\n*/\npackage a\n' > internal/a/comment_windows.go
+check true 'Windows file with a constraint in a block comment'
+printf '// License.\n\n/* Note */\n//go:build linux\n\npackage a\n' > internal/a/header.go
+check false 'constraint after other header comments'
 printf 'module example.com/a\n' > go.mod
 check true 'module file'
 

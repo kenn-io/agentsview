@@ -87,11 +87,32 @@ def constraint_matches(expression, tags):
     return value
 
 
+def build_constraint(source):
+    """Return the //go:build expression from the comments that start a file."""
+    in_block = False
+    for line in source.lstrip("\ufeff").splitlines():
+        line = line.strip()
+        if not in_block and line.startswith("//go:build "):
+            return line.removeprefix("//go:build ")
+        while line:
+            if in_block:
+                _, closed, line = line.partition("*/")
+                in_block = not closed
+                line = line.strip()
+            elif line.startswith("//"):
+                break
+            elif line.startswith("/*"):
+                in_block, line = True, line[2:]
+            else:
+                return None
+    return None
+
+
 def windows_only(path, source):
-    found = re.search(r"^//go:build (.*)$", source, re.M)
+    constraint = build_constraint(source)
 
     def builds(tags):
-        return name_matches(path, tags) and (not found or constraint_matches(found[1], tags))
+        return name_matches(path, tags) and (constraint is None or constraint_matches(constraint, tags))
 
     try:
         return builds(WINDOWS) and not builds(LINUX)
