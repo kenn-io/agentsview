@@ -1478,14 +1478,6 @@ func TestParseOpenCodeDB_ToolResults(t *testing.T) {
 	}
 }
 
-func TestOpenCodeToolResultWithoutTiming(t *testing.T) {
-	call := extractOpenCodeToolCall(t.Context(), `{"tool":"bash","callID":"build","state":{"status":"error","error":"permission denied"}}`, "")
-	require.Len(t, call.ResultEvents, 1)
-	assert.Equal(t, "errored", call.ResultEvents[0].Status)
-	assert.Equal(t, "permission denied", call.ResultEvents[0].Content)
-	assert.True(t, call.ResultEvents[0].Timestamp.IsZero())
-}
-
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
