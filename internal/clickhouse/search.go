@@ -492,7 +492,8 @@ func toolOutputBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra str
 	if f.ExcludeSystem {
 		system = embeddableMessagePredicate("m")
 	}
-	return `SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
+	return `
+		SELECT m.session_id AS session_id, s.project AS project, s.agent AS agent,
 			'tool_result' AS location, m.role AS role, '' AS tool_name, m.ordinal AS ordinal,
 			m.timestamp AS ts, COALESCE(m.dialogue_text, m.content) AS body,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
@@ -866,7 +867,8 @@ func (s *Store) collectContentSource(
 		}
 		query = `SELECT session_id, project, agent, location, role,
 			tool_name, ordinal, ts, body, sort_ts, src, row_id, call_index, event_index, legacy_thinking
-			FROM (` + strings.Join(parts, " UNION ALL ") + `
+			FROM (` + strings.Join(parts, `
+				UNION ALL`) + `
 			) AS results
 			ORDER BY session_id, ordinal, src, row_id, call_index, event_index`
 	default:
@@ -991,7 +993,8 @@ func promptImageBranch(f db.ContentSearchFilter, source, scopeWhere, predicate, 
 	if f.ExcludeSystem {
 		system = embeddableMessagePredicate("m")
 	}
-	return `SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,` + db.MessageLocationSQL + ` AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,it.text AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
+	return `
+		SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,` + db.MessageLocationSQL + ` AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,it.text AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id
  WHERE ` + f.MessageRowPredicate() + ` AND it.source_kind='message' AND it.push_version >= s.content_version AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + ` AND ` + system + predicate
 }

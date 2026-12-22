@@ -460,8 +460,10 @@ func DialoguePredicate(alias string) string {
 	return alias + ".source_subtype <> '" + parser.SourceSubtypeToolResult + "'"
 }
 
-const ToolOutputPredicate = "m.source_subtype = '" + parser.SourceSubtypeToolResult + "' AND COALESCE(m.dialogue_text, m.content) <> ''"
-const MessageLocationSQL = "CASE WHEN m.source_subtype = '" + parser.SourceSubtypeToolResult + "' THEN 'tool_result' ELSE 'message' END"
+const (
+	ToolOutputPredicate = "m.source_subtype = '" + parser.SourceSubtypeToolResult + "'"
+	MessageLocationSQL  = "CASE WHEN m.source_subtype = '" + parser.SourceSubtypeToolResult + "' THEN 'tool_result' ELSE 'message' END"
+)
 
 // SearchToolOutput includes standalone output only when no call metadata is needed.
 func (f ContentSearchFilter) SearchToolOutput() bool {
@@ -473,7 +475,7 @@ func (f ContentSearchFilter) SearchToolOutput() bool {
 func (f ContentSearchFilter) MessageRowPredicate() string {
 	if hasSource(f, "messages") {
 		if f.SearchToolOutput() {
-			return "(" + DialoguePredicate("m") + " OR COALESCE(m.dialogue_text, m.content) <> '')"
+			return "TRUE"
 		}
 		return DialoguePredicate("m")
 	}

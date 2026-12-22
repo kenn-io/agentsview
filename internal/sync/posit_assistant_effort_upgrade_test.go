@@ -22,7 +22,7 @@ func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testi
 	)
 	positRoot := t.TempDir()
 	convDir := filepath.Join(positRoot, "ws1", convID)
-	writeSyncFixtureFile(t, filepath.Join(convDir, "conversation.json"), `{
+	writeSyncPositAssistantFile(t, filepath.Join(convDir, "conversation.json"), `{
 		"schemaVersion": "3",
 		"root": {"id": "`+convID+`",
 			"timestamp": 1735689600000, "metadata": {"kind": "main"}},
@@ -32,7 +32,7 @@ func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testi
 		],
 		"files": []
 	}`)
-	writeSyncFixtureFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+	writeSyncPositAssistantFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"Inspect the auth flow."}}`+"\n"+
 			`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"Looking."}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689601000,"modelId":"claude-sonnet-4-6","thinkingEffort":"high"}}}}}`+"\n")
 

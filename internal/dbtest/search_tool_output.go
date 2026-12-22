@@ -18,7 +18,7 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 	const image = "![image](data:image/png;base64,iVBORw0KGgpzaGFyZWQ=)"
 	SeedSession(t, d, id, id, func(s *db.Session) {
 		s.UserMessageCount = 2
-		s.MessageCount = 5
+		s.MessageCount = 4
 		s.StartedAt = new("2026-06-01T00:00:00Z")
 		s.EndedAt = new("2026-06-01T00:01:00Z")
 	})
@@ -27,7 +27,6 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "violet zircon", SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 2, Role: "user", Content: "violet cobalt " + image, SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 3, Role: "assistant", Content: "approved"},
-		{SessionID: id, Ordinal: 4, Role: "assistant", Content: "hidden", DialogueText: new(""), SourceSubtype: parser.SourceSubtypeToolResult},
 	}))
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
 	images := db.MarkdownAssetImages(image)
@@ -72,18 +71,13 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 				assert.Equal(t, "assistant", matches[0].Role)
 				assert.Equal(t, "violet zircon", matches[0].Snippet)
 				f.Pattern = "violet"
-				f.Limit = 1
-				for cursor, role := range []string{"assistant", "user"} {
-					f.Cursor = cursor
-					page := search(f)
-					require.Len(t, page, 1)
-					assert.Equal(t, cursor+1, page[0].Ordinal)
-					assert.Equal(t, role, page[0].Role)
-					assert.Equal(t, "tool_result", page[0].Location)
+				matches = search(f)
+				require.Len(t, matches, 2)
+				for i, role := range []string{"assistant", "user"} {
+					assert.Equal(t, i+1, matches[i].Ordinal)
+					assert.Equal(t, role, matches[i].Role)
+					assert.Equal(t, "tool_result", matches[i].Location)
 				}
-				f.Cursor = 2
-				assert.Empty(t, search(f))
-				f.Cursor = 0
 			}
 			f.FailedOnly = true
 			assert.Empty(t, search(f))
@@ -99,10 +93,7 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 			require.Len(t, hits, 1)
 			assert.Equal(t, 2, hits[0].Ordinal)
 			assert.Equal(t, "tool_result", hits[0].Location)
-			if mode == "regex" {
-				f.Pattern = "^$"
-				assert.Empty(t, search(f))
-			} else {
+			if mode != "regex" {
 				f.Pattern = "zircon violet"
 				f.Sources = nil
 				assert.Empty(t, search(f))

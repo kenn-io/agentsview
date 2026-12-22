@@ -12,4 +12,5 @@ func TestSearchContentToolFilters(t *testing.T) {
 	dbtest.SeedToolOutput(t, d)
 	dbtest.AssertToolFilters(t, d)
 	dbtest.AssertToolOutput(t, d)
+	dbtest.AssertToolOutputTerms(t, d)
 }
