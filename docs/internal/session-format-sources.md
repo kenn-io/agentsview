@@ -4332,19 +4332,21 @@ schemas keep their existing ordering behavior.
   filename stem diverges (explicit `--session` paths skip the default
   `timestamp_session-id` naming). Agentsview resolves that path against the
   referenced sibling's header UUID, falls back to the filename stem when the
-  referenced file is unavailable, and classifies native Pi sessions with a
-  parent as forks. Because the default filename does not contain the header
+  referenced file is unavailable or its header is invalid JSON, and classifies
+  native Pi sessions with a parent as forks. Because the default filename does not contain the header
   UUID, identity lookup that arrives with only a bare header UUID and no
   stored path or fingerprint hint scans discovered session headers after the
   filename and directory lookups miss. Data version 109 reparses stored native
   Pi sessions to repair lineage edges and fork classification.
 - **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
   original timestamps on copied entries. When the parent named by
-  `parentSession` or legacy `branchedFrom` has a readable session header,
+  `parentSession` or legacy `branchedFrom` has a valid session header,
   Agentsview treats messages timestamped before the fork's header as copied: it
   stores them with `source_type = 'inherited'` and no usage, and skips copied
   usage entries. Otherwise copied entries keep their usage, since they may be
-  its only record. When the parent is readable but outside the configured Pi
+  its only record, until a later sync finds a valid parent. The fork's
+  fingerprint includes a found parent's ID, so a parent that appears or
+  disappears triggers a reparse that replaces the fork's stored messages. When the parent is readable but outside the configured Pi
   folders, the copied messages aren't counted until that folder is added. Other
   Pi-family agents are unaffected. Data version 241 reparses existing Pi
   sessions.
@@ -4659,8 +4661,9 @@ schemas keep their existing ordering behavior.
   `parentSession`. Agentsview links through the sidecar parent, falling back
   to the header parent path. In a session with a parent, it treats messages at
   or before the later of the header timestamp and sidecar `forkedAt` as copied:
-  it stores them with `source_type = 'inherited'` and no usage. Data version
-  241 reparses existing sessions.
+  it stores them with `source_type = 'inherited'` and no usage. Messages
+  without a timestamp count as the fork's own. Data version 241 reparses
+  existing sessions.
 - **Agentsview:** `internal/parser/commandcode.go` and
   `internal/parser/commandcode_provider.go`.
 
