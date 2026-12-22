@@ -320,9 +320,6 @@ func parsePiLikeSessionContext(
 		for i := range messages {
 			m := &messages[i]
 			if inherited(m.Timestamp) {
-				if m.SourceType == "toolResult" {
-					m.SourceSubtype = SourceSubtypeToolResult
-				}
 				m.markInherited()
 			}
 			if parent, ok := visibleAncestorByID[m.SourceParentUUID]; ok {
@@ -1091,7 +1088,7 @@ func piHeaderCandidate(next func() (string, bool)) (string, string, bool) {
 
 func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	line, _, ok := piHeaderCandidate(next)
-	if !ok || !gjson.Valid(line) || gjson.Get(line, "type").Str != "session" {
+	if !ok || gjson.Get(line, "type").Str != "session" {
 		return "", false
 	}
 	return strings.TrimSpace(line), true

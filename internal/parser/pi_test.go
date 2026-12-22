@@ -1948,7 +1948,6 @@ func TestPiInheritedMessages(t *testing.T) {
 		{"parent header", "parentSession", "pi:parent-id", false},
 		{"legacy filename", "branchedFrom", "pi:parent", false},
 		{"unreadable parent", "parentSession", "pi:parent", true},
-		{"truncated parent", "parentSession", "pi:parent", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1959,9 +1958,7 @@ func TestPiInheritedMessages(t *testing.T) {
 {"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
 {"type":"message","id":"e","timestamp":"2026-10-15T10:00:00Z","message":{"role":"user","content":"continue"}}
 `, tc.field))
-			if tc.name == "truncated parent" {
-				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id"`), 0600))
-			} else if !tc.missing {
+			if !tc.missing {
 				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id","parentSession":"grandparent.jsonl","timestamp":"2026-10-14T10:00:00Z"}`+"\n"), 0600))
 			}
 			sess, rows, err := parsePiTestSession(t, path, "project", "local")
@@ -1984,7 +1981,6 @@ func TestPiInheritedMessages(t *testing.T) {
 				assert.False(t, row.HasContextTokens)
 			}
 			assert.Len(t, rows[1].ToolResults, 1)
-			assert.Equal(t, SourceSubtypeToolResult, rows[1].SourceSubtype)
 			assert.Equal(t, "skill_invocation", rows[2].SourceSubtype)
 			assert.True(t, rows[2].IsSystem)
 			assert.NotEqual(t, SourceTypeInherited, rows[4].SourceType)
