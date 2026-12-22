@@ -13338,13 +13338,16 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey {
-		store := e.historyStore()
+	store := e.historyStore()
+	if candidate.Parsed.Session.KeepStoredGroupKey || revisesEarlierMessages(agent) {
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
-		if stored != nil {
+		if stored != nil && revisesEarlierMessages(agent) && len(candidate.Messages) < stored.MessageCount {
+			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+		}
+		if stored != nil && candidate.Parsed.Session.KeepStoredGroupKey {
 			prior = &ingest.PriorSession{Session: *stored}
 		}
 	}
@@ -13357,7 +13360,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 					agent, candidate.Parsed.Session.File.Path,
 				))
 		if (prior == nil || len(prior.Messages) == 0) && needsPrior {
-			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
@@ -13382,7 +13384,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
 				break
 			}
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
@@ -13390,7 +13392,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentCodeBuddy:
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
@@ -13402,7 +13404,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentGrok:
-			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
@@ -13422,7 +13423,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				if !candidate.Parsed.Session.HasOpenClawStrippedNavigation {
 					break
 				}
-				store := e.historyStore()
 				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 				if err != nil {
 					return ingest.HistoryResult{}, err
@@ -13440,7 +13440,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 			if !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
 				break
 			}
-			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
@@ -13453,7 +13452,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentCodexCloud:
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
@@ -13472,7 +13471,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 			if len(candidate.Messages) > 0 {
 				break
 			}
-			store := e.historyStore()
 			messages, err := store.GetAllMessages(
 				ctx, candidate.Session.ID,
 			)
@@ -13497,7 +13495,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		default:
 			if ingest.IsOpenCodeFormatStorageAgent(agent) {
-				store := e.historyStore()
 				stored, err := store.GetSessionFull(
 					ctx, candidate.Session.ID,
 				)
