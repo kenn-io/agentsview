@@ -239,16 +239,40 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 		// Keep the same wide-window scan plan as buildWhereWithDate.
 		dateCol = "+" + dateCol
 	}
+	// Window membership compares instants, not timestamp text. started_at
+	// and created_at are UTC RFC3339Nano: a whole second ("...00Z") sorts
+	// after its fractional seconds ("...00.25Z") because '.' < 'Z', so a
+	// bound formatted as RFC3339Nano drops the first fraction of a boundary
+	// second from the later window (and counts it in the earlier one).
+	// Removing the trailing Z makes a whole second a prefix of its
+	// fractional values and orders the fractions by their digits, at any
+	// RFC3339Nano precision.
+	//
+	// The untrimmed dateCol range stays as a coarse range so short windows
+	// still seek idx_sessions_effective_start. It covers the whole boundary
+	// seconds; the trimmed range makes the exact instant cut (start
+	// inclusive, end exclusive).
+	trimmedDateCol := "rtrim(" + dateCol + ", 'Z')"
+	coarseFrom := from.UTC().Truncate(time.Second).
+		Format("2006-01-02T15:04:05")
+	coarseTo := to.UTC().Truncate(time.Second).Add(time.Second).
+		Format("2006-01-02T15:04:05")
+	exactFrom := strings.TrimSuffix(from.UTC().Format(time.RFC3339Nano), "Z")
+	exactTo := strings.TrimSuffix(to.UTC().Format(time.RFC3339Nano), "Z")
 	preds := []string{
 		"message_count > 0",
 		RelationshipExclusionSQL(includeSubagents, false, ""),
 		"deleted_at IS NULL",
 		dateCol + " >= ?",
 		dateCol + " < ?",
+		trimmedDateCol + " >= ?",
+		trimmedDateCol + " < ?",
 	}
 	args := []any{
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
+		coarseFrom,
+		coarseTo,
+		exactFrom,
+		exactTo,
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
