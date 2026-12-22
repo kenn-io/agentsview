@@ -90,13 +90,17 @@ func (db *DB) DeleteSkippedFile(ctx context.Context, path string) error {
 // DeleteSkippedFileAndPrefix removes one exact cache key and every variant
 // beginning with prefix. Sync uses this for hash-qualified source keys so a
 // tombstone cannot leave a durable sibling that survives process restart.
+// The prefix must end in an ASCII character, so that raising its last byte by
+// one gives the end of the range of keys that start with it.
 func (db *DB) DeleteSkippedFileAndPrefix(ctx context.Context, path, prefix string) error {
+	end := []byte(prefix)
+	end[len(end)-1]++
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	_, err := db.getWriter().Exec(ctx,
 		`DELETE FROM skipped_files
-		 WHERE file_path = ? OR substr(file_path, 1, length(?)) = ?`,
-		path, prefix, prefix,
+		 WHERE file_path = ? OR (file_path >= ? AND file_path < ?)`,
+		path, prefix, string(end),
 	)
 	return err
 }
