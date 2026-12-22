@@ -818,8 +818,12 @@ sessions re-index with the new usage rows.
 Some Copilot CLI records include `session.shutdown.modelMetrics` totals without
 per-message `assistant.message.outputTokens`. AgentsView can still use complete
 aggregate model totals from those records, though it cannot reconstruct
-per-message output-token rows. Since 0.35.1, the CLI reports that limit
-directly instead of implying that the session has no usage data at all.
+per-message output-token rows. Session, Analytics, and Top Sessions output
+totals count that shutdown output plus any reply after the shutdown. If a
+shutdown lists token usage with no output and there are no per-call records,
+those totals use the transcript's own output counts instead. Since 0.35.1, the
+CLI reports that limit directly instead of implying that the session has no
+usage data at all.
 
 ### VS Code Copilot token metrics
 
@@ -851,23 +855,45 @@ model. AgentsView converts that cumulative amount exactly
 reported-cost fields on one stable usage-event row. Later shutdowns supersede
 earlier totals, including an authoritative final zero.
 
-When the selected data contains this reported session cost, AgentsView
-suppresses every catalog-priced estimate for that session to avoid double
-counting across models, days, and resumed segments. Historical Copilot sessions
-without `totalNanoAiu` and other Copilot-family agents keep catalog pricing.
+A reported charge covers the work up to its shutdown. When you resume the
+session and Copilot replies again, AgentsView keeps the charge for the earlier
+work and adds a catalog estimate for the later replies. For example, a session
+billed $0.15 on Monday and resumed on Tuesday for a reply estimated at $0.0015
+shows $0.1515, labeled `mixed`. The next shutdown that reports a charge
+replaces both amounts with its new total.
 
-For unfiltered reports, AgentsView allocates the session total across the
+Until then:
+
+- Each day keeps its own cost. A shutdown's day gets the increase over the
+  previous reported total. If a later total is lower, the earlier amounts are
+  reduced to match it.
+- Models split each increase by the per-model charges Copilot recorded, or
+  evenly if it recorded none.
+- A model filter shows that model's share of the charge plus estimates for its
+  later replies.
+- If the latest charge came without per-model token usage, AgentsView can't tie
+  it to specific work, so it drops the charge and estimates the whole session.
+  It does the same when the session has per-call usage from `session-store.db`
+  or receipts and the main agent or a subagent replies after the charge.
+
+When the selected data contains a reported session cost with no later main-agent
+reply, AgentsView suppresses every catalog-priced estimate for that session to
+avoid double counting across models, days, and resumed segments. Historical
+Copilot sessions without `totalNanoAiu` and other Copilot-family agents keep
+catalog pricing.
+
+For unfiltered reports, AgentsView allocates that session total across the
 selected usage rows in proportion to their catalog-price estimates. That keeps
 per-day and per-model breakdowns additive, so their costs sum to the displayed
 session or report total. In a multi-model session, those model costs are
 estimated attributions, and Copilot reports only the session total rather than
 a charge for each model.
 
-A date window containing only rows before the reported settlement can still
-show catalog estimates because the later session total falls outside the
-selected data. Model-filtered reports also stay catalog estimates because
-applying the full session total to one selected model would overstate that
-model.
+For these sessions, a date window containing only rows before the reported
+settlement can still show catalog estimates because the later session total
+falls outside the selected data. Model-filtered reports also stay catalog
+estimates because applying the full session total to one selected model would
+overstate that model.
 
 Comma-separated usage filters trim spaces and ignore blank entries, and blank
 model filters keep the reported session total.
@@ -878,11 +904,12 @@ Usage reports compute **Copilot AI Credits** for Copilot-family agents
 (`copilot`, `vscode-copilot`, and `visualstudio-copilot`) whenever their usage
 rows have a complete cost. The conversion divides cost by `$0.01`, matching the
 unit AgentsView uses for Copilot credit reporting. When a session carries an
-authoritative Copilot-reported cost, credits derive from that reported total;
-otherwise they derive from the catalog estimate. The Usage dashboard displays
-this as an optional summary card, `agentsview session usage` prints an
-`AI Credits` line for priced Copilot-family sessions, and usage report totals
-expose the `copilotAICredits` field.
+authoritative Copilot-reported cost, credits derive from that reported total,
+plus the estimate for any replies after it in a resumed session; otherwise they
+derive from the catalog estimate. The Usage dashboard displays this as an
+optional summary card, `agentsview session usage` prints an `AI Credits` line
+for priced Copilot-family sessions, and usage report totals expose the
+`copilotAICredits` field.
 
 ### Claude streaming & Codex token events
 
