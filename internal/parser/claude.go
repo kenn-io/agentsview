@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -3439,6 +3440,9 @@ func extractClaudeTokenFields(msg *ParsedMessage, line string) {
 
 	usageResult := gjson.Get(line, "message.usage")
 	if usageResult.Exists() {
+		if usageResult.Get("speed").String() == "fast" {
+			msg.ProviderID = pricing.AnthropicFastProviderID
+		}
 		msg.TokenUsage = jsontext.Value(usageResult.Raw)
 		msg.HasOutputTokens = usageResult.Get("output_tokens").Exists()
 		msg.HasContextTokens = usageResult.Get("input_tokens").Exists() ||

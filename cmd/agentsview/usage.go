@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"text/tabwriter"
@@ -826,6 +827,21 @@ func printDailyTable(
 		fmtCost(result.Totals.TotalCost),
 	)
 
+	if result.Pricing != nil {
+		var estimates []string
+		for model, provenance := range result.Pricing.Models {
+			for _, rate := range provenance.Resolutions {
+				if rate.StandardRateEstimate {
+					estimates = append(estimates, model)
+					break
+				}
+			}
+		}
+		if len(estimates) > 0 {
+			slices.Sort(estimates)
+			fmt.Fprintln(w, "Fast mode requests priced at standard rates:", strings.Join(estimates, ", "))
+		}
+	}
 	return w.Flush()
 }
 

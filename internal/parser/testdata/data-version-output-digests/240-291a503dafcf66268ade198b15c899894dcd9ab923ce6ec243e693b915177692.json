@@ -1,0 +1,9 @@
+{
+  "version": 240,
+  "digest": "291a503dafcf66268ade198b15c899894dcd9ab923ce6ec243e693b915177692",
+  "providers": {
+    "claude": {
+      "project/fast.jsonl": "0f4d71ac494b6715890a5c46e6f4b8d94da6b7fb9bcc671a50a0696f70a7e2f1"
+    }
+  }
+}

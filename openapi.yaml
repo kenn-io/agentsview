@@ -5551,6 +5551,8 @@ components:
           $ref: "#/components/schemas/MoneyMoney"
         priced_model:
           type: string
+        standard_rate_estimate:
+          type: boolean
       required:
         - priced_model
         - matched_pattern

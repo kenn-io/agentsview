@@ -583,7 +583,7 @@ as current as your installed version. For up-to-the-minute rates, leave
 Both fetched and embedded catalogs preserve LiteLLM's standard whole-request
 200K and 272K token rates. Processing variants such as Batch, Flex, regional,
 Ultrafast, and one-hour cache pricing are not inferred when stored usage does
-not identify that service tier. Codex Fast is the exception, described below.
+not identify that service tier. Claude and Codex record fast mode as described below.
 
 ### Costs the agent records itself
 
@@ -774,6 +774,14 @@ bring-your-own-provider rows in the same session, use base rates.
 
 Custom pricing overrides are not adjusted. Explicit reported costs stay
 authoritative, and fixed web-search fees stay at their published face value.
+
+### Claude fast mode billing
+
+When a request records `usage.speed: "fast"`, AgentsView applies LiteLLM's
+current Anthropic fast multiplier to input, output, and cache rates for every
+session date. A custom price overrides both speeds. If only standard rates
+are available, the daily report lists the affected models below the total
+and sets `standard_rate_estimate: true` on those pricing resolutions in JSON.
 
 ### Codex Fast billing
 

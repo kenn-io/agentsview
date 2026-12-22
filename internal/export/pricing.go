@@ -280,8 +280,8 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	if r == nil || !lookup.OK || lookup.Rates.Source == PricingRowSourceCustom {
 		return pricedModel, lookup, nil
 	}
-	if providerID == pricingpkg.OpenAIPriorityProviderID {
-		return pricedModel, r.withPriorityTier(lookup, pricedModel), nil
+	if providerID == pricingpkg.OpenAIPriorityProviderID || providerID == pricingpkg.AnthropicFastProviderID {
+		return pricedModel, r.withPriorityTier(lookup, pricedModel, providerID), nil
 	}
 	policy, ok := pricingpkg.BillingPolicyFor(providerID)
 	if !ok {
@@ -296,15 +296,20 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	return pricedModel, lookup, nil
 }
 
-func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel string) PricingLookup {
+const anthropicStandardEstimate = "anthropic-fast@standard"
+
+func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, providerID string) PricingLookup {
 	pattern, rates, ok := r.priorityRow(pricedModel)
 	if !ok {
+		if providerID == pricingpkg.AnthropicFastProviderID {
+			lookup.Adjustment = anthropicStandardEstimate
+		}
 		return lookup
 	}
 	lookup.Rates = rates
 	lookup.Rates.Bands = slices.Clone(rates.Bands)
 	lookup.Pattern = pattern
-	lookup.Adjustment = pricingpkg.OpenAIPriorityProviderID
+	lookup.Adjustment = providerID
 	return lookup
 }
 
@@ -994,6 +999,7 @@ func (r *PricingResolver) BuildBlock() (PricingBlock, error) {
 			modelComputed = modelComputed || rec.computed
 			modelReported = modelReported || rec.reported
 			rate := EffectiveModelRate{
+				StandardRateEstimate:    rec.lookup.Adjustment == anthropicStandardEstimate,
 				PricedModel:             key.pricedModel,
 				InputCostPerMTok:        rec.lookup.Rates.InputPerMTok,
 				OutputCostPerMTok:       rec.lookup.Rates.OutputPerMTok,
