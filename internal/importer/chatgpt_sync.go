@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"go.kenn.io/agentsview/internal/config"
@@ -425,7 +426,21 @@ func chatGPTImageSuffix(content, prefix string) (string, bool) {
 	if suffix, ok := strings.CutPrefix(content, prefix); ok {
 		return suffix, true
 	}
-	return strings.CutPrefix(parser.NormalizeUnicode(content), prefix)
+	return cutNormalizedPrefix(content, prefix)
+}
+
+// cutNormalizedPrefix matches prefix against content rune by rune after
+// normalization and returns the rest of content with its original bytes.
+func cutNormalizedPrefix(content, prefix string) (string, bool) {
+	for prefix != "" {
+		_, size := utf8.DecodeRuneInString(content)
+		rest, ok := strings.CutPrefix(prefix, parser.NormalizeUnicode(content[:size]))
+		if !ok || size == 0 {
+			return "", false
+		}
+		content, prefix = content[size:], rest
+	}
+	return content, true
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {

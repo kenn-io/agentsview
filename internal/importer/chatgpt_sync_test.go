@@ -1442,3 +1442,11 @@ func TestSyncChatGPTRetriesRecentDetailAheadOfList(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, fresh)
 }
+
+func TestChatGPTImageSuffixPreservesNewFence(t *testing.T) {
+	old := "[image unavailable]\n```json\n{\"hint\":\"“Old”\"}\n```"
+	added := "\n```json\n{\"hint\":\"Press “Send”\"}\n```"
+	got, ok := chatGPTImageSuffix(old+added, parser.NormalizeUnicode(old))
+	require.True(t, ok)
+	assert.Equal(t, added, got)
+}
