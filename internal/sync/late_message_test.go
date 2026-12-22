@@ -86,17 +86,26 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 	}
 }
 
-func TestSyncShortenedGeminiTranscript(t *testing.T) {
+func TestSyncGeminiRevisions(t *testing.T) {
 	t.Parallel()
-	const initial = `{"sessionId":"late","projectHash":"abcdef1234567890","startTime":"2026-01-01T00:00:00Z","kind":"main"}
+	const header = `{"sessionId":"late","projectHash":"abcdef1234567890","startTime":"2026-01-01T00:00:00Z","kind":"main"}
 {"id":"m1","type":"user","content":[{"text":"hello"}]}
 `
-	const thinking = initial + `{"id":"m2","type":"gemini","thoughts":[{"subject":"thinking","description":"working"}],"content":""}
-`
-	const complete = thinking + `{"id":"m2","type":"gemini","content":"updated answer"}
-`
-	for name, shortened := range map[string]string{"missing reply": initial, "missing completion": thinking} {
-		t.Run(name, func(t *testing.T) {
+	const tool = `{"id":"m2","type":"gemini","toolCalls":[{"id":"call","name":"read_file","args":{"path":"a"}}]}` + "\n"
+	const draft = `{"id":"m2","type":"gemini","content":"draft"}` + "\n"
+	const answer = `{"id":"m2","type":"gemini","content":"updated answer"}` + "\n"
+	const withUsage = `{"id":"m2","type":"gemini","content":"draft","toolCalls":[{"id":"call","name":"read_file","args":{"path":"a"}}],"tokens":{"input":12,"output":7}}` + "\n"
+	for _, tc := range []struct {
+		name      string
+		revisions []string
+		wantTool  bool
+	}{
+		{"missing reply", []string{draft + answer, "", "\n"}, false},
+		{"tool only", []string{tool, tool + answer}, false},
+		{"added call and tokens", []string{draft, draft + withUsage}, true},
+		{"skipped revision", []string{draft, draft + tool + answer}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "tmp/abcdef1234567890/chats/session-001.jsonl")
@@ -104,17 +113,23 @@ func TestSyncShortenedGeminiTranscript(t *testing.T) {
 			database := openTestDB(t)
 			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
-			for _, content := range []string{complete, shortened, shortened + "\n"} {
-				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			for i, records := range tc.revisions {
+				require.NoError(t, os.WriteFile(path, []byte(header+records), 0o600))
 				engine.SyncAll(t.Context(), nil)
 				msgs, err := database.GetAllMessages(t.Context(), "gemini:late")
 				require.NoError(t, err)
 				require.Len(t, msgs, 2)
-				require.Contains(t, msgs[1].Content, "updated answer")
-				session, err := database.GetSessionFull(t.Context(), "gemini:late")
-				require.NoError(t, err)
-				require.NotNil(t, session.FileSize)
-				require.Equal(t, int64(len(complete)), *session.FileSize)
+				if i == 0 {
+					continue
+				}
+				if tc.wantTool {
+					require.Equal(t, 7, msgs[1].OutputTokens)
+					require.Len(t, msgs[1].ToolCalls, 1)
+					require.Equal(t, "read_file", msgs[1].ToolCalls[0].ToolName)
+				} else {
+					require.Contains(t, msgs[1].Content, "updated answer")
+					require.Empty(t, msgs[1].ToolCalls)
+				}
 			}
 		})
 	}

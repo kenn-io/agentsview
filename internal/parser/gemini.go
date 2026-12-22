@@ -157,7 +157,6 @@ func parseGeminiJSONL(
 		summary      string
 		records      = make([]gjson.Result, 0)
 		recordIDs    = make(map[string]int)
-		prior        = make(map[int]string)
 	)
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -208,10 +207,11 @@ func parseGeminiJSONL(
 		}
 		msgID := rec.Get("id").Str
 		if msgID != "" {
+			// Later record with same id replaces the earlier one in
+			// place. Assumes Gemini does not reuse ids across roles
+			// (user vs gemini); collisions would silently flip the
+			// slot's role while keeping its chronological position.
 			if idx, ok := recordIDs[msgID]; ok {
-				if msgType == "gemini" && records[idx].Get("type").Str == "gemini" {
-					prior[idx], _, _, _, _ = extractGeminiContent(records[idx])
-				}
 				records[idx] = rec
 				continue
 			}
@@ -226,9 +226,8 @@ func parseGeminiJSONL(
 	}
 
 	messages := make([]ParsedMessage, 0, len(records))
-	for i, rec := range records {
+	for _, rec := range records {
 		parsed, ok := parseGeminiMessage(rec, len(messages))
-		parsed.PriorContent = prior[i]
 		if !ok {
 			continue
 		}

@@ -12703,7 +12703,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
-			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
+			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || (stale && !revisesEarlierMessages(pw.sess.Agent)))
 			outcome.writtenSessions += written.writtenSessions
 			outcome.writtenMessages += written.writtenMessages
 			outcome.failedSessions += written.failedSessions
@@ -12781,7 +12781,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			continue
 		}
-		replaceMessages := shouldReplaceFullParseMessages(
+		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, len(msgs),
 			pw, forceReplace, stale, revivingSourceMissing,
 		)
 
@@ -12834,7 +12834,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			if !e.disableSignalRecompute && ctx.Err() != nil {
 				return outcome
 			}
-			werr = e.appendFullParse(ctx, s, msgs, pw.sess.Agent)
+			werr = e.writeMessages(ctx, s.ID, msgs)
 		}
 		if werr != nil {
 			if ctx.Err() != nil {
@@ -13338,13 +13338,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey || revisesEarlierMessages(agent) {
+	if candidate.Parsed.Session.KeepStoredGroupKey {
 		stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			retainAcceptedSize(&candidate.Session, stored, agent)
 			prior = &ingest.PriorSession{Session: *stored}
 		}
 	}
@@ -13535,13 +13534,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
-}
-
-func retainAcceptedSize(incoming, stored *db.Session, agent parser.AgentType) {
-	if revisesEarlierMessages(agent) && incoming.MessageCount <= stored.MessageCount &&
-		incoming.FileSize != nil && stored.FileSize != nil && *incoming.FileSize < *stored.FileSize {
-		incoming.FileSize = stored.FileSize
-	}
 }
 
 // revisesEarlierMessages reports whether an agent's later records change
@@ -13826,7 +13818,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				prepNanos:  prepNanos,
 			}
 		}
-		replaceMessages := shouldReplaceFullParseMessages(pw, forceReplace, false, false)
+		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, len(msgs), pw, forceReplace, false, false)
 		update := prepared.Signals
 		findings := prepared.Findings
 		var scanNanos int64
@@ -13897,8 +13889,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SkipSignalUpdates:            e.disableSignalRecompute,
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
-				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
-				ReplaceIfStale:               true,
+				ReplaceIfStale:               !revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14132,30 +14123,18 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	)
 }
 
-func (e *Engine) appendFullParse(ctx context.Context, s db.Session, msgs []db.Message, agent parser.AgentType) error {
-	if !revisesEarlierMessages(agent) {
-		return e.writeMessages(ctx, s.ID, msgs)
-	}
-	_, err := e.db.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
-		Session: s, Messages: msgs, CompleteStoredRows: true,
-		ToolResultImages: &e.toolResultImages, ResultsFiltered: true, SkipSignalUpdates: true,
-	}})
-	return err
-}
-
-func shouldReplaceFullParseMessages(
+func (e *Engine) shouldReplaceFullParseMessages(ctx context.Context, id string, count int,
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
-	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || stale ||
-		revivingSourceMissing ||
+	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || revivingSourceMissing ||
+		(revisesEarlierMessages(pw.sess.Agent) && count > e.db.MaxOrdinal(ctx, id)) ||
+		(stale && !revisesEarlierMessages(pw.sess.Agent)) ||
 		isCodexFormatAgent(pw.sess.Agent) ||
 		// Kiro full parses rebuild the complete accepted message projection;
 		// append semantics would retain rows removed or rewritten by the source.
 		pw.sess.Agent == parser.AgentKiro ||
 		pw.sess.Agent == parser.AgentCowork ||
-		// Copilot execution start/completion records arrive after the
-		// assistant tool-call message and attach result events to it. An
-		// append would leave the persisted tool call without those events.
+		// Copilot attaches later execution events to earlier tool calls.
 		pw.sess.Agent == parser.AgentCopilot ||
 		// VS Code-format replies grow at an existing message position.
 		pw.sess.Agent == parser.AgentVSCodeCopilot ||
