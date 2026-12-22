@@ -449,6 +449,39 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 		assert.Equal(t, []string{standard}, got.Dirs[parser.AgentAntigravity])
 	})
 
+	t.Run("overlapping roots", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		one, two := filepath.Join(chats, "one"), filepath.Join(chats, "two")
+		require.NoError(t, os.MkdirAll(one, 0o700))
+		require.NoError(t, os.MkdirAll(two, 0o700))
+		t.Setenv("HOME", dataDir)
+		t.Setenv("USERPROFILE", dataDir)
+		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, ".gemini"), 0o700))
+		if err := os.Symlink(two, filepath.Join(dataDir, ".gemini", "antigravity-ide")); err != nil && runtime.GOOS != "windows" {
+			require.NoError(t, err)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(one, "selected.txt"), []byte("selected chat"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(two, "login.json"), []byte("private sibling"), 0o600))
+		data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", one)
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+		selected, err := config.LoadMinimal()
+		require.NoError(t, err)
+		selected.AgentDirs = map[parser.AgentType][]string{
+			parser.AgentAntigravity: selected.ResolveDirs(parser.AgentAntigravity),
+			parser.AgentCopilot:     {filepath.Dir(chats)},
+		}
+		got := resolveTargetsForTest(t, selected)
+		require.Contains(t, got.Dirs[parser.AgentCopilot], filepath.Dir(chats))
+		assert.Equal(t, []string{one}, got.Dirs[parser.AgentAntigravity])
+		_, allowed := remotesync.SelectAllowedFiles(got, []string{filepath.Join(two, "login.json")})
+		assert.False(t, allowed)
+		var buf bytes.Buffer
+		require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, got))
+		assert.True(t, bytes.Contains(buf.Bytes(), []byte("selected chat")))
+		assert.False(t, bytes.Contains(buf.Bytes(), []byte("private sibling")))
+	})
+
 	t.Setenv("ANTIGRAVITY_DIR", chats)
 	cfg, err = config.LoadMinimal()
 	require.NoError(t, err)

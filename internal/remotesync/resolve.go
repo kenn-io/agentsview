@@ -54,13 +54,29 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 				continue
 			}
 			if def.Type == parser.AgentAntigravity && slices.Contains(cfg.LocalOrcaDirs, dir) {
-				// Skip the automatic target. A blanket subtree exclusion would
-				// also suppress an explicitly selected chat inside it.
-				if !slices.ContainsFunc(cfg.SessionSources, func(src config.SessionSource) bool {
-					return src.Agent == def.Type && isLocalRemoteSyncSource(cfg, src.Agent, src.Dir) &&
-						within(dir, src.Dir)
-				}) {
+				// An overlapping target can also reach Orca's login files.
+				// When one chat is selected, exclude its siblings individually.
+				var selected []string
+				for _, src := range cfg.SessionSources {
+					if src.Agent == def.Type && isLocalRemoteSyncSource(cfg, src.Agent, src.Dir) && within(dir, src.Dir) {
+						selected = append(selected, src.Dir)
+					}
+				}
+				if len(selected) == 0 {
 					forbiddenRoots = appendUniqueForbiddenRoot(forbiddenRoots, dir)
+					continue
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil && !os.IsNotExist(err) {
+					return TargetSet{}, fmt.Errorf("resolve Orca homes under %q: %w", dir, err)
+				}
+				for _, entry := range entries {
+					child := filepath.Join(dir, entry.Name())
+					if entry.Type()&os.ModeSymlink == 0 && !slices.ContainsFunc(selected, func(path string) bool {
+						return within(child, path)
+					}) {
+						forbiddenRoots = append(forbiddenRoots, child)
+					}
 				}
 				continue
 			}
