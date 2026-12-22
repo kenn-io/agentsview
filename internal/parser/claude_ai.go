@@ -332,6 +332,7 @@ func convertClaudeAIConversation(
 		msgs = append(msgs, ParsedMessage{
 			Ordinal:        i,
 			AttachmentText: attachments,
+			SourceUUID:     m.UUID,
 			Role:           role,
 			Content:        content,
 			Timestamp:      ts,

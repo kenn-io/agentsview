@@ -96,11 +96,19 @@ func (ci conversationImport) importConversation(
 	if !ok {
 		return importNew, fmt.Errorf("replace needs a local archive: %w", refused)
 	}
+	msgs := ci.messages(result.Session.ID, result.Messages)
+	if ci.agent == parser.AgentClaudeAI {
+		archived, err := store.GetAllMessages(ctx, result.Session.ID)
+		if err != nil {
+			return importNew, err
+		}
+		matchClaudeAIMessages(archived, msgs, result.Messages)
+	}
 	fts.suspend(ctx)
 	// importedSession builds the same row both upserts write.
 	_, err = r.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
 		Session:  importedSession(result.Session),
-		Messages: ci.messages(result.Session.ID, result.Messages),
+		Messages: msgs,
 	})
 	switch {
 	// A trashed ChatGPT conversation is a skip and a trashed Claude.ai one a refusal, as on the default path.
@@ -124,6 +132,7 @@ func claudeAIMessages(
 		msgs[i] = db.Message{
 			SessionID:     sessionID,
 			Ordinal:       m.Ordinal,
+			SourceUUID:    m.SourceUUID,
 			Role:          string(m.Role),
 			Content:       m.Content,
 			Timestamp:     m.Timestamp.UTC().Format(time.RFC3339Nano),
@@ -159,38 +168,51 @@ func claudeAIToolCalls(
 	return calls
 }
 
-// markAttachmentFills links pins only when omitting newly extracted blocks
-// reproduces the archived turn, including its typed text.
-func markAttachmentFills(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
-	for i := range min(len(archived), len(msgs), len(parsed)) {
-		blocks := parsed[i].AttachmentText
+// Match older imports without IDs and preserve known IDs on exports that omit them.
+func matchClaudeAIMessages(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
+	for i := range min(len(archived), len(msgs)) {
 		old, row := archived[i], msgs[i]
-		if len(blocks) == 0 || old.Content == "" {
+		if (old.SourceUUID == "") == (row.SourceUUID == "") {
 			continue
 		}
 		db.SanitizeMessage(&row)
-		if !sameTurn(old, row) || old.Content == row.Content {
+		if !sameTurn(old, row) {
 			continue
 		}
-		body, ok := strings.CutSuffix(row.Content, db.SanitizeUTF8(strings.Join(blocks, "\n\n")))
-		if !ok {
+		if old.Content != row.Content && (parsed[i].Timestamp.IsZero() || !attachmentFill(old.Content, row.Content, parsed[i].AttachmentText)) {
 			continue
 		}
-		body = strings.TrimSuffix(body, "\n\n")
-		rest, ok := strings.CutPrefix(old.Content, body)
-		if !ok {
-			continue
-		}
-		for _, block := range blocks {
-			part := db.SanitizeUTF8(block)
-			if rest != old.Content {
-				part = "\n\n" + part
-			}
-			rest = strings.TrimPrefix(rest, part)
-		}
-		if rest == "" {
+		if row.SourceUUID == "" {
+			msgs[i].SourceUUID = old.SourceUUID
+		} else {
 			msgs[i].PriorContent = old.Content
 			db.SetLegacyPinOrdinal(&msgs[i], old.Ordinal)
 		}
 	}
+}
+
+// Removing newly extracted blocks must reproduce the archived text.
+func attachmentFill(old, content string, blocks []string) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	body, ok := strings.CutSuffix(content, db.SanitizeUTF8(strings.Join(blocks, "\n\n")))
+	if !ok {
+		return false
+	}
+	body = strings.TrimSuffix(body, "\n\n")
+	rest, ok := strings.CutPrefix(old, body)
+	if !ok {
+		return false
+	}
+	for _, block := range blocks {
+		part := db.SanitizeUTF8(block)
+		if rest != old {
+			part = "\n\n" + part
+		}
+		if tail, found := strings.CutPrefix(rest, part); found && (tail == "" || strings.HasPrefix(tail, "\n\n")) {
+			rest = tail
+		}
+	}
+	return rest == ""
 }

@@ -10,7 +10,7 @@ import (
 
 // syncReplacing writes a synced chat by replacing its stored messages when
 // they differ. It keeps a Trash copy only when the replacement would lose a
-// pin or note. Rows keep no models or source IDs.
+// pin or note.
 func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResult) (importStatus, error) {
 	id := result.Session.ID
 	existing, err := store.GetSessionFull(ctx, id)
@@ -32,6 +32,7 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 	if err != nil {
 		return importUpdated, err
 	}
+	matchClaudeAIMessages(archived, msgs, result.Messages)
 	same := sameClaudeAIMessages(store)
 	if same(archived, storedFormMessages(store, msgs)) {
 		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages, same)
@@ -49,7 +50,6 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 		}
 		return status, err
 	}
-	markAttachmentFills(archived, msgs, result.Messages)
 	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
 	if errors.Is(err, db.ErrReplaceUnchanged) {
 		// The replace guard ignores result lengths, which are all the

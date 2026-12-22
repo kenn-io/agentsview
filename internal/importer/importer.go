@@ -288,7 +288,7 @@ func upsertConversation(
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
 	unchanged := existing != nil && existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, timeStr(s.EndedAt))
-	if unchanged || !isNew && slices.ContainsFunc(result.Messages, func(m parser.ParsedMessage) bool { return len(m.AttachmentText) > 0 }) {
+	if unchanged || !isNew && s.Agent == parser.AgentClaudeAI {
 		existingMsgs, err := store.GetAllMessages(ctx, s.ID)
 		if err != nil {
 			return importNew,
@@ -307,7 +307,9 @@ func upsertConversation(
 			bumpImportedSession(ctx, store, s.ID)
 			return importSkipped, nil
 		}
-		markAttachmentFills(existingMsgs, msgs, result.Messages)
+		if s.Agent == parser.AgentClaudeAI {
+			matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
+		}
 	}
 
 	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {

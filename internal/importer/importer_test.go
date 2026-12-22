@@ -2926,6 +2926,12 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 		appendTurn            bool
 	}{
 		{"first attachment", "Hello", "Hello", false},
+		{"native IDs", "Hello", "Hello", false},
+		{"missing IDs on reimport", "Hello", "Hello", false},
+		{"same filename", "Hello", "Hello", false},
+		{"identical prompts", "Hello", "Hello", false},
+		{"empty prompt", "", "", false},
+		{"replace shorter", "Hello", "Hello", false},
 		{"later export", "Hello", "Hello", true},
 		{"attachments only", "", "", false},
 		{"different prompt without timestamps", "Hello", "Changed", false},
@@ -2942,9 +2948,34 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				before = strings.Replace(before, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
 				after = strings.Replace(after, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
 			}
+			withoutIDs := strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "")
+			var opts ImportOptions
+			const extra = `,{"uuid":"more","sender":"human","text":"More"}]}`
+			switch tc.name {
+			case "native IDs":
+			case "missing IDs on reimport":
+				after = withoutIDs.Replace(after)
+			default:
+				before = withoutIDs.Replace(before)
+			}
+			switch tc.name {
+			case "same filename":
+				before = strings.Replace(before, `"file_name":"a"`, `"file_name":"b"`, 1)
+				after = strings.Replace(after, `"file_name":"a","extracted_content":"first"`, `"file_name":"b","extracted_content":"sec"`, 1)
+			case "empty prompt":
+				before = strings.Replace(before, `"extracted_content":"second"`, `"extracted_content":""`, 1)
+			case "identical prompts":
+				const duplicate = `"sender":"human","text":"Hello","created_at":"2026-03-01T10:03:00Z"}]}`
+				before = strings.TrimSuffix(syncDetail, "]}") + `,{` + duplicate
+				before = withoutIDs.Replace(before)
+				after = strings.TrimSuffix(after, "]}") + `,{"uuid":"other",` + duplicate
+			case "replace shorter":
+				before = strings.TrimSuffix(before, "]}") + extra
+				opts.Replace = []string{attachmentChatID}
+			}
 			load := func(chat string) []db.Message {
 				t.Helper()
-				stats, err := ImportClaudeAI(ctx, d, strings.NewReader("["+chat+"]"), nil)
+				stats, err := ImportClaudeAIWithOptions(ctx, d, strings.NewReader("["+chat+"]"), nil, opts)
 				require.NoError(t, err)
 				require.Zero(t, stats.Errors)
 				rows, err := d.GetAllMessages(ctx, attachmentChatID)
@@ -2953,12 +2984,26 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				return rows
 			}
 			rows := load(before)
-			for i, note := range []string{"prompt", "answer"} {
+			labels := []string{"prompt", "answer"}
+			if tc.name == "identical prompts" {
+				labels = append(labels, "duplicate")
+			}
+			for i, note := range labels {
 				_, err := d.PinMessage(ctx, attachmentChatID, rows[i].ID, &note)
 				require.NoError(t, err)
 			}
 			rows = load(after)
 			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"
+			if tc.name == "same filename" {
+				want = "[Attachment: b]\nsec\n\n[Attachment: b]\nsecond"
+			}
+			if tc.name == "replace shorter" {
+				require.Len(t, replacedCopies(t, d, attachmentChatID), 1)
+			}
+			if tc.name == "native IDs" || tc.name == "missing IDs on reimport" {
+				assert.Equal(t, "root", rows[0].SourceUUID)
+				assert.Equal(t, "reply", rows[1].SourceUUID)
+			}
 			if tc.updated != "" {
 				want = tc.updated + "\n\n" + want
 			}
@@ -2971,6 +3016,9 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				notes[pin.MessageID] = *pin.Note
 			}
 			expected := map[int64]string{rows[1].ID: "answer"}
+			if tc.name == "identical prompts" {
+				expected[rows[2].ID] = "duplicate"
+			}
 			if tc.prompt == tc.updated {
 				expected[rows[0].ID] = "prompt"
 			}

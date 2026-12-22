@@ -891,7 +891,7 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 			require.NoError(t, err)
 			if !tt.updated {
 				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
+					assert.NotEmpty(t, row.SourceUUID)
 				}
 				assert.Equal(t, before, after)
 				afterFindings, err := d.SessionSecretFindings(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -900,7 +900,7 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 				assert.Equal(t, findings, afterFindings)
 			} else {
 				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
+					assert.NotEmpty(t, row.SourceUUID)
 				}
 				assert.Equal(t, tt.want, messageContents(after))
 			}
@@ -973,7 +973,7 @@ func TestSyncClaudeAIBranchSwitch(t *testing.T) {
 				}
 				assert.Equal(t, want, messageContents(messages))
 				for _, row := range messages {
-					assert.Empty(t, row.SourceUUID)
+					assert.NotEmpty(t, row.SourceUUID)
 				}
 			}
 			copies := replacedCopies(t, d, "claude-ai:22222222-2222-4222-8222-222222222222")
