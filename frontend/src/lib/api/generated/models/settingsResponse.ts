@@ -15,6 +15,8 @@ export interface SettingsResponse {
   auth_token?: string;
   background_sync_interval: string;
   chart_palette: string;
+  /** Whether automatic update checks are turned off */
+  disable_update_check: boolean;
   disabled_agents: string[];
   github_configured: boolean;
   host: string;
