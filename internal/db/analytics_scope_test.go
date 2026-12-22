@@ -159,7 +159,7 @@ func TestScopeUsageOutput(t *testing.T) {
 	for _, tc := range []struct {
 		hour             *int
 		messages, tokens int
-	}{{nil, 2, 70}, {Ptr(9), 1, 30}, {Ptr(10), 1, 70}} {
+	}{{nil, 2, 70}, {Ptr(9), 1, 0}, {Ptr(10), 1, 70}} {
 		stats, err := d.summaryMessageStats(t.Context(), []string{"chat"}, AnalyticsFilter{Model: "alpha", Timezone: "UTC", Hour: tc.hour})
 		require.NoError(t, err)
 		stat := stats["chat"]

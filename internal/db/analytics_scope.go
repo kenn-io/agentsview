@@ -29,8 +29,7 @@ type MessageScope map[string][]ScopedMessage
 // UsageOutput stores request output by session and model.
 type UsageOutput map[string]map[string]int
 
-// Add keeps request totals separate from messages: the hour filter
-// can keep a prompt but exclude the corresponding reply.
+// Add filters fallback events by model and event time.
 func (s UsageOutput) Add(f ScopeFilter, source, id, model string, tokens int, at time.Time, valid bool) {
 	if _, ok := f.Models[model]; !ok || strings.HasPrefix(source, usagefacts.RequestScopedSourcePrefix) || !f.MatchesDayHour(at, valid) {
 		return
@@ -43,21 +42,21 @@ func (s UsageOutput) Add(f ScopeFilter, source, id, model string, tokens int, at
 
 func (s MessageScope) stats(id string, output UsageOutput) MessageStats {
 	stat := ScopeStats(s[id])
-	for model, tokens := range output[id] {
-		stat.OutputTokens += max(0, tokens-modelOutput(s[id], model))
+	for _, tokens := range output[id] {
+		stat.OutputTokens += tokens
 		stat.HasOutputTokens = true
 	}
 	return stat
 }
 
-func modelOutput(rows []ScopedMessage, model string) (total int) {
-	for _, row := range rows {
-		if row.Model == model && row.HasOutputTokens {
-			total += row.OutputTokens
-		}
-	}
-	return total
-}
+// UsageOutputSQL uses events only when no message measures output for
+// the session and model, even outside the selected hours or weekdays.
+const UsageOutputSQL = `
+			FROM usage_events u JOIN sessions s ON s.id = u.session_id
+			WHERE u.output_tokens > 0 AND NOT EXISTS (
+				SELECT 1 FROM messages m
+				WHERE m.session_id = u.session_id AND m.model = u.model AND m.has_output_tokens
+			) AND u.session_id IN `
 
 // UniqueAnalyticsIDs returns IDs in first-seen order, including a non-nil empty result.
 func UniqueAnalyticsIDs(ids []string) []string {
@@ -231,9 +230,7 @@ func (db *DB) analyticsUsageOutput(ctx context.Context, scope MessageScope, f An
 	if err := queryChunked(SortedKeys(scope), func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')
-			FROM usage_events u JOIN sessions s ON s.id = u.session_id
-			WHERE u.output_tokens > 0 AND u.session_id IN `+ph, args...)
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL+ph, args...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)
 		}
