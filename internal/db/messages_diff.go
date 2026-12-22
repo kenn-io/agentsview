@@ -628,7 +628,7 @@ func CompletesStoredText(stored string, incoming Message) bool {
 		return true
 	}
 	normalized := parser.NormalizeUnicode(incoming.Content)
-	return normalized != incoming.Content && (stored == normalized || CompletesText(stored, normalized))
+	return incoming.PriorContent != "" && normalized != incoming.Content && (stored == normalized || CompletesText(stored, normalized))
 }
 
 func messagePinIdentityStable(

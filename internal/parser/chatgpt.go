@@ -287,7 +287,6 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
-
 		if msg.Metadata.ModelSlug != "" {
 			lastModel = msg.Metadata.ModelSlug
 		}
@@ -298,6 +297,7 @@ func buildChatGPTMessages(
 				Ordinal:       ordinal,
 				Role:          RoleUser,
 				Content:       content,
+				PriorContent:  prior,
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
 				SourceUUID:    msg.ID,
