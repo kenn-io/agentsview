@@ -447,7 +447,7 @@ func applyForgeMetrics(sess *ParsedSession, metricsRaw string) {
 		sess.HasTotalOutputTokens = true
 	}
 	if input.Exists() || cached.Exists() {
-		sess.PeakContextTokens = int(input.Int())
+		sess.PeakContextTokens = int(input.Int()) + int(cached.Int())
 		sess.HasPeakContextTokens = true
 	}
 	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens

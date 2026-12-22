@@ -185,7 +185,7 @@ func TestParseForgeDB_StandardConversation(t *testing.T) {
 	assertEq(t, "HasTotalOutputTokens", s.Session.HasTotalOutputTokens, true)
 	assertEq(t, "TotalOutputTokens", s.Session.TotalOutputTokens, 55)
 	assertEq(t, "HasPeakContextTokens", s.Session.HasPeakContextTokens, true)
-	assertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 360)
+	assertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 445)
 
 	assertEq(t, "messages len", len(s.Messages), 4)
 	assertEq(t, "tool result role", s.Messages[2].Role, RoleUser)
