@@ -531,3 +531,20 @@ func TestParseWorkBuddySessionDecodesObjectToolResultText(t *testing.T) {
 	assert.Equal(t, "/tmp/proj", DecodeContent(msgs[0].ToolResults[0].ContentRaw),
 		"ContentRaw=%s", msgs[0].ToolResults[0].ContentRaw)
 }
+
+func TestWorkBuddyPromptCacheUsage(t *testing.T) {
+	path := "testdata/data-version-corpus/workbuddy/proj/22222222-2222-4222-8222-222222222222.jsonl"
+	sess, msgs, err := parseWorkBuddyTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "workbuddy:22222222-2222-4222-8222-222222222222", sess.ID)
+	require.Len(t, msgs, 3)
+	for i, want := range []string{
+		`{"input_tokens":10000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":50000}`,
+		`{"input_tokens":20000,"cache_read_input_tokens":80000}`,
+		`{"input_tokens":70000,"cache_read_input_tokens":30000}`,
+	} {
+		assert.JSONEq(t, want, string(msgs[i].TokenUsage), "message %d", i)
+		assert.Equal(t, 100000, msgs[i].ContextTokens, "message %d", i)
+	}
+}
