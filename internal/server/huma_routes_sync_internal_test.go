@@ -3433,3 +3433,17 @@ func TestIncompleteLocalSyncReportsCause(t *testing.T) {
 	err := requireProcessingComplete(syncpkg.SyncStats{Failed: 1})
 	require.ErrorContains(t, err, "1 session file could not be read")
 }
+
+func TestHumaLocalSyncReportsFailedS3Listing(t *testing.T) {
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	const root = "s3://bucket/laptop/raw/claude"
+	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
+		parser.AgentClaude: {t.TempDir(), root},
+	}))
+
+	body := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sync", nil).Body.String()
+	assert.Contains(t, body, "event: error")
+	assert.NotContains(t, body, "event: done")
+	assert.Contains(t, body, root)
+	assert.NotContains(t, body, "disabled_agents")
+}

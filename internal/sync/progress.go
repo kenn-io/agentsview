@@ -681,13 +681,19 @@ func (s *SyncStats) recordProviderDiscoveryFailure(agent parser.AgentType, err e
 	if !slices.Contains(s.providerFailureDetails, detail) {
 		s.providerFailureDetails = append(s.providerFailureDetails, detail)
 	}
-	if name := string(agent); name != "" && !slices.Contains(s.providerFailureAgents, name) {
+	warning := fmt.Sprintf("%s could not list session files: %v", agent, err)
+	if _, s3 := errors.AsType[parser.S3ListingError](err); s3 {
+		s.addUniqueWarning(warning)
+		return
+	}
+	s.recordAgentFailureHint(string(agent), warning)
+}
+
+func (s *SyncStats) recordAgentFailureHint(name, warning string) {
+	if name != "" && !slices.Contains(s.providerFailureAgents, name) {
 		s.providerFailureAgents = append(s.providerFailureAgents, name)
 	}
-	s.addUniqueWarning(fmt.Sprintf(
-		"%s could not list session files: %v (add %q to disabled_agents in config.toml to skip)",
-		agent, err, string(agent),
-	))
+	s.addUniqueWarning(warning + formatDisabledAgentsHint([]string{name}))
 }
 
 func formatDisabledAgentsHint(agents []string) string {

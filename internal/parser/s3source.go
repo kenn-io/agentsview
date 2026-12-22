@@ -462,13 +462,18 @@ type S3SessionScanner struct {
 	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
+// S3ListingError identifies a failed root independently of local discovery.
+type S3ListingError struct{ error }
+
+func (e S3ListingError) Unwrap() error { return e.error }
+
 // s3PrefixScan is the shared S3 discovery body for the
 // .../<machine>/raw/<provider> layout. Providers reuse it by supplying an
 // S3SessionScanner with their own Keep/Project predicates.
 func s3PrefixScan(root string, scan S3SessionScanner) ([]DiscoveredFile, error) {
 	objects, err := listS3Objects(root)
 	if err != nil {
-		return nil, incompleteDiscoveryError(scan.Agent, "list "+root, err)
+		return nil, incompleteDiscoveryError(scan.Agent, "list "+root, S3ListingError{err})
 	}
 	machine := s3MachineFromRoot(root, string(scan.Agent))
 	var sidecars func(string) []S3Object
