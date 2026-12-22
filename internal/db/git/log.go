@@ -38,19 +38,6 @@ func AggregateLog(
 	return aggregateCommits(commits, make(map[string]struct{})), err
 }
 
-// branchStore identifies the local branches shared by linked worktrees.
-func branchStore(ctx context.Context, repo string) string {
-	ctx, cancel := context.WithTimeout(ctx, gitDiscoveryTimeout)
-	defer cancel()
-	runner := gitcmd.New()
-	runner.NullGlobalConfig = false
-	out, err := runner.Output(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil || len(out) == 0 {
-		return repo
-	}
-	return strings.TrimSuffix(string(out), "\n")
-}
-
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
 	runner := gitcmd.New()
 	runner.NullGlobalConfig = false

@@ -3255,11 +3255,9 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				require.NotNil(t, stats.OutcomeStats)
 				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
-			if tc.linked {
-				var entries int
-				require.NoError(t, d.rawReader().QueryRow("SELECT count(*) FROM git_cache").Scan(&entries))
-				assert.Equal(t, 1, entries, "linked worktrees share one branch log")
-			}
+			var entries int
+			require.NoError(t, d.rawReader().QueryRow("SELECT count(*) FROM git_cache").Scan(&entries))
+			assert.Equal(t, 2, entries, "each checkout caches its own branch log")
 		})
 	}
 }

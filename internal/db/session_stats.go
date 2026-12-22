@@ -1561,7 +1561,6 @@ func (db *DB) computeOutcomeStats(
 	out := &StatsOutcomeStats{}
 	contributed := false
 	seen := make(map[string]struct{})
-	walked := make(map[string]struct{})
 	for _, checkouts := range repos {
 		counted := false
 		for _, repo := range checkouts {
@@ -1573,7 +1572,7 @@ func (db *DB) computeOutcomeStats(
 				continue
 			}
 			logRes, err := git.AggregateLogCached(
-				ctx, cache, repo, email, since, until, time.Hour, seen, walked,
+				ctx, cache, repo, email, since, until, time.Hour, seen,
 			)
 			if err != nil {
 				// Per-repo failures are logged but don't abort

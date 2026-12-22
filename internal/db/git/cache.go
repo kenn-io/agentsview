@@ -159,19 +159,15 @@ func (c *Cache) store(
 	return err
 }
 
-// AggregateLogCached walks shared branches once per author, even with a
-// read-only cache, and returns only commits new to this report.
+// AggregateLogCached caches each checkout separately and returns only commits new to this report.
 func AggregateLogCached(
 	ctx context.Context,
 	cache *Cache,
 	repo, author, since, until string,
 	ttl time.Duration,
-	seen, walked map[string]struct{},
+	seen map[string]struct{},
 ) (LogResult, error) {
-	key := CacheKey("log-local-branches", branchStore(ctx, repo), author, since, until)
-	if _, ok := walked[key]; ok {
-		return LogResult{}, nil
-	}
+	key := CacheKey("log-local-branches", repo, author, since, until)
 	payload, err := cache.GetOrCompute(
 		ctx, key, "log-local-branches", ttl,
 		func() ([]byte, error) {
@@ -189,7 +185,6 @@ func AggregateLogCached(
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return LogResult{}, fmt.Errorf("git_cache decode log payload: %w", err)
 	}
-	walked[key] = struct{}{}
 	return aggregateCommits(out, seen), nil
 }
 
