@@ -54,8 +54,8 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with text that completes it (CompletesStoredText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
-	// Results come from ToolCall.ResultContent and ResultContentLength; result events are not written.
+	// CompleteStoredRows preserves message IDs while completing text, thinking, usage, model, and source identity.
+	// It adds missing calls and fills empty results and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
@@ -951,11 +951,11 @@ func fillEmptyToolResultsTx(
 				   AND message_id = (
 				     SELECT id FROM messages
 				     WHERE session_id = ? AND ordinal = ?)
-				   AND COALESCE(result_content, '') = ''
+				   AND COALESCE(tool_use_id, '') = ? AND COALESCE(result_content, '') = ''
 				   AND COALESCE(result_content_length, 0) = 0`,
 				tc.ResultContent,
 				ResolveResultContentLength(tc.ResultContent, tc.ResultContentLength),
-				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal,
+				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal, tc.ToolUseID,
 			)
 			if err != nil {
 				return 0, fmt.Errorf(
@@ -995,18 +995,16 @@ func completeStoredMessagesTx(
 
 func completeStoredMessageTx(tx transactionQueries, sessionID string, m Message) (bool, error) {
 	var id int64
-	var stored, thinking, model, sourceUUID, sourceParentUUID string
-	var dialogue *string
-	var dialogueIsContent, hasToolUse, isSystem bool
-	var contentLength int
-	err := tx.QueryRow(
-		`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content, has_tool_use, is_system
-			 FROM messages
-			 WHERE session_id = ? AND ordinal = ?`,
-		sessionID, m.Ordinal,
-	).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-		&dialogue, &dialogueIsContent, &hasToolUse, &isSystem)
+	var old Message
+	var usage string
+	var dialogueIsContent bool
+	err := tx.QueryRow(`SELECT id, content, content_length, thinking_text, has_thinking, model, source_uuid, source_parent_uuid,
+		        dialogue_text, dialogue_is_content, has_tool_use, is_system, token_usage,
+		        output_tokens, has_output_tokens, context_tokens, has_context_tokens
+		 FROM messages WHERE session_id = ? AND ordinal = ?`, sessionID, m.Ordinal,
+	).Scan(&id, &old.Content, &old.ContentLength, &old.ThinkingText, &old.HasThinking, &old.Model, &old.SourceUUID, &old.SourceParentUUID,
+		&old.DialogueText, &dialogueIsContent, &old.HasToolUse, &old.IsSystem, &usage,
+		&old.OutputTokens, &old.HasOutputTokens, &old.ContextTokens, &old.HasContextTokens)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1017,44 +1015,61 @@ func completeStoredMessageTx(tx transactionQueries, sessionID string, m Message)
 	if err != nil {
 		return false, err
 	}
-	replaceText := CompletesStoredText(stored, m) || stored == "" && m.Content != ""
-	toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
-	filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
-	filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-	if !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+	replaceText := CompletesStoredText(old.Content, m) || old.Content == "" && m.Content != ""
+	fillUsage := len(m.TokenUsage) > 0 && (usage == "" || replaceText)
+	toolUse := old.HasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
+	model := cmp.Or(old.Model, m.Model)
+	source := cmp.Or(old.SourceUUID, m.SourceUUID)
+	parent := cmp.Or(old.SourceParentUUID, m.SourceParentUUID)
+	if !replaceText && !fillUsage && toolUse == old.HasToolUse && model == old.Model && source == old.SourceUUID && parent == old.SourceParentUUID {
 		return added, nil
 	}
+	old.Model, old.SourceUUID, old.SourceParentUUID, old.HasToolUse = model, source, parent, toolUse
 	if replaceText {
-		if stored == "" {
-			isSystem = m.IsSystem
+		if old.Content == "" {
+			old.IsSystem = m.IsSystem
 		}
-		stored, contentLength = m.Content, m.ContentLength
-		dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
+		old.Content, old.ContentLength = m.Content, m.ContentLength
+		if m.ThinkingText != "" {
+			old.ThinkingText, old.HasThinking = m.ThinkingText, m.HasThinking
+		}
+		old.DialogueText, dialogueIsContent = StoredDialogue(m.Content, old.ThinkingText, m.DialogueText)
 	}
-	if _, err := tx.Exec(
+	if fillUsage {
+		usage = string(m.TokenUsage)
+		old.OutputTokens, old.HasOutputTokens = m.OutputTokens, m.HasOutputTokens
+		old.ContextTokens, old.HasContextTokens = m.ContextTokens, m.HasContextTokens
+	}
+	return true, updateCompletedMessageTx(tx, id, old, dialogueIsContent, usage)
+}
+
+func updateCompletedMessageTx(tx transactionQueries, id int64, m Message, dialogueIsContent bool, usage string) error {
+	output, searches := storedMessageUsageCounters(usage)
+	_, err := tx.Exec(
 		`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, has_tool_use = ?, is_system = ?
-			 WHERE id = ?`,
-		stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-		dialogue, dialogueIsContent, toolUse, isSystem, id,
-	); err != nil {
-		return false, err
-	}
-	return true, nil
+		        dialogue_text = ?, dialogue_is_content = ?, has_tool_use = ?, is_system = ?, thinking_text = ?, has_thinking = ?,
+		        token_usage = ?, output_tokens = ?, has_output_tokens = ?, context_tokens = ?, has_context_tokens = ?,
+		        usage_output_tokens = ?, usage_web_search_requests = ?
+		 WHERE id = ?`,
+		m.Content, m.ContentLength, m.Model, m.SourceUUID, m.SourceParentUUID,
+		m.DialogueText, dialogueIsContent, m.HasToolUse, m.IsSystem, m.ThinkingText, m.HasThinking,
+		usage, m.OutputTokens, m.HasOutputTokens, m.ContextTokens, m.HasContextTokens, output, searches, id,
+	)
+	return err
 }
 
 func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
 	var missing, withEvents []ToolCall
 	for i, call := range m.ToolCalls {
 		call.CallIndex = ResolvedToolCallIndex(i, call)
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tool_calls WHERE message_id = ? AND call_index = ?)`, id, call.CallIndex).Scan(&exists); err != nil {
+		var storedID string
+		err := tx.QueryRow(`SELECT COALESCE(tool_use_id, '') FROM tool_calls WHERE message_id = ? AND call_index = ?`, id, call.CallIndex).Scan(&storedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			missing = append(missing, call)
+		} else if err != nil {
 			return false, err
 		}
-		if !exists {
-			missing = append(missing, call)
-		}
-		if len(call.ResultEvents) == 0 {
+		if len(call.ResultEvents) == 0 || err == nil && storedID != call.ToolUseID {
 			continue
 		}
 		var hasEvents bool
@@ -1071,12 +1086,11 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		return false, nil
 	}
 	m.ToolCalls = missing
-	msgs := []Message{m}
-	if err := insertToolCallsTx(tx, resolveToolCalls(msgs, []int64{id})); err != nil {
+	if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {
 		return false, err
 	}
-	msgs[0].ToolCalls = withEvents
-	return true, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
+	m.ToolCalls = withEvents
+	return true, insertToolResultEventsTx(tx, resolveToolResultEvents([]Message{m}))
 }
 
 func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
