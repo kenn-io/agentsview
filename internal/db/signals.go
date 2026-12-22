@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -659,7 +660,7 @@ func ExtractToolCallRows(messages []Message) []signals.ToolCallRow {
 			RestoreToolCallResultContent(&call)
 			status := ""
 			if outcome := OutcomeToolResultEvent(call.ResultEvents); outcome != nil {
-				status = outcome.Status
+				status = friction.CodexPatchStatus(call.ToolName, outcome.Source, outcome.Status, outcome.Content)
 			}
 			rows = append(rows, signals.ToolCallRow{
 				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,

@@ -35,6 +35,18 @@ func CodexPatchFailed(text string) bool {
 	return m != nil && m[1] != "Exit code: 0"
 }
 
+// CodexPatchStatus returns the status of a call's last result event, reading a
+// completed apply_patch result from its text. The Codex parser defaults
+// statusless custom outputs to completed, so that status alone does not show
+// that the patch applied. Any other status is the provider's and is kept.
+func CodexPatchStatus(tool, source, status, text string) string {
+	if status == "completed" && tool == "apply_patch" &&
+		source == "custom_tool_call_output" && CodexPatchFailed(text) {
+		return "errored"
+	}
+	return status
+}
+
 // ErrorGroupKey groups complete archived failure text, separately from fl1
 // pattern identity. The caller only supplies text from the error finding's
 // archived tool call, before trimming that finding for display.

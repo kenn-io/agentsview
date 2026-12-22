@@ -1758,6 +1758,7 @@ fixtures retain this field; missing identities remain source-local.
   parser defaults these events to `completed`. Friction reads the outcome from
   the final event for Codex `apply_patch` only, so backfill can recover
   failures without rewriting archived events or needing the original rollout.
+  Tool health and tool sequences read these results the same way.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)

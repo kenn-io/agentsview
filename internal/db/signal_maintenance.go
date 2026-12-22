@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -285,8 +286,10 @@ func (q signalTxQuery) SignalState(
 }
 
 // Match OutcomeToolResultEvent for incremental signal updates.
-const toolOutcomeStatusSQL = `COALESCE((
-    SELECT tre.status
+const toolOutcomeStatusSQL = `COALESCE(outcome.status, ''), COALESCE(outcome.source, ''), COALESCE(outcome.content, '')`
+
+const toolOutcomeJoinSQL = `LEFT JOIN tool_result_events outcome ON outcome.id = (
+    SELECT tre.id
     FROM tool_result_events tre
     WHERE tre.session_id = tc.session_id
       AND tre.tool_call_message_ordinal = m.ordinal
@@ -302,7 +305,7 @@ const toolOutcomeStatusSQL = `COALESCE((
              ) THEN 0 ELSE 1 END,
              tre.event_index DESC, tre.id DESC
     LIMIT 1
-), '')`
+)`
 
 func (q signalTxQuery) TrailingToolCalls(
 	ctx context.Context, n int,
@@ -315,6 +318,7 @@ func (q signalTxQuery) TrailingToolCalls(
 		       `+toolOutcomeStatusSQL+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
+		`+toolOutcomeJoinSQL+`
 		WHERE tc.session_id = ?
 		ORDER BY m.ordinal DESC, tc.call_index DESC
 		LIMIT ?`,
@@ -329,14 +333,16 @@ func (q signalTxQuery) TrailingToolCalls(
 	facts := make([]ToolCallSignalFact, 0)
 	for rows.Next() {
 		var f ToolCallSignalFact
+		var eventSource, eventContent string
 		if err := rows.Scan(
 			&f.MessageOrdinal, &f.CallIndex, &f.ToolName, &f.Category,
-			&f.InputJSON, &f.ResultContent, &f.ResultContentLength, &f.ToolUseID, &f.EventStatus,
+			&f.InputJSON, &f.ResultContent, &f.ResultContentLength, &f.ToolUseID, &f.EventStatus, &eventSource, &eventContent,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scanning trailing tool call %s: %w", q.sessionID, err,
 			)
 		}
+		f.EventStatus = friction.CodexPatchStatus(f.ToolName, eventSource, f.EventStatus, eventContent)
 		facts = append(facts, f)
 	}
 	// The query orders descending for the LIMIT; reverse to chronological.
@@ -395,12 +401,12 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 		       `+ToolCallResultContentSQL("tc", "m.ordinal")+`,
 		       COALESCE(tc.result_content_length, 0), COALESCE(tc.tool_use_id, ''),
 		       `+toolOutcomeStatusSQL+`,
-		       `+eventCountSQL+`,
-		       CASE WHEN `+eventCountSQL+`=1 THEN COALESCE((SELECT tre.content FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_call_message_ordinal=m.ordinal AND tre.call_index=COALESCE(tc.call_index,0) LIMIT 1), '') ELSE '' END
+		       `+eventCountSQL+`
 		FROM wanted
 		JOIN messages m ON m.ordinal = wanted.message_ordinal
 		JOIN tool_calls tc ON tc.message_id = m.id
 		  AND COALESCE(tc.call_index, 0) = wanted.call_index
+		`+toolOutcomeJoinSQL+`
 		WHERE m.session_id = ? AND tc.session_id = m.session_id`,
 		args...,
 	)
@@ -416,20 +422,21 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 	for rows.Next() {
 		var f ToolCallSignalFact
 		count := 0
-		var soleContent string
+		var eventSource, eventContent string
 		if err := rows.Scan(
 			&f.MessageOrdinal, &f.CallIndex, &f.ToolName, &f.Category,
-			&f.InputJSON, &f.ResultContent, &f.ResultContentLength, &f.ToolUseID, &f.EventStatus, &count, &soleContent,
+			&f.InputJSON, &f.ResultContent, &f.ResultContentLength, &f.ToolUseID, &f.EventStatus, &eventSource, &eventContent, &count,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scanning tool call fact %s: %w", q.sessionID, err,
 			)
 		}
+		f.EventStatus = friction.CodexPatchStatus(f.ToolName, eventSource, f.EventStatus, eventContent)
 		facts = append(facts, f)
 		counts = append(counts, count)
 		evidence := make([]signals.ResultContentEvidence, 0)
 		if count == 1 {
-			evidence = []signals.ResultContentEvidence{{Content: soleContent}}
+			evidence = []signals.ResultContentEvidence{{Content: eventContent}}
 		}
 		events = append(events, evidence)
 	}

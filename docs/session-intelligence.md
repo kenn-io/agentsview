@@ -126,7 +126,10 @@ and tool-result status events:
 
 - **Failure signals.** Counts calls that look failed. A recorded status
   decides first: `errored`, `cancelled`, `error`, and `denied` count as
-  failures. Without a status, AgentsView reads the result text:
+  failures. Codex defaults missing `apply_patch` statuses to `completed`, so
+  AgentsView also counts a custom patch result with that status when it reports
+  a nonzero exit code or a verification failure. Without a status, AgentsView
+  reads the result text:
     - An edit or write counts when its result starts with `FAILED`.
     - A command Codex runs directly counts when the exit code at the top of its
       result isn't `0`. That line reads `Process exited with code N` for
