@@ -862,7 +862,10 @@ func TestDoSyncUnknownHostFailsBeforeDaemonStartup(t *testing.T) {
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0],
 		"-test.run=^TestDoSyncUnknownHostFailsBeforeDaemonStartup$")
-	cmd.Env = append(os.Environ(), "AGENTSVIEW_UNKNOWN_HOST_HELPER=1")
+	// The helper exits through fatal, which skips its t.TempDir cleanup.
+	temp := t.TempDir()
+	cmd.Env = append(os.Environ(), "AGENTSVIEW_UNKNOWN_HOST_HELPER=1",
+		"TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)

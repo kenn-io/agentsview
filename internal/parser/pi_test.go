@@ -1971,3 +1971,47 @@ func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
 	}
 	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
 }
+
+func TestParsePiSession_BashExecution(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/pi/encoded-cwd/session-bash.jsonl")
+	require.NoError(t, err)
+	sess, rows := runPiParserTest(t, string(data))
+	require.Len(t, rows, 4)
+	assert.Equal(t, "Review the staging release.", sess.FirstMessage)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, "```shell\n!releasecheck --target staging\n```", rows[1].Content)
+	assert.Equal(t, "```\nblockedviolet: missing approval\n```\nCommand exited with code 1", rows[2].Content)
+	assert.Equal(t, SourceSubtypeToolResult, rows[1].SourceSubtype)
+	assert.Equal(t, SourceSubtypeToolResult, rows[2].SourceSubtype)
+	assert.Equal(t, "check:command@2026-12-14T10:00:02Z", rows[1].SourceUUID)
+	assert.Equal(t, "check@2026-12-14T10:00:02Z", rows[2].SourceUUID)
+	for i := 1; i < len(rows); i++ {
+		assert.Equal(t, rows[i-1].SourceUUID, rows[i].SourceParentUUID)
+	}
+	sess, rows = runPiParserTest(t, strings.Replace(string(data), `"excludeFromContext":false`, `"excludeFromContext":true`, 1))
+	require.Len(t, rows, 2)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, rows[0].SourceUUID, rows[1].SourceParentUUID)
+
+	for _, tc := range []struct{ name, fields, want string }{
+		{"success", `"exitCode":0`, "```\n(no output)\n```\nCommand exited with code 0"},
+		{"missing exit code", `"output":""`, "```\n(no output)\n```"},
+		{"cancelled", `"cancelled":true`, "```\n(no output)\n```\n(command cancelled)"},
+		{"path", `"truncated":true,"fullOutputPath":"/work/out"`, "```\n(no output)\n```\n[Output truncated. Full output: /work/out]"},
+		{"error", `"truncated":true,"fullOutputError":"disk full"`, "```\n(no output)\n```\n[Output truncated. Could not save the full output: disk full]"},
+		{"truncated", `"truncated":true`, "```\n(no output)\n```\n[Output truncated]"},
+		{"literal", "\"output\":\"```\\nfenced\"", "````\n```\nfenced\n````"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess, rows := runPiParserTest(t, `{"type":"session","id":"example","cwd":"/work"}
+{"type":"message","message":{"role":"bashExecution","command":"echo",`+tc.fields+`}}`)
+			require.Len(t, rows, 2)
+			assert.Equal(t, "```shell\n!echo\n```", rows[0].Content)
+			assert.Empty(t, sess.FirstMessage)
+			assert.Zero(t, sess.UserMessageCount)
+			assert.Empty(t, rows[0].SourceUUID)
+			assert.Empty(t, rows[1].SourceUUID)
+			assert.Equal(t, tc.want, rows[1].Content)
+		})
+	}
+}

@@ -5,7 +5,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/lib/go-toolchain.sh
 . "$ROOT/scripts/lib/go-toolchain.sh"
 TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+# The servers run as children rather than through exec, so this shell is still
+# here to stop them and remove their data dir when it is told to exit.
+server_pids=()
+cleanup() {
+  if [[ ${#server_pids[@]} -gt 0 ]]; then
+    kill -TERM "${server_pids[@]}" 2>/dev/null || true
+    wait "${server_pids[@]}" 2>/dev/null || true
+  fi
+  rm -rf "$TMPDIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 DB_PATH="$TMPDIR/sessions.db"
 EMPTY_DIR="$TMPDIR/empty"
@@ -102,7 +114,7 @@ fi
 
 # Optional second server that requires a bearer token, so specs can drive
 # the authenticated API and event streams. It gets its own data dir and a
-# copy of the fixture archive. Playwright stops the whole process group.
+# copy of the fixture archive. cleanup stops it with the main server.
 if [[ -n "${AGENTSVIEW_E2E_AUTH_PORT-}" ]]; then
   if [[ ! "$AGENTSVIEW_E2E_AUTH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] ||
     (( AGENTSVIEW_E2E_AUTH_PORT > 65535 )); then
@@ -123,10 +135,14 @@ if [[ -n "${AGENTSVIEW_E2E_AUTH_PORT-}" ]]; then
     --no-browser \
     --require-auth \
     --events-coalesce-interval 0 &
+  server_pids+=("$!")
   # Playwright waits only for the main port. Specs that use this server
   # wait for it themselves, so it does not delay the main server.
 fi
 echo "Starting sqlite e2e server on :$E2E_PORT..."
-exec env "${agent_env[@]}" "$SERVER" serve \
+env "${agent_env[@]}" "$SERVER" serve \
   --port "$E2E_PORT" \
-  --no-browser
+  --no-browser &
+main_pid=$!
+server_pids+=("$main_pid")
+wait "$main_pid"
