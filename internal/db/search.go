@@ -640,12 +640,12 @@ func (db *DB) searchAttempt(
 
 	// ORDER BY for the outer query. FTS5 ranks are negative (lower = better),
 	// so rank ASC places message matches (negative rank) before name-only rows
-	// (rank=0.0). Within FTS results, match_pos ASC prefers earlier positions.
+	// (rank=0.0). On rank ties, exact phrases precede missing phrases, then earlier positions win.
 	// julianday() normalises RFC3339Nano text to a numeric value, avoiding
 	// lexicographic misorderings from variable fractional-second precision
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
-	orderBy := "rank ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
+	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query))"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
@@ -772,7 +772,7 @@ func (db *DB) searchAttempt(
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
-		walk, tierOnly, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
+		walk, tierOnly, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, plainQuery, f.Cursor+f.Limit+1, floor)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
@@ -819,6 +819,11 @@ func (db *DB) searchAttempt(
 		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
 	args := recentPageArgs
+	bestPhraseOrder := "0"
+	if f.Sort != "recency" {
+		bestPhraseOrder = "(instr(LOWER(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END), LOWER(?)) = 0)"
+		args = append(args, plainQuery)
+	}
 	args = append(args, ftsArgs...)
 	if tierOnly {
 		args = append(args, floor)
@@ -831,7 +836,7 @@ func (db *DB) searchAttempt(
 						rank AS best_rank,
 						ROW_NUMBER() OVER (
 							PARTITION BY m2.session_id
-							ORDER BY ` + bestTier + ` ASC, rank ASC, m2.ordinal ASC,
+							ORDER BY ` + bestTier + ` ASC, rank ASC, ` + bestPhraseOrder + ` ASC, m2.ordinal ASC,
 								messages_fts.rowid ASC
 						) AS rn
 					` + bestRowsFrom + `
