@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -88,6 +89,7 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
+	Name              string         `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Value             string         `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
@@ -115,10 +117,19 @@ type vscodeCopilotInvocationMsg struct {
 	Value string `json:"value"`
 }
 
-type vscodeCopilotInlineReference struct {
+type vscodeCopilotURI struct {
 	FSPath   string `json:"fsPath"`
 	Path     string `json:"path"`
 	External string `json:"external"`
+}
+
+type vscodeCopilotInlineReference struct {
+	vscodeCopilotURI
+	Name     string           `json:"name"`
+	URI      vscodeCopilotURI `json:"uri"`
+	Location struct {
+		URI vscodeCopilotURI `json:"uri"`
+	} `json:"location"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -459,10 +470,8 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
-			if ref := extractVSCodeInlineReference(
-				item.InlineReference,
-			); ref != "" {
-				textParts = append(textParts, ref)
+			if ref := extractVSCodeInlineReference(item); ref != "" {
+				textParts = append(textParts, "`"+ref+"`")
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
@@ -483,23 +492,19 @@ func parseVSCodeCopilotResponse(
 	return text, toolCalls
 }
 
-func extractVSCodeInlineReference(raw jsontext.Value) string {
+func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
+	if item.Name != "" {
+		return item.Name
+	}
 	var ref vscodeCopilotInlineReference
-	if err := json.Unmarshal(raw, &ref); err != nil {
+	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
+	return cmp.Or(ref.Name, ref.Location.URI.displayPath(), ref.URI.displayPath(), ref.displayPath())
+}
 
-	path := ref.FSPath
-	if path == "" {
-		path = ref.Path
-	}
-	if path == "" {
-		path = strings.TrimPrefix(ref.External, "file://")
-	}
-	if path == "" {
-		return ""
-	}
-	return "`" + path + "`"
+func (uri vscodeCopilotURI) displayPath() string {
+	return cmp.Or(uri.FSPath, uri.Path, strings.TrimPrefix(uri.External, "file://"))
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to

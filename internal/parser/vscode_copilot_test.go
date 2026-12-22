@@ -272,6 +272,26 @@ func TestParseVSCodeCopilotSession_TerminalToolData(t *testing.T) {
 		"content should contain command, got: %s", assistant.Content)
 }
 
+func TestVSCodeCopilotInlineReferences(t *testing.T) {
+	path := "testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/links.json"
+	sess, msgs, err := parseVSCodeCopilotTestSession(t, path, "project", "machine")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "vscode-copilot:links", sess.ID)
+	assert.Equal(t, path, sess.File.Path)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Call `load_config` before `/src/config.py` is read.", msgs[1].Content)
+}
+
+func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
+		[]byte(`{"value":" in "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"location":{"uri":{"external":"file:///src/config.py"}}}}`),
+	})
+	assert.Equal(t, "`alias` in `/src/config.py`", text)
+}
+
 func TestParseVSCodeCopilotSession_VSCode132ResponseItems(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "vscode-132.jsonl")
