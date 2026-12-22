@@ -344,8 +344,13 @@ func simpleTrendPlural(value string) (string, bool) {
 }
 
 func simpleSilentEStemMatchers(value string) []string {
-	if len(value) < 3 || !isSingleWordMatcher(value) {
+	if len(value) < 3 {
 		return nil
+	}
+	for _, r := range value {
+		if !isASCIITrendWordRune(r) {
+			return nil
+		}
 	}
 	lower := strings.ToLower(value)
 	if !strings.HasSuffix(lower, "c") ||
@@ -451,7 +456,7 @@ func isSingleWordMatcher(matcher string) bool {
 		return false
 	}
 	for _, r := range matcher {
-		if !isTrendWordRune(r) {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) {
 			return false
 		}
 	}
@@ -459,18 +464,30 @@ func isSingleWordMatcher(matcher string) bool {
 }
 
 func hasWordBoundaries(text []byte, start, end int) bool {
-	before, _ := utf8.DecodeLastRune(text[:start])
-	after, _ := utf8.DecodeRune(text[end:])
-	return !isTrendWordRune(before) && !isTrendWordRune(after)
+	return (start == 0 || !joinsTrendWord(text, start)) &&
+		(end == len(text) || !joinsTrendWord(text, end))
+}
+
+func joinsTrendWord(text []byte, at int) bool {
+	left, _ := utf8.DecodeLastRune(text[:at])
+	right, _ := utf8.DecodeRune(text[at:])
+	return isTrendWordRune(left) && isTrendWordRune(right)
+}
+
+func isASCIITrendWordRune(r rune) bool {
+	return r == '_' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9'
 }
 
 func isTrendWordRune(r rune) bool {
-	if r == '_' || unicode.IsDigit(r) {
+	if r < utf8.RuneSelf {
+		return isASCIITrendWordRune(r)
+	}
+	if unicode.IsDigit(r) {
 		return true
 	}
-	// Keep substring matching in scripts that commonly omit spaces between words.
-	return unicode.IsLetter(r) && !unicode.In(r,
-		unicode.Han, unicode.Hiragana, unicode.Katakana,
+	// The Japanese prolonged sound mark has script Common.
+	return r != 'ー' && r != 'ｰ' && (unicode.IsLetter(r) || unicode.IsMark(r)) && !unicode.In(r,
+		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 

@@ -101,6 +101,13 @@ func TestCountTrendOccurrencesUnicodeBoundaries(t *testing.T) {
 		{"かな", "ひらかなです", 1},
 		{"ไทย", "ภาษาไทยดี", 1},
 		{"API", "使用API调用", 1},
+		{"서울", "서울에서", 1},
+		{"API", "API를 スーパーAPI", 2},
+		{"zur", "zuru\u0308ck zur\u0308", 0},
+		{"u\u0308ber", "u\u0308berall", 0},
+		{"API", "มีAPI", 1},
+		{"猫API", "猫APIv2", 0},
+		{"API猫", "v2API猫", 0},
 	} {
 		t.Run(tc.term, func(t *testing.T) {
 			terms, err := ParseTrendTerms([]string{tc.term})
