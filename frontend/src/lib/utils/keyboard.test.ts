@@ -316,10 +316,13 @@ describe("registerShortcuts", () => {
       }
     });
 
-    it.each(["ArrowDown", "ArrowUp"])("leaves %s to the dashboard when no session is open", (key) => {
-      expect(fireCancelableKey(key).defaultPrevented).toBe(false);
-      expect(navigateMessage).not.toHaveBeenCalled();
-    });
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard when no session is open",
+      (key) => {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
 
     function mountSessionList(
       navigate = (delta: number) =>
