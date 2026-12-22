@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -394,4 +395,73 @@ INSERT INTO assistant_usage_events VALUES(1,'session-0000','gpt-5.4',100,7,0,0,0
 			})
 		}
 	}
+}
+
+func syncCopilotTranscript(t *testing.T, body []byte) (*db.DB, *agentsync.Engine, string) {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "session-state", "usage.jsonl")
+	dbtest.WriteTestFile(t, path, body)
+	archive := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	return archive, engine, path
+}
+
+func TestCopilotResumedCost(t *testing.T) {
+	t.Parallel()
+	body, err := os.ReadFile("../parser/testdata/data-version-corpus/copilot/session-state/resumed.jsonl")
+	require.NoError(t, err)
+	archive, engine, path := syncCopilotTranscript(t, body)
+	check := func(from string, output int, cost int64, credits float64) {
+		t.Helper()
+		daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: from, To: "2026-09-02", Agent: "copilot"})
+		require.NoError(t, err)
+		assert.Equal(t, output, daily.Totals.OutputTokens)
+		assert.Equal(t, cost, daily.Totals.TotalCost.Microdollars)
+		assert.InDelta(t, credits, daily.Totals.CopilotAICredits, 0.000001)
+	}
+	check("2026-09-02", 10000, 150000, 15)
+	check("2026-09-01", 10100, 151500, 15.15)
+	session, err := archive.GetSessionUsage(t.Context(), "copilot:resumed", true)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "mixed", string(session.CostSource))
+	assert.Equal(t, int64(151500), session.Cost.Microdollars)
+	body = append(body, `{"type":"session.shutdown","timestamp":"2026-09-02T10:00:02Z","data":{"totalNanoAiu":12000000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"outputTokens":10000}}}}}
+`...)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	check("2026-09-01", 10100, 120000, 12)
+	session, err = archive.GetSessionUsage(t.Context(), "copilot:resumed", true)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "reported", string(session.CostSource))
+}
+
+func TestCopilotShutdownOutputAcrossReports(t *testing.T) {
+	t.Parallel()
+	archive, _, _ := syncCopilotTranscript(t, []byte(`{"type":"session.start","timestamp":"2026-06-15T10:00:00Z","data":{"sessionId":"usage"}}
+{"type":"user.message","timestamp":"2026-06-15T10:00:01Z","data":{"content":"Hello"}}
+{"type":"assistant.message","timestamp":"2026-06-15T10:00:02Z","data":{"content":"Hi"}}
+{"type":"session.shutdown","timestamp":"2026-06-15T10:01:00Z","data":{"totalNanoAiu":1750000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":931647,"outputTokens":7150,"cacheReadTokens":873267,"cacheWriteTokens":51438,"reasoningTokens":432}}}}}
+`))
+	filter := db.AnalyticsFilter{From: "2026-06-15", To: "2026-06-15", Timezone: "UTC"}
+	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: filter.From, To: filter.To})
+	require.NoError(t, err)
+	assert.Equal(t, 7150, daily.Totals.OutputTokens)
+	session, err := archive.GetSessionUsage(t.Context(), "copilot:usage", true)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 7150, session.TotalOutputTokens)
+	summary, err := archive.GetAnalyticsSummary(t.Context(), filter)
+	require.NoError(t, err)
+	assert.Equal(t, 7150, summary.TotalOutputTokens)
+	top, err := archive.GetAnalyticsTopSessions(t.Context(), filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 7150, top.Sessions[0].OutputTokens)
 }

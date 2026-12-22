@@ -3966,23 +3966,32 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 }
 
 func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
+	checkCopilotUpgrade(t, "receipt-reply", 235, 498)
+}
+
+func TestCopilotResumedUpgradeReparsesInPlace(t *testing.T) {
+	checkCopilotUpgrade(t, "resumed", 240, 10100)
+}
+
+func checkCopilotUpgrade(t *testing.T, name string, version, output int) {
+	t.Helper()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
-	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "receipt-reply.jsonl"))
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", name+".jsonl"))
 	require.NoError(t, err)
-	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "receipt-reply", "events.jsonl"), body)
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", name, "events.jsonl"), body)
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
-	const id = "copilot:receipt-reply"
+	id := "copilot:" + name
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET total_output_tokens=901, data_version=235 WHERE id=?`, id)
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET total_output_tokens=901, data_version=? WHERE id=?`, version, id)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `PRAGMA user_version=235`)
+		_, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version))
 		return err
 	}))
 	path := database.Path()
@@ -3995,6 +4004,6 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	after, err := database.GetSessionFull(ctx, id)
 	require.NoError(t, err)
-	assert.Equal(t, 498, after.TotalOutputTokens)
+	assert.Equal(t, output, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }

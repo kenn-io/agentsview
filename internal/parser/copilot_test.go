@@ -984,8 +984,9 @@ func TestParseCopilotSession_ShutdownUsageSuppressesMessageFallback(t *testing.T
 		`{"type":"session.shutdown","data":{"modelMetrics":{"gpt-5.6-terra":{"usage":{"inputTokens":100,"outputTokens":50}}}},"timestamp":"2026-06-15T10:01:00Z"}`,
 	)
 
-	_, msgs, usage := parseCopilotFull(t, path, "m")
+	session, msgs, usage := parseCopilotFull(t, path, "m")
 
+	assert.Equal(t, 50, session.TotalOutputTokens)
 	require.Len(t, usage, 1)
 	assert.Equal(t, 50, usage[0].OutputTokens)
 	assert.Empty(t, msgs[1].TokenUsage)
@@ -998,7 +999,8 @@ func TestCopilotResumedOutputAfterShutdown(t *testing.T) {
 		`{"type":"session.shutdown","timestamp":"2026-09-01T10:00:02Z","data":{"modelMetrics":{"gpt-5.4":{"usage":{"outputTokens":3}}}}}`,
 		`{"type":"assistant.message","timestamp":"2026-09-01T11:00:00Z","data":{"content":"Later","model":"gpt-5.4","outputTokens":7}}`,
 	)
-	_, msgs, usage := parseCopilotFull(t, path, "local")
+	session, msgs, usage := parseCopilotFull(t, path, "local")
+	assert.Equal(t, 10, session.TotalOutputTokens)
 	require.Len(t, usage, 1)
 	assert.Equal(t, 3, usage[0].OutputTokens)
 	assert.Empty(t, msgs[0].TokenUsage)
@@ -1325,6 +1327,83 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Equal(t, tc.want, session.TotalOutputTokens)
+		})
+	}
+}
+
+func TestCopilotResumedCharges(t *testing.T) {
+	const start = `{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}`
+	const first = `{"type":"session.shutdown","timestamp":"2026-09-01T10:01:00Z","data":{"totalNanoAiu":8000000000,"modelMetrics":{"z":{"totalNanoAiu":6000000000,"usage":{"outputTokens":3}},"a":{"totalNanoAiu":2000000000,"usage":{"outputTokens":4}}}}}`
+	const second = `{"type":"session.shutdown","timestamp":"2026-09-02T10:01:00Z","data":{"totalNanoAiu":%d,"modelMetrics":{"m":{"usage":{"outputTokens":5}}}}}`
+	const reply = `{"type":"assistant.message","timestamp":"2026-09-03T10:01:00Z","data":{"model":"m","content":"later","outputTokens":7}}`
+	for _, tc := range []struct {
+		name  string
+		total int64
+		want  []int64
+	}{
+		{"increase", 12000000000, []int64{20000, 60000, 40000}},
+		{"correction", 4000000000, []int64{10000, 30000, 0}},
+		{"zero", 0, []int64{0, 0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeCopilotJSONL(t, start, first, fmt.Sprintf(second, tc.total), reply)
+			session, _, rows := parseCopilotFull(t, path, "local")
+			assert.Equal(t, 19, session.TotalOutputTokens)
+			require.Len(t, rows, len(tc.want))
+			for i, row := range rows {
+				require.NotNil(t, row.Cost)
+				assert.Equal(t, tc.want[i], row.Cost.Microdollars)
+				assert.Equal(t, "exact", row.CostStatus)
+				assert.Equal(t, "copilot-settled", row.CostSource)
+			}
+		})
+	}
+	t.Run("no model rows", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, `{"type":"session.shutdown","data":{"totalNanoAiu":90000000}}`, reply)
+		_, msgs, rows := parseCopilotFull(t, path, "local")
+		require.Len(t, rows, 1)
+		assert.Nil(t, rows[0].Cost)
+		assert.NotEmpty(t, msgs[0].TokenUsage)
+	})
+	t.Run("input only", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, reply, `{"type":"session.shutdown","data":{"modelMetrics":{"m":{"usage":{"inputTokens":12}}}}}`)
+		session, _, _ := parseCopilotFull(t, path, "local")
+		assert.Equal(t, 7, session.TotalOutputTokens)
+	})
+}
+
+func TestCopilotResumedChargeOwnership(t *testing.T) {
+	root := t.TempDir()
+	store := createCopilotUsageStore(t, root)
+	_, err := store.ExecContext(t.Context(), `
+		INSERT INTO sessions VALUES ('resumed');
+		INSERT INTO assistant_usage_events (session_id, model, output_tokens, created_at)
+		VALUES ('resumed', 'm', 3, '2026-09-01T10:00:01Z');`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, agent, store string
+		wantReported       bool
+	}{
+		{"parent with store", "", filepath.Join(root, "session-store.db"), false},
+		{"child with store", "worker", filepath.Join(root, "session-store.db"), false},
+		{"child without store", "worker", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeCopilotJSONL(t,
+				`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}`,
+				`{"type":"user.message","data":{"content":"Hello"}}`,
+				`{"type":"session.shutdown","timestamp":"2026-09-01T10:00:02Z","data":{"totalNanoAiu":8000000000}}`,
+				`{"type":"subagent.started","agentId":"worker","data":{"toolCallId":"launch"}}`,
+				fmt.Sprintf(`{"type":"assistant.message","agentId":%q,"timestamp":"2026-09-02T10:00:00Z","data":{"model":"m","content":"later","outputTokens":7}}`, tc.agent),
+			)
+			results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", tc.store)
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			var reported bool
+			for _, row := range results[0].UsageEvents {
+				reported = reported || row.CostSource == copilotReportedCostSource
+			}
+			assert.Equal(t, tc.wantReported, reported)
 		})
 	}
 }
