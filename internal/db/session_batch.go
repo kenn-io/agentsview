@@ -244,7 +244,7 @@ func (db *DB) WriteSessionBatchContext(
 		}
 
 		var sessionRecallRevocations recallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, true)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -296,7 +296,7 @@ func (db *DB) WriteSessionBatchContext(
 	return result, nil
 }
 
-func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents) (int, string, error) {
+func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents, repairLinks bool) (int, string, error) {
 	var count int
 	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -307,6 +307,19 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
 		return n, "", err
 	}
+	var prior sessionCopyData
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &prior)
+	if err != nil || len(prior.pins) == 0 {
+		return n, "", err
+	}
+	var restored int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`, write.Session.ID).Scan(&restored); err != nil {
+		return 0, "", err
+	}
+	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	if restored >= len(prior.pins) {
+		return n, "", nil
+	}
 	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
 	if err != nil {
 		return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
@@ -314,37 +327,8 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	if src == nil {
 		return 0, "", fmt.Errorf("session %s missing during pin preservation", write.Session.ID)
 	}
-	stored, err := sessionMessagesTx(ctx, tx, write.Session.ID)
-	if err != nil {
-		return 0, "", err
-	}
-	events, err := usageEventsWithQuerier(ctx, tx, write.Session.ID, 0)
-	if err != nil {
-		return 0, "", err
-	}
-	planUsage, err := sessionPlanUsageWithQuerier(ctx, tx, write.Session.ID)
-	if err != nil {
-		return 0, "", err
-	}
-	parent, err := loadSessionExternalParent(ctx, tx, write.Session.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, "", err
-	}
-	var pins []savedPin
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins)
-	if err != nil {
-		return 0, "", err
-	}
-	var restored int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`, write.Session.ID).Scan(&restored); err != nil {
-		return 0, "", err
-	}
-	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
-	if restored >= len(pins) {
-		return n, "", nil
-	}
-	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, stored, events, planUsage, pins, parent, pending)
-	if err == nil {
+	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, prior, pending)
+	if err == nil && repairLinks {
 		_, err = linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
 	}
 	return n, copyID, err
@@ -382,7 +366,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations, false)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -579,7 +563,7 @@ func (db *DB) writeOneSessionBatchTx(
 	write SessionBatchWrite,
 	pendingRecallRevocations *recallEvidenceRevocationEvents,
 	usageOnly bool,
-	pinSnapshot *[]savedPin,
+	prior *sessionCopyData,
 ) (int, error) {
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
@@ -598,9 +582,7 @@ func (db *DB) writeOneSessionBatchTx(
 	replacementTranscriptChanged := false
 	var stored []Message
 	if replaceMessages && sessionExists {
-		stored, err = sessionMessagesTx(
-			ctx, tx, write.Session.ID,
-		)
+		stored, err = prior.read(ctx, tx, write.Session.ID)
 		if err != nil {
 			return 0, err
 		}
@@ -669,8 +651,8 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
-			if pinSnapshot != nil {
-				*pinSnapshot = pins
+			if prior != nil {
+				prior.pins = pins
 			}
 			if err := deleteSessionMessagesTx(queries, write.Session.ID); err != nil {
 				return 0, err
@@ -679,12 +661,12 @@ func (db *DB) writeOneSessionBatchTx(
 			// The rows keep their pins, but a caller that copies the old
 			// transcript still needs them for the copy. That includes a
 			// usage-only replace whose retained rows are all unchanged.
-			if pinSnapshot != nil {
+			if prior != nil {
 				snapshot, err := savePinsTx(queries, write.Session.ID, msgs)
 				if err != nil {
 					return 0, err
 				}
-				*pinSnapshot = snapshot
+				prior.pins = snapshot
 			}
 			if err := applySessionMessageDiffTx(ctx, tx, write.Session.ID, diffPlan); err != nil {
 				return 0, err

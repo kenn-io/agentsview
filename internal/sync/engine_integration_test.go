@@ -19150,11 +19150,15 @@ func TestClaudeRewindPins(t *testing.T) {
 				AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "start", "u1", "").
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
 				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
-				AddClaudeAssistantWithUUID("2024-01-01T00:00:03Z", "later reply", "a2", "u2")
+				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T00:00:03Z","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"inspect"}}]}}`).
+				AddRaw(`{"type":"user","timestamp":"2024-01-01T00:00:03Z","uuid":"r2","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"task","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}`)
+			env.writeSession(t, env.claudeDir, filepath.Join("proj", "s1", "subagents", "agent-child.jsonl"), testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(tsEarly, "inspect", "s1").AddClaudeAssistant(tsEarlyS5, "done").String())
 			env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
 			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
 			old := fetchMessages(t, env.db, "s1")
 			require.Len(t, old, 4)
+			require.Len(t, old[3].ToolCalls, 1)
+			require.Equal(t, "agent-child", old[3].ToolCalls[0].SubagentSessionID)
 			_, err := env.db.PinMessage(ctx, "s1", old[1].ID, new("keep"))
 			require.NoError(t, err)
 			if mode != "retained only" {
@@ -19194,6 +19198,12 @@ func TestClaudeRewindPins(t *testing.T) {
 			require.Len(t, trash, 1)
 			saved := fetchMessages(t, env.db, trash[0].ID)
 			require.Len(t, saved, len(old))
+			require.Len(t, saved[3].ToolCalls, 1)
+			assert.Empty(t, saved[3].ToolCalls[0].SubagentSessionID)
+			child, err := env.db.GetSession(ctx, "agent-child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.NotEqual(t, &trash[0].ID, child.ParentSessionID)
 			for i, m := range old {
 				assert.Equal(t, m.Content, saved[i].Content)
 			}
