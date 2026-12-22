@@ -105,19 +105,20 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 	mustExec(t, writer, `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
 		CREATE TABLE messages (content TEXT); INSERT INTO messages VALUES ('checkpointed');
 		PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO messages VALUES ('only in the WAL')`)
+	require.NoError(t, os.WriteFile(live+"-journal", []byte("journal"), 0o600))
 
-	tests := []struct {
-		name     string
-		suffixes []string
-		want     int
+	for _, tc := range []struct {
+		name   string
+		beside string
+		want   int
 	}{
-		{name: "checkpointed database", suffixes: []string{""}, want: 1},
-		{name: "commit left in the WAL", suffixes: []string{"", "-wal"}, want: 2},
-	}
-	for _, tc := range tests {
+		{name: "checkpointed database", want: 1},
+		{name: "commit left in the WAL", beside: "-wal", want: 2},
+		{name: "unfinished transaction is an error", beside: "-journal"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			copied := filepath.Join(t.TempDir(), "copy.db")
-			for _, suffix := range tc.suffixes {
+			for _, suffix := range []string{"", tc.beside} {
 				data, err := os.ReadFile(live + suffix)
 				require.NoError(t, err)
 				require.NoError(t, os.WriteFile(copied+suffix, data, 0o600))
@@ -127,24 +128,9 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			var count int
-			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count))
+			err = db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count)
+			assert.Equal(t, tc.want == 0, err != nil, "%v", err)
 			assert.Equal(t, tc.want, count)
 		})
 	}
-}
-
-func TestOpenSQLiteReadOnlyKeepsUnfinishedTransactionUnread(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "rollback.db")
-	writer, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	mustExec(t, writer, "PRAGMA journal_mode=WAL; CREATE TABLE messages (content TEXT)")
-	require.NoError(t, writer.Close())
-	require.NoError(t, os.WriteFile(dbPath+"-journal", []byte("journal"), 0o600))
-	blockSQLiteSharedMemory(t, dbPath)
-
-	db, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	var count int
-	require.Error(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count))
 }
