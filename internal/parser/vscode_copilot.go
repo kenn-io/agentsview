@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -125,11 +126,8 @@ type vscodeCopilotURI struct {
 
 type vscodeCopilotInlineReference struct {
 	vscodeCopilotURI
-	Name     string           `json:"name"`
-	URI      vscodeCopilotURI `json:"uri"`
-	Location struct {
-		URI vscodeCopilotURI `json:"uri"`
-	} `json:"location"`
+	Name string           `json:"name"`
+	URI  vscodeCopilotURI `json:"uri"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -500,11 +498,18 @@ func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
 	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	return cmp.Or(ref.Name, ref.Location.URI.displayPath(), ref.URI.displayPath(), ref.displayPath())
+	return cmp.Or(ref.Name, ref.URI.displayPath(), ref.displayPath())
 }
 
 func (uri vscodeCopilotURI) displayPath() string {
-	return cmp.Or(uri.FSPath, uri.Path, strings.TrimPrefix(uri.External, "file://"))
+	if strings.HasPrefix(uri.External, "https://") || strings.HasPrefix(uri.External, "http://") {
+		return uri.External
+	}
+	name := cmp.Or(uri.Path, uri.FSPath, uri.External)
+	if name == "" {
+		return ""
+	}
+	return path.Base(name)
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to
