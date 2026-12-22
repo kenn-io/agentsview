@@ -52,7 +52,8 @@ func (b analyticsFixtureBackend) QueryContext(ctx context.Context, query string,
 
 func TestAnalyticsModelSummaryUsesScopedCounts(t *testing.T) {
 	pool := sql.OpenDB(&analyticsFixtureDriver{rows: []driver.Rows{
-		&candidateMessageRows{}, &candidateMessageRows{}, &modelTimesRows{},
+		&candidateMessageRows{}, summaryErrorRows{empty: true},
+		&candidateMessageRows{}, summaryErrorRows{empty: true}, &modelTimesRows{},
 	}})
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 	backend := analyticsFixtureBackend{

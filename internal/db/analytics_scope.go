@@ -24,30 +24,15 @@ func (f AnalyticsFilter) MessageScopeFilter() ScopeFilter {
 // MessageScope groups model-matched messages by session. Nil means no model filter.
 type MessageScope struct {
 	Messages    map[string][]ScopedMessage
-	usageOutput map[string]int
+	usageOutput map[string]map[string]int // session, then model
 }
 
 func NewMessageScope(size int) *MessageScope {
-	return &MessageScope{Messages: make(map[string][]ScopedMessage, size)}
+	return &MessageScope{Messages: make(map[string][]ScopedMessage, size), usageOutput: map[string]map[string]int{}}
 }
 
 func (s *MessageScope) AddMessage(m ScopedMessage) {
 	s.Messages[m.SessionID] = append(s.Messages[m.SessionID], m)
-}
-
-// UsageCandidates limits the fallback to sessions without measured message output.
-func (s *MessageScope) UsageCandidates() []string {
-	var ids []string
-sessions:
-	for id, rows := range s.Messages {
-		for _, row := range rows {
-			if row.HasOutputTokens {
-				continue sessions
-			}
-		}
-		ids = append(ids, id)
-	}
-	return ids
 }
 
 // AddUsageOutput keeps request totals separate from messages: the hour filter
@@ -56,19 +41,28 @@ func (s *MessageScope) AddUsageOutput(f ScopeFilter, id, model string, tokens in
 	if _, ok := f.Models[model]; !ok || !f.MatchesDayHour(at, valid) {
 		return
 	}
-	if s.usageOutput == nil {
-		s.usageOutput = make(map[string]int)
+	if s.usageOutput[id] == nil {
+		s.usageOutput[id] = make(map[string]int)
 	}
-	s.usageOutput[id] += tokens
+	s.usageOutput[id][model] += tokens
 }
 
 func (s *MessageScope) stats(id string) MessageStats {
 	stat := ScopeStats(s.Messages[id])
-	if tokens := s.usageOutput[id]; tokens > 0 {
-		stat.OutputTokens = tokens
+	for model, tokens := range s.usageOutput[id] {
+		stat.OutputTokens += max(0, tokens-modelOutput(s.Messages[id], model))
 		stat.HasOutputTokens = true
 	}
 	return stat
+}
+
+func modelOutput(rows []ScopedMessage, model string) (total int) {
+	for _, row := range rows {
+		if row.Model == model && row.HasOutputTokens {
+			total += row.OutputTokens
+		}
+	}
+	return total
 }
 
 // UniqueAnalyticsIDs returns IDs in first-seen order, including a non-nil empty result.
@@ -184,7 +178,7 @@ func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f Analy
 	if timingOnly {
 		return bySession, nil
 	}
-	if err := queryChunked(bySession.UsageCandidates(), func(chunk []string) error {
+	if err := queryChunked(SortedKeys(bySession.Messages), func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
 			SELECT u.session_id, u.model, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')

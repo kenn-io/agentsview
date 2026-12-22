@@ -116,6 +116,7 @@ func scopedFrom(row MessageInput) ScopedMessage {
 		Ordinal:         row.Ordinal,
 		Role:            row.Role,
 		SourceSubtype:   row.SourceSubtype,
+		Model:           row.Model,
 		Content:         row.Content,
 		IsSystem:        row.IsSystem,
 		HasThinking:     row.HasThinking,

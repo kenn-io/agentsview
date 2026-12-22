@@ -167,6 +167,16 @@ func TestScopeUsageOutput(t *testing.T) {
 	}
 }
 
+func TestModelOutputSources(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "mixed", "proj")
+	insertMessages(t, d, Message{SessionID: "mixed", Role: "assistant", Model: "alpha", Content: "a", HasOutputTokens: true, OutputTokens: 50}, Message{SessionID: "mixed", Ordinal: 1, Role: "assistant", Model: "beta", Content: "b"})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "mixed", []UsageEvent{{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "a"}, {Source: "provider", Model: "beta", OutputTokens: 100, DedupKey: "b"}}))
+	scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"mixed"}, AnalyticsFilter{Model: "alpha,beta"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 150, scope.StatsBySession()["mixed"].OutputTokens)
+}
+
 func TestAnalyticsDurationCoveringIndex(t *testing.T) {
 	d := testDB(t)
 	plan := queryPlanOf(t, d, analyticsScopeSQL("(?, ?)", false, true), "a", "b")

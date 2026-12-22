@@ -42,7 +42,7 @@ func (s *Analytics) ResolveMessageScope(
 		return nil, err
 	}
 
-	ids := bySession.UsageCandidates()
+	ids := db.SortedKeys(bySession.Messages)
 	if len(ids) == 0 {
 		return bySession, nil
 	}

@@ -57,6 +57,7 @@ type ScopedMessage struct {
 	Ordinal         int
 	Role            string
 	SourceSubtype   string
+	Model           string
 	Content         string
 	IsSystem        bool
 	HasThinking     bool

@@ -113,7 +113,7 @@ func (s *Store) resolveAnalyticsMessageScope(
 		return nil, err
 	}
 
-	if err := pgQueryChunked(bySession.UsageCandidates(), func(chunk []string) error {
+	if err := pgQueryChunked(db.SortedKeys(bySession.Messages), func(chunk []string) error {
 		pb := &paramBuilder{}
 		ph := pgInPlaceholders(chunk, pb)
 		rows, err := s.pg.QueryContext(ctx, `
