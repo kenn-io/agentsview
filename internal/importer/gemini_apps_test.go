@@ -189,6 +189,42 @@ func TestImportGeminiAppsReimportAfterPrependKeepsExistingSessions(t *testing.T)
 	}
 }
 
+// Same-second activities share a timestamp and differ only by rank, so
+// deleting the first upstream hands the second its ID. The re-import must
+// refuse that ID rather than overwrite the archived first activity.
+func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	alpha := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "alpha")
+	beta := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "beta")
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(alpha, beta)), 0o644))
+
+	d := testDB(t)
+	initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, initial.Imported)
+
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(beta)), 0o644))
+	reimport, err := ImportGeminiApps(t.Context(), d, root, nil)
+	require.NoError(t, err)
+	assert.Zero(t, reimport.Imported)
+	assert.Zero(t, reimport.Updated)
+	assert.Equal(t, 1, reimport.Errors)
+	require.Len(t, reimport.Refusals, 1)
+	assert.Equal(t, RefusalDiverged, reimport.Refusals[0].Reason)
+
+	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
+	require.NoError(t, err)
+	prompts := make([]string, 0, len(page.Sessions))
+	for _, session := range page.Sessions {
+		messages, err := d.GetAllMessages(t.Context(), session.ID)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		prompts = append(prompts, messages[0].Content)
+	}
+	assert.ElementsMatch(t, []string{"alpha", "beta"}, prompts)
+}
+
 func TestImportGeminiAppsReimportAfterReorderKeepsExistingSessions(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "activity.html")
