@@ -336,7 +336,13 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		}
 		return
 	}
-	if status, message, ok := servicehttp.HTTPErrorDetails(err); ok {
+	status, message, ok := servicehttp.HTTPErrorDetails(err)
+	if errors.Is(err, db.ErrSearchRebuilding) || (status == http.StatusServiceUnavailable && message == db.ErrSearchRebuilding.Error()) {
+		d.kind, d.code = "unavailable", cliUnavailableExitCode
+		d.display, d.hint = db.SearchRebuildReason, db.SearchRebuildHint
+		return
+	}
+	if ok {
 		switch status {
 		case http.StatusUnauthorized:
 			d.kind, d.display = "authentication", "server rejected authentication"

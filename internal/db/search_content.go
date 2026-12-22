@@ -535,7 +535,7 @@ func (db *DB) searchContentSubstring(
 		defer release()
 	}
 	if words && db.messageFTSRepairPending.Load() {
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, ErrSearchRebuilding
 	}
 	if words && db.HasFTS(ctx) {
 		return db.searchContentWordsOrSubstring(ctx, f, q)
@@ -1666,6 +1666,21 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
+// ErrSearchRebuilding reports a temporary gap during deferred index repair.
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + " " + SearchRebuildHint)
+
+const (
+	SearchRebuildReason = "AgentsView is rebuilding the search index after an upgrade."
+	SearchRebuildHint   = "Try again when it finishes."
+)
+
+func (db *DB) ftsUnavailableError() error {
+	if db.BlockingSearchRepairPending() {
+		return ErrSearchRebuilding
+	}
+	return errFTSUnavailable
+}
+
 // searchContentFTS uses messages_fts for fast tokenized matching over
 // message content only. The caller (service/CLI) guarantees Sources is
 // messages-only for fts mode.
@@ -1680,7 +1695,7 @@ func (db *DB) searchContentFTS(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.ftsUnavailableError()
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
@@ -2354,7 +2369,7 @@ func (db *DB) searchContentHybrid(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.ftsUnavailableError()
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
