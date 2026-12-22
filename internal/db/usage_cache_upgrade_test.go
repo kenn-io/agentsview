@@ -416,3 +416,41 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 		assert.True(t, hasIndex, "expected upgraded index %s", idx)
 	}
 }
+
+func TestUsageCacheUpgradeV25EmptyFacts(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	insertSession(t, d, "empty", "project", func(s *Session) { s.Agent = "codex"; s.StartedAt = new("2026-08-10T23:30:00Z") })
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "empty", Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T23:30:00Z", Model: "empty-model", TokenUsage: []byte(`{"input_tokens":0,"output_tokens":0}`)}}))
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
+	_, err = d.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	id, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	old := usageCacheGenerationPath(path, 25, id)
+	require.NoError(t, os.Rename(usageCacheGenerationPath(path, usageCacheFormatVersion, id), old))
+	raw := openRawUsageCacheTestDB(t, old)
+	_, err = raw.ExecContext(ctx, `UPDATE usage_cache_metadata SET value='25' WHERE key='format_version'`)
+	require.NoError(t, err)
+	res, err := raw.ExecContext(ctx, `UPDATE usage_daily_rollups SET computed_request_count=1,base_request_count=1 WHERE reported_model='empty-model'`)
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.NoError(t, raw.Close())
+	reopened, err := Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	got, err := reopened.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	require.Contains(t, got.Pricing.Models, "empty-model")
+	require.Empty(t, got.UnpricedModels)
+	cache, err := reopened.usageCache.Generation(ctx, id)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT computed_request_count FROM usage_daily_rollups WHERE reported_model='empty-model'`).Scan(&count))
+	require.Zero(t, count)
+}

@@ -245,13 +245,18 @@ func recordUsageFactsPricing(
 	if group.BandThreshold == nil {
 		requestCount = group.BaseRequestCount
 	}
-	if group.ComputedAggregateCount == 0 && requestCount == 0 {
+	noComputedRows := group.ComputedAggregateCount == 0 && requestCount == 0
+	if noComputedRows && group.ReportedCount > 0 {
 		return false, nil
 	}
 	_, computedLookup, err := resolver.ResolveBilledAt(
 		group.ProviderID, group.Model, group.PricedModel, timestamp)
 	if err != nil {
 		return false, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
+	}
+	if noComputedRows {
+		resolver.RecordResolvedComputed(group.Model, group.PricedModel, computedLookup)
+		return false, nil
 	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
 	return !computedLookup.OK, nil

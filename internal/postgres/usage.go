@@ -1012,6 +1012,7 @@ func pgDailyUsageAmounts(
 	fact := pgDailyUsageRowFact(r)
 	inputTok, outputTok, cacheCrTok, cacheRdTok = int(fact.InputTokens), int(fact.OutputTokens), int(fact.CacheCreationTokens), int(fact.CacheReadTokens)
 	reasoningTok, cacheCr1hTok := int(fact.ReasoningTokens), int(fact.CacheCreation1hTokens)
+	hasTokens := db.HasUsageTokens(inputTok, outputTok, reasoningTok, cacheCrTok, cacheRdTok)
 
 	pricedModel, lookup := pricing.ResolveAt(
 		r.model, pgUsageLookupModel(r.model, r.pricingTS),
@@ -1052,11 +1053,7 @@ func pgDailyUsageAmounts(
 			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
-		if r.cost.Valid && r.costSource != db.CopilotReportedCostSource &&
-			inputTok == 0 && outputTok == 0 && reasoningTok == 0 &&
-			cacheCrTok == 0 && cacheRdTok == 0 && pgDailyUsageRowWebSearchRequests(r) == 0 {
-			// A cost-only row whose recorded cost lost to the catalog is not
-			// a priced request.
+		if !hasTokens && fact.WebSearchRequests == 0 {
 			pricing.RecordResolvedComputed(r.model, pricedModel, lookup)
 		} else {
 			db.RecordComputedUsagePricing(
@@ -1110,7 +1107,7 @@ func pgDailyUsageAmounts(
 		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing pg cache savings for model %q: %w", r.model, err)
 	}
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !reported.Valid && !lookup.OK && db.HasUsageTokens(inputTok, outputTok, reasoningTok, cacheCrTok, cacheRdTok), nil
+	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !reported.Valid && !lookup.OK && hasTokens, nil
 }
 
 func pgDailyUsageRowFact(r pgDailyUsageScanRow) usagefacts.Fact {

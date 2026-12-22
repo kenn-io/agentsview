@@ -163,3 +163,16 @@ func TestPGSessionUsageBreakdownEntryReportsWebSearchRequests(t *testing.T) {
 	}, 2, money.MustParseDollars("0.30"), true)
 	assert.Zero(t, none.WebSearchRequests)
 }
+
+func TestPGDailyUsageEmptyRowPricing(t *testing.T) {
+	resolver := webSearchResolver()
+	_, _, _, _, _, _, missing, err := pgDailyUsageAmounts(pgDailyUsageScanRow{model: "claude-websearch-test", usageSource: "message"}, resolver)
+	require.NoError(t, err)
+	require.False(t, missing)
+	block, err := resolver.BuildBlock()
+	require.NoError(t, err)
+	resolutions := block.Models["claude-websearch-test"].Resolutions
+	require.Len(t, resolutions, 1)
+	assert.Zero(t, resolutions[0].Application.BaseRequestCount)
+	assert.Zero(t, resolutions[0].Application.AggregateRowCount)
+}

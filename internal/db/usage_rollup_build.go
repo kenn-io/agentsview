@@ -278,9 +278,7 @@ func priceUsageFactWithMemo(
 // usageFactHasNoBillableUsage reports whether a fact carries no token or
 // web-search usage the catalog could charge.
 func usageFactHasNoBillableUsage(fact usagefacts.Fact) bool {
-	return fact.InputTokens == 0 && fact.OutputTokens == 0 &&
-		fact.ReasoningTokens == 0 && fact.CacheCreationTokens == 0 &&
-		fact.CacheReadTokens == 0 && fact.WebSearchRequests == 0
+	return fact.WebSearchRequests == 0 && !HasUsageTokens(fact.InputTokens, fact.OutputTokens, fact.ReasoningTokens, fact.CacheCreationTokens, fact.CacheReadTokens)
 }
 
 func usageRatesAndBandForFact(

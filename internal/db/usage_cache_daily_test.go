@@ -169,3 +169,19 @@ func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
 	require.Len(t, rate.Application.Bands, 1)
 	require.Equal(t, 5, rate.Application.Bands[0].RequestCount)
 }
+
+func TestRecordUsageFactsPricingEmptyGroup(t *testing.T) {
+	rows := []export.EffectivePricingRow{{ModelPattern: "model", Rates: export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1000000}}}}
+	resolver := export.NewPricingResolver(rows)
+	missing, err := recordUsageFactsPricing(resolver, usageFactsGroup{ProviderID: "positai", Model: "model", PricedModel: "model"})
+	require.NoError(t, err)
+	require.False(t, missing)
+	block, err := resolver.BuildBlock()
+	require.NoError(t, err)
+	require.Contains(t, block.Models, "model")
+	resolutions := block.Models["model"].Resolutions
+	require.Len(t, resolutions, 1)
+	require.EqualValues(t, 1100000, resolutions[0].OutputCostPerMTok.Microdollars)
+	require.Zero(t, resolutions[0].Application.BaseRequestCount)
+	require.Zero(t, resolutions[0].Application.AggregateRowCount)
+}
