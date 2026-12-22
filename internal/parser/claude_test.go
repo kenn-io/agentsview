@@ -894,3 +894,15 @@ func TestClaudeAdvisorResults(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeAdvisorFollowedByText(t *testing.T) {
+	line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"text","text":"Let me consult the advisor."},{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"advisor_result","text":"Check limits"}},{"type":"text","text":"Here is the plan."}]}}`
+	results, err := parseClaudeSession(createTestFile(t, "advisor.jsonl", line+"\n"), "project", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 1)
+	msg := results[0].Messages[0]
+	assert.Equal(t, "Let me consult the advisor.\n[Tool: advisor]\n\nHere is the plan.", msg.Content)
+	require.NotNil(t, msg.DialogueText)
+	assert.Equal(t, "Let me consult the advisor.\nHere is the plan.", *msg.DialogueText)
+}

@@ -819,7 +819,8 @@ func extractLegacyToolMatches(
 		name := text[start+loc[2] : start+loc[3]]
 		args := strings.TrimSpace(text[start+loc[4] : start+loc[5]])
 		contentStart := start + loc[1]
-		if contentStart < len(text) && text[contentStart] == '\n' {
+		// Preserve the blank-line delimiter when the tool has no body.
+		if strings.HasPrefix(text[contentStart:], "\n") && !strings.HasPrefix(text[contentStart:], "\n\n") {
 			contentStart++
 		}
 		end := findLegacyBlockEnd(text, contentStart)

@@ -46,12 +46,17 @@ func extractTextContent(
 		toolResults   []ParsedToolResult
 		hasThinking   bool
 		hasToolUse    bool
+		advisorEnd    int
 	)
 	content.ForEach(func(_, block gjson.Result) bool {
 		switch block.Get("type").Str {
 		case "text":
 			text := block.Get("text").Str
 			if text != "" {
+				// A blank line ends the tool body for transcript and export readers.
+				if advisorEnd != 0 && len(parts) == advisorEnd && !strings.HasPrefix(text, "\n") {
+					parts = append(parts, "")
+				}
 				parts = append(parts, text)
 				dialogueParts = append(dialogueParts, text)
 			}
@@ -67,6 +72,7 @@ func extractTextContent(
 			if block.Get("name").Str != "advisor" {
 				return true
 			}
+			advisorEnd = len(parts) + 1
 			fallthrough
 		case "tool_use", "toolCall":
 			// "tool_use" is the Anthropic block type; "toolCall" is
