@@ -295,8 +295,9 @@ interval. Three things pull changes in sooner:
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
 
-A session watch stream keeps its own session current without changing the
-interval for anything else. Polling of live agent activity and of roots that
+When a local session has its own file, a watch stream starts syncing that
+file within about half a second of a write. Other sessions keep their usual
+interval. Polling of live agent activity and of roots that
 cannot be watched follows the same rule: its usual pace while someone is
 watching, and the background interval otherwise. Because a read does not poll
 roots that cannot be watched, their sessions can lag by up to one background

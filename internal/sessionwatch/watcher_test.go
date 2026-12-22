@@ -658,3 +658,48 @@ func TestCheckDBForChangesKiroSubagentAppendFallsBackToSync(t *testing.T) {
 	}
 	assert.Equal(t, []string{"working", "subtask done"}, contents)
 }
+
+func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
+	t.Cleanup(SetTimingsForTest(100*time.Millisecond, time.Second))
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	var emits atomic.Int32
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "test",
+		Emitter:   sync.NotifyTeeEmitter{Notify: func() { emits.Add(1) }},
+	})
+	t.Cleanup(engine.Close)
+	b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
+	write := func() {
+		for _, id := range []string{"watched", "other"} {
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(b.String()))
+		}
+	}
+	write()
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	ctx, cancel := context.WithCancel(t.Context())
+	events := New(database, engine).Events(ctx, "watched")
+	defer func() {
+		cancel()
+		for range events {
+		}
+	}()
+	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+	write()
+	select {
+	case <-events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no update for watched file")
+	}
+	before := emits.Load()
+	select {
+	case <-events:
+		t.Fatal("unexpected second update")
+	case <-time.After(2 * time.Second):
+	}
+	assert.Equal(t, before, emits.Load(), "fallback repeated the sync")
+	count, _, ok := database.GetSessionVersion(ctx, "other")
+	require.True(t, ok)
+	assert.Equal(t, 1, count)
+}

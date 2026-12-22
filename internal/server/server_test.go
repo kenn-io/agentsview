@@ -6749,3 +6749,37 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 		})
 	}
 }
+
+func TestEventsSyncWatchedReply(t *testing.T) {
+	t.Cleanup(sessionwatch.SetTimingsForTest(time.Hour, time.Hour))
+	for _, timing := range []string{"before", "after"} {
+		t.Run(timing, func(t *testing.T) {
+			te := setup(t)
+			b := testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "initial")
+			path := te.writeSessionFile(t, "watch-proj", "watch-sess.jsonl", b)
+			te.engine.SyncAll(t.Context(), nil)
+			appendReply := func() {
+				b.AddClaudeAssistant(tsZeroS5, "response")
+				require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
+			}
+			if timing == "before" {
+				appendReply()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/events?session=watch-sess", nil)
+			w := newFlushRecorder()
+			done := make(chan struct{})
+			go func() { te.handler.ServeHTTP(w, req); close(done) }()
+			defer func() { cancel(); <-done }()
+			te.waitForSSEEvent(t, w, "events_ready", 5*time.Second)
+			if timing == "after" {
+				appendReply()
+			}
+			te.waitForSSEEvent(t, w, "session_updated", 5*time.Second)
+			msgs, err := te.db.GetMessages(t.Context(), "watch-sess", 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, "response", msgs[1].Content)
+		})
+	}
+}
