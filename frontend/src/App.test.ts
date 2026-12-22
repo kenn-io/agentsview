@@ -1794,16 +1794,17 @@ describe("findUserPromptOrdinal", () => {
     message(4, "user"),
   ];
 
-  it("skips shell output stored on the user role, as the prompt picker does", () => {
+  it("skips shell output and tool results stored on the user role, as the prompt picker does", () => {
     const shell = buildDisplayItems(
       [
-        "<bash-input>pwd</bash-input>",
-        "<bash-stdout>/demo</bash-stdout>",
-        "Explain the output.",
-      ].map((content, ordinal) => msg({ ordinal, role: "user", content })),
+        msg({ ordinal: 0, role: "user", content: "<bash-input>pwd</bash-input>" }),
+        msg({ ordinal: 1, role: "user", content: "<bash-stdout>/demo</bash-stdout>" }),
+        msg({ ordinal: 2, role: "user", source_subtype: "tool_result", content: "output" }),
+        msg({ ordinal: 3, role: "user", content: "Explain the output." }),
+      ],
     );
-    expect(findUserPromptOrdinal(shell, 0, 1, true)).toBe(2);
-    expect(findUserPromptOrdinal(shell, 2, -1, true)).toBe(0);
+    expect(findUserPromptOrdinal(shell, 0, 1, true)).toBe(3);
+    expect(findUserPromptOrdinal(shell, 3, -1, true)).toBe(0);
   });
 
   it("moves among visible user messages in chronological order", () => {
