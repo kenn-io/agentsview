@@ -19,6 +19,16 @@ describe("formatMessageForCopy", () => {
     } as Message;
     expect(formatMessageForCopy(message)).toContain("Read every file.\nReport the result.");
   });
+  it("does not repeat a task prompt already in the message", () => {
+    const prompt = "Read every file.\nReport the result.";
+    const message = {
+      content: `[Task: ${prompt}]`,
+      tool_calls: [
+        { tool_name: "Task", category: "Task", input_json: JSON.stringify({ prompt }) },
+      ],
+    } as Message;
+    expect(formatMessageForCopy(message)).toBe(`[Task: ${prompt}]\n\n[Task]`);
+  });
   it.each(["Write", "Edit"])("copies all lines of a long %s input", (tool) => {
     const content = [
       ...Array.from({ length: 249 }, (_, i) => `option_${i} = true`),

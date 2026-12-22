@@ -23,12 +23,13 @@ export function formatMessageForCopy(message: Message): string {
       parts.push(header);
 
       // The display text shortens Pi edit operations; copy them whole.
+      const taskPrompt = resolveToolInput(tc, "").taskPrompt;
       const body =
         input.raw ??
         (Array.isArray(params.edits) ? toolCopyText(tc.tool_name, tc.category, params) : null) ??
         (tc.category ? generateFallbackContent(tc.category, params, Infinity) : null) ??
         generateFallbackContent(tc.tool_name, params, Infinity) ??
-        resolveToolInput(tc, "").taskPrompt;
+        (taskPrompt && !message.content?.includes(taskPrompt) ? taskPrompt : null);
       if (body) parts.push(body);
 
       if (tc.result_content) parts.push(tc.result_content);
