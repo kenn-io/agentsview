@@ -52,10 +52,10 @@ fork pull requests, scheduled checks, and desktop builds. Select labels from
 Keep the explicit architecture labels for Linux ARM64 and macOS desktop builds.
 
 Merge group jobs run on `namespace-profile-linux-4cpu`, so a shortage of
-GitHub-hosted runners cannot stall the queue. Other events stay on
-GitHub-hosted runners because Namespace costs more. Give each job that runs on
-`merge_group` the shared `*linux-runner` value in `ci.yml`. The 4-CPU profile
-has 8 GB of memory, which is too little for `lint (golangci)`, so that job uses
+GitHub-hosted runners cannot stall the queue. Other events stay on GitHub-hosted
+runners because Namespace costs more. Give each job that runs on `merge_group`
+the shared `*linux-runner` value in `ci.yml`. The 4-CPU profile has 8 GB of
+memory, which is too little for `lint (golangci)`, so that job uses
 `namespace-profile-linux-8cpu`. The `internal/rawderive` sandbox tests run on
 Namespace but skip on `ubuntu-latest`, where kernel isolation is unavailable, so
 a sandbox failure can first appear in the merge queue. Pull request checks do
