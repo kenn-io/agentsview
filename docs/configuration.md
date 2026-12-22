@@ -99,6 +99,12 @@ archive_content = "transcripts"
 | `"transcripts"` | Message text, thinking text, titles, and tool call metadata: names, categories, skill names, the file path a call targeted, result lengths, statuses, and subagent links. Tool inputs and tool results, usually most of a large archive, are dropped, and the one-line tool summaries inside message text keep only the tool name and target path. |
 | `"usage"`       | Session metadata, usage values, activity timestamps, timed, content-free Claude Code and Codex reply boundaries, repository references, opaque call-matching keys, and the identifiers needed to connect subagents. Transcript text, thinking text, original tool identifiers, paths, inputs, results, and session titles are dropped.                                                                                                                                            |
 
+Under `"transcripts"`, two more kinds of text are dropped like tool results: the
+output of `!` shell commands in Claude Code and Codex, and the text of files
+attached with `@` in Gemini, Qwen, and OpenCode when the session records it
+separately from the typed prompt. Sessions re-parsed after an upgrade lose that
+text too.
+
 The daemon reads this policy at startup, so changes take effect after you run
 `agentsview daemon restart`. Because the policy applies when rows are written,
 changing it does not rewrite rows already in the archive. To apply a narrower

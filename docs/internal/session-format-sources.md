@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # Session Format Source Inventory
@@ -168,6 +168,21 @@ and session counts keep them. Commands and skills an agent sends through T3 Code
 carry no header and count as typed.
 
 ## Claude Code (`claude`)
+
+- **Shell output (checked 2026-12-22):** Claude Code stores the output of a `!`
+  command as its own `type:"user"` record, separate from the `<bash-input>`
+  command, as reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335). Five local
+  records, three of them distinct, from Claude Code 2.1.301 and 2.1.337 have
+  string content that opens with `<bash-stdout>`, followed by a
+  `<bash-stderr>` block, and no `isMeta`. When the whole record is a stdout
+  block, a stderr block, or stdout followed by stderr, Agentsview stores it as
+  a hidden system row with `source_subtype` `tool_result`, outside prompt
+  counts and first messages. The command stays a prompt, and so does a message
+  that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
+  parser, but their transcripts were not checked for this record. Data version
+  242 reparses their sources in place. `TestTypedPrompt` covers full and
+  incremental parsing.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
   2.1.341 with an empty config directory exits 1, and its last assistant
@@ -894,6 +909,28 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Shell commands and review results (checked 2026-12-22):** Codex writes both
+  as `user` messages, as reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335). A `!` command
+  produces one
+  [`<user_shell_command>`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/core/src/context/user_shell_command.rs)
+  record that holds the command, exit code, duration, and output. When a
+  `/review` ends,
+  [`exit_review_mode`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/core/src/tasks/review.rs#L207)
+  writes a
+  [`<user_action>`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/prompts/templates/review/exit_success.xml)
+  record with the findings, then an assistant message with the review text.
+  An interrupted review writes the same pair with a fixed notice. Agentsview
+  splits a complete shell record in two: the command, stored as `!<command>`,
+  counts as a prompt and can be the first message, and the full record follows
+  as a hidden system row with `source_subtype` `tool_result`, which does not
+  count. It keeps a complete `<user_action>` record as a hidden system row
+  outside prompt counts and first messages. A message that only quotes an
+  opening tag stays a prompt. Shapes come from the producer source and
+  synthetic fixtures; no local rollout with either record was found. TraeX,
+  Augure Code, and Open Interpreter share the parser. Data version 242
+  reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
+
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
   `patch_apply_end` events carry the call ID, success, and the same map. The
@@ -1093,16 +1130,16 @@ fixtures retain this field; missing identities remain source-local.
   including empty timeout statuses. They add no result event when `status` is
   absent, except when the output is plain text. Synthetic coverage in
   `TestParseCodexSession_FunctionCalls` and
-  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
-  an in-place reparse for Codex at data version 164.
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and an
+  in-place reparse for Codex at data version 164.
 
 - **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
   refuses a `spawn_agent` call or aborts a `wait_agent` call,
   `function_call_output.output` can be plain text giving the reason instead of
   a JSON object, as
   [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
-  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
-  normal tool result with no status or agent link. JSON results keep their
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as
+  a normal tool result with no status or agent link. JSON results keep their
   existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
   Open Interpreter sources in place. The corpus uses synthetic text.
   `TestParseCodexSession_FunctionCalls` covers the stored results, and
@@ -2422,6 +2459,30 @@ fixtures retain this field; missing identities remain source-local.
   `antigravity`, `antigravity-ide`, and `antigravity-cli` trees never trigger
   a Gemini rescan. A separately configured Gemini root inside one of those
   trees still owns its own recordings.
+- **Injected context and typed text (checked 2026-12-22 at `v0.74.1`):** Gemini
+  CLI opens a session with a `user` turn that holds
+  [`<session_context>`](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/utils/environmentContext.ts#L69),
+  and a session-start hook can add one that holds
+  [`<hook_context>`](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/ui/AppContainer.tsx#L631).
+  Its own
+  [history view](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/utils/sessionUtils.ts#L697-L711)
+  skips records that open with either tag. For an `@file` prompt, `content`
+  holds the query as its first part and the file text in
+  [later parts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/ui/hooks/atCommandProcessor.ts#L739-L759).
+  The
+  [recorder](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/core/geminiChat.ts#L601-L618)
+  adds `displayContent` with the typed text only when it differs from
+  `content`. Agentsview stores a record as a hidden system row when either tag
+  wraps all of its text; an opening tag without its closing tag stays a
+  prompt. It stores `displayContent` as the prompt and the text parts after
+  the first in a searchable row with role `tool` and `source_subtype`
+  `tool_result`; when `content` has one text part, that row holds the whole
+  part. Prompt counts and first messages skip both kinds of row. Records
+  without `displayContent` keep their full `content` as the prompt. Reported
+  in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+  [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
+  sessions; no real recording was checked. Data version 242 reparses Gemini
+  sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
 
@@ -2966,6 +3027,32 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
+
+**Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
+mark text the program wrote with
+[`synthetic: true`](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/schema/src/v1/session.ts#L106)
+on the text part. At `v1.18.25`, shell mode saves a user message whose only text
+is a
+[synthetic notice](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/opencode/src/session/prompt.ts#L480-L487),
+and an `@file` mention adds
+[synthetic parts](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/opencode/src/session/prompt.ts#L855-L879)
+with the file text beside the typed text. The v2 user row instead stores
+attachments in `files`, each with base64 `data`, `mime`, and an optional `name`
+([schema](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/schema/src/prompt.ts#L31),
+checked at the v2.4.0 release commit). Agentsview keeps the typed text as the
+prompt. It moves v1 synthetic text, and v2 `text/*` files that decode as UTF-8,
+to a searchable row with role `tool`, `source_subtype` `tool_result`, and the
+source ID `<message ID>:attached`. That row carries no usage. An all-synthetic
+v1 message becomes one hidden system row under its own ID. A v2 message with
+only decoded text files keeps their `[Attachment: name]` labels as the prompt,
+and the file text goes to the attached row. Other v2 attachments keep their
+`[Attachment: name]` label in the prompt. Prompt counts and first messages skip
+the hidden and attached rows. Reported in
+[#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+[#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
+ICodeMate share this decoder. Data version 242 reparses all four in place.
+`TestTypedPrompt` covers both layouts with the synthetic corpus input
+`opencode-typed.db`.
 
 **V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
 `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
@@ -4053,6 +4140,20 @@ schemas keep their existing ordering behavior.
   `customTitle` as the session name. The first message falls back to it only
   when the session has no user text. Positron and Windsurf share this
   decoding.
+- **System-initiated requests (checked 2026-12-22):** VS Code sends a chat
+  request itself when a background terminal finishes, exits, or may need
+  input, and marks it `isSystemInitiated: true`
+  ([runInTerminalTool.ts](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/runInTerminalTool.ts#L3226-L3233)).
+  Both the
+  [snapshot](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L3938)
+  and the
+  [operation log](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/chat/common/model/chatSessionOperationLog.ts#L179)
+  persist the flag. Agentsview stores the request text as a hidden system
+  row, outside prompt counts and first messages. The reply and its usage stay.
+  Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
+  a synthetic session; no real artifact was checked. Positron and Windsurf
+  share this decoding, but neither was checked for the flag. Data version 242
+  reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
 
@@ -4603,6 +4704,29 @@ schemas keep their existing ordering behavior.
   record, which Agentsview does not read.
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
+- **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
+  stores background notifications and scheduled prompts as `type:"user"`
+  records with `subtype` `notification` or `cron`; see
+  `createNotificationRecord` in
+  [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/services/chatRecordingService.ts#L4291).
+  For an `@file` prompt,
+  [`handleAtCommand`](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/cli/src/ui/hooks/atCommandProcessor.ts#L1340)
+  writes a `system` record with `subtype: "at_command"` before the user
+  record. Its
+  [payload](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/services/user-input-record-payloads.ts#L67)
+  has `status` (`success` or `error`) and the typed query in `userText`,
+  which older records can omit. The user record's first text part is the
+  query, and later parts hold the file text. Agentsview stores `notification`
+  and `cron` records as hidden system rows. It uses a successful `userText` as
+  the prompt of the next user text record when that record has more than one
+  text part, and stores the later parts in a searchable row with role `tool`
+  and `source_subtype` `tool_result`. Any user text record clears the held
+  `userText`, and a failed mention never sets it. Prompt counts and first
+  messages skip the hidden and attached rows. Reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+  [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
+  sessions; no real recording was checked. Data version 242 reparses Qwen
+  sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
 
@@ -5437,6 +5561,17 @@ schemas keep their existing ordering behavior.
   predate the 2026-11-17 move onto the shared Sync runner; the move was
   verified with synthetic tests only. A live run on the moved code is still
   needed.
+- **Hidden custom instructions (checked 2026-12-22):**
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335) reports that an
+  export can hold the custom-instructions message as a `user` node with
+  `metadata.is_visually_hidden_from_conversation: true`, which Agentsview
+  showed as an empty first turn. OpenAI publishes no schema for the flag, and
+  no real export was checked. The parser stores a flagged user message that
+  has no text as an empty system row, outside prompt counts and first
+  messages. A flagged message with text stays a prompt. Chats already imported
+  are not reparsed; importing or syncing one again marks its archived empty
+  row as a system row in place and corrects the prompt count
+  (`TestChatGPTReimportHiddenInstructions`).
 
 ## Kiro CLI (`kiro`)
 
