@@ -51,7 +51,7 @@
         })}
       </span>
     </div>
-    {#each calls as call, i (`${call.tool_use_id}:${i}`)}
+    {#each calls as call, i (call.tool_use_id)}
       {@const isLastLive = isLive && i === calls.length - 1}
       <CallRow
         {call}

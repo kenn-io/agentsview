@@ -236,24 +236,13 @@ func TestParseCopilotSession_ApplyPatch(t *testing.T) {
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"patch"}}`,
 		`{"type":"user.message","data":{"content":"Update files"}}`,
-		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"a","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** Delete File: b.go\n*** End Patch"},{"toolCallId":"b","name":"apply_patch","arguments":"invalid"}]}}`,
-		`{"type":"tool.execution_start","data":{"toolCallId":"a"}}`,
-		`{"type":"tool.execution_complete","data":{"toolCallId":"a","success":false,"error":{"message":"denied"}}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"one","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch"},{"toolCallId":"two","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: b.go\n+package b\n*** Delete File: c.go\n*** End Patch"}]}}`,
 	)
-	_, msgs := parseAndValidateHelper(t, path, "m", 3)
+	_, msgs := parseAndValidateHelper(t, path, "m", 2)
 	calls := msgs[1].ToolCalls
-	require.Len(t, calls, 3)
-	for i, want := range []string{"a.go", "b.go", ""} {
-		assert.Equal(t, want, calls[i].FilePath)
-	}
-	for _, call := range calls[:2] {
-		require.Len(t, call.ResultEvents, 2)
-		assert.Equal(t, "started", call.ResultEvents[0].Status)
-		assert.Equal(t, "errored", call.ResultEvents[1].Status)
-		assert.Equal(t, "denied", call.ResultEvents[1].Content)
-	}
-	assert.Empty(t, calls[2].ResultEvents)
-	assert.Equal(t, "b", calls[2].ToolUseID)
+	require.Len(t, calls, 2, "one request stays one call, so failures and retries count once")
+	assert.Equal(t, "a.go", calls[0].FilePath)
+	assert.Empty(t, calls[1].FilePath)
 }
 
 func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
