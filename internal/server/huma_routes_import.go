@@ -359,10 +359,7 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		stats, importErr = importer.ImportClaudeAIWithOptions(s.importContext(ctx), s.db, reader, cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())
@@ -371,6 +368,19 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 			"import failed: "+err.Error())
 	}
 	return stats, nil
+}
+
+// announceArchiveImport reports an import attempt, failed ones included,
+// because conversations written before a failure stay committed.
+func (s *Server) announceArchiveImport(stats importer.ImportStats) {
+	// Refresh after every attempt; title-only changes count as skipped.
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
+	if stats.Imported+stats.Updated > 0 {
+		s.notifySessionMutation()
+		s.notifyRecallCorpusMutation()
+	}
 }
 
 // importContext makes a daemon shutdown, not a disconnected request, stop an import's index restoration.
@@ -511,10 +521,7 @@ func (s *Server) importChatGPTFromFile(
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())

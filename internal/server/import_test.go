@@ -933,3 +933,44 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 		})
 	}
 }
+
+// Conversations an archive import commits must reach the embedding and
+// extraction schedulers, even when a later part of the export fails. An import
+// that writes no transcript leaves them alone.
+func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
+	const claudeAI, chatGPT = "/api/v1/import/claude-ai", "/api/v1/import/chatgpt"
+	claudeAIExport := []byte("[" + claudeAIUploadConv + "]")
+	chatGPTExport := chatGPTExportZip(t, chatGPTRefusalConv)
+	for _, tt := range []struct {
+		name, path, file string
+		archived, data   []byte
+		wantCode         int
+		wantNotified     int
+	}{
+		{"claude-ai new", claudeAI, "conversations.json", nil, claudeAIExport, http.StatusOK, 1},
+		{"claude-ai new then malformed", claudeAI, "conversations.json", nil, []byte("[" + claudeAIUploadConv + ",{"), http.StatusInternalServerError, 1},
+		{"claude-ai unchanged", claudeAI, "conversations.json", claudeAIExport, claudeAIExport, http.StatusOK, 0},
+		{"chatgpt new", chatGPT, "export.zip", nil, chatGPTExport, http.StatusOK, 1},
+		{"chatgpt updated", chatGPT, "export.zip", chatGPTExport, chatGPTExportZip(t, chatGPTRefusalConvWithAppend), http.StatusOK, 1},
+		{"chatgpt new then malformed", chatGPT, "export.zip", nil, chatGPTExportZip(t, chatGPTRefusalConv, "["), http.StatusInternalServerError, 1},
+		{"chatgpt unchanged", chatGPT, "export.zip", chatGPTExport, chatGPTExport, http.StatusOK, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mutations, recall := 0, 0
+			srv := testServer(t, 5*time.Second,
+				WithSessionMutationNotifier(func() { mutations++ }),
+				WithRecallCorpusMutationNotifier(func() { recall++ }),
+			)
+			if tt.archived != nil {
+				require.Equal(t, 1, postImport(t, srv, tt.path, tt.file, tt.archived, false).Imported)
+				mutations, recall = 0, 0
+			}
+
+			rec := httptest.NewRecorder()
+			srv.mux.ServeHTTP(rec, importRequest(t, tt.path, tt.file, tt.data, false))
+			require.Equal(t, tt.wantCode, rec.Code, "body: %s", rec.Body.String())
+			assert.Equal(t, tt.wantNotified, mutations, "session mutation notifications")
+			assert.Equal(t, tt.wantNotified, recall, "recall corpus notifications")
+		})
+	}
+}
