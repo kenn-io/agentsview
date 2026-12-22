@@ -2302,12 +2302,12 @@ fixtures retain this field; missing identities remain source-local.
   `totalNanoAiu`, "Accumulated nano-AI units cost for this model".
 
 - **Session output totals:** With store rows or receipts, the session total
-  counts the usage rows plus uncovered replies. Without them, it counts
-  shutdown output plus replies after the last shutdown with usable model rows.
-  Each such shutdown covers all earlier parent and subagent replies. For a
-  normalized model with no output in its rows, the `data.outputTokens` of
-  replies since the previous such shutdown fill one row. These rows belong to the
-  parent, so subagent sessions don't count the covered output again. Data version
+  counts the usage rows plus uncovered replies. Without them or subagents, it is
+  the larger of the reply counts (`data.outputTokens`) added up and the shutdown
+  output plus later replies not covered by a shutdown. A shutdown with usable
+  model rows covers all earlier parent and subagent replies. With subagents,
+  those rows belong to the parent, which counts them plus its uncovered replies,
+  and each subagent session counts only its own uncovered replies. Data version
   242 reparses available Copilot CLI sources in place for these totals and
   resumed charges.
 

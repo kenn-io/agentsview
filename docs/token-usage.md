@@ -818,11 +818,10 @@ sessions re-index with the new usage rows.
 Some Copilot CLI records include `session.shutdown.modelMetrics` totals without
 per-message `assistant.message.outputTokens`. AgentsView can still use complete
 aggregate model totals from those records, though it cannot reconstruct
-per-message output-token rows. Session, Analytics, and Top Sessions output
-totals count that shutdown output plus any reply after the last shutdown that
-listed token usage. If such a shutdown gives no output for a model, AgentsView
-fills it in from that model's replies since the previous one, including subagent
-replies, and counts it on the shutdown's day. Since 0.35.1, the CLI reports that
+per-message output-token rows. For a session with no usage receipts,
+session-store rows, or subagents, the Session, Analytics, and Top Sessions
+output total is the larger of the reply counts added up and the shutdown output
+plus later replies not covered by a shutdown. Since 0.35.1, the CLI reports that
 limit directly instead of implying that the session has no usage data at all.
 
 ### VS Code Copilot token metrics
