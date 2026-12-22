@@ -3266,3 +3266,26 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, archived.OutcomeStats)
 }
+
+func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
+	d := testDB(t)
+	const model = "claude-opus-4-7"
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"),
+		CacheReadPerMTok: money.MustParseDollars("1"),
+	}}))
+	insertSessionFixture(t, d, sessionFixture{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)})
+	insertSessionFixture(t, d, sessionFixture{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"})
+	seedCacheEconomicsMessage(t, d, "parent", 1, model, cacheTokenBreakdown{input: 10})
+	seedCacheEconomicsMessage(t, d, "child", 1, model, cacheTokenBreakdown{input: 990, cacheRead: 9000})
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce)
+	assert.Equal(t, int64(19000), ce.DollarsSpent.Microdollars)
+	assert.Equal(t, int64(81000), ce.DollarsSavedVsUncached.Microdollars)
+	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
+	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
+	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
+}

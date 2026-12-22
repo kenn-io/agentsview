@@ -235,22 +235,20 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 			addSessionVelocity([]*velocityAccumulator{&facts.session(id).velocity}, ComputeSessionVelocity(msgs[id]), 0)
 		}
 	}
-	// Cache economics covers every agent's root sessions; adoption counts
-	// Claude Code tool names, so it reads only Claude sessions.
-	if len(rootMiss) > 0 {
+	if len(missing) > 0 {
 		pricing, e := db.loadPricingMapFrom(ctx, tx)
 		if e != nil {
 			return nil, nil, nil, e
 		}
 		resolver := export.NewPricingResolver(pricing)
 		cache := map[string]*sessionCacheTotals{}
-		err = queryChunked(rootMiss, func(chunk []string) error {
+		err = queryChunked(missing, func(chunk []string) error {
 			return accumulateCacheTotals(ctx, tx, chunk, resolver, cache)
 		})
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		for _, id := range rootMiss {
+		for _, id := range missing {
 			facts.session(id).cache = cache[id]
 		}
 	}

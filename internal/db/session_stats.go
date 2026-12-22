@@ -133,7 +133,7 @@ func (db *DB) GetSessionStats(
 
 	computeAgentPortfolio(stats, rowsWithSubagents, rows)
 
-	if err := computeCacheEconomics(stats, rows, facts); err != nil {
+	if err := computeCacheEconomics(stats, sessionIDsAll, sessionIDs, facts); err != nil {
 		return nil, fmt.Errorf(
 			"computing cache economics: %w", err,
 		)
@@ -1013,13 +1013,8 @@ type sessionCacheTotals struct {
 	dollarsSaved money.Money // saving against the workload never caching
 }
 
-// computeCacheEconomics populates stats.CacheEconomics from every
-// agent's root sessions in the window, matching the per-message token
-// usage model_mix reads. The field is a nullable pointer — it is left nil
-// whenever no session in rows carries per-message token usage, so the
-// JSON output stays absent rather than reporting zero savings for agents
-// that never record cache tokens (see spec: "Section 6 hidden if
-// cache_economics absent").
+// computeCacheEconomics includes subagents in totals but only roots in
+// the histogram. Leave the section absent when no session reports usage.
 //
 // Overall hit ratio is the weighted mean of cache_read over
 // (input + cache_read + cache_creation), weighted by each session's
@@ -1036,22 +1031,14 @@ type sessionCacheTotals struct {
 // rate (the counterfactual where the workload never cached). A missing
 // pricing row zeroes out that model's contribution — the same
 // graceful-degrade behaviour as GetDailyUsage.
-func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts sessionStatsFactsByID) error {
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		if facts.session(r.id).cache != nil {
-			ids = append(ids, r.id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
+func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts sessionStatsFactsByID) error {
 	ce := &StatsCacheEconomics{
 		CacheHitRatio: CacheHitRatioDistribution{
 			Buckets: buildCacheHitRatioBuckets(),
 		},
 	}
 	var (
+		hasUsage       bool
 		cacheReadSum   int64
 		denominatorSum int64
 		dollarsSpent   money.Money
@@ -1062,6 +1049,10 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 	sort.Strings(ids)
 	for _, id := range ids {
 		totals := facts.session(id).cache
+		if totals == nil {
+			continue
+		}
+		hasUsage = true
 		denom := totals.inputTok + totals.cacheReadT +
 			totals.cacheCreateT
 		dollarsSpent, err = money.Add(dollarsSpent, totals.dollarsSpent)
@@ -1077,9 +1068,15 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 		}
 		cacheReadSum += totals.cacheReadT
 		denominatorSum += denom
+		if _, root := slices.BinarySearch(rootIDs, id); !root {
+			continue
+		}
 		ratio := float64(totals.cacheReadT) / float64(denom)
 		addBucket(ce.CacheHitRatio.Buckets,
 			cacheHitRatioEdges, ratio)
+	}
+	if !hasUsage {
+		return nil
 	}
 	if denominatorSum > 0 {
 		ce.CacheHitRatio.Overall =
