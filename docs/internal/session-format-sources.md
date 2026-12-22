@@ -7121,9 +7121,9 @@ schemas keep their existing ordering behavior.
   content of the messages it imports. It reads the checkpoint when the log is
   missing, has no decodable record, or starts with an unknown record type or a
   record without `schema_version`, which covers schema 2 and the v0.x event
-  streams that legacy imports leave at the same path. A schema above 5, or an unknown type or missing
-  `schema_version` after a replayed record, is an error, so newer turns aren't
-  silently dropped.
+  streams that legacy imports leave at the same path. A schema above 5, or an
+  unknown type or missing `schema_version` after a replayed record, is an error,
+  so newer turns aren't silently dropped.
 
 ## Omnigent (`omnigent`)
 
