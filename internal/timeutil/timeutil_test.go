@@ -92,6 +92,8 @@ func TestIsValidTimestamp(t *testing.T) {
 	}{
 		{"RFC3339 UTC", "2024-06-15T12:30:45Z", true},
 		{"RFC3339 offset", "2024-06-15T12:30:45-05:00", true},
+		{"single-digit hour", "2026-12-01T9:00:00Z", false},
+		{"comma fraction", "2026-12-01T09:00:00,123Z", false},
 		{"offset minutes out of range", "2026-12-01T00:00:00+00:60", false},
 		{"offset hours out of range", "2026-12-01T00:00:00-24:00", false},
 		{"RFC3339Nano", "2024-06-15T12:30:45.123456789Z", true},
