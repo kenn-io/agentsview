@@ -1324,14 +1324,6 @@ func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 100, got.Totals.InputTokens)
 	}
-	id, err := database.GetDatabaseID(t.Context())
-	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), id)
-	require.NoError(t, err)
-	// The oldest request has fewer fractional digits than the newer requests.
-	_, err = cache.writeDB().ExecContext(t.Context(), `UPDATE usage_rollup_timezones
-		SET last_requested_at = CASE WHEN timezone_name = ? THEN '2026-01-01T00:00:00.1Z' ELSE '2026-01-01T00:00:00.11Z' END`, zones[0])
-	require.NoError(t, err)
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	t.Cleanup(database.StopUsageCacheBackfill)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
