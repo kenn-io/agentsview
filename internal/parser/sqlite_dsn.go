@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -85,10 +86,12 @@ func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
 	conn, err := sqliteReadDriver.Open(c.dsn)
 	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
 	needsWrite := sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
-	if !needsWrite || sqliteWALHasFrames(c.path+"-wal") {
+	// SQLite keeps these files beside the target of a symlink.
+	path, linkErr := filepath.EvalSymlinks(c.path)
+	if !needsWrite || linkErr != nil || sqliteWALHasFrames(path+"-wal") {
 		return conn, err
 	}
-	if _, statErr := os.Stat(c.path + "-journal"); !errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(path + "-journal"); !errors.Is(statErr, os.ErrNotExist) {
 		return conn, err
 	}
 	return sqliteReadDriver.Open(c.dsn + sqliteImmutableParam)

@@ -124,7 +124,9 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 				require.NoError(t, os.WriteFile(copied+suffix, data, 0o600))
 			}
 			blockSQLiteSharedMemory(t, copied)
-			db, err := openSQLiteReadOnly(copied, sqliteReadOptions{})
+			link := filepath.Join(t.TempDir(), "link.db")
+			require.NoError(t, os.Symlink(copied, link))
+			db, err := openSQLiteReadOnly(link, sqliteReadOptions{})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			var count int
