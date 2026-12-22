@@ -165,22 +165,12 @@ describe("summaryForDateRange", () => {
   });
 });
 
-it("lists only unpriced models in the selection", () => {
-  const source = window();
-  source.unpricedModels = ["a", "b"];
-  source.daily = ["a", "b", "b"].map((modelName, i) =>
-    day({
-      date: `2024-01-0${i + 1}`,
-      modelBreakdowns: [{ modelName, ...tokens(1, 0), cost: { microdollars: 0 }, unpriced: true }],
-    }),
-  );
-  expect(summaryForDateRange(source, "2024-01-02", "2024-01-03").unpricedModels).toEqual(["b"]);
-});
-
 it("keeps raw names and unpriced attribution in a grouped selection", () => {
   const source = window();
   const row = { ...tokens(1, 0), cost: { microdollars: 0 }, unpriced: true };
+  source.unpricedModels = ["custom", "other", "outside"];
   source.daily = [
+    day({ date: "2024-01-01", modelBreakdowns: [{ ...row, modelName: "outside" }] }),
     day({
       date: "2024-01-02",
       unpricedModels: ["custom"],
@@ -189,9 +179,10 @@ it("keeps raw names and unpriced attribution in a grouped selection", () => {
       agentBreakdowns: [{ ...row, agent: "agent" }],
       branchBreakdowns: [{ ...row, project_key: "p", project: "project", branch: "main" }],
     }),
+    day({ date: "2024-01-03", modelBreakdowns: [{ ...row, modelName: "other" }] }),
   ];
-  const result = summaryForDateRange(source, "2024-01-02", "2024-01-02");
-  expect(result.unpricedModels).toEqual(["custom"]);
+  const result = summaryForDateRange(source, "2024-01-02", "2024-01-03");
+  expect(result.unpricedModels).toEqual(["custom", "other"]);
   expect(result.projectTotals[0]?.unpriced).toBe(true);
   expect(result.agentTotals[0]?.unpriced).toBe(true);
   expect(result.branchTotals[0]?.unpriced).toBe(true);

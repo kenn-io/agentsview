@@ -6098,6 +6098,10 @@ func TestDailyUnpricedSessionCosts(t *testing.T) {
 	result, err = d.GetDailyUsage(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
+	legacy, err = d.getDailyUsageLegacy(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
+	assert.Equal(t, legacy.Daily, result.Daily)
 	require.Len(t, result.Daily, 1)
 	require.Len(t, result.Daily[0].ModelBreakdowns, 1)
 	day := result.Daily[0]

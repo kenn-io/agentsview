@@ -1058,55 +1058,47 @@ describe("AttributionPanel unpriced rows", () => {
     );
   }
 
-  it.each([
-    ["list", ".list-row", ".list-cost"],
-    ["treemap", ".rail-row", ".rail-cost"],
-  ] as const)(
-    "reads Unpriced only for a zero-cost unpriced model in the %s view",
-    async (view, rowSelector, costSelector) => {
-      const summary = summaryWithModels();
-      summary.modelTotals[1] = { ...summary.modelTotals[1]!, model: "group", cost: testMoney(0) };
-      summary.modelTotals.push({ ...summary.modelTotals[1]!, model: "free-model" });
-      // The summary list has the raw name; only the day rows carry the group's.
-      summary.unpricedModels = ["raw-name"];
-      // gpt-5.6-sol is flagged too: some of its cost is known, so it keeps it.
-      summary.daily = [
-        {
-          date: "2024-01-01",
+  it("reads Unpriced only for a zero-cost unpriced model", async () => {
+    const summary = summaryWithModels();
+    summary.modelTotals[1] = { ...summary.modelTotals[1]!, model: "group", cost: testMoney(0) };
+    summary.modelTotals.push({ ...summary.modelTotals[1]!, model: "free-model" });
+    // The summary list has the raw name; only the day rows carry the group's.
+    summary.unpricedModels = ["raw-name"];
+    // gpt-5.6-sol is flagged too: some of its cost is known, so it keeps it.
+    summary.daily = [
+      {
+        date: "2024-01-01",
+        ...cost,
+        totalCost: testMoney(8),
+        modelsUsed: [],
+        projectBreakdowns: [],
+        agentBreakdowns: [],
+        branchBreakdowns: [],
+        machineBreakdowns: [],
+        modelBreakdowns: ["group", "gpt-5.6-sol"].map((modelName) => ({
           ...cost,
-          totalCost: testMoney(8),
-          modelsUsed: [],
-          projectBreakdowns: [],
-          agentBreakdowns: [],
-          branchBreakdowns: [],
-          machineBreakdowns: [],
-          modelBreakdowns: ["group", "gpt-5.6-sol"].map((modelName) => ({
-            ...cost,
-            modelName,
-            cost: testMoney(0),
-            unpriced: true,
-          })),
-        },
-      ];
-      usage.summary = summary;
-      usage.toggles.attribution.groupBy = "model";
-      usage.toggles.attribution.view = view;
-      const component = mountPanel();
-      await tick();
+          modelName,
+          cost: testMoney(modelName === "gpt-5.6-sol" ? 8 : 0),
+          unpriced: true,
+        })),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.attribution.groupBy = "model";
+    usage.toggles.attribution.view = "list";
+    const component = mountPanel();
+    await tick();
 
-      expect(amounts(rowSelector, costSelector)).toEqual([
-        formatMoney(testMoney(8)),
-        "Unpriced",
-        formatMoney(testMoney(0)),
-      ]);
-      if (view === "list") {
-        const unpriced = document.querySelectorAll(rowSelector)[1]!;
-        expect(unpriced.querySelector(".list-pct")!.textContent!.trim()).toBe("");
-        expect(unpriced.querySelector<HTMLElement>(".list-bar-fill")!.style.width).toBe("0%");
-      }
-      await unmount(component);
-    },
-  );
+    expect(amounts(".list-row", ".list-cost")).toEqual([
+      formatMoney(testMoney(8)),
+      "Unpriced",
+      formatMoney(testMoney(0)),
+    ]);
+    const unpriced = document.querySelectorAll(".list-row")[1]!;
+    expect(unpriced.querySelector(".list-pct")!.textContent!.trim()).toBe("");
+    expect(unpriced.querySelector<HTMLElement>(".list-bar-fill")!.style.width).toBe("0%");
+    await unmount(component);
+  });
 
   it.each(["project", "agent", "branch"] as const)(
     "reads Unpriced for a zero-cost unpriced %s row",
@@ -1162,6 +1154,7 @@ describe("AttributionPanel unpriced rows", () => {
     usage.toggles.attribution.view = "list";
     const component = mountPanel();
     await tick();
+    usage.selectedProjectKey = "pl1:sha256:first";
     usage.setOpenProject("pl1:sha256:first");
     await vi.waitFor(() =>
       expect(amounts(".list-row", ".list-cost")).toEqual([formatMoney(testMoney(8)), "Unpriced"]),

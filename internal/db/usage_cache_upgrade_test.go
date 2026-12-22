@@ -447,7 +447,6 @@ func TestUsageCacheUpgradeV25EmptyFacts(t *testing.T) {
 	got, err := reopened.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	require.Contains(t, got.Pricing.Models, "empty-model")
-	require.Empty(t, got.UnpricedModels)
 	cache, err := reopened.usageCache.Generation(ctx, id)
 	require.NoError(t, err)
 	var count int

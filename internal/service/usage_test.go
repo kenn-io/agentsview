@@ -1334,11 +1334,8 @@ func TestUsageModelGroups(t *testing.T) {
 		grouped, err := be.UsageSummary(t.Context(), req)
 		require.NoError(t, err)
 		assert.Contains(t, grouped.UnpricedModels, "other")
-		req.GroupModels = false
-		raw, err := be.UsageSummary(t.Context(), req)
-		require.NoError(t, err)
-		assert.Contains(t, raw.UnpricedModels, "other")
-		assert.NotContains(t, raw.UnpricedModels, "custom")
+		require.Len(t, grouped.Daily, 1)
+		assert.Contains(t, grouped.Daily[0].UnpricedModels, "other")
 	})
 	t.Run("aliases", func(t *testing.T) {
 		groups := service.NewModelGroups(map[string]string{

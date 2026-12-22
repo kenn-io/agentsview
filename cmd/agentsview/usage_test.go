@@ -74,10 +74,11 @@ func TestFmtCost(t *testing.T) {
 
 func TestPrintUsageStatuslineJSON(t *testing.T) {
 	tests := []struct {
-		name  string
-		agent string
-		cost  string
-		want  usageStatuslineReport
+		name     string
+		unpriced []string
+		agent    string
+		cost     string
+		want     usageStatuslineReport
 	}{
 		{
 			name: "no agent filter omits the agent field",
@@ -98,6 +99,12 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 			},
 		},
 		{
+			name:     "unpriced models are reported",
+			cost:     "0",
+			unpriced: []string{"custom"},
+			want:     usageStatuslineReport{Date: "2026-08-04", UnpricedModels: []string{"custom"}},
+		},
+		{
 			name: "an empty day still reports a zero cost",
 			cost: "0",
 			want: usageStatuslineReport{
@@ -109,6 +116,7 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			result := db.DailyUsageResult{
+				UnpricedModels: tc.unpriced,
 				Totals: db.UsageTotals{
 					TotalCost: money.MustParseDollars(tc.cost),
 				},
@@ -645,7 +653,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, got.Daily, 1)
-	assert.Equal(t, []string{"custom"}, got.UnpricedModels)
+	assert.Equal(t, []string{"gpt-5.1"}, got.UnpricedModels)
 	assert.Equal(t, "Bearer secret-token", gotAuth)
 	assert.Equal(t, export.UsageDailySchemaVersion, got.SchemaVersion)
 	require.NotNil(t, got.Pricing)
@@ -2096,7 +2104,7 @@ func TestNewUsageCursorCommandExplicitMemberFilterDoesNotReuseConfigSibling(t *t
 // sampleDailyUsageJSON is a full usage summary body with a single day and
 // non-zero totals, shared by the HTTP and daemon usage tests.
 const sampleDailyUsageJSON = `{
- "unpricedModels":["custom"],
+	"unpricedModels": ["gpt-5.1"],
 	"schema_version": 6,
 	"from": "2026-06-01",
 	"to": "2026-06-02",
@@ -2512,11 +2520,6 @@ func TestUnpricedUsageOutput(t *testing.T) {
 		require.NoError(t, printUsageStatusline(&out, result, agent))
 		assert.Equal(t, want+"\n", out.String())
 	}
-	out.Reset()
-	require.NoError(t, writeUsageStatuslineJSON(&out, result, "", "2026-05-20"))
-	var report usageStatuslineReport
-	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	assert.Equal(t, result.UnpricedModels, report.UnpricedModels)
 	out.Reset()
 	require.NoError(t, printUsageStatusline(&out, db.DailyUsageResult{}, ""))
 	assert.Equal(t, "$0.00 today\n", out.String())

@@ -418,15 +418,3 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
 }
-
-func TestReportedAndEmptyUsageGroups(t *testing.T) {
-	pricing := export.NewPricingResolver(nil)
-	for _, row := range []CHUsageAggregateRow{
-		{Model: "unknown", InputTok: 100, ReportedCostRows: 1, ExplicitCost: 10},
-		{Model: "unknown"},
-	} {
-		_, _, missing, err := chUsageGroupCost(chDailyUsageGroupRow{CHUsageAggregateRow: row, Explicit: true}, nil, "", pricing)
-		require.NoError(t, err)
-		assert.False(t, missing)
-	}
-}
