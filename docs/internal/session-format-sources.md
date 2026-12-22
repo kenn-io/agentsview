@@ -7116,13 +7116,12 @@ schemas keep their existing ordering behavior.
   uses metadata sidecars for identity. The parser replays schemas 1, 3, 4, and
   5 in place of the checkpoint, without loading schema 3's external images. A
   torn or corrupt record, or a mismatched `message_index`, stops the replay. As
-  upstream does, it then keeps the valid prefix unless the checkpoint has more
-  messages. Upstream also requires that checkpoint to begin with the replayed
-  messages; Agentsview compares only the counts of messages it imports. It
-  reads the checkpoint when the log is missing, has no decodable record, or
-  starts with an unknown record type or a record without `schema_version`,
-  which covers schema 2 and the v0.x event streams that legacy imports leave at
-  the same path. A schema above 5, or an unknown type or missing
+  upstream does, it then keeps the valid prefix unless the checkpoint is longer
+  and begins with the replayed messages. Agentsview compares the role and
+  content of the messages it imports. It reads the checkpoint when the log is
+  missing, has no decodable record, or starts with an unknown record type or a
+  record without `schema_version`, which covers schema 2 and the v0.x event
+  streams that legacy imports leave at the same path. A schema above 5, or an unknown type or missing
   `schema_version` after a replayed record, is an error, so newer turns aren't
   silently dropped.
 
