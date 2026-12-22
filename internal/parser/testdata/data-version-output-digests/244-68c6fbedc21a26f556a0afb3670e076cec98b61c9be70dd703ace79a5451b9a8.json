@@ -1,7 +1,7 @@
 {
   "version": 244,
   "bump": true,
-  "digest": "fe101eaaf3276e81f033f02b23070e8856575b3e68ce440048a14d2068f1c1f9",
+  "digest": "68c6fbedc21a26f556a0afb3670e076cec98b61c9be70dd703ace79a5451b9a8",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -280,7 +280,7 @@
       "project/11111111-1111-4111-8111-111111111111.jsonl": "dc5e79ea96a5f5eb611a7765ff1271c777e135bce0499c7739862bde14ddd746"
     },
     "qwen": {
-      "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4"
+      "project/chats/session-123.jsonl": "fee1c43fdd61a856cf47cb49f23312df4a9da035cf4d9b834c5ac66c34983ae7"
     },
     "qwenpaw": {
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"
