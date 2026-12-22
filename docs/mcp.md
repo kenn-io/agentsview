@@ -543,9 +543,10 @@ follow `next_cursor` for the next call, or raise `limit` (maximum 200).
 `content` separately. If a summary or event is truncated, it includes its own
 `result_cursor`. To read the next chunk of that one summary or event, pass the
 cursor back to `get_tool_calls` with the same session ID. New messages in the
-session do not invalidate a cursor, but if a result changes, the cursor becomes
-invalid and the call fails with `source_changed`. When that happens, restart
-from `get_tool_calls` with `include_results`.
+session do not invalidate a cursor, but if a result, its agent, or its child
+session changes, the cursor becomes invalid and the call fails with
+`source_changed`. When that happens, restart from `get_tool_calls` with
+`include_results`.
 
 `get_recent_edits` matches `path` as a case-insensitive substring of edited file
 paths, or lists every recently edited file if you omit `path`. Files come back
