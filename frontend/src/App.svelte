@@ -804,7 +804,7 @@
     settings.load();
     starred.load();
     sync.loadStatus();
-    sync.loadStats();
+    sync.loadStats(sessions.metadataParams);
     sync.loadVersion();
     sync.checkForUpdate();
     sync.startPolling();

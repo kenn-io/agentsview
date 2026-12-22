@@ -486,7 +486,7 @@ const RawSessionLookupAPIVersion = 29
 const ToolSearchFilterAPIVersion = 55
 
 // OperationSearchFilterAPIVersion adds file operation search.
-const OperationSearchFilterAPIVersion = 83
+const OperationSearchFilterAPIVersion = 84
 
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.

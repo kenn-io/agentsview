@@ -7184,6 +7184,8 @@ components:
         active_device_count:
           format: int64
           type: integer
+        derivation_enabled:
+          type: boolean
         devices:
           items:
             $ref: "#/components/schemas/RawsyncDeviceStatus"

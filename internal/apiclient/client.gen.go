@@ -35307,6 +35307,7 @@ func (r RawsyncSourceHeadStatus) Validate() error {
 
 type RawsyncStatus struct {
 	ActiveDeviceCount int64                      `json:"active_device_count"`
+	DerivationEnabled *bool                      `json:"derivation_enabled,omitempty"`
 	Devices           []RawsyncDeviceStatus      `json:"devices" validate:"required"`
 	ParseJobs         RawsyncParseJobCounts      `json:"parse_jobs"`
 	SourceHeads       []RawsyncSourceHeadStatus  `json:"source_heads" validate:"required"`

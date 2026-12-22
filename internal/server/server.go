@@ -79,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 83
+	APIVersion = 84
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -268,6 +268,7 @@ type Server struct {
 	rawSyncDeviceAuth RawSyncDeviceAuth
 	rawSyncCustody    RawSyncCustody
 	rawSyncStatus     RawSyncStatusReader
+	rawSyncDerivation bool
 	rawCaptureStatus  *rawwatch.StatusBoard
 	codexCloudStatus  *codexcloud.StatusBoard
 	rawSyncSchemaOnly bool
@@ -545,6 +546,11 @@ func WithRawSyncStatus(status RawSyncStatusReader) Option {
 	return func(s *Server) {
 		s.rawSyncStatus = status
 	}
+}
+
+// WithRawSyncDerivation reports the hosted raw derivation configuration.
+func WithRawSyncDerivation(enabled bool) Option {
+	return func(s *Server) { s.rawSyncDerivation = enabled }
 }
 
 // WithRawSyncJobHealth enables the scoped raw parse-job health read.

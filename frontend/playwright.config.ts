@@ -70,5 +70,8 @@ export default defineConfig({
     port: e2ePort,
     reuseExistingServer: false,
     timeout: 30_000,
+    // Without this Playwright sends SIGKILL, so the script never removes its
+    // temporary data dir.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
   },
 });
