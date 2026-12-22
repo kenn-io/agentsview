@@ -64,10 +64,12 @@ func newDiscoveryDiskMapForContext(ctx context.Context) (*discoveryDiskMap, erro
 	if faults.cleanupError != nil {
 		remove := index.remove
 		index.remove = func(path string) error {
+			err := remove(path)
 			if path == index.path {
-				return faults.cleanupError
+				// Still remove the file so injected failures leave no temp files.
+				return errors.Join(faults.cleanupError, err)
 			}
-			return remove(path)
+			return err
 		}
 	}
 	return index, nil
