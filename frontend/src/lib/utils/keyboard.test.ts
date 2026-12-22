@@ -9,6 +9,7 @@ import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { SessionsService, SyncService } from "../api/generated/index";
+import * as runtime from "../api/runtime.js";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
 import SidebarToggleButton from "../components/layout/SidebarToggleButton.svelte";
@@ -1235,16 +1236,32 @@ describe("go to session shortcut", () => {
   });
 });
 
-describe("export shortcut telemetry", () => {
-  it("reports export_run html when e opens the active session's export", () => {
+describe("export shortcut", () => {
+  it("downloads the active session with authentication and reports one HTML export", async () => {
     vi.mocked(reportTelemetry).mockClear();
-    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.spyOn(runtime, "getAuthToken").mockReturnValue("test-token");
+    const request = vi
+      .spyOn(SessionsService, "getApiV1SessionsByIdExport")
+      .mockResolvedValue(new Response("html"));
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = () => "blob:export";
+        static override revokeObjectURL = vi.fn();
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
     const cleanup = registerShortcuts({ navigateMessage: vi.fn(), navigateUserPrompt: vi.fn() });
     sessions.activeSessionId = "session-1";
     try {
       fireKey("e");
+      expect(request).toHaveBeenCalledExactlyOnceWith({ id: "session-1" });
+      await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect(open).not.toHaveBeenCalled();
       expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format: "html" });
     } finally {
+      vi.unstubAllGlobals();
       cleanup();
       sessions.activeSessionId = null;
       vi.restoreAllMocks();

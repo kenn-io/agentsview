@@ -7,11 +7,10 @@ import { ignoreShortcut } from "../search/find-input.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
-import { getExportUrl } from "../api/client.js";
+import { downloadExport } from "../api/client.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
 import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
 import { copyToClipboard } from "./clipboard.js";
-import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
 import {
   getSessionListElement,
@@ -211,8 +210,9 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       r: () => sync.triggerSync(),
       e: () => {
         if (sessions.activeSessionId) {
-          window.open(getExportUrl(sessions.activeSessionId), "_blank");
-          reportTelemetry("export_run", { format: "html" });
+          void downloadExport(sessions.activeSessionId).catch((error) => {
+            console.error("Export failed:", error);
+          });
         }
       },
       p: () => {
