@@ -38,12 +38,10 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	if !cjk && containsCJK(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
 		// unicode61 indexes an unspaced sentence as one token. Match each
 		// literal within the same message when the character index is absent.
-		words := strings.FieldsFunc(trimmed, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
-		})
-		query.literals = ParseContentSearchTerms(strings.Join(words, " "))
-		query.plain = strings.Join(query.literals, " ")
-		query.match = PrepareFTSQuery(query.plain)
+		query.literals = ParseContentSearchTerms(query.plain)
+		if len(query.literals) > 0 {
+			query.snippetTerm = query.literals[0]
+		}
 	}
 	if prepared == "" || !cjk {
 		return query, nil
@@ -130,6 +128,6 @@ func (q messageFTSQuery) trigramQuery() string {
 
 func uncasedCJKTerm(term string) bool {
 	return strings.IndexFunc(term, func(r rune) bool {
-		return !unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana)
+		return r != 'ー' && !unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana)
 	}) < 0
 }

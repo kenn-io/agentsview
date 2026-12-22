@@ -2550,17 +2550,14 @@ func (db *DB) fetchHybridFTSBatch(
 		snippet = "snippet(" + ftsQuery.table + ", 0, '', '', '...', 32)"
 	}
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal, %s
-		FROM %s
+		SELECT m.session_id, m.ordinal, %s FROM %s
 		WHERE %s AND m.role IN ('user','assistant')
-		  AND m.is_system = 0 AND %s
-		  AND m.%s
+		  AND m.is_system = 0 AND %s AND m.%s
 		ORDER BY %sm.id LIMIT ? OFFSET ?`,
 		snippet, from, predicate, SystemPrefixSQL("m.content", "m.role"), scope, order)
 	args = append(args, scopeArgs...)
-	args = append(args, k, offset)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.getReader().QueryContext(ctx, query, append(args, k, offset)...)
 	if err != nil {
 		return nil, classifyFTSError(fmt.Errorf("hybrid search fts leg: %w", err))
 	}
@@ -2571,6 +2568,9 @@ func (db *DB) fetchHybridFTSBatch(
 		var hit hybridDisplay
 		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
+		}
+		if len(ftsQuery.literals) > 0 {
+			hit.snippet = ftsQuery.snippetTerm
 		}
 		hits = append(hits, hit)
 	}

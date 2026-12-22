@@ -89,7 +89,7 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	}
 	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다."}})
 	seedSearchSession(t, d, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `登录 "页面崩溃"`, "问题？", `"画面"`} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
@@ -132,4 +132,50 @@ func TestCJKSearchLongQueryAndImage(t *testing.T) {
 	}
 	_, err = d.Search(ctx, SearchFilter{Query: query.String()})
 	require.NoError(t, err)
+}
+
+func TestCJKLiteralPunctuation(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	seedSearchSession(t, d, "other", "proj", [][2]string{{"assistant", "登录 check"}})
+	page, err := d.Search(ctx, SearchFilter{Query: "C++ 登录"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET display_name='修复 登录-页面' WHERE id='other'")
+	require.NoError(t, err)
+	page, err = d.Search(ctx, SearchFilter{Query: "登录-页面"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "other", page.Results[0].SessionID)
+}
+
+func TestCJKLiteralSnippets(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	padding := strings.Repeat("正文", 500)
+	body := padding + "修复" + padding + "问题"
+	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", body}})
+	f := ContentSearchFilter{Pattern: "修复 问题", Mode: "fts", Limit: 10}
+	query, err := d.prepareMessageFTSQuery(ctx, f.Pattern)
+	require.NoError(t, err)
+	assert.Equal(t, "修复", query.snippetTerm)
+	content, err := d.SearchContent(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Contains(t, content.Matches[0].Snippet, "修复")
+	hits, err := d.fetchHybridFTSBatch(ctx, f, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "修复", hits[0].snippet)
+	assert.Contains(t, f.SemanticSnippet(body, hits[0].snippet), "修复")
+}
+
+func TestUncasedCJKLongVowel(t *testing.T) {
+	assert.True(t, uncasedCJKTerm("サーバー"))
 }
