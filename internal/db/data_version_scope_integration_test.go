@@ -4001,7 +4001,7 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(243))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(244))
 	const secret = "synthetic-file-body-7f3a"
 	const start = "2026-10-08T12:00:00Z"
 	for _, agent := range []parser.AgentType{parser.AgentGemini, parser.AgentQwen} {
@@ -4038,7 +4038,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 			require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET category='Other'; UPDATE sessions SET data_version=242; PRAGMA user_version=242`)
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET category='Other'; UPDATE sessions SET data_version=243; PRAGMA user_version=243`)
 				return err
 			}))
 
