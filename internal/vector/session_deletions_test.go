@@ -63,9 +63,9 @@ type recordingJournalSource struct {
 	rescanned []string
 }
 
-func (s *recordingJournalSource) ScanEmbeddableUnitsForSession(ctx context.Context, id string, automated bool, agents []string, cap int, visit func(db.EmbeddableUnit) error) error {
+func (s *recordingJournalSource) ScanEmbeddableUnitsForSession(ctx context.Context, id string, automated bool, agents []string, maxRunRunes int, visit func(db.EmbeddableUnit) error) error {
 	s.rescanned = append(s.rescanned, id)
-	return s.DB.ScanEmbeddableUnitsForSession(ctx, id, automated, agents, cap, visit)
+	return s.DB.ScanEmbeddableUnitsForSession(ctx, id, automated, agents, maxRunRunes, visit)
 }
 
 func TestBuildIncrementalDropsPermanentlyDeletedSession(t *testing.T) {
