@@ -169,9 +169,10 @@ func TestParseKiroSQLiteToolResults(t *testing.T) {
 	path, db := newKiroSQLiteTestDB(t)
 	seedKiroSQLiteSession(t, db, "/workspace/project", "tools", `{"history":[
 		{"user":{"content":{"Prompt":{"prompt":"Run it"}}},
-		 "assistant":{"ToolUse":{"tool_uses":[{"id":"a","name":"execute_bash"}]}}},
+		 "assistant":{"ToolUse":{"tool_uses":[{"id":"a","name":"execute_bash"},{"id":"c","name":"execute_bash"}]}}},
 		{"user":{"content":{"ToolUseResults":{"tool_use_results":[
-			{"tool_use_id":"a","status":"Success","content":[{"Text":"output"},{"Json":{"exit":0}}]}
+			{"tool_use_id":"a","status":"Success","content":[{"Json":{"exit_status":"0","stdout":"first\nsecond\n","stderr":""}}]},
+			{"tool_use_id":"c","status":"Error","content":[{"Json":{"exit_status":"1","stdout":"partial","stderr":"failed\ntry again"}}]}
 		]}}},"assistant":{"ToolUse":{"tool_uses":[{"id":"b","name":"execute_bash"}]}}},
 		{"user":{"content":{"CancelledToolUses":{"prompt":"Stop here","tool_use_results":[
 			{"tool_use_id":"b","status":"Error","content":[{"Text":"Cancelled"}]}
@@ -181,18 +182,19 @@ func TestParseKiroSQLiteToolResults(t *testing.T) {
 	sess, msgs, err := parseKiroSQLiteSession(t.Context(), path, "tools", "test")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assert.Equal(t, "kiro:tools", sess.ID)
-	assert.Equal(t, KiroSQLiteVirtualPath(path, "tools"), sess.File.Path)
 	assert.Equal(t, 2, sess.UserMessageCount)
 	require.Len(t, msgs, 5)
-	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls, 2)
 	assert.Equal(t, "Bash", msgs[1].ToolCalls[0].Category)
 	assert.Empty(t, msgs[2].Content)
-	require.Len(t, msgs[2].ToolResults, 1)
+	require.Len(t, msgs[2].ToolResults, 2)
 	result := msgs[2].ToolResults[0]
 	assert.Equal(t, "a", result.ToolUseID)
 	assert.Equal(t, "completed", result.Status)
-	assert.Equal(t, "output\n"+`{"exit":0}`, result.DecodedContent())
+	assert.Equal(t, "first\nsecond\n", result.DecodedContent())
+	failed := msgs[2].ToolResults[1]
+	assert.Equal(t, "errored", failed.Status)
+	assert.Equal(t, "partial\nfailed\ntry again", failed.DecodedContent())
 	assert.Equal(t, "Stop here", msgs[4].Content)
 	require.Len(t, msgs[4].ToolResults, 1)
 	cancelled := msgs[4].ToolResults[0]

@@ -521,7 +521,16 @@ func kiroSQLiteToolResults(results gjson.Result) []ParsedToolResult {
 			if text := block.Get("Text"); text.Exists() {
 				parts = append(parts, text.Str)
 			} else if value := block.Get("Json"); value.Exists() {
-				parts = append(parts, value.Raw)
+				stdout, stderr := value.Get("stdout"), value.Get("stderr")
+				if value.Get("exit_status").Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
+					output := stdout.Str
+					if output != "" && stderr.Str != "" && !strings.HasSuffix(output, "\n") {
+						output += "\n"
+					}
+					parts = append(parts, output+stderr.Str)
+				} else {
+					parts = append(parts, value.Raw)
+				}
 			}
 			return true
 		})
