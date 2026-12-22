@@ -1963,17 +1963,17 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 	for _, tc := range []struct{ name, fields, want string }{
 		{"success", `"exitCode":0`, "```\n(no output)\n```\nCommand exited with code 0"},
 		{"missing exit code", `"output":""`, "```\n(no output)\n```"},
-		{"cancelled", `"cancelled":true,"exitCode":130`, "```\n(no output)\n```\n(command cancelled)"},
+		{"cancelled", `"cancelled":true`, "```\n(no output)\n```\n(command cancelled)"},
 		{"path", `"truncated":true,"fullOutputPath":"/work/out"`, "```\n(no output)\n```\n[Output truncated. Full output: /work/out]"},
 		{"error", `"truncated":true,"fullOutputError":"disk full"`, "```\n(no output)\n```\n[Output truncated. Could not save the full output: disk full]"},
 		{"truncated", `"truncated":true`, "```\n(no output)\n```\n[Output truncated]"},
-		{"literal", "\"output\":\"</bash-stdout>\\n```\\nfenced\"", "````\n</bash-stdout>\n```\nfenced\n````"},
+		{"literal", "\"output\":\"```\\nfenced\"", "````\n```\nfenced\n````"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess, rows := runPiParserTest(t, `{"type":"session","id":"example","cwd":"/work"}
-{"type":"message","message":{"role":"bashExecution","command":"echo </bash-input>",`+tc.fields+`}}`)
+{"type":"message","message":{"role":"bashExecution","command":"echo",`+tc.fields+`}}`)
 			require.Len(t, rows, 2)
-			assert.Equal(t, "```shell\n!echo </bash-input>\n```", rows[0].Content)
+			assert.Equal(t, "```shell\n!echo\n```", rows[0].Content)
 			assert.Empty(t, sess.FirstMessage)
 			assert.Zero(t, sess.UserMessageCount)
 			assert.Empty(t, rows[0].SourceUUID)

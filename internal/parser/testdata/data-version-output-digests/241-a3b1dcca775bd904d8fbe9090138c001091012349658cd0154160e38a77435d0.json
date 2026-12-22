@@ -1,9 +1,0 @@
-{
-  "version": 241,
-  "digest": "a3b1dcca775bd904d8fbe9090138c001091012349658cd0154160e38a77435d0",
-  "providers": {
-    "pi": {
-      "encoded-cwd/session-success.jsonl": "9b95dd50afa75913fa6f7571f1d6f64e75da851ea3251d69fb7e169d80eab9ac"
-    }
-  }
-}

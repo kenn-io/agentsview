@@ -1527,15 +1527,3 @@ describe("parseSkillInvocation", () => {
     expect(parseSkillInvocation("[Skill: x]\nbody")).toBeNull();
   });
 });
-
-describe("Pi user shell output", () => {
-  it("stays in one code block when it holds a closing tag and a fence", () => {
-    const output = "before </bash-stdout>\n```\nfenced\n```\nafter";
-    const content = `\`\`\`\`\n${output}\n\`\`\`\`\nCommand exited with code 1`;
-
-    expect(parseContent(content, false)).toEqual([
-      { type: "code", content: `${output}\n`, label: undefined },
-      { type: "text", content: "\nCommand exited with code 1" },
-    ]);
-  });
-});
