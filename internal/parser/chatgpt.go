@@ -323,7 +323,7 @@ func buildChatGPTMessages(
 			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
-			if msg.Content.ContentType == "code" && msg.Recipient != "" && msg.Recipient != "all" {
+			if msg.Content.ContentType == "code" && msg.Recipient == "python" {
 				attachToolToAssistant(&msgs, lastAsstID, msg, content)
 			}
 			ordinal++
@@ -389,7 +389,10 @@ func attachToolToAssistant(
 
 	switch ct {
 	case "code":
-		input, _ := json.Marshal(map[string]string{"command": msg.Content.Text})
+		var input []byte
+		if msg.Content.Text != "" {
+			input, _ = json.Marshal(map[string]string{"command": msg.Content.Text})
+		}
 		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
 			ToolName:  "code_interpreter",
 			InputJSON: string(input),

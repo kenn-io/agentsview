@@ -1494,7 +1494,7 @@ func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
 				if source == "browser" {
 					session, err := d.GetSessionFull(ctx, id)
 					require.NoError(t, err)
-					require.NoError(t, d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745710000", session)))
+					require.NoError(t, d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745709000", session)))
 				}
 				load()
 				assert.Equal(t, before.ID, read().ID)

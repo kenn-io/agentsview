@@ -973,6 +973,12 @@ func fillEmptyToolResultsTx(
 	return filled, nil
 }
 
+// IsChatGPTCodeMessage identifies fenced assistant programs that older imports stored without a call.
+func IsChatGPTCodeMessage(m Message) bool {
+	return strings.HasPrefix(m.SessionID, "chatgpt:") && strings.HasPrefix(m.Content, "```") &&
+		len(m.ToolCalls) == 1 && m.ToolCalls[0].ToolName == "code_interpreter"
+}
+
 // completeStoredMessagesTx updates text and fills missing models and source identities at stored
 // ordinals up to maxOrd, preserving message IDs and unrelated fields.
 func completeStoredMessagesTx(
@@ -1007,11 +1013,11 @@ func completeStoredMessagesTx(
 		}
 		if strings.HasPrefix(sessionID, "chatgpt:") {
 			for j, call := range m.ToolCalls {
-				if call.ToolName != "code_interpreter" {
+				if call.ToolName != "code_interpreter" || call.InputJSON == "" {
 					continue
 				}
 				res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
-WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, nilIfEmpty(call.InputJSON), id, j, call.ToolName)
+WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, call.InputJSON, id, ResolvedToolCallIndex(j, call), call.ToolName)
 				if err != nil {
 					return 0, err
 				}
@@ -1021,7 +1027,7 @@ WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_jso
 				}
 				completed += int(n)
 			}
-			if len(m.ToolCalls) == 1 && m.ToolCalls[0].ToolName == "code_interpreter" && strings.HasPrefix(stored, "```") {
+			if IsChatGPTCodeMessage(m) {
 				res, err := tx.Exec(`UPDATE messages SET has_tool_use = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE message_id = ?)`, id, id)
 				if err != nil {
 					return 0, err
