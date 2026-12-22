@@ -167,15 +167,11 @@ func claudeAIToolCalls(
 	return calls
 }
 
-// Link legacy pins only when the turn matches and its new ID is unique.
+// Link legacy pins to incoming IDs when the turn and send time match.
 func matchClaudeAIMessages(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
-	counts := make(map[string]int, len(msgs))
-	for _, row := range msgs {
-		counts[row.SourceUUID]++
-	}
 	for i := range min(len(archived), len(msgs)) {
 		old, row := archived[i], msgs[i]
-		if old.SourceUUID != "" || row.SourceUUID == "" || counts[row.SourceUUID] != 1 {
+		if old.SourceUUID != "" || row.SourceUUID == "" {
 			continue
 		}
 		if !parsed[i].Timestamp.IsZero() && sameTurn(old, row) {

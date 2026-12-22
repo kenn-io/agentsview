@@ -2924,9 +2924,9 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 	for _, tc := range []struct {
 		name, prompt, updated string
 	}{
-		{"changed ID", "Hello", "Hello"},
-		{"duplicate reply ID", "Hello", "Hello"},
-		{"identical prompts", "Hello", "Hello"},
+		{"first attachment", "Hello", "Hello"},
+		{"unchanged reimport before update", "Hello", "Hello"},
+		{"append message", "Hello", "Hello"},
 		{"empty prompt", "", ""},
 		{"replace shorter", "Hello", "Hello"},
 		{"different prompt without timestamps", "Hello", "Changed"},
@@ -2942,21 +2942,12 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			withoutIDs := strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "")
 			var opts ImportOptions
 			const extra = `,{"uuid":"more","sender":"human","text":"More"}]}`
-			if tc.name == "duplicate reply ID" {
-				after = strings.Replace(after, "10:05:00.123456Z", "10:06:00Z", 1)
-				after = strings.TrimSuffix(after, "]}") + strings.Replace(extra, "more", "reply", 1)
-			}
-			if tc.name != "changed ID" {
-				before = withoutIDs.Replace(before)
-			}
+			before = withoutIDs.Replace(before)
 			switch tc.name {
 			case "empty prompt":
 				before = strings.Replace(before, `"extracted_content":"second"`, `"extracted_content":""`, 1)
-			case "identical prompts":
-				const duplicate = `"sender":"human","text":"Hello","created_at":"2026-03-01T10:03:00Z"}]}`
-				before = strings.TrimSuffix(syncDetail, "]}") + `,{` + duplicate
-				before = withoutIDs.Replace(before)
-				after = strings.TrimSuffix(after, "]}") + `,{"uuid":"other",` + duplicate
+			case "append message":
+				after = strings.TrimSuffix(after, "]}") + extra
 			case "replace shorter":
 				before = strings.TrimSuffix(before, "]}") + extra
 				opts.Replace = []string{attachmentChatID}
@@ -2972,28 +2963,27 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				return rows
 			}
 			rows := load(before)
-			if tc.name == "changed ID" {
-				rows = load(strings.Replace(before, `"root"`, `"new-root"`, 1))
-				require.Equal(t, "new-root", rows[0].SourceUUID)
-				after = strings.Replace(after, `"root"`, `"new-root"`, 1)
-			}
-			labels := []string{"prompt", "answer"}
-			if tc.name == "identical prompts" {
-				labels = append(labels, "duplicate")
-			}
-			for i, note := range labels {
+			require.Empty(t, rows[0].SourceUUID)
+			for i, note := range []string{"prompt", "answer"} {
 				_, err := d.PinMessage(ctx, attachmentChatID, rows[i].ID, &note)
 				require.NoError(t, err)
+			}
+			if tc.name == "unchanged reimport before update" {
+				rows = load(attachmentChat(""))
+				require.Equal(t, "root", rows[0].SourceUUID)
+				require.Equal(t, "reply", rows[1].SourceUUID)
 			}
 			rows = load(after)
 			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"
 			if tc.name == "replace shorter" {
 				require.Len(t, replacedCopies(t, d, attachmentChatID), 1)
 			}
-			if tc.name == "changed ID" {
-				assert.Equal(t, "new-root", rows[0].SourceUUID)
-				assert.Equal(t, "reply", rows[1].SourceUUID)
+			if tc.name == "append message" {
+				require.Len(t, rows, 3)
+				assert.Equal(t, "more", rows[2].SourceUUID)
 			}
+			assert.Equal(t, "root", rows[0].SourceUUID)
+			assert.Equal(t, "reply", rows[1].SourceUUID)
 			if tc.updated != "" {
 				want = tc.updated + "\n\n" + want
 			}
@@ -3006,9 +2996,6 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				notes[pin.MessageID] = *pin.Note
 			}
 			expected := map[int64]string{rows[1].ID: "answer"}
-			if tc.name == "identical prompts" {
-				expected[rows[2].ID] = "duplicate"
-			}
 			if tc.prompt == tc.updated {
 				expected[rows[0].ID] = "prompt"
 			}
