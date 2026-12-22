@@ -5542,6 +5542,25 @@ func TestGetAnalyticsVelocityIgnoresHookRows(t *testing.T) {
 	assert.InDelta(t, 10.0, resp.Overall.TurnCycleSec.P50, 0.001)
 }
 
+func TestGetAnalyticsVelocityIgnoresSystemRows(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID: "context", Project: "proj", Agent: "gemini", Machine: "local",
+		StartedAt: new("2024-06-01T09:00:00Z"), MessageCount: 4, UserMessageCount: 1,
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "context", []Message{
+		{SessionID: "context", Ordinal: 0, Role: "user", IsSystem: true, Timestamp: "2024-06-01T09:00:00Z", Content: "startup output"},
+		{SessionID: "context", Ordinal: 1, Role: "user", Timestamp: "2024-06-01T09:01:00Z", Content: "question"},
+		{SessionID: "context", Ordinal: 2, Role: "user", IsSystem: true, Timestamp: "2024-06-01T09:01:09Z", Content: "prompt context"},
+		{SessionID: "context", Ordinal: 3, Role: "assistant", Timestamp: "2024-06-01T09:01:10Z", Content: "answer"},
+	}))
+	resp, err := d.GetAnalyticsVelocity(ctx, baseFilter())
+	require.NoError(t, err)
+	assert.InDelta(t, 10.0, resp.Overall.FirstResponseSec.P50, 0.001)
+	assert.InDelta(t, 10.0, resp.Overall.TurnCycleSec.P50, 0.001)
+}
+
 func TestAnalyticsDateWindowPlan(t *testing.T) {
 	d := testDB(t)
 	seedAnalyticsData(t, d)

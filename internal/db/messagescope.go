@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"sort"
 	"time"
 )
@@ -139,8 +140,7 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 // position, so the timing view is re-sorted by ordinal here without disturbing
 // the emit order the message and stats projections rely on.
 func ScopeTiming(rows []ScopedMessage) []TimingMessage {
-	ordered := make([]ScopedMessage, len(rows))
-	copy(ordered, rows)
+	ordered := slices.DeleteFunc(slices.Clone(rows), func(row ScopedMessage) bool { return row.IsSystem })
 	sort.SliceStable(ordered, func(i, j int) bool {
 		return ordered[i].Ordinal < ordered[j].Ordinal
 	})
