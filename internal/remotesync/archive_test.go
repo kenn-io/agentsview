@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -202,12 +203,28 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 			},
 		)
 	}
+	tests = append(tests, struct {
+		name        string
+		antigravity parser.AgentType
+		write       func(io.Writer, string) error
+	}{
+		name: "nested Antigravity IDE full archive", antigravity: parser.AgentAntigravity,
+		write: func(w io.Writer, stateDB string) error {
+			root := filepath.Dir(filepath.Dir(stateDB))
+			targets, err := ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+			if err != nil {
+				return err
+			}
+			return WriteArchive(t.Context(), w, targets)
+		},
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stateDB := filepath.Join(t.TempDir(), "profile", "state.db")
 			require.NoError(t, os.MkdirAll(filepath.Dir(stateDB), 0o755))
 			table, idColumn, id := "sessions", "id", "database-only"
 			if tt.antigravity != "" {
+				require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(stateDB), "conversations"), 0o755))
 				stateDB = dbtest.SetAntigravityTitle(t, filepath.Dir(stateDB), "First")
 				table, idColumn, id = "conversation_summaries", "conversation_id", dbtest.AntigravityTitleID
 			} else {

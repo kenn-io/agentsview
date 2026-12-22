@@ -1605,10 +1605,15 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	for i := range 2 {
 		root := filepath.Join(remote.dir, fmt.Sprintf("root-%d", i))
 		require.NoError(t, os.MkdirAll(root, 0o755))
-		dbtest.SetAntigravityTitle(t, root, "Saved title")
+		home := root
+		if i == 0 {
+			home = filepath.Join(root, "home")
+			require.NoError(t, os.MkdirAll(home, 0o755))
+		}
+		dbtest.SetAntigravityTitle(t, home, "Saved title")
 		roots = append(roots, root)
 	}
-	dbtest.WriteAntigravityTitleTranscript(t, roots[0], "hello")
+	dbtest.WriteAntigravityTitleTranscript(t, filepath.Join(roots[0], "home"), "hello")
 	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: roots, parser.AgentClaude: {remote.dir}}
 	database, hs := newMirrorSync(t, remote, t.TempDir())
 	_, err := hs.Run(t.Context())
@@ -1623,9 +1628,20 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, new("Saved title"), session.SessionName)
+	journalWrites := 0
+	hs.runPrepare = func(ctx context.Context) (*PreparedRemote, error) {
+		return hs.prepare(ctx, func(prepared *PreparedRemote) {
+			replace := prepared.replaceJournal
+			prepared.replaceJournal = func(path string, journal MirrorChangeJournal) error {
+				journalWrites++
+				return replace(path, journal)
+			}
+		})
+	}
 	idle, err := hs.Run(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, SyncStats{}, idle)
+	assert.Zero(t, journalWrites)
 	remote.writeSession(t, "unrelated.jsonl", time.Now(), "unrelated provider")
 	var titleReads, archiveTitleReads atomic.Int64
 	ctx := parser.WithSharedContainerScanObserver(t.Context(), func() { titleReads.Add(1) })

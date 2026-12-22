@@ -36,7 +36,7 @@
   const PLOT_H = 160;
   const X_LABEL_H = 18;
   const MIN_Y_LABEL_W = 32;
-  const Y_LABEL_CHAR_W = 6;
+  const Y_LABEL_CHAR_W = 7;
   const Y_LABEL_GAP = 6;
   const RIGHT_PAD = 16;
   const TICK_TARGET = 4;
@@ -223,7 +223,7 @@
       for (const pt of points) {
         if (pt.values.total > maxY) maxY = pt.values.total;
       }
-      return { points, keys: ["total"], maxY: maxY || 1, labels };
+      return { points, keys: ["total"], maxY, labels };
     }
 
     // Keep visible shares up to the series limit, then group the remainder.
@@ -283,7 +283,7 @@
       if (stack > maxY) maxY = stack;
     }
 
-    return { points, keys, maxY: maxY || 1, labels };
+    return { points, keys, maxY, labels };
   }
 
   const seriesData = $derived(buildSeries(usage.timeSeriesSummary));
@@ -321,7 +321,7 @@
     maxY: number,
   ): { step: number; max: number } {
     if (!Number.isFinite(maxY) || maxY <= 0) {
-      return { step: 0.25, max: 1 };
+      return isTokenMode ? { step: 1, max: 1 } : { step: 10_000, max: 10_000 };
     }
     const rough = maxY / TICK_TARGET;
     const exp = Math.floor(Math.log10(rough));
@@ -500,6 +500,10 @@
   });
 
   function fmtCostYLabel(v: number): string {
+    if (scale.step < 10_000) {
+      const digits = Math.ceil(-Math.log10(scale.step / 1_000_000));
+      return formatMoney(moneyFromMicrodollars(v), { fractionDigits: digits });
+    }
     return formatMoney(moneyFromMicrodollars(v));
   }
 
@@ -875,7 +879,7 @@
               aria-pressed={inRange(cell.idx)}
               aria-label={m.usage_chart_day_label({
                 date: tooltipDateLabel(point.date),
-                value: fmtYLabel(cell.total),
+                value: fmtTooltipValue(cell.total),
               })}
               onmouseenter={(event: MouseEvent) => showDayTip(event, cell.idx)}
               onmouseleave={hideTip}

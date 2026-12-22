@@ -17,6 +17,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // DefaultContentSearchLimit and MaxContentSearchLimit bound result pages.
@@ -1538,54 +1539,8 @@ const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring,
 // fall back to the start of the body if case-folding cannot locate it) and
 // windows it.
 func (f ContentSearchFilter) substringSnippet(body string) string {
-	start, end, _ := CaseInsensitiveSpan(body, f.Pattern)
+	start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
 	return f.BuildSnippet(body, start, end)
-}
-
-// CaseInsensitiveSpan returns the byte range [start, end) that the first
-// case-insensitive occurrence of sub covers in s, and whether one exists;
-// a miss reports the start of s so callers can window from there.
-//
-// Both offsets index s directly: the search walks s rune by rune instead of
-// searching strings.ToLower(s), whose byte length can differ from s — the
-// Kelvin sign U+212A lowercases from three bytes to one, U+023A lowercases
-// from two bytes to three — which would shift the offset and, when ToLower
-// grows the prefix, push it past len(s) so the caller's slice panics.
-//
-// end comes from s for the same reason it cannot come from sub: those same
-// mappings make the matched bytes shorter or longer than sub, so start +
-// len(sub) can land inside a rune of s or past the end of the match. Snippet
-// windowing relies on the span being rune-aligned (see SnippetBounds, which
-// snaps only the padding edges), so every backend derives the end here.
-func CaseInsensitiveSpan(s, sub string) (int, int, bool) {
-	if sub == "" {
-		return 0, 0, true
-	}
-	for i := range s {
-		if end, ok := foldPrefixEnd(s, i, sub); ok {
-			return i, end, true
-		}
-	}
-	return 0, 0, false
-}
-
-// foldPrefixEnd reports whether s[i:] begins with sub under simple Unicode
-// lower-case folding and, when it does, the offset in s just past the match.
-// The two strings are compared rune by rune so a case mapping that changes
-// UTF-8 byte length cannot desynchronize the cursors, which is also what
-// leaves the returned end on a rune boundary of s.
-func foldPrefixEnd(s string, i int, sub string) (int, bool) {
-	for _, want := range sub {
-		if i >= len(s) {
-			return 0, false
-		}
-		got, size := utf8.DecodeRuneInString(s[i:])
-		if got != want && unicode.ToLower(got) != unicode.ToLower(want) {
-			return 0, false
-		}
-		i += size
-	}
-	return i, true
 }
 
 const maxRegexSQLLiterals = 8
@@ -1851,7 +1806,7 @@ func (db *DB) searchContentFTS(
 func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
 	start, end := FTSSnippetRange(f.Pattern, body)
 	if start == end && segmentedTerm != "" {
-		start, end, _ = CaseInsensitiveSpan(body, segmentedTerm)
+		start, end, _ = stringutil.CaseInsensitiveSpan(body, segmentedTerm)
 	}
 	return f.BuildSnippet(body, start, end)
 }
@@ -1882,7 +1837,7 @@ func FTSSnippetRange(pattern, body string) (int, int) {
 		return 0, 0
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool {
-		_, _, ok := CaseInsensitiveSpan(body, t.Term)
+		_, _, ok := stringutil.CaseInsensitiveSpan(body, t.Term)
 		return ok
 	})
 	if start, end, ok := firstFTSTermSpan(body, matched); ok {
@@ -1928,7 +1883,7 @@ func sqliteFTSTermHitsSQL(expr *FTSExpr) (string, []any) {
 // ftsPhraseSpan locates the de-quoted raw pattern in body.
 func ftsPhraseSpan(pattern, body string) (int, int, bool) {
 	if phrase := strings.Trim(pattern, "\""); phrase != "" {
-		return CaseInsensitiveSpan(body, phrase)
+		return stringutil.CaseInsensitiveSpan(body, phrase)
 	}
 	return 0, 0, false
 }
@@ -1960,11 +1915,11 @@ func firstFTSTermSpan(body string, terms []*FTSExpr) (int, int, bool) {
 // ftsTermSpan locates term in body, falling back to its first word so a phrase
 // the engine matched across punctuation still centers near the match.
 func ftsTermSpan(body, term string) (int, int, bool) {
-	if start, end, ok := CaseInsensitiveSpan(body, term); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, term); ok {
 		return start, end, true
 	}
 	if word := firstField(term); word != "" && word != term {
-		return CaseInsensitiveSpan(body, word)
+		return stringutil.CaseInsensitiveSpan(body, word)
 	}
 	return 0, 0, false
 }
@@ -1979,7 +1934,7 @@ func ftsTokenStartSpan(body, word string) (int, int, bool) {
 	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 	found, foundStart, foundEnd := false, 0, 0
 	for off := 0; off < len(body); {
-		start, end, ok := CaseInsensitiveSpan(body[off:], word)
+		start, end, ok := stringutil.CaseInsensitiveSpan(body[off:], word)
 		if !ok {
 			break
 		}

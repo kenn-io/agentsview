@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/signals"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -275,4 +277,22 @@ func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
 	require.Len(t, res.Files, 2)
 	assert.Equal(t, "aaa.go", res.Files[0].FilePath, "later call_index file first")
 	assert.Equal(t, "zzz.go", res.Files[1].FilePath)
+}
+
+func TestRecentFileActivityFingerprint(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "proj", "s1", 1, 0, "a.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET tool_use_id = 'same', input_json = CASE WHEN message_id = (SELECT id FROM messages WHERE session_id = 's1' AND ordinal = 1) THEN '{"text":"one"}' ELSE '{"text":"two"}' END`)
+	require.NoError(t, err)
+	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	require.Len(t, res.Files[0].Calls, 2)
+	calls := res.Files[0].Calls
+	assert.Equal(t, "same", calls[0].ToolUseID)
+	assert.Equal(t, calls[0].ToolUseID, calls[1].ToolUseID)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[0].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
+	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }

@@ -179,33 +179,24 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       return;
     }
 
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (router.route !== "sessions") return;
+      const target = resolveArrowTarget(
+        document.activeElement,
+        getSessionListElement(),
+        lastArrowInteraction,
+      );
+      if (target === "none" || !sessions.activeSessionId) return;
+      e.preventDefault();
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      if (target === "sessionList") navigateRegisteredSessionList(delta);
+      else opts.navigateMessage(delta);
+      return;
+    }
+
     const keyActions: Record<string, () => void> = {
       j: () => opts.navigateMessage(1),
-      ArrowDown: () => {
-        const target = resolveArrowTarget(
-          document.activeElement,
-          getSessionListElement(),
-          lastArrowInteraction,
-        );
-        if (target === "sessionList") {
-          navigateRegisteredSessionList(1);
-        } else if (target === "message") {
-          opts.navigateMessage(1);
-        }
-      },
       k: () => opts.navigateMessage(-1),
-      ArrowUp: () => {
-        const target = resolveArrowTarget(
-          document.activeElement,
-          getSessionListElement(),
-          lastArrowInteraction,
-        );
-        if (target === "sessionList") {
-          navigateRegisteredSessionList(-1);
-        } else if (target === "message") {
-          opts.navigateMessage(-1);
-        }
-      },
       "]": () => {
         sessions.navigateSession(1, starredSessionFilter());
       },

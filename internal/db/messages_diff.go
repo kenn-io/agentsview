@@ -618,13 +618,14 @@ func CompletesText(stored, incoming string) bool {
 }
 
 // CompletesStoredText reports whether incoming completes the stored text of
-// the same message: its text completes the stored text (CompletesText), or
-// it replaces an earlier rendering of the same source message whose text
-// (PriorContent) equals or extends the stored text.
+// the same message, including earlier ChatGPT renderings that retained
+// component markup or normalized punctuation inside code fences.
 func CompletesStoredText(stored string, incoming Message) bool {
+	n := parser.NormalizeUnicode(incoming.Content)
 	return CompletesText(stored, incoming.Content) ||
 		stored != "" && stored != incoming.Content &&
-			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent))
+			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
+				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))
 }
 
 func messagePinIdentityStable(

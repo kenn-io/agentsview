@@ -14,8 +14,8 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
-	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/kit/httpretry"
 )
 
 const defaultBaseURL = "https://api.cursor.com"
@@ -401,12 +401,8 @@ func retryCursorRequest[T any](ctx context.Context, c *Client, lastRequest *time
 		if !ok || !statusErr.retryable() {
 			return zero, backoff.Permanent(err)
 		}
-		delay, parseErr := httputil.ParseRetryAfter(statusErr.retryAfter)
-		if errors.Is(parseErr, httputil.ErrRetryAfterRange) {
-			return zero, backoff.RetryAfter(maxRetryDelay, err)
-		}
-		if parseErr == nil {
-			return zero, backoff.RetryAfter(min(delay, maxRetryDelay), err)
+		if delay, ok := httpretry.ParseRetryAfter(statusErr.retryAfter, time.Now(), maxRetryDelay); ok {
+			return zero, backoff.RetryAfter(delay, err)
 		}
 		return zero, err
 	},

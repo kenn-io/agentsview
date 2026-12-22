@@ -84,10 +84,10 @@ export function bashCommandText(params: Params): string | null {
   return paramText(cmd);
 }
 
-function capLines(text: string): string {
+function capLines(text: string, limit: number): string {
   const lines = text.split("\n");
-  if (lines.length <= MAX_DIFF_LINES) return text;
-  return lines.slice(0, MAX_DIFF_LINES).join("\n") + `\n... (${lines.length} lines total)`;
+  if (lines.length <= limit) return text;
+  return lines.slice(0, limit).join("\n") + `\n... (${lines.length} lines total)`;
 }
 
 /** Extract metadata tags for common tool types.
@@ -210,14 +210,24 @@ function visibleParamLines(params: Params, excluded = new Set<string>()): string
   return lines;
 }
 
+export function editLines(text: string): string[] {
+  if (text === "") return [];
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return body.split("\n");
+}
+
 /** Generate displayable content from input params when
  *  the regex-captured content is empty. */
-export function generateFallbackContent(toolName: string, params: Params): string | null {
+export function generateFallbackContent(
+  toolName: string,
+  params: Params,
+  limit = MAX_DIFF_LINES,
+): string | null {
   if (toolName === "Task" || toolName === "Agent") return null;
   if (toolName === "Bash" || toolName === "run_command") {
     // Only the command; extractToolParamMeta shows the other parameters.
     const cmd = bashCommandText(params);
-    if (cmd != null) return capLines(cmd);
+    if (cmd != null) return capLines(cmd, limit);
   }
   const isEdit = toolName === "Edit" || params.command === "strReplace";
   if (isEdit) {
@@ -229,34 +239,31 @@ export function generateFallbackContent(toolName: string, params: Params): strin
     const diffText = params.diff;
     if (!lines.length && typeof diffText === "string" && diffText) {
       const diffLines = diffText.split("\n");
-      if (diffLines.length > MAX_DIFF_LINES) {
-        return (
-          diffLines.slice(0, MAX_DIFF_LINES).join("\n") + `\n... (${diffLines.length} lines total)`
-        );
+      if (diffLines.length > limit) {
+        return diffLines.slice(0, limit).join("\n") + `\n... (${diffLines.length} lines total)`;
       }
       return diffText;
     }
     const patchText = params.patch ?? params.patch_text ?? params.patchText;
     if (!lines.length && typeof patchText === "string" && patchText) {
       const patchLines = patchText.split("\n");
-      if (patchLines.length > MAX_DIFF_LINES) {
-        return (
-          patchLines.slice(0, MAX_DIFF_LINES).join("\n") +
-          `\n... (${patchLines.length} lines total)`
-        );
+      if (patchLines.length > limit) {
+        return patchLines.slice(0, limit).join("\n") + `\n... (${patchLines.length} lines total)`;
       }
       return patchText;
     }
     if (oldStr != null || newStr != null) {
       const oldText = paramText(oldStr ?? "");
       const newText = paramText(newStr ?? "");
-      const oldLines = oldText.split("\n");
-      const newLines = newText.split("\n");
-      lines.push(`@@ -1,${oldLines.length} +1,${newLines.length} @@`);
+      const oldLines = editLines(oldText);
+      const newLines = editLines(newText);
+      lines.push(
+        `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
+      );
       for (const l of oldLines) lines.push(`-${l}`);
       for (const l of newLines) lines.push(`+${l}`);
-      if (lines.length > MAX_DIFF_LINES) {
-        lines.length = MAX_DIFF_LINES;
+      if (lines.length > limit) {
+        lines.length = limit;
         lines.push(`... (${oldLines.length + newLines.length} lines total)`);
       }
     }
@@ -306,8 +313,8 @@ export function generateFallbackContent(toolName: string, params: Params): strin
       const text = paramText(params.content);
       if (!text) return "(empty file)";
       const allLines = text.split("\n");
-      const capped = allLines.length > MAX_DIFF_LINES;
-      const show = capped ? allLines.slice(0, MAX_DIFF_LINES) : allLines;
+      const capped = allLines.length > limit;
+      const show = capped ? allLines.slice(0, limit) : allLines;
       const header = `@@ -0,0 +1,${allLines.length} @@\n`;
       const body = show.map((l) => `+${l}`).join("\n");
       const suffix = capped ? `\n... (${allLines.length} lines total)` : "";
@@ -317,8 +324,8 @@ export function generateFallbackContent(toolName: string, params: Params): strin
   const lines = visibleParamLines(params);
   if (!lines.length) return null;
   const allLines = lines.join("\n").split("\n");
-  if (allLines.length > MAX_DIFF_LINES) {
-    return allLines.slice(0, MAX_DIFF_LINES).join("\n") + `\n... (${allLines.length} lines total)`;
+  if (allLines.length > limit) {
+    return allLines.slice(0, limit).join("\n") + `\n... (${allLines.length} lines total)`;
   }
   return lines.join("\n");
 }
@@ -345,10 +352,12 @@ function copyTextFor(name: string, params: Params): string | null {
     const oldStr = params.old_string ?? params.old_str ?? params.oldString ?? params.oldStr;
     const newStr = params.new_string ?? params.new_str ?? params.newString ?? params.newStr;
     if (oldStr != null || newStr != null) {
-      const oldLines = paramText(oldStr ?? "").split("\n");
-      const newLines = paramText(newStr ?? "").split("\n");
+      const oldText = paramText(oldStr ?? "");
+      const newText = paramText(newStr ?? "");
+      const oldLines = editLines(oldText);
+      const newLines = editLines(newText);
       return [
-        `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+        `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
         ...oldLines.map((line) => `-${line}`),
         ...newLines.map((line) => `+${line}`),
       ].join("\n");

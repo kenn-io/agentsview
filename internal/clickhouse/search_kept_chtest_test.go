@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -13,6 +14,26 @@ import (
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/docbank/document/ocr"
 )
+
+func TestSearchRejectsOldDiskPage(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	s, syncer, _ := newPushedStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.openActivityReportDisk(syncer.target))
+	snapshot, err := s.withPartsSnapshot(ctx)
+	require.NoError(t, err)
+	version, ok, err := s.usageRowsVersion(snapshot, []string{"sessions", "messages", "image_text"}, "")
+	require.NoError(t, err)
+	require.True(t, ok)
+	f := db.SearchFilter{Query: "alpha", Limit: db.DefaultSearchLimit}
+	old, err := json.Marshal(db.SearchPage{Results: []db.SearchResult{{SessionID: "old"}}})
+	require.NoError(t, err)
+	require.True(t, s.usageDisk.Put("search|"+f.Slot(), version, old))
+	page, err := s.Search(ctx, f)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Results)
+	require.NotEqual(t, "old", page.Results[0].SessionID)
+}
 
 func restartSearchTestMerges(t *testing.T, s *Store, tables ...string) {
 	t.Helper()
