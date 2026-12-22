@@ -3289,3 +3289,33 @@ func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
 	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
 	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
 }
+
+func TestGetSessionStats_CacheEconomicsSharedResponse(t *testing.T) {
+	d := testDB(t)
+	const model = "claude-opus-4-7"
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"), CacheReadPerMTok: money.MustParseDollars("1"),
+	}}))
+	for _, f := range []sessionFixture{
+		{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"},
+		{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)},
+	} {
+		insertSessionFixture(t, d, f)
+		m := asstMsg(f.id, 1, "reply")
+		m.Timestamp = ""
+		m.Model, m.ClaudeMessageID, m.ClaudeRequestID = model, "msg_shared", "req_shared"
+		m.TokenUsage = jsontext.Value(`{"input_tokens":100,"output_tokens":1}`)
+		if f.id == "parent" {
+			m.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":2}`)
+		}
+		require.NoError(t, d.InsertMessages(t.Context(), []Message{m}))
+	}
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce)
+	assert.Equal(t, int64(1900), ce.DollarsSpent.Microdollars)
+	assert.Equal(t, int64(8100), ce.DollarsSavedVsUncached.Microdollars)
+	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
+	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[3].Count)
+}

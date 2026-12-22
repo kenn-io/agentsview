@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -133,7 +134,7 @@ func (db *DB) GetSessionStats(
 
 	computeAgentPortfolio(stats, rowsWithSubagents, rows)
 
-	if err := computeCacheEconomics(stats, sessionIDsAll, sessionIDs, facts); err != nil {
+	if err := computeCacheEconomics(ctx, stats, sessionIDsAll, sessionIDs, facts); err != nil {
 		return nil, fmt.Errorf(
 			"computing cache economics: %w", err,
 		)
@@ -1005,17 +1006,42 @@ func pickPrimaryAgent(bySessions map[string]int) string {
 	return best
 }
 
-// sessionCacheTotals accumulates the denominator tokens (input +
-// cache_read + cache_creation) that drive the per-session ratio, plus
-// the dollar figures for one session. Output tokens don't feed the
-// ratio and are baked directly into the dollar figures as they're
-// priced, so they're intentionally not kept on the struct.
+// Keep identified responses separate until the report's session set is known.
+// A cached session can appear with or without another copy of its responses.
 type sessionCacheTotals struct {
-	inputTok     int64
-	cacheCreateT int64
-	cacheReadT   int64
-	dollarsSpent money.Money
-	dollarsSaved money.Money // saving against the workload never caching
+	anonymous         cacheContribution
+	responses         []cacheResponse
+	read, denominator int64
+}
+
+type cacheContribution struct {
+	read, denominator int64
+	spent, saved      money.Money
+}
+
+type cacheResponse struct {
+	sessionID        string
+	identity         activity.UsageIdentity
+	timestamp        string
+	ordinal          int64
+	output, searches int
+	reported         bool
+	cacheContribution
+}
+
+func (c *cacheContribution) add(row cacheContribution) error {
+	var err error
+	c.spent, err = money.Add(c.spent, row.spent)
+	if err != nil {
+		return fmt.Errorf("summing cache spending: %w", err)
+	}
+	c.saved, err = money.Add(c.saved, row.saved)
+	if err != nil {
+		return fmt.Errorf("summing cache savings: %w", err)
+	}
+	c.read += row.read
+	c.denominator += row.denominator
+	return nil
 }
 
 // computeCacheEconomics includes subagents in totals but only roots in
@@ -1036,65 +1062,77 @@ type sessionCacheTotals struct {
 // rate (the counterfactual where the workload never cached). A missing
 // pricing row zeroes out that model's contribution — the same
 // graceful-degrade behaviour as GetDailyUsage.
-func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts sessionStatsFactsByID) error {
+func computeCacheEconomics(ctx context.Context, stats *SessionStats, ids, rootIDs []string, facts sessionStatsFactsByID) error {
 	ce := &StatsCacheEconomics{
 		CacheHitRatio: CacheHitRatioDistribution{
 			Buckets: buildCacheHitRatioBuckets(),
 		},
 	}
-	var (
-		hasUsage       bool
-		cacheReadSum   int64
-		denominatorSum int64
-		dollarsSpent   money.Money
-		dollarsSaved   money.Money
-		err            error
-	)
-	// Keep summation in session-ID order for deterministic results.
+	var total cacheContribution
+	var responses []*cacheResponse
+	var hasUsage bool
 	sort.Strings(ids)
 	for _, id := range ids {
-		totals := facts.session(id).cache
-		if totals == nil {
+		session := facts.session(id).cache
+		if session == nil {
 			continue
 		}
 		hasUsage = true
-		denom := totals.inputTok + totals.cacheReadT +
-			totals.cacheCreateT
-		dollarsSpent, err = money.Add(dollarsSpent, totals.dollarsSpent)
-		if err != nil {
-			return fmt.Errorf("summing cache spending: %w", err)
+		if err := total.add(session.anonymous); err != nil {
+			return err
 		}
-		dollarsSaved, err = money.Add(dollarsSaved, totals.dollarsSaved)
-		if err != nil {
-			return fmt.Errorf("summing cache savings: %w", err)
+		for i := range session.responses {
+			responses = append(responses, &session.responses[i])
 		}
-		if denom <= 0 {
-			continue
+		if _, root := slices.BinarySearch(rootIDs, id); root && session.denominator > 0 {
+			addBucket(ce.CacheHitRatio.Buckets, cacheHitRatioEdges, float64(session.read)/float64(session.denominator))
 		}
-		cacheReadSum += totals.cacheReadT
-		denominatorSum += denom
-		if _, root := slices.BinarySearch(rootIDs, id); !root {
-			continue
-		}
-		ratio := float64(totals.cacheReadT) / float64(denom)
-		addBucket(ce.CacheHitRatio.Buckets,
-			cacheHitRatioEdges, ratio)
 	}
 	if !hasUsage {
 		return nil
 	}
-	if denominatorSum > 0 {
-		ce.CacheHitRatio.Overall =
-			float64(cacheReadSum) / float64(denominatorSum)
+	// Daily usage takes the first source UUID in timestamp, session, ordinal order.
+	// Sessions and ordinals are already sorted, so preserve ties.
+	sort.SliceStable(responses, func(i, j int) bool { return responses[i].timestamp < responses[j].timestamp })
+	rows := make([]activity.UsageRow, len(responses))
+	for i, r := range responses {
+		rows[i] = activity.UsageRow{
+			SessionID: r.sessionID, Timestamp: r.timestamp, MessageOrdinal: r.ordinal,
+			OutputTokens: r.output, WebSearchRequests: r.searches,
+			ClaudeMessageID: r.identity.ClaudeMessageID, ClaudeRequestID: r.identity.ClaudeRequestID,
+		}
 	}
-	ce.DollarsSpent = dollarsSpent
+	mask, _, searches, err := activity.ClaudeSnapshotSurvivorSelectionContext(ctx, rows)
+	if err != nil {
+		return err
+	}
+	seen := make(map[activity.UsageDedupToken]struct{})
+	for i, r := range responses {
+		if !mask[i] || !activity.KeepSessionUsageRow(seen, r.identity) {
+			continue
+		}
+		contribution := r.cacheContribution
+		if !r.reported && searches[i] > r.searches {
+			contribution.spent, err = export.AddWebSearchFee(contribution.spent, searches[i]-r.searches)
+			if err != nil {
+				return err
+			}
+		}
+		if err := total.add(contribution); err != nil {
+			return err
+		}
+	}
+	if total.denominator > 0 {
+		ce.CacheHitRatio.Overall = float64(total.read) / float64(total.denominator)
+	}
+	ce.DollarsSpent = total.spent
 	// Negative savings are a legitimate outcome for write-heavy
 	// workloads where cache_creation premiums outweigh cache_read
 	// discounts. The existing usage views (internal/db/usage.go,
 	// frontend/src/lib/utils/usageSavings.ts) surface that "costlier
 	// than uncached" state directly, so do not clamp it away here —
 	// hiding it would mask real cache-efficiency regressions.
-	ce.DollarsSavedVsUncached = dollarsSaved
+	ce.DollarsSavedVsUncached = total.saved
 
 	stats.CacheEconomics = ce
 	return nil
@@ -1122,34 +1160,29 @@ func accumulateCacheTotals(
 	perSession map[string]*sessionCacheTotals,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	// ORDER BY (session_id, ordinal) so floating-point sums are
-	// reproducible across runs: SQLite is free to return rows in any
-	// physical order otherwise, and (a+b)+c != a+(b+c) in IEEE 754.
-	// The cross-session fold in computeCacheEconomics already sorts
-	// session IDs; the per-message order completes the determinism
-	// chain so golden tests stay byte-stable.
-	q := `SELECT session_id, model, provider_id, token_usage,
-			COALESCE(timestamp, '')
-		FROM messages
-		WHERE session_id IN ` + ph + `
-			AND token_usage != ''
-			AND model != ''
-			AND model != '<synthetic>'
-		ORDER BY session_id, ordinal`
+	q := `SELECT m.session_id, m.model, m.provider_id, m.token_usage,
+			COALESCE(m.timestamp, ''), m.ordinal, s.agent, m.claude_message_id, m.claude_request_id, m.source_uuid
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE m.session_id IN ` + ph + `
+		AND m.token_usage != '' AND m.model != '' AND m.model != '<synthetic>'
+		ORDER BY m.session_id, m.ordinal`
 	sqlRows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying cache tokens: %w", err)
 	}
 	defer sqlRows.Close()
 	for sqlRows.Next() {
-		var sessionID, model, providerID, tokenJSON, timestamp string
+		var model, providerID, tokenJSON string
+		var r cacheResponse
+		r.identity.UsageSource = "message"
 		if err := sqlRows.Scan(
-			&sessionID, &model, &providerID, &tokenJSON, &timestamp,
+			&r.sessionID, &model, &providerID, &tokenJSON, &r.timestamp, &r.ordinal,
+			&r.identity.Agent, &r.identity.ClaudeMessageID, &r.identity.ClaudeRequestID, &r.identity.SourceUUID,
 		); err != nil {
 			return fmt.Errorf("scanning cache tokens: %w", err)
 		}
 		if err := addMessageToCacheTotals(
-			perSession, sessionID, model, providerID, tokenJSON, timestamp,
+			perSession, r, model, providerID, tokenJSON,
 			pricing,
 		); err != nil {
 			return err
@@ -1164,40 +1197,38 @@ func accumulateCacheTotals(
 // same way GetDailyUsage does.
 func addMessageToCacheTotals(
 	perSession map[string]*sessionCacheTotals,
-	sessionID, model, providerID, tokenJSON, timestamp string,
+	r cacheResponse, model, providerID, tokenJSON string,
 	pricing *export.PricingResolver,
 ) error {
 	fact, ok := usagefacts.FromMessage(usagefacts.MessageInput{
-		Role: "assistant", Timestamp: timestamp, Model: model,
+		Role: "assistant", Timestamp: r.timestamp, Model: model,
 		ProviderID: providerID, TokenUsage: tokenJSON,
 	})
 	if !ok {
 		return nil
 	}
-	totals, ok := perSession[sessionID]
+	totals, ok := perSession[r.sessionID]
 	if !ok {
 		totals = &sessionCacheTotals{}
-		perSession[sessionID] = totals
+		perSession[r.sessionID] = totals
 	}
-	totals.inputTok += fact.InputTokens
-	totals.cacheCreateT += fact.CacheCreationTokens
-	totals.cacheReadT += fact.CacheReadTokens
-
 	priced, err := priceUsageFact(usagePriceInput{
-		Fact: fact, Timestamp: timestamp, ReportedModel: model,
+		Fact: fact, Timestamp: r.timestamp, ReportedModel: model,
 		ProviderID: providerID,
 	}, pricing)
 	if err != nil {
 		return fmt.Errorf("pricing cache usage for model %q: %w", model, err)
 	}
-	totals.dollarsSpent, err = money.Add(totals.dollarsSpent, priced.Cost)
-	if err != nil {
-		return fmt.Errorf("summing cache usage for model %q: %w", model, err)
+	r.read = fact.CacheReadTokens
+	r.denominator = fact.InputTokens + fact.CacheCreationTokens + r.read
+	r.spent, r.saved = priced.Cost, priced.Savings
+	totals.read += r.read
+	totals.denominator += r.denominator
+	if _, ok := activity.SessionUsageDedupTokenForRow(r.identity); !ok {
+		return totals.anonymous.add(r.cacheContribution)
 	}
-	totals.dollarsSaved, err = money.Add(totals.dollarsSaved, priced.Savings)
-	if err != nil {
-		return fmt.Errorf("summing cache savings for model %q: %w", model, err)
-	}
+	r.output, r.searches, r.reported = int(fact.OutputTokens), int(fact.WebSearchRequests), priced.Reported != 0
+	totals.responses = append(totals.responses, r)
 	return nil
 }
 

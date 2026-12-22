@@ -43,6 +43,12 @@ func (f *sessionStatsFacts) size() int64 {
 	size := int64(unsafe.Sizeof(*f)+unsafe.Sizeof(f)) + 3*64 + int64(len(f.id))
 	size += int64(cap(f.velocity.turnCycles)+cap(f.velocity.firstResponses)) * 8
 	size += int64(unsafe.Sizeof(sessionCacheTotals{}))
+	if f.cache != nil {
+		size += int64(cap(f.cache.responses)) * int64(unsafe.Sizeof(cacheResponse{}))
+		for _, r := range f.cache.responses {
+			size += int64(len(r.sessionID) + len(r.timestamp) + len(r.identity.Agent) + len(r.identity.ClaudeMessageID) + len(r.identity.ClaudeRequestID) + len(r.identity.SourceUUID))
+		}
+	}
 	for key := range f.tools {
 		size += int64(len(key) + 64)
 	}
