@@ -474,9 +474,7 @@ func upsertChatGPTConversation(
 	if result.ChatGPTUnvoiced != nil {
 		// Recovering voice replies replaces the stored rows, so carry over
 		// images this export no longer includes.
-		keepChatGPTImages(result.Messages, archived)
-		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
-		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
+		keepChatGPTResultImages(result, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
