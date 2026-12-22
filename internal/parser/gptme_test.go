@@ -39,7 +39,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 	assert.Contains(t, sess.FirstMessage, "hello world")
 
 	// Expect: user, assistant, visible tool output, user, assistant, visible tool output
-	// System message is skipped.
+	// The pinned prompt is skipped.
 	require.Len(t, msgs, 6)
 
 	user0 := msgs[0]
@@ -245,4 +245,41 @@ func TestGptmeExactCostEvent(t *testing.T) {
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.Equal(t, 150, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
+}
+
+func TestGptmeSystemOutput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, log string
+		want      []string
+	}{
+		{"command", `{"role":"user","content":"run tests"}
+{"role":"assistant","content":"pytest"}
+{"role":"system","content":"3 passed"}
+{"role":"assistant","content":"done"}`, []string{"run tests", "pytest", "3 passed", "done"}},
+		{"consecutive", `{"role":"user","content":"run jobs"}
+{"role":"system","content":"first"}
+{"role":"system","content":"second"}`, []string{"run jobs", "first", "second"}},
+		{"shell", `{"role":"user","content":"/shell ls"}
+{"role":"system","content":"hello.py"}`, []string{"/shell ls", "hello.py"}},
+		{"injected", `{"role":"system","content":"prompt","pinned":true}
+{"role":"user","content":"hi"}
+{"role":"system","content":"context","hide":true}
+{"role":"system","content":"status","ui_only":true}`, []string{"hi"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "conversation.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(tc.log), 0o600))
+			_, msgs, _, err := new(gptmeProvider).parseSession(t.Context(), path, "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, len(tc.want))
+			for i, content := range tc.want {
+				assert.Equal(t, content, msgs[i].Content)
+			}
+			if tc.name == "command" {
+				assert.Equal(t, RoleAssistant, msgs[2].Role)
+				assert.Equal(t, SourceSubtypeToolResult, msgs[2].SourceSubtype)
+			}
+		})
+	}
 }

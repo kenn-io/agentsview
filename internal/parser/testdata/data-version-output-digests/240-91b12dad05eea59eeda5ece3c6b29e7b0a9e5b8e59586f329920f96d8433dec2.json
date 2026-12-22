@@ -1,0 +1,9 @@
+{
+  "version": 240,
+  "digest": "91b12dad05eea59eeda5ece3c6b29e7b0a9e5b8e59586f329920f96d8433dec2",
+  "providers": {
+    "gptme": {
+      "2026-06-13-shell-output/conversation.jsonl": "ed8642f7d75d69a16a6023547662aa744551cbb6259953bf87ba65c0ba0f5747"
+    }
+  }
+}
