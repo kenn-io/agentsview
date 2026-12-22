@@ -652,11 +652,14 @@ describe("AnalyticsPage sidebar controls", () => {
 
 describe("AnalyticsPage refresh behavior", () => {
   it("preserves an end-only session filter on refresh", async () => {
-    vi.stubGlobal("ResizeObserver", class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     const to = "2026-12-10";
