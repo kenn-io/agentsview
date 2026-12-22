@@ -39,16 +39,16 @@ export interface SessionGroup {
   endedAt: string | null;
 }
 
-function latestTime(a: string | null, b: string | null): string | null {
+function maxString(a: string | null, b: string | null): string | null {
   if (a == null) return b;
   if (b == null) return a;
-  return Date.parse(a) > Date.parse(b) ? a : b;
+  return a > b ? a : b;
 }
 
-function earliestTime(a: string | null, b: string | null): string | null {
+function minString(a: string | null, b: string | null): string | null {
   if (a == null) return b;
   if (b == null) return a;
-  return Date.parse(a) < Date.parse(b) ? a : b;
+  return a < b ? a : b;
 }
 
 /**
@@ -151,8 +151,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
 
       group.sessions.push(s);
       group.totalMessages += s.message_count;
-      group.startedAt = earliestTime(group.startedAt, s.started_at);
-      group.endedAt = latestTime(group.endedAt, s.ended_at);
+      group.startedAt = minString(group.startedAt, s.started_at);
+      group.endedAt = maxString(group.endedAt, s.ended_at);
     }
   }
 
@@ -218,8 +218,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
       for (const s of orphan.group.sessions) {
         target.sessions.push(s);
         target.totalMessages += s.message_count;
-        target.startedAt = earliestTime(target.startedAt, s.started_at);
-        target.endedAt = latestTime(target.endedAt, s.ended_at);
+        target.startedAt = minString(target.startedAt, s.started_at);
+        target.endedAt = maxString(target.endedAt, s.ended_at);
       }
       keysToRemove.add(orphan.key);
     }
@@ -246,8 +246,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
       for (const s of src.sessions) {
         target.sessions.push(s);
         target.totalMessages += s.message_count;
-        target.startedAt = earliestTime(target.startedAt, s.started_at);
-        target.endedAt = latestTime(target.endedAt, s.ended_at);
+        target.startedAt = minString(target.startedAt, s.started_at);
+        target.endedAt = maxString(target.endedAt, s.ended_at);
       }
       keysToRemove.add(keys[i]!);
     }

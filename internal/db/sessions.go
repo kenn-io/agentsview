@@ -893,7 +893,6 @@ func (db *DB) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, db.getReader(), f, dialect, total)
-
 	page := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
 	if err := LoadSessionModels(ctx, db.getReader(), dialect, page.Sessions); err != nil {
 		return SessionPage{}, err
