@@ -463,8 +463,12 @@ func hasWordBoundaries(text []byte, start, end int) bool {
 		(end == len(text) || !joinsTrendWord(text, end))
 }
 
+func isTrendCombiningMark(r rune) bool {
+	return r != '\u20e3' && unicode.IsMark(r) // A keycap turns a digit into a symbol.
+}
+
 func joinsTrendWord(text []byte, at int) bool {
-	left, _ := utf8.DecodeLastRune(bytes.TrimRightFunc(text[:at], unicode.IsMark))
+	left, _ := utf8.DecodeLastRune(bytes.TrimRightFunc(text[:at], isTrendCombiningMark))
 	right, _ := utf8.DecodeRune(text[at:])
 	return isTrendWordRune(left) && isTrendWordRune(right)
 }
@@ -473,7 +477,7 @@ func isTrendWordRune(r rune) bool {
 	if r < utf8.RuneSelf {
 		return syntax.IsWordChar(r)
 	}
-	return unicode.IsDigit(r) || (unicode.IsLetter(r) || unicode.IsMark(r)) &&
+	return unicode.IsDigit(r) || (unicode.IsLetter(r) || isTrendCombiningMark(r)) &&
 		!strings.ContainsRune("ーｰﾞﾟ", r) && !unicode.In(r,
 		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Bopomofo,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
