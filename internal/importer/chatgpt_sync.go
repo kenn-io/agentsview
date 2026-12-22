@@ -413,7 +413,7 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			continue
 		}
 		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		if comparison == parser.NormalizeUnicode(message.Content) {
+		if comparison != stored.Content && comparison == parser.NormalizeUnicode(message.Content) {
 			message.Content = stored.Content
 			message.ContentLength = len(message.Content)
 		} else if comparison == message.Content || db.IsTextExtension(comparison, message.Content) {

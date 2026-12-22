@@ -2874,4 +2874,13 @@ func TestChatGPTLegacyFencedImages(t *testing.T) {
 		assert.Equal(t, stored.Content, msgs[0].Content)
 		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
 	})
+	t.Run("sync without saved image", func(t *testing.T) {
+		archived := in
+		archived.Content = "[image unavailable]\n```\n\"text\"\n```"
+		archived.ContentLength = len(archived.Content)
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: in.Content, ContentLength: in.ContentLength}}
+		keepChatGPTImages(msgs, []db.Message{archived})
+		assert.Equal(t, in.Content, msgs[0].Content)
+		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
+	})
 }
