@@ -1037,18 +1037,16 @@ func coordinateLocalSync(
 	if err != nil {
 		return didResync, stats, err
 	}
-	if stats.Aborted && !fallbackOnAbort {
+	if stats.Aborted {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return didResync, stats, ctxErr
 		}
 		return didResync, stats, unifiedRebuildAbortError(stats.Warnings)
 	}
-	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
-	}
+	incomplete := stats.ProcessingError(true)
 	archiveStats, err := attached.Drain(ctx, progress)
 	stats.Merge(archiveStats)
-	return didResync, stats, err
+	return didResync, stats, errors.Join(incomplete, err)
 }
 
 func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {

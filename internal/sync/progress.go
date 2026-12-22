@@ -740,17 +740,26 @@ func (s *SyncStats) AbortCause() string {
 	return s.abortCause
 }
 
+// ProcessingError reports unfinished local work before attached archive stats are merged.
+func (s *SyncStats) ProcessingError(allowRetry bool) error {
+	if s.ProcessingComplete() || (allowRetry && s.ProcessingCompleteOrRetrying()) {
+		return nil
+	}
+	return fmt.Errorf("local sync processing incomplete: %s", s.IncompleteCause())
+}
+
 // IncompleteCause describes the unfinished work of a pass that completed
 // without an error but did not process every source.
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
-	if s.Failed > 0 {
-		parts = append(parts, withFileFailure(s.FileFailure, countNoun(s.Failed, "session file", "session files")+" could not be read"))
+	listingFailures := s.providerFailures - s.providerProcessingFailures
+	if unread := s.Failed - listingFailures; unread > 0 {
+		parts = append(parts, countNoun(unread, "session file", "session files")+" could not be read")
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
 	}
-	if listingFailures := s.providerFailures - s.providerProcessingFailures; listingFailures > 0 {
+	if listingFailures > 0 {
 		part := countNoun(listingFailures, "agent", "agents") + " could not list their session files"
 		if len(s.providerFailureDetails) > 0 {
 			part += ": " + strings.Join(s.providerFailureDetails, "; ") + formatDisabledAgentsHint(s.providerFailureAgents)

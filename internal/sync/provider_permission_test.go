@@ -117,6 +117,7 @@ func TestNonPermissionProviderDiscoveryFailureNamesProvider(t *testing.T) {
 	assert.False(t, stats.ProcessingComplete())
 
 	incomplete := stats.IncompleteCause()
+	assert.NotContains(t, incomplete, "session file could not be read")
 	assert.Contains(t, incomplete, "1 agent could not list their session files")
 	assert.Contains(t, incomplete, "warp")
 	assert.Contains(t, incomplete, "database disk image is malformed")

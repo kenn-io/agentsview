@@ -405,7 +405,7 @@ func (l *archiveSyncLane) archiveRebuilt(ctx context.Context) (bool, error) {
 // syncAll runs a periodic sync after the archive is ready.
 func (l *archiveSyncLane) syncAll(ctx context.Context) {
 	stats := l.engine.SyncAll(ctx, nil)
-	if stats.ProcessingComplete() && l.archiveSources != nil {
+	if !stats.Aborted && l.archiveSources != nil {
 		archiveStats, err := l.archiveSources.DrainScheduled(ctx)
 		stats.Merge(archiveStats)
 		if err != nil && ctx.Err() == nil {

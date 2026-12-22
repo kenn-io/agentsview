@@ -603,14 +603,14 @@ func (s *Server) syncForPush(
 		if err != nil {
 			return forceFull, nil, err
 		}
+		_, err = s.finishLocalSync(ctx, engine, stats, nil, true)
 		if stats.ProcessingComplete() {
-			_, err = s.finishLocalSync(ctx, engine, stats, nil, true)
 			return forceFull, nil, err
 		}
 		// Local sync owns retries for failed sources. An unscoped push must
 		// still report its own outcome, so the client does not repeat a
 		// completed copy or lose row-level errors from its result.
-		incomplete := requireProcessingComplete(stats)
+		incomplete = err
 		if !currentArchive || local.NeedsResync() {
 			return false, nil, incomplete
 		}

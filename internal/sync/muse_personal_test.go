@@ -119,6 +119,10 @@ func TestMusePersonalPartialDiscoverySyncsHealthySourcesWithoutTombstones(t *tes
 	require.NoError(t, os.WriteFile(healthyPath, []byte(healthyHeader+musePersonalSyncItem(0, `{"type":"message","role":"user","text":"healthy"}`)), 0o600))
 
 	syncStats := engine.SyncAll(ctx, nil)
+	files, err := engine.parseDiffProviderSources(ctx, parser.AgentMusePersonal)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, healthyPath, files[0].Path)
 	assert.Positive(t, syncStats.Failed, "partial discovery must report the unfinished header")
 	healthy, err := database.GetSessionFull(ctx, "muse-personal:"+healthyID)
 	require.NoError(t, err)

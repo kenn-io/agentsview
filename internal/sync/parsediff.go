@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"errors"
+	"log"
 	"fmt"
 	"os"
 	"sort"
@@ -254,10 +256,10 @@ func (e *Engine) parseDiffProviderSources(
 	})
 	sources, err := provider.Discover(ctx)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"parse-diff %s provider discovery: %w",
-			agentType, err,
-		)
+		if _, partial := errors.AsType[parser.DiscoveryIncompleteError](err); !partial || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+			return nil, fmt.Errorf("parse-diff %s provider discovery: %w", agentType, err)
+		}
+		log.Printf("parse-diff %s provider discovery: %v", agentType, err)
 	}
 	def := provider.Definition()
 	var files []parser.DiscoveredFile

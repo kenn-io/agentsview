@@ -2608,8 +2608,8 @@ entry, so changing it does not change session ownership.
 A daemon started with `--no-sync` still runs manual `agentsview source sync` and
 `agentsview source sync --full`, while automatic ingestion stays off.
 
-Pushes to PostgreSQL and ClickHouse also read pending attached history after a
-successful local sync, including on a `--no-sync` daemon. A push watch that owns
+Pushes to PostgreSQL and ClickHouse also read pending attached history even when
+local sync misses some sessions, including on a `--no-sync` daemon. A push watch that owns
 the local archive reads attachments at startup and on each periodic sync, and
 its `--full` option reparses available attachments.
 

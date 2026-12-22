@@ -581,3 +581,23 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
+
+func TestAttachedSourcesDrainAfterIncompleteSync(t *testing.T) {
+	source := archiveSourceCommandFixture(t)
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.ArchiveSources = []config.ArchiveSource{source}
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, nil)
+	require.NoError(t, err)
+	t.Cleanup(attached.Close)
+	runner := withAttachedSources(attached, func(context.Context, func(sync.Progress)) (sync.SyncStats, error) {
+		return sync.SyncStats{Failed: 1}, nil
+	})
+	_, err = runner(t.Context(), nil)
+	assert.ErrorContains(t, err, "local sync processing incomplete")
+	messages, err := database.GetAllMessages(t.Context(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+}
