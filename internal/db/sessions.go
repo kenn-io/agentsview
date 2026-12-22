@@ -183,7 +183,7 @@ const (
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows,
 // allowing a single scan helper for both.
-type rowScanner interface {
+type rowScanner = interface {
 	Scan(dest ...any) error
 }
 
@@ -342,6 +342,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
+	activityAt      string
 	RecordedProject bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
@@ -716,8 +717,8 @@ const activityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
 const activityExprSQLite = "CAST(strftime('%s', " +
 	activityCoalesceSQLite + ") AS INTEGER)"
 
-const sidebarActivityExprSQLiteS = "COALESCE(" +
-	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)"
+var sidebarActivityExprSQLiteS = sqliteInstant("COALESCE(" +
+	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)")
 
 func sidebarStarredRootCTE(enabled bool) string {
 	if !enabled {
@@ -833,29 +834,51 @@ func (db *DB) ListSessions(
 		}
 	}
 
-	// Paginated results
-	cursorArgs := append([]any{}, args...)
-	pageBuilder := NewQueryBuilder(dialect, len(args))
-	cursorWhere := where
+	var vals []any
 	if f.Cursor != "" {
-		vals, err := CursorPredicateValues(cur, rs)
+		var err error
+		vals, err = CursorPredicateValues(cur, rs)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		cursorWhere += " AND " + pageBuilder.CursorPredicate(
-			rs, f, vals, cur.ID,
-		)
 	}
 
 	columns := sessionBaseCols
 	if f.IncludeSource {
 		columns += ", file_path, file_size, local_modified_at"
 	}
-	query := "SELECT " + columns +
-		" FROM sessions WHERE " + cursorWhere + " " +
-		pageBuilder.OrderByClause(rs, f) + " " +
-		pageBuilder.Limit(f.Limit+1)
-	cursorArgs = append(cursorArgs, pageBuilder.Args()...)
+	columns, activity := dialect.SessionPageColumns(columns, rs)
+	var cursorArgs []any
+	pageSQL := func(cols, predicate string, terms []ResolvedSort) string {
+		cursorArgs = append(cursorArgs, args...)
+		b := NewQueryBuilder(dialect, len(cursorArgs))
+		if f.Cursor != "" {
+			predicate += " AND " + b.CursorPredicate(terms, f, vals, cur.ID)
+		}
+		sql := "SELECT " + cols + " FROM sessions WHERE " + predicate + " " +
+			b.OrderByClause(terms, f) + " " + b.Limit(f.Limit+1)
+		cursorArgs = append(cursorArgs, b.Args()...)
+		return sql
+	}
+
+	var query string
+	if rs[0].Sort.key == "recent" {
+		// Only sessions without an end time need a message lookup. Take a
+		// page from each group so the larger group can walk the time index.
+		ended := append([]ResolvedSort(nil), rs...)
+		ended[0].Sort.expr = func(*QueryBuilder, SessionFilter) string {
+			return sqliteInstant(activityCoalesceSQLite)
+		}
+		withEnd := pageSQL("id", where+" AND ended_at IS NOT NULL AND ended_at != ''", ended)
+		withoutEnd := pageSQL("id", where+" AND (ended_at IS NULL OR ended_at = '')", rs)
+		b := NewQueryBuilder(dialect, len(cursorArgs))
+		query = "SELECT " + columns + " FROM sessions WHERE id IN (" +
+			"SELECT id FROM (" + withEnd + ") UNION ALL SELECT id FROM (" + withoutEnd + ")) " +
+			b.OrderByClause(rs, f) + " " + b.Limit(f.Limit+1)
+		cursorArgs = append(cursorArgs, b.Args()...)
+	} else {
+		query = pageSQL(columns, where, rs)
+	}
 
 	rows, err := db.getReader().QueryContext(ctx, query, cursorArgs...)
 	if err != nil {
@@ -864,7 +887,7 @@ func (db *DB) ListSessions(
 	}
 	defer rows.Close()
 
-	sessions, err := scanSessionRowsWithSource(rows, f.IncludeSource)
+	sessions, err := ScanSessionRows(rows, f.IncludeSource, activity, scanSessionRowWithSource)
 	if err != nil {
 		return SessionPage{}, err
 	}
@@ -944,11 +967,7 @@ func (db *DB) GetSidebarSessionIndex(
 			INSTR(COALESCE(first_message, ''), '<teammate-message') > 0
 		FROM sessions
 		WHERE ` + where + `
-		ORDER BY COALESCE(
-			NULLIF(ended_at, ''),
-			NULLIF(started_at, ''),
-			created_at
-		) DESC, id DESC`
+		ORDER BY ` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC`
 
 	rows, err := db.getReader().QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1036,7 +1055,7 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 	cursorWhere := ""
 	if f.Cursor != "" {
 		cursorWhere = "WHERE (activity, id) < (" +
-			pageBuilder.Add(cur.EndedAt) + ", " +
+			sqliteInstant(pageBuilder.Add(cur.EndedAt)) + ", " +
 			pageBuilder.Add(cur.ID) + ")"
 	}
 	query := `
@@ -1090,10 +1109,10 @@ func sidebarRecentWhere(f SessionFilter) string {
 // Stale parent-index statistics can make SQLite scan all children once per
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
-	activity := SQLiteQueryDialect().cursorActivityExpr
+	activity := sqliteInstant(activityCoalesceSQLite)
 	bound, recentBound, rootBound := "", "", ""
 	if f.Cursor != "" {
-		bound = "bound(activity, id) AS (SELECT ?, ?),"
+		bound = "bound(activity, id) AS (SELECT " + sqliteInstant("?") + ", ?),"
 		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
 		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
 	}
@@ -6978,16 +6997,34 @@ func (db *DB) SearchBranchNames(
 // scanSessionRows iterates rows and scans each using
 // scanSessionRow.
 func scanSessionRows(rows *sql.Rows) ([]Session, error) {
-	return scanSessionRowsWithSource(rows, false)
+	return ScanSessionRows(rows, false, false, scanSessionRowWithSource)
 }
 
-func scanSessionRowsWithSource(rows *sql.Rows, includeSource bool) ([]Session, error) {
+type activityRow struct {
+	*sql.Rows
+	activity sql.NullString
+}
+
+func (r *activityRow) Scan(dest ...any) error {
+	return r.Rows.Scan(append(dest, &r.activity)...)
+}
+
+// ScanSessionRows reads a store's session projection and optional trailing recent sort key.
+func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(rowScanner, bool) (Session, error)) ([]Session, error) {
+	var row rowScanner = rows
+	var recent activityRow
+	if activity {
+		recent.Rows = rows
+		row = &recent
+	}
+
 	sessions := []Session{}
 	for rows.Next() {
-		s, err := scanSessionRowWithSource(rows, includeSource)
+		s, err := scan(row, includeSource)
 		if err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
+		s.activityAt = recent.activity.String
 		sessions = append(sessions, s)
 	}
 	return sessions, rows.Err()
