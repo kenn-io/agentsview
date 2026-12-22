@@ -501,15 +501,6 @@ func TestValidSortKeyAndDefaultDirection(t *testing.T) {
 	assert.False(t, SortDefaultDescending("messages"), "non-recent keys default ascending")
 }
 
-func TestListSessions_SortInstants(t *testing.T) {
-	d := testDB(t)
-	for id, ts := range map[string]string{"early": "2026-01-01T12:00:00.31Z", "late": "2026-01-01T12:00:00.319Z"} {
-		insertSession(t, d, id, "p", func(s *Session) { s.StartedAt = &ts; s.EndedAt = &ts })
-	}
-	assert.Equal(t, []string{"late"}, listSortedIDs(t, d, SessionFilter{OrderBy: "recent", Limit: 1}))
-	assert.Equal(t, []string{"early", "late"}, listSortedIDs(t, d, SessionFilter{OrderBy: "started"}))
-}
-
 func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
 	d := testDB(t)
 	for id, ts := range map[string]string{

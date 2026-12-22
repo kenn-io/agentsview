@@ -77,7 +77,9 @@ func TestCursorPredicate_SingleKeyRecent(t *testing.T) {
 	rs := resolvedFor(t, "recent:desc")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	got := b.CursorPredicate(rs, SessionFilter{}, []any{"2024-05-01T00:00:00Z"}, "sid")
-	activity := recentExpr(b, SessionFilter{})
+	const activity = "rtrim(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m" +
+		" WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY rtrim(m.timestamp, 'Z') DESC, m.timestamp DESC LIMIT 1)," +
+		" NULLIF(started_at, ''), created_at), 'Z')"
 	assert.Equal(t,
 		"(("+activity+" < rtrim(?, 'Z')) OR ("+activity+" = rtrim(?, 'Z') AND id < ?))",
 		got)
