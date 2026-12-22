@@ -67,7 +67,7 @@ func TestImageAndMissingPhraseTie(t *testing.T) {
 	page, err := d.Search(ctx, SearchFilter{Query: "amber violet", Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
-	require.Equal(t, page.Results[0].Rank, page.Results[1].Rank)
+	require.InDelta(t, page.Results[0].Rank, page.Results[1].Rank, 1e-12)
 	require.Equal(t, "a-message", page.Results[0].SessionID)
 }
 

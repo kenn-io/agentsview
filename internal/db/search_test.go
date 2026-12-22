@@ -2045,7 +2045,7 @@ func TestBoundSnippet(t *testing.T) {
 func TestSearchExactPhraseTieBeforePagination(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		id := fmt.Sprintf("phrase-%02d", i)
 		insertSession(t, d, id, "proj")
 		if i < 31 {

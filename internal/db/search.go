@@ -818,7 +818,8 @@ func (db *DB) searchAttempt(
 	case tierOnly:
 		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
-	args := append(recentPageArgs, ftsArgs...)
+	args := slices.Clone(recentPageArgs)
+	args = append(args, ftsArgs...)
 	if tierOnly {
 		args = append(args, floor)
 	}
