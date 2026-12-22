@@ -384,6 +384,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 					pm.ToolCalls = append(pm.ToolCalls, call)
 				}
 			}
+			pm.ToolCalls = expandPatchCalls(pm.ToolCalls, "patchText")
 			pm.Content = strings.Join(texts, "\n")
 			pm.ThinkingText = strings.Join(thinking, "\n\n")
 			applyOpenCodeTokenUsage(&pm, openCodeMessageData{ModelID: data.Model.ID}, raw, nil, true)

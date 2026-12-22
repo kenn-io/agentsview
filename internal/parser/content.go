@@ -490,6 +490,39 @@ func formatBash(input gjson.Result) string {
 	return "[Bash]\n$ " + cmd
 }
 
+// Expand after pairing results so each file keeps the original call's outcome.
+func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
+	var expanded []ParsedToolCall
+	start := 0
+	for i, call := range calls {
+		if call.ToolName != "apply_patch" {
+			continue
+		}
+		files := extractPatchedFiles(gjson.Get(call.InputJSON, field).Str)
+		if len(files) == 0 {
+			continue
+		}
+		expanded = append(expanded, calls[start:i]...)
+		expanded = appendPatchFiles(expanded, call, files)
+		start = i + 1
+	}
+	if start == 0 {
+		return calls
+	}
+	return append(expanded, calls[start:]...)
+}
+
+func appendPatchFiles(dst []ParsedToolCall, call ParsedToolCall, files []string) []ParsedToolCall {
+	if len(files) == 0 {
+		return append(dst, call)
+	}
+	for _, file := range files {
+		call.FilePath = file
+		dst = append(dst, call)
+	}
+	return dst
+}
+
 func formatPatch(input gjson.Result) string {
 	path := resolveFilePath(input)
 	if path == "" {
@@ -530,11 +563,14 @@ func resolveFilePath(input gjson.Result) string {
 	if p := input.Get("file").Str; p != "" {
 		return p
 	}
+	if p := input.Get("notebook_path").Str; p != "" {
+		return p
+	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""

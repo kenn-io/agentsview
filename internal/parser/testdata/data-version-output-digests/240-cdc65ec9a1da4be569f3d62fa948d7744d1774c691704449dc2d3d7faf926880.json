@@ -1,0 +1,21 @@
+{
+  "version": 240,
+  "digest": "cdc65ec9a1da4be569f3d62fa948d7744d1774c691704449dc2d3d7faf926880",
+  "providers": {
+    "claude": {
+      "project/edit_paths.jsonl": "b78e3be740a2f20ed3206712ed5cdc318f86b281d2ce1147b4969dafce0986ed"
+    },
+    "cline": {
+      "data/sessions/edit_paths/edit_paths.json": "abcef204c6a55de835d5519f1ad2895ffa4349fdeb5ab1844bfc4f17e7648c04"
+    },
+    "codex": {
+      "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888889.jsonl": "b63f2bad2827469d501cb3b87a4b597220faf9a93ecab3a15d7e552d57fd9b58"
+    },
+    "goose": {
+      "data/sessions/sessions.db#editor": "fed449fc8b24a3424a5d0065cdb5a78d3ad1efdb675c365dc9c966f2b9a9d8cf"
+    },
+    "opencode": {
+      "opencode-reasoning.db#ses_edit": "64407009cc786e624657a1cf03310ba33e0ce688c3919bb7e509aa28c5b3b8d6"
+    }
+  }
+}

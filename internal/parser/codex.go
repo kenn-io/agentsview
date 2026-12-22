@@ -1141,13 +1141,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		// The patch body is the only place the paths appear, and one
 		// patch can touch several files. Emit a call per file so
 		// file-keyed views such as Recent Edits can group by path.
-		if files := codexApplyPatchFiles(payload); len(files) > 0 {
-			toolCalls = make([]ParsedToolCall, len(files))
-			for i, file := range files {
-				toolCalls[i] = call
-				toolCalls[i].FilePath = file
-			}
-		}
+		toolCalls = appendPatchFiles(nil, call, codexApplyPatchFiles(payload))
 	}
 
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{
@@ -1701,7 +1695,7 @@ func formatCodexApplyPatchCall(
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in
-// patch order. Codex carries the patch either as a JSON "patch" argument
+// patch order. Codex carries the patch either as a JSON "patch" or "input" argument
 // or, for custom_tool_call items, as raw patch text in "input"; the paths
 // appear only inside the patch body.
 func codexApplyPatchFiles(payload gjson.Result) []string {
@@ -1714,6 +1708,9 @@ func codexApplyPatchFiles(payload gjson.Result) []string {
 // itself patch text.
 func codexApplyPatchText(args gjson.Result, rawArgs string) string {
 	patch := codexArgString(args, "patch")
+	if patch == "" {
+		patch = args.Get("input").Str
+	}
 	if patch == "" && strings.Contains(rawArgs, "*** Begin Patch") {
 		patch = rawArgs
 	}
