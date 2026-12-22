@@ -3,6 +3,9 @@ package parser
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -39,6 +42,95 @@ func extractZedDocMeta(doc map[string]any) zedDocMeta {
 		}
 	}
 	return meta
+}
+
+// Zed splits the prompt at each mention. Only the URI describes what
+// the user typed; content holds the context sent to the model.
+func zedUserText(v any) string {
+	blocks, ok := v.([]any)
+	if !ok {
+		blocks = []any{v}
+	}
+	if !slices.ContainsFunc(blocks, func(block any) bool {
+		obj, _ := block.(map[string]any)
+		_, found := obj["Mention"]
+		return found
+	}) {
+		return zedExtractText(v)
+	}
+	var prompt strings.Builder
+	for _, block := range blocks {
+		obj, _ := block.(map[string]any)
+		if mention, found := obj["Mention"]; found {
+			m, _ := mention.(map[string]any)
+			uri, _ := m["uri"].(map[string]any)
+			if label := zedMentionName(uri); label != "" {
+				prompt.WriteString("@" + label)
+			}
+		} else {
+			prompt.WriteString(zedExtractText(block))
+		}
+	}
+	return prompt.String()
+}
+
+func zedMentionName(uri map[string]any) string {
+	if len(uri) != 1 {
+		return ""
+	}
+	for kind, raw := range uri {
+		fields, ok := raw.(map[string]any)
+		if !ok {
+			return ""
+		}
+		filename := func(key string) string {
+			value, _ := fields[key].(string)
+			if value == "" {
+				return ""
+			}
+			return path.Base(strings.ReplaceAll(value, "\\", "/"))
+		}
+		switch kind {
+		case "File", "Directory":
+			return filename("abs_path")
+		case "Symbol", "Thread", "Rule", "Skill", "PastedImage":
+			name, _ := fields["name"].(string)
+			return name
+		case "Diagnostics":
+			return "Diagnostics"
+		case "Fetch":
+			url, _ := fields["url"].(string)
+			return url
+		case "GitDiff":
+			if base, _ := fields["base_ref"].(string); base != "" {
+				return "Branch Diff (" + base + ")"
+			}
+		case "MergeConflict":
+			if name := filename("file_path"); name != "" {
+				return "Merge Conflict (" + name + ")"
+			}
+		case "TerminalSelection":
+			if count, ok := fields["line_count"].(float64); ok {
+				if count == 1 {
+					return "Terminal (1 line)"
+				}
+				return fmt.Sprintf("Terminal (%d lines)", int(count))
+			}
+		case "Selection":
+			lines, _ := fields["line_range"].(map[string]any)
+			start, hasStart := lines["start"].(float64)
+			end, hasEnd := lines["end"].(float64)
+			name := filename("abs_path")
+			if !hasStart || !hasEnd {
+				return name
+			}
+			if name == "" {
+				name = "Untitled"
+			}
+			return fmt.Sprintf("%s (%d:%d)", name, int(start)+1, int(end)+1)
+		}
+	}
+	return ""
 }
 
 func zedExtractText(v any) string {

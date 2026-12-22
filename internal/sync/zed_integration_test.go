@@ -338,3 +338,42 @@ func createZedThreadsDB(
 		require.NoError(t, err)
 	}
 }
+
+func TestZedMentionUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "threads", "threads.db")
+	createZedThreadsDB(t, path, []zedThreadFixture{{
+		id: "mention", summary: "Review", updatedAt: "2026-06-09T02:30:00Z", dataType: "json",
+		data: []byte(`{"messages":[{"User":{"content":[{"Mention":{"uri":{"File":{"abs_path":"/src/auth.go"}},"content":"private body"}}]}}]}`),
+	}})
+	require.Equal(t, []parser.AgentType{parser.AgentZed}, dbpkg.ScopedDataVersionProviders(240, 241))
+	archive := filepath.Join(t.TempDir(), "archive.db")
+	database, err := dbpkg.OpenIsolated(ctx, archive)
+	require.NoError(t, err)
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {root}}, Machine: "local"}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	// Preserve the source fingerprint while restoring the old empty prompt.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE messages SET content='', content_length=0; UPDATE sessions SET first_message='', data_version=240; PRAGMA user_version=240`)
+		return err
+	}))
+	require.NoError(t, database.Close())
+	reopened, err := dbpkg.OpenIsolated(ctx, archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	require.Equal(t, 1, upgraded.SyncAll(ctx, nil).Synced)
+	messages, err := reopened.GetAllMessages(ctx, "zed:mention")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "@auth.go", messages[0].Content)
+	assert.Equal(t, path+"#mention", reopened.GetSessionFilePath(ctx, "zed:mention"))
+	page, err := reopened.Search(ctx, dbpkg.SearchFilter{Query: `"auth.go"`})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "zed:mention", page.Results[0].SessionID)
+}

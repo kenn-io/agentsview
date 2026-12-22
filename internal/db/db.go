@@ -824,9 +824,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
+// (241: restore Zed mentions in user prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 240
+	dataVersion                         = 241
 )
 
 const archiveOnlyVersionBase = 1 << 20

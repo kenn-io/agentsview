@@ -404,10 +404,10 @@ func parseZedMessagesFromDoc(doc map[string]any) []ParsedMessage {
 		}
 		if user, ok := obj["User"]; ok {
 			rawContent := zedMessageContent(user)
-			content := strings.TrimSpace(zedExtractText(rawContent))
+			content := strings.TrimSpace(zedUserText(rawContent))
 			// Drop only when there is truly no content at all.
 			// Messages with structured blocks (attachments, images) but
-			// no Text leaf are kept with empty content so conversation
+			// no display text are kept with empty content so conversation
 			// continuity is preserved.
 			if content == "" && !zedHasContent(rawContent) {
 				continue
