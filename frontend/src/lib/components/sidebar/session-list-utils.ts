@@ -1,3 +1,4 @@
+import { recencyKey } from "../../stores/sessionStatus.svelte.js";
 import type { SessionGroup, SessionGroupInput } from "../../stores/sessionGroups.js";
 import { sessionAncestryMatcher } from "../../utils/session-ancestry.js";
 import { Setting } from "@kenn-io/kit-ui";
@@ -70,10 +71,10 @@ export function selectPrimaryId(sessions: SessionGroupInput[], groupKey: string)
     return root ? root.id : sessions[0]!.id;
   }
   let best = sessions[0]!;
-  let bestKey = best.ended_at ?? best.started_at ?? best.created_at;
+  let bestKey = recencyKey(best);
   for (let i = 1; i < sessions.length; i++) {
     const s = sessions[i]!;
-    const k = s.ended_at ?? s.started_at ?? s.created_at;
+    const k = recencyKey(s);
     if (k > bestKey) {
       bestKey = k;
       best = s;
@@ -242,11 +243,7 @@ function emitGroupItems(
 
   // Sort each child group most-recent-first so the sidebar
   // matches the main session list ordering convention.
-  const byRecencyDesc = (a: SessionGroupInput, b: SessionGroupInput) => {
-    const ka = a.ended_at ?? a.started_at ?? a.created_at;
-    const kb = b.ended_at ?? b.started_at ?? b.created_at;
-    return ka > kb ? -1 : ka < kb ? 1 : 0;
-  };
+  const byRecencyDesc = (a: SessionGroupInput, b: SessionGroupInput) => recencyKey(b) - recencyKey(a);
   continuations.sort(byRecencyDesc);
   subagents.sort(byRecencyDesc);
   teammates.sort(byRecencyDesc);

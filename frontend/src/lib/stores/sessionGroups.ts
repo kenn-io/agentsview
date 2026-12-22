@@ -39,16 +39,16 @@ export interface SessionGroup {
   endedAt: string | null;
 }
 
-function maxString(a: string | null, b: string | null): string | null {
+function latestTime(a: string | null, b: string | null): string | null {
   if (a == null) return b;
   if (b == null) return a;
-  return a > b ? a : b;
+  return Date.parse(a) > Date.parse(b) ? a : b;
 }
 
-function minString(a: string | null, b: string | null): string | null {
+function earliestTime(a: string | null, b: string | null): string | null {
   if (a == null) return b;
   if (b == null) return a;
-  return a < b ? a : b;
+  return Date.parse(a) < Date.parse(b) ? a : b;
 }
 
 /**
@@ -151,8 +151,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
 
       group.sessions.push(s);
       group.totalMessages += s.message_count;
-      group.startedAt = minString(group.startedAt, s.started_at);
-      group.endedAt = maxString(group.endedAt, s.ended_at);
+      group.startedAt = earliestTime(group.startedAt, s.started_at);
+      group.endedAt = latestTime(group.endedAt, s.ended_at);
     }
   }
 
@@ -218,8 +218,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
       for (const s of orphan.group.sessions) {
         target.sessions.push(s);
         target.totalMessages += s.message_count;
-        target.startedAt = minString(target.startedAt, s.started_at);
-        target.endedAt = maxString(target.endedAt, s.ended_at);
+        target.startedAt = earliestTime(target.startedAt, s.started_at);
+        target.endedAt = latestTime(target.endedAt, s.ended_at);
       }
       keysToRemove.add(orphan.key);
     }
@@ -246,8 +246,8 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
       for (const s of src.sessions) {
         target.sessions.push(s);
         target.totalMessages += s.message_count;
-        target.startedAt = minString(target.startedAt, s.started_at);
-        target.endedAt = maxString(target.endedAt, s.ended_at);
+        target.startedAt = earliestTime(target.startedAt, s.started_at);
+        target.endedAt = latestTime(target.endedAt, s.ended_at);
       }
       keysToRemove.add(keys[i]!);
     }
@@ -261,9 +261,7 @@ export function groupSessions(sessions: SessionGroupInput[]): SessionGroup[] {
   for (const group of groupMap.values()) {
     if (group.sessions.length > 1) {
       group.sessions.sort((a, b) => {
-        const ta = a.started_at ?? "";
-        const tb = b.started_at ?? "";
-        return ta < tb ? -1 : ta > tb ? 1 : 0;
+        return (Date.parse(a.started_at ?? "") || 0) - (Date.parse(b.started_at ?? "") || 0);
       });
     }
 
@@ -345,12 +343,12 @@ function statusSortKey(group: SessionGroup): number {
   return 6;
 }
 
-function groupFreshness(group: SessionGroup): string {
+function groupFreshness(group: SessionGroup): number {
   // The freshest activity across any member of the group. A
   // subagent child's recent write counts as the group's
   // freshness so a parent waiting on a running child is sorted
   // by the child's activity.
-  let best = "";
+  let best = -Infinity;
   for (const s of group.sessions) {
     const k = recencyKey(s);
     if (k > best) best = k;

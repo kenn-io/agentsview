@@ -2,7 +2,7 @@ import { flushSync } from "svelte";
 import { toStore } from "svelte/store";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createSessionsStore } from "./sessions.svelte.js";
-import { buildSessionGroups } from "./sessionGroups.js";
+import { buildSessionGroups, orderSessionGroups } from "./sessionGroups.js";
 import { getSessionStatus } from "./sessionStatus.svelte.js";
 import {
   parseFiltersFromParams,
@@ -4206,6 +4206,24 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
 }
 
 describe("buildSessionGroups", () => {
+  it("orders variable-width fractions by instant within and across groups", () => {
+    const early = makeSession({
+      id: "early",
+      started_at: "2026-06-01T11:59:00.31Z",
+      ended_at: "2026-06-01T12:00:00.31Z",
+    });
+    const late = makeSession({
+      id: "late",
+      started_at: "2026-06-01T11:59:00.319Z",
+      ended_at: "2026-06-01T12:00:00.319Z",
+    });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+    const [chain] = buildSessionGroups([early, { ...late, parent_session_id: early.id }]);
+    expect(chain!.sessions.map((s) => s.id)).toEqual(["early", "late"]);
+    expect(chain!.primarySessionId).toBe("late");
+  });
+
   it("sidebar index rows preserve status-tier order", () => {
     const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
     const rows = [

@@ -3112,6 +3112,8 @@ components:
     DbSession:
       additionalProperties: false
       properties:
+        activity_at:
+          type: string
         agent:
           type: string
         agent_label:
@@ -8381,6 +8383,8 @@ components:
     ServiceSessionDetail:
       additionalProperties: false
       properties:
+        activity_at:
+          type: string
         agent:
           type: string
         agent_label:

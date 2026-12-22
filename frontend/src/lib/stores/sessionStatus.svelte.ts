@@ -9,8 +9,8 @@ export interface SessionStatusInput {
   created_at?: string;
 }
 
-export function recencyKey(s: SessionStatusInput): string {
-  return s.ended_at ?? s.started_at ?? s.created_at ?? "";
+export function recencyKey(s: SessionStatusInput): number {
+  return Date.parse(s.ended_at ?? s.started_at ?? s.created_at ?? "") || 0;
 }
 
 const FRESH_MS = 60 * 1000;
@@ -68,8 +68,7 @@ export function getSessionStatus(
       if (k > freshest) freshest = k;
     }
   }
-  const ts = new Date(freshest).getTime();
-  const age = now - ts;
+  const age = now - freshest;
   const term = session.termination_status;
   const flagged = term === "tool_call_pending" || term === "truncated";
   const awaitingUser = term === "awaiting_user";

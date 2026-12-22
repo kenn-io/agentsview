@@ -5,6 +5,7 @@ import type { DbQualitySignals } from "./dbQualitySignals.ts";
 import type { ParserPRLink } from "./parserPRLink.ts";
 
 export interface DbSession {
+  activity_at?: string;
   agent: string;
   agent_label?: string;
   compaction_count: number;
