@@ -605,20 +605,12 @@ func (db *DB) writeOneSessionBatchTx(
 		if err != nil {
 			return 0, err
 		}
-		if write.RejectMessageCountDecrease && len(write.Messages) < len(stored) {
-			// Older uploads stored tool results as empty user turns.
-			existing := len(stored)
-			for _, msg := range stored {
-				if msg.Role == "user" && !msg.IsSystem && msg.Content == "" {
-					existing--
-				}
-			}
-			if len(write.Messages) < existing {
-				return 0, &SessionWouldShortenError{
-					SessionID:        write.Session.ID,
-					ExistingMessages: existing,
-					IncomingMessages: len(write.Messages),
-				}
+		if write.RejectMessageCountDecrease &&
+			len(write.Messages) < len(stored) {
+			return 0, &SessionWouldShortenError{
+				SessionID:        write.Session.ID,
+				ExistingMessages: len(stored),
+				IncomingMessages: len(write.Messages),
 			}
 		}
 		replacementTranscriptChanged = !transcriptMessagesEqual(
