@@ -272,6 +272,7 @@ func parseGeminiMessage(
 	parsed := ParsedMessage{
 		Ordinal:       ordinal,
 		Role:          role,
+		SourceUUID:    msg.Get("id").Str,
 		Content:       content,
 		Timestamp:     parseTimestamp(msg.Get("timestamp").Str),
 		HasThinking:   hasThinking,

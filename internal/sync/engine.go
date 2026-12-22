@@ -13378,6 +13378,14 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp:
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && len(candidate.Messages) < stored.MessageCount {
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentFx:
 			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
 				break
@@ -14138,10 +14146,14 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentAntigravityCLI ||
 		pw.sess.Agent == parser.AgentQwenPaw ||
 		pw.sess.Agent == parser.AgentCortex ||
-		// Gemini completes a reply by repeating its ID. The other six
+		// Gemini completes a reply by repeating its ID. The other
 		// agents attach later tool results to earlier calls.
 		pw.sess.Agent == parser.AgentGemini ||
 		pw.sess.Agent == parser.AgentPi ||
+		pw.sess.Agent == parser.AgentOMP ||
+		pw.sess.Agent == parser.AgentOMO ||
+		pw.sess.Agent == parser.AgentStepCode ||
+		pw.sess.Agent == parser.AgentDirectAPI ||
 		pw.sess.Agent == parser.AgentQwen ||
 		pw.sess.Agent == parser.AgentZencoder ||
 		pw.sess.Agent == parser.AgentKimi ||

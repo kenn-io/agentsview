@@ -848,6 +848,11 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	assert.False(t, needsSync)
 }
 
+func TestLateMessageUpgradeScope(t *testing.T) {
+	require.GreaterOrEqual(t, db.CurrentDataVersion(), 241)
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp}, db.ScopedDataVersionProviders(240, 241))
+}
+
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},

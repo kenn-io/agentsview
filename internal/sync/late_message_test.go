@@ -19,6 +19,10 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 		path, id, fixture, marker, want string
 	}{
 		{parser.AgentPi, "encoded-cwd/session-123.jsonl", "pi-test-session-uuid", "pi/session.jsonl", `"role":"toolResult"`, "package auth"},
+		{parser.AgentOMP, "encoded-cwd/session-123.jsonl", "pi-test-session-uuid", "pi/session.jsonl", `"role":"toolResult"`, "package auth"},
+		{parser.AgentOMO, "encoded-cwd/session-123.jsonl", "pi-test-session-uuid", "pi/session.jsonl", `"role":"toolResult"`, "package auth"},
+		{parser.AgentStepCode, "encoded-cwd/session-123.jsonl", "pi-test-session-uuid", "pi/session.jsonl", `"role":"toolResult"`, "package auth"},
+		{parser.AgentDirectAPI, "encoded-cwd/session-123.jsonl", "pi-test-session-uuid", "pi/session.jsonl", `"role":"toolResult"`, "package auth"},
 		{parser.AgentQwen, "project/chats/session-123.jsonl", "7c1e2d3f-4a5b-4c6d-8e7f-901234567890", "qwen/session.jsonl", `"functionResponse"`, "TestParseDate"},
 		{parser.AgentZencoder, "abc-123-def.jsonl", "tc-123", "zencoder/session_tools.jsonl", `"tool-result"`, "def paginate"},
 		{parser.AgentKimi, "abc123/uuid-1/wire.jsonl", "abc123:uuid-1", "kimi/wire_session.jsonl", `"ToolResult"`, "main.go"},
@@ -61,6 +65,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				require.GreaterOrEqual(t, len(msgs), 2)
 				if tc.agent == parser.AgentGemini {
 					require.Len(t, msgs, 2)
+					require.Equal(t, "m2", msgs[1].SourceUUID)
 					if i == 0 {
 						require.Contains(t, msgs[1].Content, "working")
 					} else {
