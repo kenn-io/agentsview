@@ -1030,6 +1030,28 @@ func TestStoreGetAnalyticsTopSessionsModelFilterCapsAtTen(
 	}
 }
 
+func TestStoreGetAnalyticsVelocityGeminiApps(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, started_at, ended_at, message_count) VALUES
+		('normal', 'test-machine', 'alpha', 'claude', '2024-06-01T09:00:00Z', '2024-06-01T09:01:00Z', 2),
+		('origin~gemini-apps:hash', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2),
+		('gemini-apps:c_example', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2);
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length, is_system) VALUES
+		('normal', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('normal', 1, 'assistant', 'a', '2024-06-01T09:01:00Z', 1, FALSE),
+		('origin~gemini-apps:hash', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('origin~gemini-apps:hash', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE)`)
+	require.NoError(t, err)
+	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50)
+}
+
 func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 	t *testing.T,
 ) {

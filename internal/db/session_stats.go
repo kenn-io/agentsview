@@ -115,10 +115,10 @@ func (db *DB) GetSessionStats(
 		sessionIDsAll = append(sessionIDsAll, r.id)
 	}
 	accum := &velocityAccumulator{}
-	for _, id := range sessionIDs {
-		v := facts.session(id).velocity
-		if !geminiTakeoutSession(id) {
-			accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
+	for _, row := range rows {
+		v := facts.session(row.id).velocity
+		accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
+		if row.agent != "gemini-apps" {
 			accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
 		}
 		accum.totalMsgs += v.totalMsgs
