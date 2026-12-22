@@ -2925,7 +2925,7 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 		name, prompt, updated string
 	}{
 		{"first attachment", "Hello", "Hello"},
-		{"unchanged reimport before update", "Hello", "Hello"},
+		{"skip ID-only reimport before update", "Hello", "Hello"},
 		{"append message", "Hello", "Hello"},
 		{"empty prompt", "", ""},
 		{"replace shorter", "Hello", "Hello"},
@@ -2968,10 +2968,10 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 				_, err := d.PinMessage(ctx, attachmentChatID, rows[i].ID, &note)
 				require.NoError(t, err)
 			}
-			if tc.name == "unchanged reimport before update" {
-				rows = load(attachmentChat(""))
-				require.Equal(t, "root", rows[0].SourceUUID)
-				require.Equal(t, "reply", rows[1].SourceUUID)
+			if tc.name == "skip ID-only reimport before update" {
+				stats, err := ImportClaudeAIWithOptions(ctx, d, strings.NewReader("["+attachmentChat("")+"]"), nil, opts)
+				require.NoError(t, err)
+				require.Equal(t, 1, stats.Skipped)
 			}
 			rows = load(after)
 			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"

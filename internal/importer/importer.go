@@ -816,7 +816,7 @@ func sameMessages(existing, incoming []db.Message) bool {
 	return true
 }
 
-// sameClaudeAIMessages also compares source UUIDs and each stored tool
+// sameClaudeAIMessages is sameMessages that also compares each stored tool
 // call's name, category, input, and result, with each result event's status,
 // length, and text. A Claude.ai call renders the same text before and after its
 // result arrives, so text alone would skip that update. Lengths and statuses
@@ -836,7 +836,7 @@ func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) 
 			return false
 		}
 		for i, in := range incoming {
-			if existing[i].SourceUUID != in.SourceUUID || !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
+			if !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
 				return false
 			}
 		}
