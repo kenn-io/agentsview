@@ -1761,7 +1761,7 @@ func preferCodexRolloutPath(candidate, current string) bool {
 func codexProviderUserMessageCount(messages []ParsedMessage) int {
 	count := 0
 	for _, message := range messages {
-		if message.Role == RoleUser && message.SourceSubtype != SourceSubtypeToolResult && message.Content != "" {
+		if message.Role == RoleUser && !message.IsSystem && message.Content != "" {
 			count++
 		}
 	}

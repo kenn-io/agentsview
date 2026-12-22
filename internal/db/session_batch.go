@@ -700,7 +700,7 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd,
+				queries, write.Session, msgs, maxOrd,
 			)
 			if err != nil {
 				return 0, err
@@ -973,29 +973,41 @@ func fillEmptyToolResultsTx(
 	return filled, nil
 }
 
+// RestoresHiddenChatGPTMessage recognizes empty instructions archived before the parser read the hidden flag.
+func RestoresHiddenChatGPTMessage(agent string, a, b Message) bool {
+	return agent == "chatgpt" && a.Role == "user" && b.Role == "user" && !a.IsSystem && b.IsSystem &&
+		a.Content == "" && b.Content == "" && a.ContentLength == 0 && b.ContentLength == 0 &&
+		a.Ordinal == b.Ordinal && a.Timestamp == b.Timestamp &&
+		(a.SourceUUID == "" || b.SourceUUID == "" || a.SourceUUID == b.SourceUUID) &&
+		(a.SourceParentUUID == "" || b.SourceParentUUID == "" || a.SourceParentUUID == b.SourceParentUUID)
+}
+
 // completeStoredMessagesTx updates text and fills missing models and source identities at stored
 // ordinals up to maxOrd, preserving message IDs and unrelated fields.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
+	tx transactionQueries, session Session, msgs []Message, maxOrd int,
 ) (int, error) {
+	sessionID := session.ID
 	completed := 0
 	for _, m := range msgs {
 		if m.Ordinal > maxOrd {
 			continue
 		}
 		var id int64
+		var old Message
+		old.Ordinal = m.Ordinal
 		var stored, thinking, model, sourceUUID, sourceParentUUID string
 		var dialogue *string
 		var dialogueIsContent bool
 		var contentLength int
 		err := tx.QueryRow(
 			`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content
+			        dialogue_text, dialogue_is_content, role, is_system, COALESCE(timestamp, '')
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
 		).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-			&dialogue, &dialogueIsContent)
+			&dialogue, &dialogueIsContent, &old.Role, &old.IsSystem, &old.Timestamp)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1005,10 +1017,13 @@ func completeStoredMessagesTx(
 				sessionID, m.Ordinal, err,
 			)
 		}
+		old.Content, old.ContentLength = stored, contentLength
+		old.SourceUUID, old.SourceParentUUID = sourceUUID, sourceParentUUID
+		repair := RestoresHiddenChatGPTMessage(session.Agent, old, m)
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !repair && !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			continue
 		}
 		if replaceText {
@@ -1017,10 +1032,10 @@ func completeStoredMessagesTx(
 		}
 		if _, err := tx.Exec(
 			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?
 			 WHERE id = ?`,
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, id,
+			dialogue, dialogueIsContent, old.IsSystem || repair, id,
 		); err != nil {
 			return 0, fmt.Errorf(
 				"completing message for %s ordinal %d: %w",

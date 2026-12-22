@@ -1823,8 +1823,8 @@ func extractMessagesFrom(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			classifyClaudeUserText(&msg)
 		}
 
 		if e.entryType == "assistant" {
@@ -3341,8 +3341,8 @@ func extractMessagesContext(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			classifyClaudeUserText(&msg)
 		}
 
 		if e.entryType == "assistant" {
@@ -3793,6 +3793,31 @@ func claudeChannelPreview(text string) string {
 		remaining = strings.TrimSpace(tail)
 	}
 	return strings.Join(bodies, " ")
+}
+
+func wrappedText(text, tag string) (string, bool) {
+	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+tag+">")
+	if !ok {
+		return "", false
+	}
+	body, ok = strings.CutSuffix(body, "</"+tag+">")
+	return strings.TrimSpace(body), ok
+}
+
+func classifyClaudeUserText(msg *ParsedMessage) {
+	text := strings.TrimSpace(msg.Content)
+	if before, after, ok := strings.Cut(text, "</bash-stdout>"); ok && strings.HasPrefix(before, "<bash-stdout>") && strings.TrimSpace(after) != "" {
+		text = strings.TrimSpace(after)
+	}
+	_, stdout := wrappedText(text, "bash-stdout")
+	_, stderr := wrappedText(text, "bash-stderr")
+	if stdout || stderr {
+		msg.IsSystem = true
+		msg.SourceSubtype = SourceSubtypeToolResult
+		msg.DialogueText = nil
+	} else if isHarnessMessage(msg.Content) {
+		msg.SourceSubtype = SourceSubtypeHarnessMessage
+	}
 }
 
 func isRealClaudeUserMessage(m ParsedMessage) bool {

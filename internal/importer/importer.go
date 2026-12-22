@@ -490,7 +490,7 @@ func upsertChatGPTConversation(
 			"export history diverges from the archived messages",
 		))
 	}
-	filled, ok := compareSyncedPrefix(archived, canonical[:len(archived)], sync)
+	filled, ok := compareSyncedPrefix(s.Agent, archived, canonical[:len(archived)], sync)
 	if !ok {
 		return importNew, refuse(RefusalDiverged, errors.New(
 			"export history diverges from the archived messages",
@@ -550,7 +550,7 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
 	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
+		if _, ok := compareSyncedPrefix(result.Session.Agent, archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
 			return result
 		}
 	}
@@ -873,14 +873,15 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
 func compareSyncedPrefix(
-	existing, incoming []db.Message, sync bool,
+	agent parser.AgentType, existing, incoming []db.Message, sync bool,
 ) (completed []int, ok bool) {
 	if len(existing) != len(incoming) {
 		return nil, false
 	}
 	for i := range existing {
 		a, b := existing[i], incoming[i]
-		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
+		repair := db.RestoresHiddenChatGPTMessage(string(agent), a, b)
+		if !repair && !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
 		replaceText := db.CompletesStoredText(a.Content, b)
@@ -900,7 +901,7 @@ func compareSyncedPrefix(
 				fill = true
 			}
 		}
-		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
+		if repair || fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
 			completed = append(completed, i)
 		}
 	}

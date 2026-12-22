@@ -1724,3 +1724,21 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 		releases = append(releases, release)
 	}
 }
+
+func TestTermsAcrossAttachedText(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "attached", "proj")
+	insertMessages(t, d,
+		Message{SessionID: "attached", Role: "user", Content: "review @notes.txt"},
+		Message{SessionID: "attached", Ordinal: 1, Role: "tool", Content: "quartz", SourceSubtype: "tool_result"},
+		Message{SessionID: "attached", Ordinal: 2, Role: "assistant", Content: "approved"})
+	for _, pattern := range []string{"review approved", "quartz approved"} {
+		got, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: "all", Limit: 50, IncludeOneShot: true})
+		require.NoError(t, err)
+		require.Len(t, got.Matches, 1)
+		assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
+	}
+	page, err := d.Search(t.Context(), SearchFilter{Query: "quartz", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+}

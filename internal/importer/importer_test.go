@@ -2820,3 +2820,46 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
 }
+
+func TestChatGPTReimportHiddenInstructions(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	const history = `{"id":"cg-hidden","current_node":"question","mapping":{
+"hidden":{"message":{"id":"h","author":{"role":"user"},"metadata":{"is_visually_hidden_from_conversation":true},"content":{"content_type":"user_editable_context"}}},
+"question":{"parent":"hidden","message":{"id":"q","author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}`
+	result, err := parser.ParseChatGPTConversation([]byte(history))
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Session.UserMessageCount)
+	assert.Equal(t, "Hello", result.Session.FirstMessage)
+	require.Len(t, result.Messages, 2)
+	id := result.Session.ID
+	old := identityMessages(id, result.Messages)
+	old[0].IsSystem = false
+	session := importedSession(result.Session)
+	session.UserMessageCount = 2
+	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: session, Messages: old}})
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	for _, want := range []importStatus{importUpdated, importSkipped} {
+		status, err := upsertChatGPTConversation(ctx, d, result, nil, false)
+		require.NoError(t, err)
+		assert.Equal(t, want, status)
+		stored, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		assert.Equal(t, 1, stored.UserMessageCount)
+	}
+	result.Messages = append(result.Messages, parser.ParsedMessage{Ordinal: 2, Role: parser.RoleAssistant, Content: "Hi", ContentLength: 2, SourceUUID: "a"})
+	result.Session.MessageCount++
+	_, err = syncChatGPTConversation(ctx, d, result)
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.True(t, rows[0].IsSystem)
+	assert.Equal(t, before[0].ID, rows[0].ID)
+	assert.Equal(t, before[1].ID, rows[1].ID)
+	assert.Equal(t, "Hi", rows[2].Content)
+}

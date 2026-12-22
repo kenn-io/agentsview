@@ -635,16 +635,30 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		Model:         b.model,
 	}
 	images.appendTo(&msg)
+	var shellRecord string
 	if msgRole == RoleUser {
-		if b.observeUserPrompt(msg.Content) {
-			// Codex can re-emit the initial prompt verbatim after a
-			// turn_aborted continuation signal. Drop only that positively
-			// identified replay; otherwise an identical second prompt is
-			// real transcript content. The digest covers the full content,
-			// not the truncated first-message preview.
-			return
+		_, msg.IsSystem = wrappedText(content, "user_action")
+		if body, ok := wrappedText(content, "user_shell_command"); ok {
+			command, rest, closed := strings.Cut(body, "</command>")
+			command, opened := strings.CutPrefix(command, "<command>")
+			if _, result := wrappedText(rest, "result"); opened && closed && result {
+				shellRecord = content
+				msg.Content = "!" + strings.TrimSpace(command)
+				msg.ContentLength = len(msg.Content)
+				msg.DialogueText = new(msg.Content)
+			}
 		}
-		b.observeFirstMessage(content)
+		if !msg.IsSystem {
+			if b.observeUserPrompt(msg.Content) {
+				// Codex can re-emit the initial prompt verbatim after a
+				// turn_aborted continuation signal. Drop only that positively
+				// identified replay; otherwise an identical second prompt is
+				// real transcript content. The digest covers the full content,
+				// not the truncated first-message preview.
+				return
+			}
+			b.observeFirstMessage(msg.Content)
+		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
 		b.committedUsageBlockedByUser = true
@@ -658,6 +672,12 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+	if shellRecord != "" {
+		output := attachedText(msg, shellRecord)
+		output.Role, output.IsSystem = RoleUser, true
+		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
+		b.sink.AppendMessage(output)
+	}
 }
 
 func isCodexInjectedImage(payload gjson.Result) bool {
@@ -2635,7 +2655,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, nil, codexCursorState{}, false, nil, "", "", err
 		}
-		if m.Role == RoleUser && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
 			userCount++
 		}
 	}

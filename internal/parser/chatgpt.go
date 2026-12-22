@@ -66,6 +66,7 @@ type chatGPTThought struct {
 }
 
 type chatGPTMeta struct {
+	Hidden            bool             `json:"is_visually_hidden_from_conversation"`
 	ModelSlug         string           `json:"model_slug"`
 	ContentReferences []jsontext.Value `json:"content_references"`
 }
@@ -300,6 +301,7 @@ func buildChatGPTMessages(
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
 				SourceUUID:    msg.ID,
+				IsSystem:      msg.Metadata.Hidden && content == "",
 			}
 			if node.Parent != nil {
 				pm.SourceParentUUID = *node.Parent
