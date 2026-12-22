@@ -90,12 +90,9 @@ func extractTextContent(
 		case "advisor_tool_result":
 			raw := block.Get("content.text").Raw
 			status := ""
-			switch block.Get("content.type").Str {
-			case "advisor_tool_result_error":
+			if block.Get("content.type").Str == "advisor_tool_result_error" {
 				raw = block.Get("content.error_code").Raw
 				status = "errored"
-			case "advisor_redacted_result":
-				raw = `""`
 			}
 			toolResults = append(toolResults, ParsedToolResult{
 				ToolUseID: strings.Clone(block.Get("tool_use_id").Str),
