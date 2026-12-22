@@ -122,7 +122,7 @@ func (s *Analytics) analyticsSessionsModelTimeFiltered(
 	}
 	out := make([]AnalyticsSession, 0, len(sessions))
 	for _, session := range sessions {
-		if _, ok := scope.Messages[session.ID]; ok {
+		if _, ok := scope.MessagesBySession()[session.ID]; ok {
 			out = append(out, session)
 		}
 	}
@@ -421,7 +421,7 @@ func (s *Analytics) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope.Messages {
+	for _, msgs := range scope.MessagesBySession() {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue

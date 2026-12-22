@@ -378,7 +378,7 @@ func (s *Store) filteredSessionIDsModel(
 		return nil, err
 	}
 	ids := make(map[string]bool)
-	for id := range scope.Messages {
+	for id := range scope.MessagesBySession() {
 		ids[id] = true
 	}
 	return ids, nil
@@ -1533,7 +1533,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope.Messages {
+	for _, msgs := range scope.MessagesBySession() {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue

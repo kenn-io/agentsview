@@ -5714,7 +5714,7 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	require.Len(t, top.Sessions, 2)
 	for i, want := range []float64{3, 1} {
 		row := top.Sessions[i]
-		assert.Equal(t, want, row.ActiveDurationMin)
+		assert.InDelta(t, want, row.ActiveDurationMin, 1e-9)
 		assert.Equal(t, 2, row.MessageCount)
 		assert.Equal(t, int(want), row.OutputTokens)
 	}
@@ -5722,8 +5722,8 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	top, err = store.GetAnalyticsTopSessions(ctx, filter, "duration")
 	require.NoError(t, err)
 	require.Len(t, top.Sessions, 2)
-	assert.Equal(t, 7.0, top.Sessions[0].ActiveDurationMin)
-	assert.Equal(t, 3.0, top.Sessions[1].ActiveDurationMin)
+	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
+	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }
 
 func TestModelTimingWithoutUsage(t *testing.T) {
@@ -5734,11 +5734,11 @@ func TestModelTimingWithoutUsage(t *testing.T) {
 	require.NoError(t, err)
 	f := AnalyticsFilter{From: "2024-01-01", To: "2024-01-01", Timezone: "UTC", Model: "alpha"}
 	ids, err := d.filteredSessionIDsModel(t.Context(), f)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.True(t, ids["chat"])
 	_, err = d.GetAnalyticsHourOfWeek(t.Context(), f)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	rows, err := d.getAnalyticsVelocityMessages(t.Context(), []string{"chat"}, f)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Len(t, rows["chat"], 1)
 }

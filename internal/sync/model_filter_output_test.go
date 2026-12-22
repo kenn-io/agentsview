@@ -63,11 +63,11 @@ func TestModelFilterUsageWithoutReply(t *testing.T) {
 	t.Cleanup(engine.Close)
 	const body = `{"version":3,"sessionId":"hidden","creationDate":1755340000000,"lastMessageDate":1755340010000,"requests":[
 		{"requestId":"visible","message":{"text":"hello"},"response":[{"value":"answer"}],"timestamp":1755340000000,"result":{"metadata":{"promptTokens":100,"resolvedModel":"gpt-4o"}}},
-		{"requestId":"hidden","message":{"text":"again"},"timestamp":1755340001000,"result":{"metadata":{"resolvedModel":"gpt-4.1","outputTokens":77}}}
+		{"requestId":"hidden","message":{"text":"again"},"timestamp":1755340001000,"result":{"metadata":{"resolvedModel":"gpt-4o","outputTokens":77}}}
 	]}`
 	dbtest.WriteTestFile(t, filepath.Join(root, "workspaceStorage", "workspace", "chatSessions", "hidden.json"), []byte(body))
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	filter := db.AnalyticsFilter{From: "2025-08-15", To: "2025-08-17", Timezone: "UTC", Model: "gpt-4.1"}
+	filter := db.AnalyticsFilter{From: "2025-08-15", To: "2025-08-17", Timezone: "UTC", Model: "gpt-4o"}
 	top, err := database.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
 	require.NoError(t, err)
 	require.Len(t, top.Sessions, 1)

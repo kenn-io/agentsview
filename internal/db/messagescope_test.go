@@ -107,7 +107,7 @@ func TestScopeActiveSeconds(t *testing.T) {
 			for i, row := range tc.rows {
 				require.NoError(t, reducer.Push(MessageInput{SessionID: "s", Ordinal: i, Role: row[0], Model: row[1], HasLocalTime: true, LocalTime: time.Unix(int64(i*60), 0)}))
 			}
-			assert.Equal(t, tc.want, ScopeActiveSeconds(rows))
+			assert.InDelta(t, tc.want, ScopeActiveSeconds(rows), 1e-9)
 		})
 	}
 }

@@ -205,8 +205,19 @@ func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f Analy
 	return bySession, nil
 }
 
+// MessagesBySession returns no matches when there is no model scope.
+func (s *MessageScope) MessagesBySession() map[string][]ScopedMessage {
+	if s == nil {
+		return nil
+	}
+	return s.Messages
+}
+
 // StatsBySession aggregates matched rows per session.
 func (s *MessageScope) StatsBySession() map[string]MessageStats {
+	if s == nil {
+		return nil
+	}
 	out := make(map[string]MessageStats, len(s.Messages))
 	for id := range s.Messages {
 		out[id] = s.stats(id)
@@ -216,8 +227,9 @@ func (s *MessageScope) StatsBySession() map[string]MessageStats {
 
 // TimingBySession projects matched rows into the velocity timing view.
 func (s *MessageScope) TimingBySession() map[string][]TimingMessage {
-	out := make(map[string][]TimingMessage, len(s.Messages))
-	for id, rows := range s.Messages {
+	messages := s.MessagesBySession()
+	out := make(map[string][]TimingMessage, len(messages))
+	for id, rows := range messages {
 		out[id] = ScopeTiming(rows)
 	}
 	return out
@@ -225,6 +237,9 @@ func (s *MessageScope) TimingBySession() map[string][]TimingMessage {
 
 // RankTopSessions ranks candidates by the selected models' activity.
 func (scope *MessageScope) RankTopSessions(sessions []TopSession, metric string) []TopSession {
+	if scope == nil {
+		return sessions[:0]
+	}
 	out := sessions[:0]
 	for _, session := range sessions {
 		rows := scope.Messages[session.ID]
