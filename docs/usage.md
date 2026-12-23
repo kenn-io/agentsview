@@ -284,7 +284,8 @@ lets you switch between day, week, and month buckets or hide individual series.
 Both views follow your active Analytics date and session filters.
 
 AgentsView counts explicit skill tool calls, inferred loads such as a Codex
-read of `SKILL.md`, and direct uses such as Copilot slash commands and Pi skill
+read of `SKILL.md`, and direct uses such as Copilot slash commands, Claude Code
+skills started by typing their name (for example, `/deploy-it`), and Pi skill
 expansions. A tool call and its matching invocation event count once. Direct
 uses have no associated model, so selecting a model excludes them. They do
 not add to tool execution counts.
