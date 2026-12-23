@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+// Test databases are thrown away, so waiting for the disk to flush them protects
+// nothing. Only a power loss can tell the difference, and no test cuts power.
+func init() {
+	if testing.Testing() {
+		sqliteSynchronous = "OFF"
+	}
+}
+
 // OpenPreparedTestDB opens a private test database file that has already been
 // initialized with the current schema and data version. It is intentionally
 // test-only so production code cannot bypass the normal open/migration path.
