@@ -355,8 +355,10 @@ func TestParseOpenClawSession_Compaction(t *testing.T) {
 	sess, msgs, err := parseOpenClawSessionForTest(t, path, "", "test")
 	require.NoError(t, err)
 	require.NotNil(t, sess, "expected session, got nil")
-	// Compaction should be skipped, only messages remain.
-	assert.Len(t, msgs, 2, "expected 2 messages (compaction skipped), got %d")
+	require.Len(t, msgs, 3)
+	assert.True(t, msgs[0].IsCompactBoundary)
+	assert.Equal(t, "Previous work summary", msgs[0].Content)
+	assert.Equal(t, "c1", msgs[0].SourceUUID)
 }
 
 func TestParseOpenClawSession_AgentIDInSessionID(t *testing.T) {
