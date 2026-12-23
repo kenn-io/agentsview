@@ -100,8 +100,7 @@ func kimiParseFile(
 // kimiRawSessionIDSourceFiles reconstructs wire.jsonl candidate paths from a
 // colon-joined raw ID. A two-part ID maps to <root>/<workspace>/<session>/
 // wire.jsonl; a three-part ID adds the agents/ subagent layout
-// <root>/<workspace>/<session>/agents/<agent>/wire.jsonl. Four-part IDs
-// retain the subagents marker to distinguish otherwise identical paths.
+// <root>/<workspace>/<session>/agents/<agent>/wire.jsonl.
 func kimiRawSessionIDSourceFiles(roots []string, rawID string) []string {
 	parts := strings.Split(rawID, ":")
 	if !kimiIDComponentsValid(parts...) {
@@ -118,10 +117,6 @@ func kimiRawSessionIDSourceFiles(roots []string, rawID string) []string {
 				candidates,
 				filepath.Join(root, parts[0], parts[1], "wire.jsonl"),
 			)
-		case 4:
-			if parts[1] == "subagents" {
-				candidates = append(candidates, filepath.Join(root, parts[0], parts[2], "subagents", parts[3], "wire.jsonl"))
-			}
 		case 3:
 			candidates = append(candidates, filepath.Join(
 				root, parts[0], parts[2], "agents", parts[1], "wire.jsonl",

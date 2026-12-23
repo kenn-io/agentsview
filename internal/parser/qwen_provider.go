@@ -32,7 +32,6 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 		WithSessionIDFromPath(qwenSessionIDFromPath),
 		WithStoredPathFallbackRoot(qwenStoredPathRoot),
 		WithParseFile(qwenParseFile),
-		WithLookupIDValid(isQwenLookupID),
 		WithCompanionFiles(qwenCompanions),
 		WithCompanionTranscript(qwenCompanionTranscript),
 		// Qwen persisted a full-file content hash (file_hash) in the legacy
@@ -139,22 +138,14 @@ func qwenProjectHintFromPath(root, path string) string {
 }
 
 func qwenSessionIDFromPath(root, path string) string {
-	if !isQwenSourcePath(root, path) {
+	if !isQwenSourcePath(root, path) || isQwenChild(root, path) {
 		return ""
-	}
-	if isQwenChild(root, path) {
-		return qwenChildID(path)
 	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
 
 func qwenChildID(path string) string {
 	return filepath.Base(filepath.Dir(path)) + ":subagent:" + strings.TrimSuffix(filepath.Base(path), ".jsonl")
-}
-
-func isQwenLookupID(id string) bool {
-	parent, child, ok := strings.Cut(id, ":subagent:")
-	return IsValidSessionID(parent) && (!ok || isQwenAgentID(child))
 }
 
 func isQwenAgentFile(name string) bool {

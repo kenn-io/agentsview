@@ -462,12 +462,6 @@ func (s geminiSourceSet) findSourceFile(root, sessionID string) string {
 			continue
 		}
 		for _, sf := range entries {
-			if sf.IsDir() && IsValidSessionID(sf.Name()) {
-				path := filepath.Join(chatsDir, sf.Name(), sessionID+".jsonl")
-				if IsRegularFile(path) && confirmGeminiSessionID(path, sessionID) {
-					return path
-				}
-			}
 			if sf.IsDir() {
 				continue
 			}

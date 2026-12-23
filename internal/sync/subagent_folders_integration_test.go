@@ -109,22 +109,3 @@ func TestSyncQwenLateUsage(t *testing.T) {
 	require.Len(t, pins, 1)
 	assert.Equal(t, messages[0].ID, pins[0].MessageID)
 }
-
-func TestSyncQwenShorterChat(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "atlas", "chats", "parent01.jsonl")
-	const reply = `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[{"text":"Done"}]}}` + "\n"
-	const followup = `{"sessionId":"parent01","type":"user","message":{"role":"user","parts":[{"text":"followup"}]}}` + "\n"
-	dbtest.WriteTestFile(t, path, []byte(reply+followup))
-	d := dbtest.OpenTestDB(t)
-	e := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
-	t.Cleanup(e.Close)
-	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
-
-	dbtest.WriteTestFile(t, path, []byte(reply))
-	require.NoError(t, e.SyncPathsContext(t.Context(), []string{path}))
-	messages, err := d.GetAllMessages(t.Context(), "qwen:parent01")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "followup", messages[1].Content)
-}

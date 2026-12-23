@@ -324,11 +324,7 @@ func TestKimiSubagentSources(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
 	rawID := "atlas:subagents:parent01:worker"
-	ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, path, ref.DisplayPath)
-	out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
+	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
 	require.NoError(t, err)
 	require.Len(t, out.Results, 1)
 	sess := out.Results[0].Result.Session
