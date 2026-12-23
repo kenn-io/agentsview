@@ -215,13 +215,12 @@ func ComputeContextPressure(
 	return r
 }
 
-// countCompactions counts >30% drops between consecutive entries
-// that both have HasContextTokens = true.
+// countCompactions counts >30% drops between positive context measurements.
 func countCompactions(tokens []ContextTokenRow) int {
 	count := 0
 	prevTokens := -1
 	for _, t := range tokens {
-		if !t.HasContextTokens {
+		if !t.HasContextTokens || t.ContextTokens <= 0 {
 			continue
 		}
 		if prevTokens > 0 {

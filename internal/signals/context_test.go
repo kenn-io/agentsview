@@ -18,6 +18,15 @@ func TestComputeContextPressure_NoData(t *testing.T) {
 	assert.Nil(t, got.PressureMax)
 }
 
+func TestCountCompactionsSkipsZeroUsage(t *testing.T) {
+	steady := ContextTokenRow{ContextTokens: 1000, HasContextTokens: true}
+	overload := ContextTokenRow{HasContextTokens: true}
+	rows := []ContextTokenRow{steady, overload, steady, overload, steady, overload, steady, overload, steady}
+	assert.Zero(t, countCompactions(rows))
+	rows[len(rows)-1].ContextTokens = 500
+	assert.Equal(t, 1, countCompactions(rows))
+}
+
 func TestCountCompactions(t *testing.T) {
 	tests := []struct {
 		name   string
