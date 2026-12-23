@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sync"
@@ -114,23 +115,10 @@ func classifySyncArg(arg string) service.SyncInput {
 	if err != nil || !fi.Mode().IsRegular() {
 		return service.SyncInput{ID: arg}
 	}
-	if abs, err := absoluteInputPath(arg); err == nil {
+	if abs, err := pathutil.AbsoluteInputPath(arg); err == nil {
 		arg = abs
 	}
 	return service.SyncInput{Path: arg}
-}
-
-// Resolve parent steps before Abs can collapse a symlink followed by "..".
-func absoluteInputPath(path string) (string, error) {
-	if os.PathSeparator != '\\' && strings.Contains("/"+path+"/", "/../") {
-		dir, base := filepath.Split(path)
-		resolved, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			return "", err
-		}
-		path = filepath.Join(resolved, base)
-	}
-	return filepath.Abs(path)
 }
 
 // looksLikePath returns true when arg has explicit path shape:

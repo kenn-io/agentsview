@@ -95,3 +95,16 @@ func ResolveAbsolute(path string) (string, error) {
 	}
 	return resolve(absolute)
 }
+
+// AbsoluteInputPath resolves parent steps before Abs can collapse a symlink followed by "..".
+func AbsoluteInputPath(path string) (string, error) {
+	if os.PathSeparator != '\\' && strings.Contains("/"+path+"/", "/../") {
+		dir, base := filepath.Split(path)
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(resolved, base)
+	}
+	return filepath.Abs(path)
+}

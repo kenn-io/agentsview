@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
@@ -754,16 +755,10 @@ func (b *directBackend) Sync(
 
 	sourcePath := path
 	if in.ID == "" {
-		sourcePath = parser.ResolveSourceFilePath(path)
-		if !filepath.IsAbs(path) {
-			return nil, fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
-		}
-		plan, err := b.engine.PlanChangedPathsContext(ctx, []string{sourcePath})
+		var err error
+		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
 		if err != nil {
-			return nil, fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
-		}
-		if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
-			return nil, fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+			return nil, err
 		}
 	}
 	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
@@ -809,6 +804,25 @@ func (b *directBackend) Sync(
 		return nil, syncSessionNotFoundError(id)
 	}
 	return detail, nil
+}
+
+func (b *directBackend) resolveSyncPaths(ctx context.Context, path string) (sessionPath, sourcePath string, err error) {
+	if !filepath.IsAbs(path) {
+		return "", "", fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
+	}
+	path, err = pathutil.AbsoluteInputPath(path)
+	if err != nil {
+		return "", "", fmt.Errorf("sync: resolving path: %w", err)
+	}
+	sourcePath = parser.ResolveSourceFilePath(path)
+	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{sourcePath})
+	if err != nil {
+		return "", "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+	}
+	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+		return "", "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+	}
+	return path, sourcePath, nil
 }
 
 // syncUnindexed indexes a session the archive has never seen, such as one

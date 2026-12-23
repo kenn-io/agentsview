@@ -1905,7 +1905,7 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 	})
 }
 
-func TestDirectBackendSyncPathMissingIntermediateDirectory(t *testing.T) {
+func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 	const id = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
 	d := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1918,6 +1918,15 @@ func TestDirectBackendSyncPathMissingIntermediateDirectory(t *testing.T) {
 	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
 	require.Error(t, err)
 	assert.Nil(t, detail)
+
+	input.Path = root + filepath.FromSlash("/p/../p/"+id+".jsonl")
+	svc := service.NewDirectBackend(d, engine)
+	detail, err = svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), detail.ID))
+	_, err = svc.Sync(t.Context(), input)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
 }
 
 func TestDirectBackendSyncPathFailures(t *testing.T) {
