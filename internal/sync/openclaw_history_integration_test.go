@@ -155,13 +155,20 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		policy       config.ToolResultImages
+		archive      config.ArchiveContent
+		blocked      []string
 		previousUser bool
 		replaceText  bool
+		stripResult  bool
 	}{
 		{name: "keep", policy: config.ToolResultImagesKeep},
 		{name: "offload", policy: config.ToolResultImagesOffload},
 		{name: "missing archived message", policy: config.ToolResultImagesKeep, previousUser: true},
 		{name: "changed caption", policy: config.ToolResultImagesKeep, replaceText: true},
+		{name: "transcripts", archive: config.ArchiveContentTranscripts},
+		{name: "blocked read", blocked: []string{"Read"}},
+		{name: "transcripts changed caption length", archive: config.ArchiveContentTranscripts, replaceText: true},
+		{name: "blocked read missing result", blocked: []string{"Read"}, stripResult: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -199,26 +206,52 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			assetsDir := t.TempDir()
 			database.SetAssetsDir(assetsDir)
 			database.SetToolResultImages(tc.policy)
-			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
-				Machine:   "local", ToolResultImages: tc.policy, AssetsDir: assetsDir,
-			})
+			cfg := sync.EngineConfig{
+				AgentDirs:               map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:                 "local",
+				ToolResultImages:        tc.policy,
+				AssetsDir:               assetsDir,
+				ArchiveContent:          tc.archive,
+				BlockedResultCategories: tc.blocked,
+			}
+			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
-			getResult := func() string {
+			const appended = "appended after screenshot"
+			getCall := func(wantAppended bool) db.ToolCall {
 				t.Helper()
 				msgs := fetchMessages(t, database, sessionID)
+				wantCount := 1
 				if tc.previousUser {
-					require.Len(t, msgs, 2)
-					assert.Equal(t, "previously archived prompt", msgs[0].Content)
-				} else {
-					require.Len(t, msgs, 1)
+					wantCount++
 				}
-				require.Len(t, msgs[len(msgs)-1].ToolCalls, 1)
-				return msgs[len(msgs)-1].ToolCalls[0].ResultContent
+				if wantAppended {
+					wantCount++
+				}
+				require.Len(t, msgs, wantCount)
+				if tc.previousUser {
+					assert.Equal(t, "previously archived prompt", msgs[0].Content)
+				}
+				if wantAppended {
+					assert.Equal(t, appended, msgs[len(msgs)-1].Content)
+				}
+				calls := toolCallsOf(msgs)
+				require.Len(t, calls, 1)
+				return calls[0]
 			}
-			require.Equal(t, legacyCaption, getResult())
+			redacted := tc.archive.OmitsToolContent() || len(tc.blocked) > 0
+			legacy := getCall(false)
+			if redacted {
+				require.Empty(t, legacy.ResultContent)
+				legacyLength := len(legacyCaption)
+				if len(tc.blocked) > 0 {
+					legacyLength++ // The original parser joined caption blocks with a newline.
+				}
+				require.Equal(t, legacyLength, legacy.ResultContentLength)
+			} else {
+				require.Equal(t, legacyCaption, legacy.ResultContent)
+			}
 			require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
 			if tc.previousUser {
 				execSQL(`UPDATE transcript_events SET event_json = NULL WHERE session_id = ? AND seq = 1`, id)
@@ -227,26 +260,41 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			if tc.replaceText {
 				caption = "other workspace"
 			}
-			execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
-				resultStart+`{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"`+png+
-					`"},{"type":"text","text":"`+caption+`"}]}}`, id)
+			if tc.stripResult {
+				execSQL(`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = ? AND seq = 3`,
+					`{"version":1,"model":`+resultStart+`]}}}`, id)
+			} else {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
+					resultStart+`{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"`+png+
+						`"},{"type":"text","text":"`+caption+`"}]}}`, id)
+			}
+			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
+				id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
 
 			stats := engine.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
 
-			result := getResult()
-			if tc.previousUser || tc.replaceText {
-				assert.Equal(t, legacyCaption, result)
+			preserve := tc.previousUser || tc.replaceText || tc.stripResult
+			call := getCall(!preserve)
+			if preserve {
+				assert.Equal(t, legacy.ResultContent, call.ResultContent)
+				assert.Equal(t, legacy.ResultContentLength, call.ResultContentLength)
 				return
 			}
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
+			if redacted {
+				assert.Empty(t, call.ResultContent)
+				assert.Greater(t, call.ResultContentLength, legacy.ResultContentLength)
+				return
+			}
+			result := call.ResultContent
 			assert.Contains(t, result, `"text":"Screenshot: "`)
 			assert.Contains(t, result, `"text":"workspace"`)
 			require.Len(t, db.RetainedToolResultImages(result), 1)
 			got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
 			require.NoError(t, err)
 			assert.Equal(t, imageBytes, got)
-			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
 		})
 	}
 }

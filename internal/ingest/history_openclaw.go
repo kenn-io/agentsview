@@ -34,7 +34,7 @@ func reconcileOpenClawSQLiteArchive(
 	filteredPrior, imageChanged := dropOpenClawToolResultImages(
 		filteredPrior, options,
 	)
-	if !openClawSQLiteArchiveLooksIncomplete(candidate.Messages, filteredPrior, options) {
+	if !openClawSQLiteArchiveLooksIncomplete(candidate, filteredPrior, options) {
 		return result, ctx.Err()
 	}
 
@@ -79,21 +79,35 @@ func reconcileOpenClawSQLiteArchive(
 // complete under the active storage policy; otherwise sync preserves the
 // archived session whole instead of attempting heuristic row-by-row merges.
 func openClawSQLiteArchiveLooksIncomplete(
-	parsed, stored []db.Message, options ContentOptions,
+	candidate Candidate, stored []db.Message, options ContentOptions,
 ) bool {
 	if len(stored) == 0 {
 		return false
 	}
-	if len(parsed) == 0 {
+	if len(candidate.Messages) == 0 {
 		return true
 	}
 	policySession := db.Session{Agent: string(parser.AgentOpenClaw)}
-	projectedParsed, _ := projectOpenClawToolResultImagesForComparison(parsed, options)
+	projectedParsed, _ := projectOpenClawToolResultImagesForComparison(candidate.Messages, options)
 	projectedStored, _ := projectOpenClawToolResultImagesForComparison(stored, options)
 	_, cur := db.ProjectSessionForStoragePolicy(policySession, projectedParsed, options.ArchiveContent)
 	_, prev := db.ProjectSessionForStoragePolicy(policySession, projectedStored, options.ArchiveContent)
+	if options.ArchiveContent == config.ArchiveContentTranscripts {
+		// Finalize and the archive writer both project transcript-only rows.
+		// The writer can collapse a tool rendering once its input is removed.
+		_, cur = db.ProjectSessionForStoragePolicy(policySession, cur, options.ArchiveContent)
+	}
 	if len(cur) < len(prev) {
 		return true
+	}
+	var rawResults map[string]string
+	if options.ArchiveContent.OmitsToolContent() || len(options.BlockedResultCategories) != 0 {
+		rawResults = make(map[string]string)
+		for _, message := range candidate.Parsed.Messages {
+			for _, result := range message.ToolResults {
+				rawResults[result.ToolUseID] = result.ContentRaw
+			}
+		}
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
 	j := 0
@@ -102,7 +116,7 @@ func openClawSQLiteArchiveLooksIncomplete(
 		for j < len(cur) {
 			cm := cur[j]
 			j++
-			if openClawMessageCoversStored(cm, sm, usageOnly) {
+			if openClawMessageCoversStored(cm, sm, usageOnly, rawResults) {
 				matched = true
 				break
 			}
@@ -114,7 +128,9 @@ func openClawSQLiteArchiveLooksIncomplete(
 	return false
 }
 
-func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
+func openClawMessageCoversStored(
+	cur, stored db.Message, usageOnly bool, rawResults map[string]string,
+) bool {
 	if cur.Role != stored.Role {
 		return false
 	}
@@ -139,7 +155,7 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 		return false
 	}
 	if usageOnly {
-		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults)
 	}
 	storedContent := db.SanitizeUTF8(stored.Content)
 	curContent := db.SanitizeUTF8(cur.Content)
@@ -164,7 +180,7 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 			return false
 		}
 	}
-	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults)
 }
 
 func openClawUsageCoversStored(cur, stored db.Message) bool {
@@ -200,7 +216,7 @@ func openClawUsageCoversStored(cur, stored db.Message) bool {
 	return true
 }
 
-func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
+func openClawToolCallsCoverStored(cur, stored []db.ToolCall, rawResults map[string]string) bool {
 	if len(cur) < len(stored) {
 		return false
 	}
@@ -221,7 +237,7 @@ func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
 			} else if cc.ToolName != sc.ToolName {
 				continue
 			}
-			if openClawToolCallCoversStored(cc, sc) {
+			if openClawToolCallCoversStored(cc, sc, rawResults[cc.ToolUseID]) {
 				matchIdx = i
 				break
 			}
@@ -234,7 +250,7 @@ func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
 	return true
 }
 
-func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
+func openClawToolCallCoversStored(cur, stored db.ToolCall, rawResult string) bool {
 	if stored.SubagentSessionID != "" && cur.SubagentSessionID != stored.SubagentSessionID {
 		return false
 	}
@@ -251,10 +267,15 @@ func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
 	if stored.ResultContent != "" {
 		return openClawResultContentCoversStored(cur.ResultContent, stored.ResultContent)
 	}
-	if stored.ResultContentLength > 0 {
-		return cur.ResultContentLength == stored.ResultContentLength
+	if stored.ResultContentLength <= 0 || cur.ResultContentLength == stored.ResultContentLength {
+		return true
 	}
-	return true
+	if cur.ResultContent != "" || rawResult == "" {
+		return false
+	}
+	transcriptLength, blockedLength := parser.OpenClawLegacyImageResultLengths(rawResult)
+	return stored.ResultContentLength == transcriptLength ||
+		stored.ResultContentLength == blockedLength
 }
 
 func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {

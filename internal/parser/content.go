@@ -220,16 +220,7 @@ func decodeContent(content gjson.Result) string {
 		if normalized, ok := decodeImageBearingContentArray(content); ok {
 			return normalized
 		}
-		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
-			if t := block.Get("text").Str; t != "" {
-				parts = append(parts, t)
-			} else if r := block.Get("result").Str; r != "" {
-				parts = append(parts, r)
-			}
-			return true
-		})
-		return strings.Join(parts, "")
+		return decodeToolResultTextArray(content)
 	}
 	// iFlow tool results use an object with nested output.
 	if content.IsObject() {
@@ -240,17 +231,25 @@ func decodeContent(content gjson.Result) string {
 	return ""
 }
 
+func decodeToolResultTextArray(content gjson.Result) string {
+	var parts []string
+	content.ForEach(func(_, block gjson.Result) bool {
+		if t := block.Get("text").Str; t != "" {
+			parts = append(parts, t)
+		} else if r := block.Get("result").Str; r != "" {
+			parts = append(parts, r)
+		}
+		return true
+	})
+	return strings.Join(parts, "")
+}
+
 func toolResultBlockImageURL(block gjson.Result) (string, bool) {
 	if block.Get("type").Str != "image" {
 		return "", false
 	}
 	if source := block.Get("source"); source.Exists() {
-		if source.Get("type").Str != "base64" {
-			return "", false
-		}
-		return inlineBase64ImageURL(
-			source.Get("media_type").Str, source.Get("data").Str,
-		)
+		return nestedToolResultBlockImageURL(block)
 	}
 	if block.Get("mimeType").Type != gjson.String ||
 		block.Get("data").Type != gjson.String {
@@ -259,6 +258,14 @@ func toolResultBlockImageURL(block gjson.Result) (string, bool) {
 	return inlineBase64ImageURL(
 		block.Get("mimeType").Str, block.Get("data").Str,
 	)
+}
+
+func nestedToolResultBlockImageURL(block gjson.Result) (string, bool) {
+	source := block.Get("source")
+	if block.Get("type").Str != "image" || source.Get("type").Str != "base64" {
+		return "", false
+	}
+	return inlineBase64ImageURL(source.Get("media_type").Str, source.Get("data").Str)
 }
 
 func inlineBase64ImageURL(mediaType, data string) (string, bool) {
@@ -274,10 +281,16 @@ func inlineBase64ImageURL(mediaType, data string) (string, bool) {
 }
 
 func decodeImageBearingContentArray(content gjson.Result) (string, bool) {
+	return decodeToolResultImageArray(content, toolResultBlockImageURL)
+}
+
+func decodeToolResultImageArray(
+	content gjson.Result, imageURLForBlock func(gjson.Result) (string, bool),
+) (string, bool) {
 	hasImages := false
 	var blocks []map[string]string
 	content.ForEach(func(_, block gjson.Result) bool {
-		if imageURL, ok := toolResultBlockImageURL(block); ok {
+		if imageURL, ok := imageURLForBlock(block); ok {
 			hasImages = true
 			blocks = append(blocks, map[string]string{
 				"type":      "input_image",

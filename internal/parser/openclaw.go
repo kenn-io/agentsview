@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // parseSession parses an OpenClaw JSONL session file.
@@ -352,7 +353,10 @@ func extractToolResultText(content gjson.Result) string {
 	if normalized, ok := decodeImageBearingContentArray(content); ok {
 		return normalized
 	}
+	return openClawToolResultCaption(content)
+}
 
+func openClawToolResultCaption(content gjson.Result) string {
 	var parts []string
 	content.ForEach(func(_, block gjson.Result) bool {
 		// OpenClaw tool-result content blocks (type "toolResult") carry
@@ -368,6 +372,29 @@ func extractToolResultText(content gjson.Result) string {
 		return true
 	})
 	return strings.Join(parts, "\n")
+}
+
+// OpenClawLegacyImageResultLengths reports the lengths saved by transcript-only
+// storage and category blocking before native image blocks were normalized.
+func OpenClawLegacyImageResultLengths(raw string) (transcript, blocked int) {
+	content := gjson.Parse(raw)
+	if !content.IsArray() {
+		return 0, 0
+	}
+	hasImage := false
+	content.ForEach(func(_, block gjson.Result) bool {
+		_, hasImage = toolResultBlockImageURL(block)
+		return !hasImage
+	})
+	if !hasImage {
+		return 0, 0
+	}
+	blocked = len(openClawToolResultCaption(content))
+	decoded, ok := decodeToolResultImageArray(content, nestedToolResultBlockImageURL)
+	if !ok {
+		decoded = decodeToolResultTextArray(content)
+	}
+	return len(stringutil.SanitizeUTF8(decoded)), blocked
 }
 
 // IsOpenClawSessionFile reports whether a filename is an OpenClaw
