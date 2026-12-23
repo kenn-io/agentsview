@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -990,4 +992,26 @@ func TestCompleteSubagentReasoning(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, messageID, pins[0].MessageID)
+}
+
+func TestUploadedInto(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	uploads := filepath.Join(root, "data", "uploads")
+	other := filepath.Join(root, "other", "uploads")
+	for _, dir := range []string{uploads, other} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(uploads, "project", "s.jsonl"):                  true,
+		filepath.Join(root, "moved", "uploads", "project", "s.jsonl"): true,
+		filepath.Join(other, "project", "s.jsonl"):                    false,
+		filepath.Join(root, "agent", "projects", "app", "s.jsonl"):    false,
+		"": false,
+	} {
+		assert.Equal(t, want, uploadedInto(uploads, path), path)
+	}
+	if err := os.Symlink(filepath.Join(root, "data"), filepath.Join(root, "alias")); err == nil {
+		assert.True(t, uploadedInto(uploads, filepath.Join(root, "alias", "uploads", "project", "s.jsonl")))
+	}
 }

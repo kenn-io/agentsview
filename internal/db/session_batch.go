@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,6 +66,7 @@ type SessionBatchWrite struct {
 	// ReplaceOnlyUnder, when set, keeps a stored session whose source file is not
 	// in this folder. An upload names its folder here, so it replaces an earlier
 	// upload but never a session that comes from another source.
+	// WriteSessionBatchAtomic checks it.
 	ReplaceOnlyUnder string
 	Checkpoint       *ParserCheckpoint
 	CheckpointBlobs  *ParserCheckpointBlobs
@@ -170,11 +172,29 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 	if err != nil {
 		return fmt.Errorf("reading source of session %s: %w", write.Session.ID, err)
 	}
-	rel, err := filepath.Rel(write.ReplaceOnlyUnder, stored.String)
-	if err != nil || !filepath.IsLocal(rel) {
+	if !uploadedInto(write.ReplaceOnlyUnder, stored.String) {
 		return &SessionFromOtherSourceError{SessionID: write.Session.ID}
 	}
 	return nil
+}
+
+// uploadedInto reports whether file is <dir>/<project>/<name>. The archive keeps
+// absolute paths, so dir can have another spelling, or its former place when the
+// data folder was moved.
+func uploadedInto(dir, file string) bool {
+	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
+		return true
+	}
+	storedDir := filepath.Dir(filepath.Dir(file))
+	if filepath.Base(storedDir) != filepath.Base(dir) {
+		return false
+	}
+	stored, err := os.Stat(storedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	current, currentErr := os.Stat(dir)
+	return err == nil && currentErr == nil && os.SameFile(stored, current)
 }
 
 // SessionBatchResult summarizes a WriteSessionBatch call.
@@ -392,6 +412,15 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
+	// First for all sessions, because a write also saves images to disk, which a
+	// rollback does not remove.
+	for _, write := range writes {
+		if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
+			result.FailedSessions++
+			result.Errors = append(result.Errors, err)
+			return result, err
+		}
+	}
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
@@ -597,9 +626,6 @@ func (db *DB) writeOneSessionBatchTx(
 	usageOnly bool,
 	prior *sessionCopyData,
 ) (int, error) {
-	if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
-		return 0, err
-	}
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err

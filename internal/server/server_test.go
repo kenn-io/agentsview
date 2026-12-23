@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"image/color"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -5161,14 +5162,20 @@ func TestUploadSession_ExcludedOrTrashedConflict(t *testing.T) {
 func TestUploadSession_KeepsSessionFromAnotherSource(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
+	assetsDir := filepath.Join(te.dataDir, "assets")
+	te.db.SetAssetsDir(assetsDir)
 	local := filepath.Join(te.dataDir, "agent", "local-session.jsonl")
+	image := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
+	transcript := `{"type":"user","uuid":"u1","timestamp":"2026-01-02T03:04:05Z","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + image + `"}}]}}` + "\n"
 	for id, path := range map[string]*string{"local-session": &local, "imported-session": nil} {
 		te.seedSession(t, id, "local-project", 1, func(s *db.Session) { s.Agent, s.FilePath = "claude", path })
 		te.seedMessages(t, id, 1)
 
-		w := te.upload(t, id+".jsonl", claudeTranscriptWithMessageCount(24), "project=myproj&machine=remote")
+		w := te.upload(t, id+".jsonl", transcript, "project=myproj&machine=remote")
 
 		assertStatus(t, w, http.StatusConflict)
+		saved, _ := os.ReadDir(assetsDir)
+		assert.Empty(t, saved)
 		assertBodyContains(t, w, id+" is in the archive already")
 		session, err := te.db.GetSession(t.Context(), id)
 		require.NoError(t, err)
@@ -5178,6 +5185,11 @@ func TestUploadSession_KeepsSessionFromAnotherSource(t *testing.T) {
 		assert.Len(t, messages, 1)
 		assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", id+".jsonl"))
 	}
+
+	assertStatus(t, te.upload(t, "new-session.jsonl", transcript, "project=myproj&machine=remote"), http.StatusOK)
+	saved, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.NotEmpty(t, saved, "an accepted upload saves the image")
 }
 
 func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
