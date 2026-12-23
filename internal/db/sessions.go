@@ -2716,7 +2716,7 @@ const selfParentRepairStateKey = "subagent_self_parent_repair_v1"
 // self-edge guard in subagentSpawnerExpr keep new rows out of that state,
 // so this only ever matches rows written by earlier builds. The
 // archive-rebuild orphan copy applies the same repair to copied rows
-// (clearCopiedSelfParents).
+// (repairCopiedSessionLinks).
 const clearSelfParentedSessionsSQL = `
 	UPDATE sessions
 	SET parent_session_id = NULLIF(parser_parent_session_id, id),

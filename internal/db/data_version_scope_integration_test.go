@@ -4311,6 +4311,12 @@ func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestArchivedOpenCodeSubagentUsage(t *testing.T) {
+	t.Run("in place", func(t *testing.T) { checkArchivedOpenCodeUsage(t, false) })
+	t.Run("full rebuild", func(t *testing.T) { checkArchivedOpenCodeUsage(t, true) })
+}
+
+func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	path := filepath.Join(root, "opencode.db")
@@ -4335,14 +4341,20 @@ func TestArchivedOpenCodeSubagentUsage(t *testing.T) {
 				local_modified_at = '2020-01-01T00:00:00.000Z' WHERE id = 'opencode:ses_child'`)
 		return err
 	}))
-	updated, err := database.LinkSubagentSessionsContext(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, updated)
+	if rebuild {
+		stats := engine.ResyncAll(ctx, nil)
+		require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
+	} else {
+		updated, err := database.LinkSubagentSessionsContext(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, updated)
+	}
 	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
 	require.NoError(t, err)
 	require.NotNil(t, child)
-	require.NotNil(t, child.LocalModifiedAt)
-	assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
+	if assert.NotNil(t, child.LocalModifiedAt) {
+		assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
+	}
 	usage, err := service.SessionUsageWithSubagents(ctx, database, "opencode:ses_parent", true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
