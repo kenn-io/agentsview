@@ -19,10 +19,11 @@ elsewhere made unused.
 
 ## Merge queue checks
 
-Every PR runs the CI suite, except the [race detector](#race-detector), before
-it can join the merge queue, and every push to `main` runs all of it. A merge
-group therefore runs only the checks that two PRs, each green on its own, are
-likely to break together:
+Every PR runs the CI suite, except the
+[checks that wait for `main`](#checks-that-wait-for-main), before it can join
+the merge queue, and every push to `main` runs all of it. A merge group
+therefore runs only the checks that two PRs, each green on its own, are likely
+to break together:
 
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
@@ -37,8 +38,8 @@ them without a conflict. For the SQLite data version, the merge group catches
 this: `TestParsedOutputMatchesDataVersion` fails when one version has two bump
 records, and two `dataVersionScopes` entries for one version do not compile.
 
-Merge groups skip `test-extended` (Windows, macOS, and the x86-64-v2 startup
-check), the race detector, the PostgreSQL, CockroachDB, and ClickHouse
+Merge groups skip `test-extended` (Windows and macOS), the x86-64-v2 startup
+check, the race detector, the PostgreSQL, CockroachDB, and ClickHouse
 integration suites, WebKit e2e, desktop unit tests, and the released-command
 check. PostgreSQL and ClickHouse schema changes therefore rely on the
 integration suites that run on every PR and on `main`. A break that only a
@@ -51,14 +52,14 @@ drop an `include` entry by event, so split queue entries into their own job (as
 matrix values in an expression (as `e2e` does). Branch protection requires
 `CI gate`, not individual CI jobs, so these changes need no ruleset update.
 
-## Race detector
+## Checks that wait for main
 
-The `test-race` jobs repeat the regular Go tests with the race detector. They
-run on pushes to `main`, not on pull requests or merge groups, so a data race
-shows up after the merge. A newer push cancels a running `main` run, and the
-newer run then covers both. Nothing sends an alert: a failure appears as a
-failed `CI` run on the `main` commit. Before merging a change to goroutines or
-locking, run every job on its branch:
+The race detector (`test-race`), WebKit e2e, and the x86-64-v2 startup check
+(`test-startup`) run on pushes to `main`, not on pull requests or merge groups,
+so a failure shows up after the merge. A newer push cancels a running `main`
+run, and the newer run then covers both. Nothing sends an alert: a failure
+appears as a failed `CI` run on the `main` commit. Before merging a change to
+goroutines, locking, or browser-specific behavior, run every job on its branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>

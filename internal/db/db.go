@@ -835,9 +835,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (249: separate shell output, injected messages, and attachments from prompts.)
 // (250: correct WorkBuddy prompt cache reads and writes.)
 // (251: replay Reasonix event logs and import message times.)
+// (252: distinguish copied Command Code and Pi fork messages.)
+// (253: distinguish local Claude commands from unanswered prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 251
+	dataVersion                         = 253
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4962,7 +4964,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype",
+	"model", "is_system", "source_subtype", "source_type",
 }
 
 var usageSessionCoveringIndexColumns = []string{
@@ -5487,7 +5489,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.role FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_role,
@@ -5495,7 +5497,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.content FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_content
@@ -5579,6 +5581,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

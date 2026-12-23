@@ -169,6 +169,11 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
+  starts with `<command-name>` after a `<local-command-caveat>` record.
+  A skill prompt starts with `<command-message>` instead. Data version 253
+  marks local slash commands and `<bash-input>` as `local_command` so they
+  don't determine the final turn.
 - **Shell output (checked 2026-12-22):** Claude Code stores the output of a `!`
   command as its own `type:"user"` record, separate from the `<bash-input>`
   command, as reported in
@@ -4469,6 +4474,17 @@ schemas keep their existing ordering behavior.
   stored path or fingerprint hint scans discovered session headers after the
   filename and directory lookups miss. Data version 109 reparses stored native
   Pi sessions to repair lineage edges and fork classification.
+- **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
+  original timestamps on copied entries. When the parent named by
+  `parentSession` or legacy `branchedFrom` has a session header with valid JSON,
+  Agentsview treats messages timestamped before the fork's header as copied: it
+  stores them with `source_type = 'inherited'` and no usage, and skips copied
+  usage entries. Otherwise copied entries keep their usage, since they may be
+  its only record. A parent that appears or disappears later doesn't trigger a
+  reparse of the fork. When the parent is readable but outside the configured
+  Pi folders, the copied messages aren't counted until that folder is added.
+  Other Pi-family agents are unaffected. Data version 252 reparses existing Pi
+  sessions.
 
 ## Prime Agent (`prime-agent`)
 
@@ -4804,8 +4820,11 @@ schemas keep their existing ordering behavior.
   The CLI's `forkSession` copies the old header too, adding `sessionId` to
   each line; it keeps the parent's header timestamp and does not add a header
   `parentSession`. Agentsview links through the sidecar parent, falling back
-  to the header parent path. For a fork, it omits usage at or before the later
-  of the header timestamp and sidecar `forkedAt`.
+  to the header parent path. In a session with a parent, it treats messages at
+  or before the later of the header timestamp and sidecar `forkedAt` as copied:
+  it stores them with `source_type = 'inherited'` and no usage. Messages
+  without a timestamp count as the fork's own. Data version 252 reparses
+  existing sessions.
 - **Agentsview:** `internal/parser/commandcode.go` and
   `internal/parser/commandcode_provider.go`.
 

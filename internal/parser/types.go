@@ -1578,6 +1578,16 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceTypeInherited marks transcript rows copied from a fork's parent.
+const SourceTypeInherited = "inherited"
+
+func (m *ParsedMessage) markInherited() {
+	m.SourceType = SourceTypeInherited
+	m.TokenUsage = nil
+	m.ContextTokens, m.OutputTokens = 0, 0
+	m.HasContextTokens, m.HasOutputTokens = false, false
+}
+
 // attachedText keeps expanded text searchable without copying prompt usage.
 func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
@@ -1586,6 +1596,9 @@ func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	}
 	return row
 }
+
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+const SourceSubtypeLocalCommand = "local_command"
 
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
