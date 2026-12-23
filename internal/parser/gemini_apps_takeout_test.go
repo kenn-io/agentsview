@@ -204,7 +204,21 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 	assert.Equal(t, ids, repeated)
 }
 
-func TestParseGeminiAppsTableCellsDoNotFormAnotherTimestamp(t *testing.T) {
+func TestParseGeminiAppsImageAltTimestampKeepsBothChatIDs(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	document := func(response string) string {
+		return geminiAppsPromptedDocument(
+			geminiAppsPromptedCellHTML(timestamp, "first", response),
+			geminiAppsPromptedCellHTML(timestamp, "second", "answer"),
+		)
+	}
+	want := geminiAppsIDsByPrompt(t, document("plain"))
+	got := geminiAppsIDsByPrompt(t, document(`<img alt="Jan 2, 2025, 3:04:05 PM EDT">`))
+	assert.Equal(t, want, got)
+}
+
+func TestParseGeminiAppsSplitTimestampInTableKeepsBothChatsAndIDs(t *testing.T) {
 	t.Parallel()
 	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
 	document := func(response string) string {

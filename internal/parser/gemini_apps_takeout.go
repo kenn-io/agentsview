@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -179,7 +178,7 @@ func geminiAppsDocumentInfo(doc *html.Node) geminiAppsDocument {
 			info.language = attr(n, "lang")
 		}
 		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "title") {
-			info.title = strings.TrimSpace(geminiAppsMetadata(slices.Collect(n.ChildNodes())))
+			info.title = strings.TrimSpace(geminiAppsText(n, true))
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			walk(child)
@@ -223,7 +222,7 @@ func planGeminiAppsCell(cell *html.Node, host *time.Location) (bool, ParseResult
 		return false, ParseResult{}, nil
 	}
 	lines := geminiAppsLines(children)
-	if len(lines) == 0 || !geminiAppsIsPrompted(geminiAppsMetadata(children[lines[0][0]:lines[0][1]])) {
+	if len(lines) == 0 || !geminiAppsIsPrompted(geminiAppsRender(children[lines[0][0]:lines[0][1]])) {
 		return false, ParseResult{}, nil
 	}
 
@@ -234,7 +233,7 @@ func planGeminiAppsCell(cell *html.Node, host *time.Location) (bool, ParseResult
 	var stampText, stampZone string
 	texts := make([]string, len(lines))
 	for i, line := range lines {
-		texts[i] = normalizeMetadata(geminiAppsMetadata(children[line[0]:line[1]]))
+		texts[i] = normalizeMetadata(geminiAppsRender(children[line[0]:line[1]]))
 		if i == 0 {
 			continue
 		}
@@ -316,7 +315,7 @@ func geminiAppsLines(children []*html.Node) [][2]int {
 	var lines [][2]int
 	start := 0
 	flush := func(end int) {
-		if strings.TrimSpace(normalizeMetadata(geminiAppsMetadata(children[start:end]))) != "" {
+		if strings.TrimSpace(normalizeMetadata(geminiAppsRender(children[start:end]))) != "" {
 			lines = append(lines, [2]int{start, end})
 		}
 	}
@@ -330,9 +329,12 @@ func geminiAppsLines(children []*html.Node) [][2]int {
 	return lines
 }
 
-func geminiAppsMetadata(nodes []*html.Node) string {
-	text, _ := geminiAppsContent(nodes)
-	return text
+func geminiAppsRender(nodes []*html.Node) string {
+	var b strings.Builder
+	for _, n := range nodes {
+		b.WriteString(geminiAppsVisibleTextInContext(n, false))
+	}
+	return b.String()
 }
 
 const geminiAppsPromptedLabel = "prompted"
@@ -376,6 +378,74 @@ func geminiAppsContent(nodes []*html.Node) (string, error) {
 	return strings.ReplaceAll(text, "\r\n", "\n"), err
 }
 
+func geminiAppsVisibleTextInContext(n *html.Node, preserved bool) string {
+	if n.Type == html.TextNode {
+		return geminiAppsTextValue(n.Data, preserved)
+	}
+	if n.Type != html.ElementNode {
+		return ""
+	}
+	tag := strings.ToLower(n.Data)
+	if isGeminiAppsIgnored(tag) {
+		return ""
+	}
+	preserved = preserved || tag == "pre"
+	var b strings.Builder
+	switch tag {
+	case "br":
+		b.WriteByte('\n')
+	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
+		b.WriteByte('\n')
+	}
+	if tag == "pre" {
+		b.WriteString("\ue000")
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		b.WriteString(geminiAppsVisibleTextInContext(child, preserved))
+	}
+	if tag == "pre" {
+		b.WriteString("\ue001")
+	}
+	switch tag {
+	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
+		b.WriteByte('\n')
+	}
+	if preserved {
+		return strings.ReplaceAll(b.String(), "\r\n", "\n")
+	}
+	return b.String()
+}
+
+func geminiAppsTextValue(value string, preserved bool) string {
+	value = sanitizeGeminiAppsText(value)
+	if preserved {
+		return strings.ReplaceAll(value, "\r\n", "\n")
+	}
+	if value == "" {
+		return ""
+	}
+	if strings.TrimSpace(value) == "" {
+		return " "
+	}
+	leading, trailing := unicode.IsSpace([]rune(value)[0]), unicode.IsSpace([]rune(value)[len([]rune(value))-1])
+	value = strings.Join(strings.Fields(value), " ")
+	if leading && value != "" {
+		value = " " + value
+	}
+	if trailing && value != "" {
+		value += " "
+	}
+	return value
+}
+
+func geminiAppsText(n *html.Node, preserved bool) string {
+	var b strings.Builder
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		b.WriteString(geminiAppsVisibleTextInContext(child, preserved))
+	}
+	return b.String()
+}
+
 func sanitizeGeminiAppsText(value string) string {
 	var b strings.Builder
 	for _, r := range value {
@@ -385,6 +455,14 @@ func sanitizeGeminiAppsText(value string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+func isGeminiAppsIgnored(tag string) bool {
+	switch tag {
+	case "script", "style", "template", "noscript":
+		return true
+	}
+	return false
 }
 
 func hasClass(n *html.Node, wanted string) bool {
@@ -424,7 +502,7 @@ func geminiAppsProductHeading(cell *html.Node) string {
 	if header == nil {
 		return ""
 	}
-	return strings.ToLower(normalizeMetadata(geminiAppsMetadata([]*html.Node{header})))
+	return strings.ToLower(normalizeMetadata(geminiAppsText(header, false)))
 }
 
 func normalizeMetadata(value string) string {
