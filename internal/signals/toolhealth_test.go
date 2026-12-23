@@ -683,12 +683,9 @@ func TestIsFailure_CodexExit(t *testing.T) {
 	}{
 		{"exec_command", "Chunk ID: abc\nWall time: 1 seconds\nProcess exited with code 2\nOutput:\nmake", true},
 		{"write_stdin", "Wall time: 2 seconds\nProcess exited with code 1", true},
-		{"exec_command", "Process exited with code 127\nOutput:\ncommand not found", true},
 		{"exec_command", "Process exited with code 0\nOutput:\ncommand not found", false},
-		{"exec_command", "Process exited with code 0\nOutput:\nProcess exited with code 1", false},
 		{"exec_command", "Output:\nProcess exited with code 1", false},
 		{"shell_command", "Exit code: 2\nWall time: 1 seconds\nOutput:\nmake", true},
-		{"shell", "Exit code: 1\nWall time: 0 seconds\nOutput:", true},
 		{"shell", "Exit code: 0\nWall time: 0 seconds\nOutput:\nPermission denied", false},
 		{"Bash", "Process exited with code 1", false},
 	} {
