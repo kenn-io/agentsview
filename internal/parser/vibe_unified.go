@@ -708,13 +708,11 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *ParsedMessa
 
 	resultText := ""
 	if entry.State != nil {
+		fallback := firstNonEmptyJSONLString(entry.State.OutputText, entry.State.Reason, entry.State.Error.Message)
+		resultText = fallback
 		if output := entry.State.Output; output != nil {
-			resultText = firstNonEmptyJSONLString(
-				vibeUnifiedToolResultContent(gjson.Parse(string(output.Content))),
-				vibeUnifiedStructuredResult(output.StructuredContent),
-			)
+			resultText = vibeUnifiedToolResultContent(gjson.ParseBytes(output.Content), output.StructuredContent, fallback)
 		}
-		resultText = firstNonEmptyJSONLString(resultText, entry.State.OutputText, entry.State.Reason, entry.State.Error.Message)
 		status := entry.State.Status
 		switch status {
 		case "failed", "skipped":
@@ -765,7 +763,11 @@ func decodeVibeUnifiedDoc(name string, raw []byte, v any) error {
 	return nil
 }
 
-func vibeUnifiedToolResultContent(content gjson.Result) string {
+func vibeUnifiedToolResultContent(content gjson.Result, structured jsontext.Value, fallback string) string {
+	footer := ""
+	if code := gjson.GetBytes(structured, "returncode"); code.Type == gjson.Number {
+		footer = "[exit code " + code.Raw + "]"
+	}
 	hasImages := false
 	for _, block := range content.Array() {
 		if block.Get("type").Str == "image" {
@@ -774,7 +776,11 @@ func vibeUnifiedToolResultContent(content gjson.Result) string {
 		}
 	}
 	if !hasImages {
-		return vibeUnifiedContentText(content, "\n")
+		text := firstNonEmptyJSONLString(vibeUnifiedContentText(content, "\n"), vibeUnifiedStructuredResult(structured), fallback)
+		if footer != "" && text != "" && !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		return text + footer
 	}
 	var blocks []map[string]string
 	for _, block := range content.Array() {
@@ -786,6 +792,9 @@ func vibeUnifiedToolResultContent(content gjson.Result) string {
 			text := vibeUnifiedContentText(gjson.Parse("["+block.Raw+"]"), "")
 			blocks = append(blocks, map[string]string{"type": "text", "text": text})
 		}
+	}
+	if footer != "" {
+		blocks = append(blocks, map[string]string{"type": "text", "text": footer})
 	}
 	encoded, _ := json.Marshal(blocks, json.Deterministic(true))
 	return string(encoded)

@@ -6939,6 +6939,8 @@ schemas keep their existing ordering behavior.
 
 ## Mistral Vibe (`vibe`)
 
+- [The shell tool](https://github.com/mistralai/mistral-vibe/blob/4ae5c5955da8e761318916bdb1a7f46f0b50c7d0/harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_shell_tools.py#L43-L62) records numeric `structured_content.returncode` independently of the effect status. A completed command can return 1 with empty stdout and stderr.
+
 - **Format:** Legacy sessions are a directory containing `messages.jsonl` and
   `meta.json`. Since the CLI's unified harness rollout (around September 2026)
   sessions are written under `unified/<session-id>/`. Agentsview reads store
