@@ -3012,6 +3012,20 @@ func TestFindPruneCandidatesSubagents(t *testing.T) {
 	}
 }
 
+func TestFindPruneCandidatesMissingParent(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"short", "long"} {
+		s := Session{ID: id, ParentSessionID: new("missing"), RelationshipType: "subagent"}
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(id, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("long", 1, "follow-up"))
+
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(1)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"short"}, collectIDs(got))
+}
+
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

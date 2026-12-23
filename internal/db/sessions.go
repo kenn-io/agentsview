@@ -7115,6 +7115,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			SELECT s.id FROM protected AS p
 			CROSS JOIN sessions AS s ON s.parent_session_id = p.id
 			WHERE s.relationship_type = 'subagent' AND ?
+			  AND EXISTS (SELECT 1 FROM sessions WHERE id = p.id)
 			UNION
 			SELECT a.id FROM sessions AS p
 			JOIN protected ON p.id = protected.id
