@@ -42,6 +42,12 @@ func TestImportGeminiApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, sessions.Sessions, 2)
 	assert.Equal(t, "test-machine", sessions.Sessions[0].Machine)
+
+	rejectSessionUpdates(t, d)
+	stats, err = ImportGeminiApps(t.Context(), d, root, nil, "test-machine")
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 5, stats.Skipped)
 }
 
 func TestImportGeminiAppsIgnoresOtherProductsThroughPublicPath(t *testing.T) {
