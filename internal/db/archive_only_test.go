@@ -52,6 +52,7 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 }
 
 func TestArchiveOnlySurvivesRebuildMetadataCopy(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, source.EnableArchiveOnly(ctx))

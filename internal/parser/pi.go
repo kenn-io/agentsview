@@ -93,7 +93,7 @@ func parsePiLikeSessionContext(
 		project = ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	}
 
-	parentSessionID, isOMPSubagent, isPiSubagent := resolvePiLineage(
+	parentSessionID, isOMPSubagent, isPiSubagent, parentFound := resolvePiLineage(
 		path, headerLine, agent, idPrefix, read, resolve,
 	)
 	// Parent header reads stop at cancellation and report no header, so a
@@ -101,6 +101,9 @@ func parsePiLikeSessionContext(
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+
+	fork := agent == AgentPi && parentFound && !headerTimestamp.IsZero()
+	inherited := func(ts time.Time) bool { return fork && !ts.IsZero() && ts.Before(headerTimestamp) }
 
 	// V1 detection: if header has no id, we may need to derive from filename.
 	isV1 := sessionID == ""
@@ -153,13 +156,22 @@ func parsePiLikeSessionContext(
 		case "message":
 			role := gjson.Get(line, "message.role").Str
 			switch role {
-			case "user":
-				sourceParentUUID := resolveVisibleAncestor(parentID)
-				rows := parsePiUserMessages(
-					line, ordinal, entryID, sourceParentUUID,
-				)
+			case "user", "bashExecution":
+				parent := resolveVisibleAncestor(parentID)
+				var rows []ParsedMessage
+				if role == "bashExecution" {
+					if gjson.Get(line, "message.excludeFromContext").Bool() {
+						if entryID != "" {
+							visibleAncestorByID[entryID] = parent
+						}
+						continue
+					}
+					rows = parsePiBashExecution(line, ordinal, entryID, parent)
+				} else {
+					rows = parsePiUserMessages(line, ordinal, entryID, parent)
+				}
 				for _, row := range rows {
-					if !row.IsSystem {
+					if !row.IsSystem && row.SourceSubtype != SourceSubtypeToolResult {
 						if firstMessage == "" && row.Content != "" {
 							firstMessage = truncate(
 								strings.ReplaceAll(row.Content, "\n", " "),
@@ -316,6 +328,9 @@ func parsePiLikeSessionContext(
 		clear(visibleAncestorByID)
 		for i := range messages {
 			m := &messages[i]
+			if inherited(m.Timestamp) {
+				m.markInherited()
+			}
 			if parent, ok := visibleAncestorByID[m.SourceParentUUID]; ok {
 				m.SourceParentUUID = parent
 			}
@@ -348,9 +363,12 @@ func parsePiLikeSessionContext(
 
 	// Compute StartedAt and EndedAt from message timestamps.
 	startedAt := headerTimestamp
+	if fork {
+		startedAt = time.Time{}
+	}
 	var endedAt time.Time
 	for _, m := range messages {
-		if m.Timestamp.IsZero() {
+		if m.SourceType == SourceTypeInherited || m.Timestamp.IsZero() {
 			continue
 		}
 		if startedAt.IsZero() || m.Timestamp.Before(startedAt) {
@@ -361,6 +379,9 @@ func parsePiLikeSessionContext(
 		}
 	}
 
+	if fork && startedAt.IsZero() {
+		startedAt, endedAt = headerTimestamp, headerTimestamp
+	}
 	sess := &ParsedSession{
 		MalformedLines:   lr.SkippedLines(),
 		ID:               idPrefix + sessionID,
@@ -419,24 +440,29 @@ func piPersistedPathBase(value string) string {
 func (read piHeaderLookup) primeParentID(
 	childPath, persistedPath string,
 	allowAbsoluteFallback bool,
-) string {
+) (string, bool) {
 	base := piPersistedPathBase(persistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
+	var found bool
 	// pi-subagents names every child session.jsonl, so a nested child's parent
 	// basename can match the child's own file. A session is never its own parent.
 	if filepath.Clean(localSibling) != filepath.Clean(childPath) {
-		if headerID, _ := read.id(localSibling); headerID != "" {
-			return headerID
+		headerID, ok := read.id(localSibling)
+		found = ok
+		if headerID != "" {
+			return headerID, ok
 		}
 	}
 	if allowAbsoluteFallback && filepath.IsAbs(persistedPath) &&
 		filepath.Clean(persistedPath) != filepath.Clean(localSibling) &&
 		filepath.Clean(persistedPath) != filepath.Clean(childPath) {
-		if headerID, _ := read.id(persistedPath); headerID != "" {
-			return headerID
+		headerID, ok := read.id(persistedPath)
+		found = found || ok
+		if headerID != "" {
+			return headerID, ok
 		}
 	}
-	return strings.TrimSuffix(base, filepath.Ext(base))
+	return strings.TrimSuffix(base, filepath.Ext(base)), found
 }
 
 // piSkillExpansionRE matches the user message Pi builds when it expands
@@ -469,6 +495,45 @@ func piUserText(line string) string {
 		return true
 	})
 	return strings.Join(parts, "\n")
+}
+
+func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedMessage {
+	msg := gjson.Get(line, "message")
+	commandID := ""
+	if id != "" {
+		commandID = id + ":command"
+	}
+	command := "!" + msg.Get("command").Str
+	output := msg.Get("output").Str
+	if output == "" {
+		output = "(no output)"
+	}
+	text := piFencedBlock("", output)
+	if msg.Get("cancelled").Bool() {
+		text += "\n(command cancelled)"
+	} else if code := msg.Get("exitCode"); code.Type == gjson.Number {
+		text += fmt.Sprintf("\nCommand exited with code %d", code.Int())
+	}
+	if msg.Get("truncated").Bool() {
+		if path := msg.Get("fullOutputPath").Str; path != "" {
+			text += "\n[Output truncated. Full output: " + path + "]"
+		} else if reason := msg.Get("fullOutputError").Str; reason != "" {
+			text += "\n[Output truncated. Could not save the full output: " + reason + "]"
+		} else {
+			text += "\n[Output truncated]"
+		}
+	}
+	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
+	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
+	input.SourceSubtype = SourceSubtypeToolResult
+	result.SourceSubtype = SourceSubtypeToolResult
+	return []ParsedMessage{input, result}
+}
+
+// piFencedBlock keeps body literal in the transcript, whatever it holds.
+func piFencedBlock(lang, body string) string {
+	fence := codeFenceFor(body)
+	return fence + lang + "\n" + body + "\n" + fence
 }
 
 // parsePiUserMessages parses a message entry with role="user" into the
@@ -838,19 +903,11 @@ func parsePiCompactionMessage(
 ) *ParsedMessage {
 	summary := gjson.Get(line, "summary").Str
 	ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
-	return &ParsedMessage{
-		Ordinal:           ordinal,
-		Role:              RoleAssistant,
-		Content:           summary,
-		Timestamp:         ts,
-		IsSystem:          true,
-		ContentLength:     len(summary),
-		SourceType:        "system",
-		SourceSubtype:     "compact_boundary",
-		SourceUUID:        sourceUUID,
-		SourceParentUUID:  sourceParentUUID,
-		IsCompactBoundary: true,
-	}
+	boundary := compactBoundary(summary, ts)
+	boundary.Ordinal = ordinal
+	boundary.SourceUUID = sourceUUID
+	boundary.SourceParentUUID = sourceParentUUID
+	return &boundary
 }
 
 // formatPiToolUse constructs a synthetic block with "input" mapped from
@@ -1091,7 +1148,7 @@ func resolvePiLineage(
 	idPrefix string,
 	read piHeaderLookup,
 	resolve func(string) (string, bool),
-) (string, bool, bool) {
+) (string, bool, bool, bool) {
 	sessionID := gjson.Get(headerLine, "id").Str
 	// OMP's directory layout identifies subagents independently of whether
 	// their headers also carry lineage.
@@ -1105,10 +1162,13 @@ func resolvePiLineage(
 	// OMP parentSession may be an opaque raw ID or a transcript path;
 	// other Pi-family providers retain their existing path resolution.
 	var parentSessionID string
+	var parentFound bool
+	parentSession := gjson.Get(headerLine, "parentSession").Str
 	if branchedFrom := gjson.Get(headerLine, "branchedFrom").Str; branchedFrom != "" {
 		parentSessionID = idPrefix + piPersistedPathSessionID(branchedFrom)
-	} else if parentSession := gjson.Get(headerLine, "parentSession").Str; parentSession != "" &&
-		IsPiRawCaptureAgent(agent) {
+		parentSession = branchedFrom
+	}
+	if parentSession != "" && IsPiRawCaptureAgent(agent) && (parentSessionID == "" || agent == AgentPi) {
 		resolvedAlias := false
 		// Client aliases must resolve before host-specific absolute-path checks.
 		if resolve != nil {
@@ -1122,11 +1182,15 @@ func resolvePiLineage(
 				parentSessionID = idPrefix + parentID
 			}
 		} else {
-			parentSessionID = idPrefix + read.primeParentID(
+			var id string
+			id, parentFound = read.primeParentID(
 				path, parentSession, resolve == nil || resolvedAlias,
 			)
+			if parentSessionID == "" {
+				parentSessionID = idPrefix + id
+			}
 		}
-	} else if ompParentID != "" {
+	} else if parentSessionID == "" && ompParentID != "" {
 		// Older OMP children omit parentSession entirely.
 		parentSessionID = idPrefix + ompParentID
 	}
@@ -1147,7 +1211,7 @@ func resolvePiLineage(
 		}
 	}
 
-	return parentSessionID, isOMPSubagent, isPiSubagent
+	return parentSessionID, isOMPSubagent, isPiSubagent, parentFound
 }
 
 // piHeaderLookup confines reads during hosted replay or records physical
@@ -1156,7 +1220,7 @@ type piHeaderLookup func(string) (string, bool)
 
 func (read piHeaderLookup) id(path string) (string, bool) {
 	header, ok := read(path)
-	return gjson.Get(header, "id").Str, ok
+	return gjson.Get(header, "id").Str, ok && gjson.Valid(header)
 }
 
 func (read piHeaderLookup) transcriptID(path string, strict bool) string {

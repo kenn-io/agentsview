@@ -68,6 +68,7 @@ func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestClaudeCanceledHeadSniffIsNotCached(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fork.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"type":"user","uuid":"root","parentUuid":null,"sessionKind":"bg"}`+"\n",
@@ -84,6 +85,7 @@ func TestClaudeCanceledHeadSniffIsNotCached(t *testing.T) {
 }
 
 func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	entries := make([]dagEntry, 1024)
 	for i := range entries {
 		parent := ""
@@ -103,6 +105,7 @@ func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestClaudeSubtreeUserTurnsStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	entries := make([]dagEntry, 1024)
 	children := make(map[string][]int, len(entries))
 	for i := range entries {
@@ -120,6 +123,7 @@ func TestClaudeSubtreeUserTurnsStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestCodexPostReadUsageAccumulationStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	// Ordinal normalization now lives in the sink's Finalize; the post-read
 	// work the parser still owns is the per-message usage accumulation.
 	messages := make([]ParsedMessage, 1024)
@@ -134,6 +138,7 @@ func TestCodexPostReadUsageAccumulationStopsAfterContextCancellation(t *testing.
 }
 
 func TestClaudeWebSearchCollectionStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	entries := make([]dagEntry, 1024)
 	for i := range entries {
 		entries[i] = dagEntry{
@@ -150,6 +155,7 @@ func TestClaudeWebSearchCollectionStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestClaudeWebSearchAnnotationStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	messages := make([]ParsedMessage, 1024)
 	for i := range messages {
 		messages[i] = ParsedMessage{
@@ -170,6 +176,7 @@ func TestClaudeWebSearchAnnotationStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestUsageEventTokenAggregateStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	events := make([]ParsedUsageEvent, 1024)
 
 	_, _, _, _, err := UsageEventTokenAggregateContext(
@@ -180,6 +187,7 @@ func TestUsageEventTokenAggregateStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	messages := make([]ParsedMessage, 1024)
 
 	_, _, err := (&ParsedSession{}).TokenCoverageContext(

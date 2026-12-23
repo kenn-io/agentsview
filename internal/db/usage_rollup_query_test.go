@@ -18,6 +18,7 @@ import (
 )
 
 func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -69,6 +70,7 @@ func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 }
 
 func TestUsageRollupDailyMatchesFacts(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	for _, filter := range []UsageFilter{
 		{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"},
@@ -106,6 +108,7 @@ func seedUsageSnapshotSession(
 }
 
 func TestUsageRollupDailyMatchesFactsForCrossSessionSnapshots(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "earlier", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -129,6 +132,7 @@ func TestUsageRollupDailyMatchesFactsForCrossSessionSnapshots(t *testing.T) {
 }
 
 func TestUsageRollupDailyMatchesCursorAutomatedScope(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{
 		{
@@ -160,6 +164,7 @@ func TestUsageRollupDailyMatchesCursorAutomatedScope(t *testing.T) {
 }
 
 func TestUsageRollupDailyMatchesLastCopilotReportedCost(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "copilot:reported", "project", func(session *Session) {
 		session.Agent = "copilot"
@@ -212,6 +217,7 @@ func countUsageRollupExceptionRows(t *testing.T, database *DB) int {
 }
 
 func TestUsageRollupUniqueClaudeSessionStoresNoExceptions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "unique-claude", "project", func(session *Session) {
@@ -241,6 +247,7 @@ func TestUsageRollupUniqueClaudeSessionStoresNoExceptions(t *testing.T) {
 }
 
 func TestUsageRollupSameDaySnapshotDuplicateAggregates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "same-day", "project",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -263,6 +270,7 @@ func TestUsageRollupSameDaySnapshotDuplicateAggregates(t *testing.T) {
 }
 
 func TestUsageRollupSiblingArrivalInvalidatesFinalizedAggregate(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "original", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -282,6 +290,7 @@ func TestUsageRollupSiblingArrivalInvalidatesFinalizedAggregate(t *testing.T) {
 }
 
 func TestUsageRollupSiblingRemovalRestoresFinalizedAggregate(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "original", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -309,6 +318,7 @@ func TestUsageRollupSiblingRemovalRestoresFinalizedAggregate(t *testing.T) {
 }
 
 func TestUsageRollupSessionDeletionRestoresFinalizedAggregate(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "original", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -328,6 +338,7 @@ func TestUsageRollupSessionDeletionRestoresFinalizedAggregate(t *testing.T) {
 }
 
 func TestUsageRollupWarmReadDoesNotScanFacts(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "warm", "project",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -350,6 +361,7 @@ func TestUsageRollupWarmReadDoesNotScanFacts(t *testing.T) {
 }
 
 func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "plan", "project",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -439,6 +451,7 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 }
 
 func TestUsageRollupSeededRandomParitySweep(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{
@@ -588,6 +601,7 @@ func TestUsageRollupSeededRandomParitySweep(t *testing.T) {
 }
 
 func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "session-a", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -659,6 +673,7 @@ func getDailyUsageRollupForTest(
 }
 
 func TestUsageRollupInstallWaitsForHeldCacheWriteLock(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{

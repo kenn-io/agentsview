@@ -151,6 +151,7 @@ func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
 }
 
 func TestUsageProgressRejectsDaemonWithoutStreamEndpoint(t *testing.T) {
+	t.Parallel()
 	err := daemonRuntimeCompatibilityError(&DaemonRuntime{
 		API: 8, Data: db.CurrentDataVersion(),
 	})
@@ -165,6 +166,7 @@ func writeUsageStreamResponse(t *testing.T, w http.ResponseWriter, r *http.Reque
 }
 
 func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/usage/summary/stream", r.URL.Path)
 		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
@@ -206,6 +208,7 @@ func TestFetchHTTPDailyUsageReportsStreamFailures(t *testing.T) {
 }
 
 func TestUsageProgressPrintsSlowWorkToStderr(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var output syncBuffer
 		writeProgress, finish := newUsageProgressPrinter(&output)

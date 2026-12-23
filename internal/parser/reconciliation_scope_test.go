@@ -23,6 +23,7 @@ func resolveDirectoryPlan(
 }
 
 func TestDirectoryPlanExactConfiguredRootIsOneAtomicScope(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	plan := resolveDirectoryPlan(t, []string{root}, []string{root})
 
@@ -38,6 +39,7 @@ func TestDirectoryPlanExactConfiguredRootIsOneAtomicScope(t *testing.T) {
 }
 
 func TestDirectoryPlanDescendantTraversesGatewayAndProvesDescendant(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	descendant := filepath.Join(root, "project")
 	plan := resolveDirectoryPlan(t, []string{root}, []string{descendant})
@@ -55,6 +57,7 @@ func TestDirectoryPlanDescendantTraversesGatewayAndProvesDescendant(t *testing.T
 }
 
 func TestDirectoryPlanDescendantUsesDeepestConfiguredAncestor(t *testing.T) {
+	t.Parallel()
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "inner")
 	requested := filepath.Join(inner, "leaf")
@@ -66,6 +69,7 @@ func TestDirectoryPlanDescendantUsesDeepestConfiguredAncestor(t *testing.T) {
 }
 
 func TestDirectoryPlanAncestorClaimKeepsSiblingDescendantProof(t *testing.T) {
+	t.Parallel()
 	outer := t.TempDir()
 	requested := filepath.Join(outer, "mid")
 	inner := filepath.Join(requested, "leaf")
@@ -85,6 +89,7 @@ func TestDirectoryPlanAncestorClaimKeepsSiblingDescendantProof(t *testing.T) {
 }
 
 func TestDirectoryPlanAncestorSplitsIntoCoveredConfiguredRoots(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	first := filepath.Join(parent, "first")
 	second := filepath.Join(parent, "second")
@@ -104,6 +109,7 @@ func TestDirectoryPlanAncestorSplitsIntoCoveredConfiguredRoots(t *testing.T) {
 }
 
 func TestDirectoryPlanUnrelatedBlankAndRemoteRootsResolveNothing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	unrelated := t.TempDir()
 	plan := resolveDirectoryPlan(t, []string{root}, []string{
@@ -116,6 +122,7 @@ func TestDirectoryPlanUnrelatedBlankAndRemoteRootsResolveNothing(t *testing.T) {
 }
 
 func TestDirectoryPlanBlankRootNeverResolvesToWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	// The working directory is a configured root, so a blank request that
@@ -126,6 +133,7 @@ func TestDirectoryPlanBlankRootNeverResolvesToWorkingDirectory(t *testing.T) {
 }
 
 func TestDirectoryPlanRemoteConfiguredRootKeepsCoverageUnreachable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	remote := "s3://bucket/sessions"
 	plan := resolveDirectoryPlan(t, []string{root, remote}, []string{root})
@@ -138,6 +146,7 @@ func TestDirectoryPlanRemoteConfiguredRootKeepsCoverageUnreachable(t *testing.T)
 }
 
 func TestDirectoryPlanDeduplicatesPathEquivalentRoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	spelledDot := root + string(filepath.Separator) + "."
 	plan := resolveDirectoryPlan(
@@ -153,6 +162,7 @@ func TestDirectoryPlanDeduplicatesPathEquivalentRoots(t *testing.T) {
 }
 
 func TestDirectoryPlanFullScopeSubsumesRequestedDescendant(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	descendant := filepath.Join(root, "project")
 	plan := resolveDirectoryPlan(t, []string{root}, []string{root, descendant})
@@ -165,6 +175,7 @@ func TestDirectoryPlanFullScopeSubsumesRequestedDescendant(t *testing.T) {
 }
 
 func TestDirectoryPlanEmptyConfigurationIsEmptyPlan(t *testing.T) {
+	t.Parallel()
 	plan := resolveDirectoryPlan(t, nil, []string{t.TempDir()})
 	assert.Empty(t, plan.Scopes)
 	assert.Empty(t, plan.RequiredCoverageIdentities)
@@ -198,6 +209,7 @@ func resolveHermesPlan(
 }
 
 func TestHermesReconciliationPlanAliasSpellingsResolveIdentically(t *testing.T) {
+	t.Parallel()
 	archive := filepath.Join(t.TempDir(), "archive")
 	stateDB, sessionsDir := writeHermesPlanArchive(t, archive)
 
@@ -230,6 +242,7 @@ func TestHermesReconciliationPlanAliasSpellingsResolveIdentically(t *testing.T) 
 }
 
 func TestHermesReconciliationPlanFlatRootDescendantProvesItself(t *testing.T) {
+	t.Parallel()
 	// No state.db and no sessions/ subdirectory: transcripts live directly
 	// under the configured root, so the unit has no archive topology.
 	root := t.TempDir()
@@ -250,6 +263,7 @@ func TestHermesReconciliationPlanFlatRootDescendantProvesItself(t *testing.T) {
 }
 
 func TestHermesReconciliationPlanProfileRequestIsolatesSiblings(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	container := filepath.Join(home, ".hermes", "profiles")
 	profileA := filepath.Join(container, "alpha")
@@ -312,6 +326,7 @@ func TestHermesReconciliationPlanOverlappingRootsMergeScopeAuthority(
 }
 
 func TestHermesReconciliationPlanContainerRequestCoversContainer(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	container := filepath.Join(home, ".hermes", "profiles")
 	writeHermesPlanArchive(t, filepath.Join(container, "alpha"))
@@ -328,6 +343,7 @@ func TestHermesReconciliationPlanContainerRequestCoversContainer(t *testing.T) {
 }
 
 func TestHermesReconciliationPlanRejectsUnrelatedSiblingArchive(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	archive := filepath.Join(parent, "archive")
 	sibling := filepath.Join(parent, "sibling")
@@ -412,6 +428,7 @@ func TestReconciliationScopeRootsRejectTheWorkingDirectory(t *testing.T) {
 // override to the same contract; its archive proofs are built by cleaning the
 // configured root, so it degenerates identically.
 func TestHermesReconciliationPlanRejectsTheWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{"."}})
 	require.True(t, ok)
 
@@ -461,6 +478,7 @@ func TestHermesReconciliationPlanProvesAProfileInItsContainerSpelling(
 // proof, and identity would mint a second coverage identity for one archive and
 // let reconciliation persist the request-cased path.
 func TestHermesReconciliationPlanCanonicalizesProfileCase(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("case-insensitive path selection is Windows behavior")
 	}
@@ -637,6 +655,7 @@ func TestOpenCodePlanWidensACaseVariantContainerAliasOnWindows(t *testing.T) {
 }
 
 func TestOpenCodePlanCoalescesContainerAliasesIntoOneScope(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	aliases := []string{
@@ -654,6 +673,7 @@ func TestOpenCodePlanCoalescesContainerAliasesIntoOneScope(t *testing.T) {
 }
 
 func TestOpenCodePlanKeepsAStorageDescendantProofExact(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storage := filepath.Join(root, "storage", "session")
 	plan := resolveOpenCodePlan(

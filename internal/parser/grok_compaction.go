@@ -39,22 +39,6 @@ type grokCompactedSegment struct {
 	checkpoint grokCheckpoint
 }
 
-// grokCompactBoundary is the row a compaction leaves in the transcript, shaped
-// like the Claude and Codex boundaries so compaction counts and dividers treat
-// every provider alike.
-func grokCompactBoundary(summary string, timestamp time.Time) ParsedMessage {
-	return ParsedMessage{
-		Role:              RoleAssistant,
-		Content:           summary,
-		ContentLength:     len(summary),
-		Timestamp:         timestamp,
-		IsSystem:          true,
-		SourceType:        "system",
-		SourceSubtype:     "compact_boundary",
-		IsCompactBoundary: true,
-	}
-}
-
 // grokCompactionSummary returns the summary text of a compaction_meta row,
 // or false for the other compaction_meta rows.
 func grokCompactionSummary(content gjson.Result) (string, bool) {
@@ -626,7 +610,7 @@ func grokAssembleTranscript(
 		}
 		complete = complete && checkpoint.read
 		out = append(out, open.answer(checkpoint.results)...)
-		out = append(out, grokCompactBoundary(checkpoint.summary, segment.checkpoint.timestamp))
+		out = append(out, compactBoundary(checkpoint.summary, segment.checkpoint.timestamp))
 	}
 	if summaryAt >= 0 {
 		chat = chat[summaryAt:]

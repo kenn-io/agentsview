@@ -162,6 +162,7 @@ func setupSecretsScanFixture(t *testing.T, seeds ...secretsScanSeed) {
 }
 
 func TestPrintSecretFindingsHuman(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	res := &service.SecretFindingList{
 		Findings: []db.SecretFindingRow{},

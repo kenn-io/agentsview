@@ -19,6 +19,7 @@ import (
 )
 
 func TestSyncChangedPathPlanGrokDeletedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	missingSummary := filepath.Join(root, "D%3A%5CRepos", "session-1", "summary.json")

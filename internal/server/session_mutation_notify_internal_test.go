@@ -26,6 +26,7 @@ import (
 // Session lifecycle changes notify background consumers. Restores also broadcast
 // sessions so open lists refresh; a failed restore emits neither notification.
 func TestSessionMutationRoutesNotifyAndRestoreBroadcasts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -112,6 +113,7 @@ func TestSessionMutationRoutesNotifyAndRestoreBroadcasts(t *testing.T) {
 }
 
 func TestSessionMutationRoutesFanOutToAllNotifiers(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -156,6 +158,7 @@ func (w *cancelOnProgressWriter) Write(b []byte) (int, error) {
 // cancellation mid-scan has already changed eligibility even though the
 // scan itself returns an error.
 func TestSecretScanNotifiesOnPartialCommit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)

@@ -28,6 +28,7 @@ func (s *deletingHybridSearcher) ResolveMessageUnits(ctx context.Context, refs [
 }
 
 func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedSearchSession(t, d, "session", "project", [][2]string{
@@ -50,6 +51,7 @@ func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
 // as "semantic": hybrid needs a wired VectorSearcher regardless of FTS
 // availability, and reports ErrSemanticUnavailable when none is wired.
 func TestSearchContentHybridNoSearcherUnavailable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assert.False(t, d.HasSemantic(), "HasSemantic before wiring a searcher")
 
@@ -64,6 +66,7 @@ func TestSearchContentHybridNoSearcherUnavailable(t *testing.T) {
 // TestSearchContentHybridCursorRejected pins the shared semantic/hybrid
 // validation: cursor pagination is rejected before the capability check.
 func TestSearchContentHybridCursorRejected(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetVectorSearcher(&fakeVectorSearcher{})
 
@@ -80,6 +83,7 @@ func TestSearchContentHybridCursorRejected(t *testing.T) {
 // hybrid additionally requires db.HasFTS() and mirrors mode "fts"'s error
 // when the messages_fts table is gone.
 func TestSearchContentHybridFTSUnavailable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -101,6 +105,7 @@ func TestSearchContentHybridFTSUnavailable(t *testing.T) {
 // legs must fuse to a higher score than a document appearing in only one leg,
 // and must sort first.
 func TestSearchContentHybridBothLegsOutrankSingleLeg(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -134,6 +139,7 @@ func TestSearchContentHybridBothLegsOutrankSingleLeg(t *testing.T) {
 // semantics: a hit found only by the vector leg and a hit found only by the
 // FTS leg must both survive the fusion, not just the leg-overlapping ones.
 func TestSearchContentHybridVectorOnlyAndFTSOnlyBothAppear(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -162,6 +168,7 @@ func TestSearchContentHybridVectorOnlyAndFTSOnlyBothAppear(t *testing.T) {
 }
 
 func TestSearchContentHybridFTSSnippetUsesDialogue(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -183,6 +190,7 @@ func TestSearchContentHybridFTSSnippetUsesDialogue(t *testing.T) {
 }
 
 func TestSearchContentHybridWordSnippetWithSecret(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -205,6 +213,7 @@ func TestSearchContentHybridWordSnippetWithSecret(t *testing.T) {
 // order the page strictly descending, with no inversions or unexpected ties
 // across a mix of a double-leg hit and single-leg (vector-only) hits.
 func TestSearchContentHybridScoresStrictlyDescending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -244,6 +253,7 @@ func TestSearchContentHybridScoresStrictlyDescending(t *testing.T) {
 // requested project must be dropped from the fused result even though it
 // matches both legs' raw searches.
 func TestSearchContentHybridProjectFilterConstrainsBothLegs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -274,6 +284,7 @@ func TestSearchContentHybridProjectFilterConstrainsBothLegs(t *testing.T) {
 // fragment in isolation would miss the secret entirely; hybrid must redact
 // against the message's full content the same way semantic mode does.
 func TestSearchContentHybridRedactsSecretPastChunkTruncation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -319,6 +330,7 @@ func mergedKeys(merged []FusedUnit) []string {
 // merge level: a unit ranked by both legs scores the sum of its per-leg
 // reciprocal ranks and outranks a unit seen by only one leg.
 func TestRRFMergeBothLegsOutrankSingleLeg(t *testing.T) {
+	t.Parallel()
 	merged := RRFMerge([][]RankedUnit{
 		{{Key: "a"}, {Key: "b"}},
 		{{Key: "a"}},
@@ -332,6 +344,7 @@ func TestRRFMergeBothLegsOutrankSingleLeg(t *testing.T) {
 // subordinate unit at leg rank 1 must fall below a top-level unit at the
 // same rank in the other leg.
 func TestRRFMergeSubordinatePenaltyAcrossLegs(t *testing.T) {
+	t.Parallel()
 	merged := RRFMerge([][]RankedUnit{
 		{{Key: "sub", Subordinate: true}},
 		{{Key: "top"}},
@@ -345,6 +358,7 @@ func TestRRFMergeSubordinatePenaltyAcrossLegs(t *testing.T) {
 // only) fusion contract: a subordinate unit ranked immediately above a
 // top-level unit drops below it after the merge.
 func TestRRFMergeOneLegSubordinatePenaltyReorders(t *testing.T) {
+	t.Parallel()
 	merged := RRFMerge([][]RankedUnit{{
 		{Key: "sub", Subordinate: true},
 		{Key: "top"},
@@ -356,6 +370,7 @@ func TestRRFMergeOneLegSubordinatePenaltyReorders(t *testing.T) {
 // rank 1 (effective rank 6) scores exactly like a top-level unit at rank 6,
 // and the tie breaks by ascending key, not map iteration order.
 func TestRRFMergeDeterministicTieBreak(t *testing.T) {
+	t.Parallel()
 	leg := []RankedUnit{
 		{Key: "zzz", Subordinate: true},
 		{Key: "m2"},
@@ -429,6 +444,7 @@ func TestFillFusedMatches(t *testing.T) {
 // shortened the session, gives its place to the next unit, as it does in
 // semantic mode, instead of leaving the page short.
 func TestSearchContentHybridFillsPastDeletedMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	for _, id := range []string{"a", "b", "c", "d"} {
@@ -454,6 +470,7 @@ func TestSearchContentHybridFillsPastDeletedMessages(t *testing.T) {
 // FTS-matched message (overriding the vector leg's chunk anchor) and whose
 // snippet centers on the FTS-matched text.
 func TestSearchContentHybridFTSHitInsideRunFusesWithFTSAnchor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -496,6 +513,7 @@ func TestSearchContentHybridFTSHitInsideRunFusesWithFTSAnchor(t *testing.T) {
 // assistant run, so its range must span the run even though the mirror knows
 // nothing about the session.
 func TestSearchContentHybridNoUnitFTSHitKeepsMessageGranularity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -573,6 +591,7 @@ func seedUnitlessSidechainFixture(t *testing.T, d *DB) *fakeVectorSearcher {
 // same anchor — and must be rank-penalized below an equal top-level hit at
 // the default (all) scope even though the FTS leg ranks it first.
 func TestSearchContentHybridUnitlessSidechainClassifiedSubordinate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -615,6 +634,7 @@ func TestSearchContentHybridUnitlessSidechainClassifiedSubordinate(t *testing.T)
 // filtering sees the derived classification of unit-less hits: scope=top
 // excludes the sidechain hit, scope=subordinate keeps only it.
 func TestSearchContentHybridUnitlessSidechainScopeFiltering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -642,6 +662,7 @@ func TestSearchContentHybridUnitlessSidechainScopeFiltering(t *testing.T) {
 // in the merge, while a unit-less top-level FTS hit is not — so the
 // lower-FTS-ranked top-level message overtakes the subordinate unit.
 func TestSearchContentHybridFTSLegSubordinateUnitPenalized(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -678,6 +699,7 @@ func TestSearchContentHybridFTSLegSubordinateUnitPenalized(t *testing.T) {
 // UnitRef) plus the anchor's lineage, while Ordinal stays the FTS-overridden
 // anchor ordinal.
 func TestSearchContentHybridMatchCarriesUnitRangeAndLineage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -734,6 +756,7 @@ func TestSearchContentHybridMatchCarriesUnitRangeAndLineage(t *testing.T) {
 // different unit ranked below all of them must still be fetched and returned
 // rather than being cut off by the first batch's window.
 func TestSearchContentHybridFTSLegCollapseRefillsFromDeeperRanks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -813,6 +836,7 @@ func TestSearchContentHybridFTSLegScopeExcludedRowsRefill(t *testing.T) {
 // vector-leg display path: a unit only the semantic leg found keeps its
 // chunk anchor and still exposes the unit range and subordinate flag.
 func TestSearchContentHybridVectorOnlyMatchCarriesUnitRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -841,6 +865,7 @@ func TestSearchContentHybridVectorOnlyMatchCarriesUnitRange(t *testing.T) {
 }
 
 func TestSearchContentHybridKeywordOnlyIgnoresMirrorScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "run", "project", func(s *Session) {
 		s.MessageCount, s.UserMessageCount = 4, 1
@@ -896,6 +921,7 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 }
 
 func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
@@ -917,6 +943,7 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 }
 
 func TestHybridWordFragmentErrorsAndEmpty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "organizing schedules"}})

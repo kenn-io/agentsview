@@ -11,6 +11,7 @@ import (
 )
 
 func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -75,6 +76,7 @@ func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
 }
 
 func TestClearHostSources(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	path := t.TempDir()
@@ -199,6 +201,7 @@ func TestClearHostSources(t *testing.T) {
 }
 
 func TestCopiedProjectLabelsAreRecognizableAndDistinct(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for i, project := range []string{"/first/api", "/second/api", `C:\work\api`, "/work/solo", "api", CopiedProjectLabel("/first/api")} {
@@ -227,6 +230,7 @@ func TestCopiedProjectLabelsAreRecognizableAndDistinct(t *testing.T) {
 }
 
 func TestClearHostSourcesPreservesSessionProjectAssignments(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "first", "/work/original")

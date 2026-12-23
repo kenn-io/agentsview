@@ -53,7 +53,7 @@ func TestSearchContentSources(t *testing.T) {
 	assert.Contains(t, locations, "tool_input")
 	assert.Contains(t, locations, "tool_result")
 	_, _, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("BUILD_ID"), Failed: true, Sources: []string{"tool_input"}})
-	require.ErrorContains(t, err, `failed and tool filters cannot search source "tool_input"`)
+	require.ErrorContains(t, err, `failed, tool, and operation filters cannot search source "tool_input"`)
 }
 
 func TestSearchContentSourcesRequiresPattern(t *testing.T) {

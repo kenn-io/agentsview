@@ -65,6 +65,7 @@ func parsePiTestSession(
 // TestPiProviderParsesSessionHeader verifies that the session-level fields are
 // populated correctly from the pi fixture header (PRSR-01, PRSR-11, PRSR-10).
 func TestPiProviderParsesSessionHeader(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-test-session-uuid.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -95,6 +96,7 @@ func TestPiProviderParsesSessionHeader(t *testing.T) {
 }
 
 func TestPiProviderParsesSessionInfoName(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"named-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`,
 		`{"type":"session_info","id":"info-1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","name":"Original name"}`,
@@ -113,6 +115,7 @@ func TestPiProviderParsesSessionInfoName(t *testing.T) {
 }
 
 func TestPiProviderParsesSessionInfoLastNameWins(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"renamed-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`,
 		`{"type":"session_info","id":"info-1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","name":"Initial name"}`,
@@ -132,6 +135,7 @@ func TestPiProviderParsesSessionInfoLastNameWins(t *testing.T) {
 // session name (issue #959: OMP v16.3+ session files start with the slot,
 // not the session header).
 func TestPiProviderParsesOMPTitleSlot(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"title","v":1,"title":"Build Bloom filter research artifact","source":"auto","updatedAt":"2026-07-03T06:32:44.479Z","pad":"    "}`,
 		`{"type":"session","version":3,"id":"omp-sess","timestamp":"2026-07-03T06:30:58.508Z","cwd":"/Users/alice/code/my-project","title":"Follow PROJECT.md instructions","titleSource":"auto"}`,
@@ -158,6 +162,7 @@ func TestPiProviderParsesOMPTitleSlot(t *testing.T) {
 // slot is empty (session not yet titled) the header's auto-generated title
 // is used instead.
 func TestPiProviderParsesOMPHeaderTitleFallback(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"title","v":1,"title":"","updatedAt":"2026-07-03T06:30:58.508Z","pad":"    "}`,
 		`{"type":"session","version":3,"id":"omp-sess","timestamp":"2026-07-03T06:30:58.508Z","cwd":"/Users/alice/code/my-project","title":"Header auto title","titleSource":"auto"}`,
@@ -174,6 +179,7 @@ func TestPiProviderParsesOMPHeaderTitleFallback(t *testing.T) {
 // precedence: the slot is rewritten in place and always holds the current
 // title, so it outranks session_info renames and the header title.
 func TestPiProviderParsesOMPTitleSlotWinsOverSessionInfo(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"title","v":1,"title":"Slot title","source":"user","updatedAt":"2026-07-03T06:32:00.000Z","pad":" "}`,
 		`{"type":"session","version":3,"id":"omp-sess","timestamp":"2026-07-03T06:30:58.508Z","cwd":"/Users/alice/code/my-project","title":"Header title"}`,
@@ -190,6 +196,7 @@ func TestPiProviderParsesOMPTitleSlotWinsOverSessionInfo(t *testing.T) {
 // TestPiProviderParsesOMPTitleSlotWithoutHeader verifies that a file with
 // only a title slot and no session header is still rejected.
 func TestPiProviderParsesOMPTitleSlotWithoutHeader(t *testing.T) {
+	t.Parallel()
 	path := createTestFile(t, "pi-session.jsonl",
 		`{"type":"title","v":1,"title":"orphan","updatedAt":"2026-07-03T06:30:58.508Z","pad":" "}`+"\n")
 	_, _, err := parsePiTestSession(t, path, "my_project", "local")
@@ -200,6 +207,7 @@ func TestPiProviderParsesOMPTitleSlotWithoutHeader(t *testing.T) {
 // TestPiProviderParsesUserMessages verifies user message content and ordinals
 // (PRSR-02, PRSR-01).
 func TestPiProviderParsesUserMessages(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -219,6 +227,7 @@ func TestPiProviderParsesUserMessages(t *testing.T) {
 // TestPiProviderParsesAssistantMessages verifies the assistant message with
 // thinking, text, and tool call (PRSR-03, PRSR-04, PRSR-06).
 func TestPiProviderParsesAssistantMessages(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -258,6 +267,7 @@ func TestPiProviderParsesAssistantMessages(t *testing.T) {
 // TestPiProviderParsesToolResults verifies tool result entries are parsed
 // correctly (PRSR-05).
 func TestPiProviderParsesToolResults(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -354,6 +364,7 @@ func TestPiProviderParsesThinkingBlocks(t *testing.T) {
 // TestPiProviderParsesUserMessageCount verifies that model_change and
 // compaction entries are skipped entirely and do not inflate user counts.
 func TestPiProviderParsesUserMessageCount(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -370,6 +381,7 @@ func TestPiProviderParsesUserMessageCount(t *testing.T) {
 // TestPiProviderParsesUserMessageCountEmptyContent verifies that user messages
 // with non-text or empty payloads are still counted.
 func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
+	t.Parallel()
 	fixture := `{"type":"session","id":"sess-1","cwd":"/tmp","timestamp":"2025-01-01T10:00:00Z"}
 {"type":"message","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]},"id":"1"}
 {"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"image","source":{"data":"abc"}}]},"id":"2"}
@@ -389,6 +401,7 @@ func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
 // malformed JSON, thinking_level_change entries, and unknown future entry types
 // without returning an error.
 func TestPiProviderParsesSilentSkips(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -400,6 +413,7 @@ func TestPiProviderParsesSilentSkips(t *testing.T) {
 // TestPiProviderParsesV1Session verifies that a session without an id field
 // derives its session ID from the filename (PRSR-09).
 func TestPiProviderParsesV1Session(t *testing.T) {
+	t.Parallel()
 	v1Content := strings.Join([]string{
 		`{"type":"session","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/v1-project"}`,
 		`{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`,
@@ -414,6 +428,7 @@ func TestPiProviderParsesV1Session(t *testing.T) {
 }
 
 func TestParsePiSession_V1MessageLineageStaysEmpty(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/v1-project"}`,
 		`{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`,
@@ -579,6 +594,7 @@ func TestPiProviderParsesOMPParentSession(t *testing.T) {
 // same way Pi does, so an agent excluded from the fork check would silently
 // drop the classification for every /fork and /clone session.
 func TestPiProviderStepCodeParentedSessionIsFork(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentPath := filepath.Join(root, "2026-09-01T12-00-00-000Z_parent.jsonl")
 	childPath := filepath.Join(root, "2026-09-01T12-30-00-000Z_child.jsonl")
@@ -609,6 +625,7 @@ func TestPiProviderStepCodeParentedSessionIsFork(t *testing.T) {
 // Pi parentSession paths resolve to the parent's persisted header ID when the
 // filename stem and header ID differ.
 func TestPiProviderNativeParentSessionUsesHeaderIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentPath := filepath.Join(root, "2026-07-03T06-00-00-000Z_parent-file.jsonl")
 	childPath := filepath.Join(root, "2026-07-03T06-30-00-000Z_child-file.jsonl")
@@ -638,6 +655,7 @@ func TestPiProviderNativeParentSessionUsesHeaderIdentity(t *testing.T) {
 // (the parent's raw session ID) maps to exactly the stored ID of the
 // parent session, so lineage links up rather than dangling.
 func TestPiProviderOMPParentSessionMatchesParentID(t *testing.T) {
+	t.Parallel()
 	parentContent := strings.Join([]string{
 		`{"type":"session","version":3,"id":"parent-abc","timestamp":"2026-07-03T06:00:00.000Z","cwd":"/repos/x"}`,
 		`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-07-03T06:00:01.000Z","message":{"role":"user","content":"root"}}`,
@@ -659,6 +677,7 @@ func TestPiProviderOMPParentSessionMatchesParentID(t *testing.T) {
 }
 
 func TestPiProviderOMPSubagentUsesV1ParentFilenameID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	parentPath := filepath.Join(projectDir, "parent-v1.jsonl")
@@ -685,6 +704,7 @@ func TestPiProviderOMPSubagentUsesV1ParentFilenameID(t *testing.T) {
 }
 
 func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	childPath := filepath.Join(root, "project", "structural-parent", "task", "run-0", "session.jsonl")
 	structuralParent := filepath.Join(root, "project", "structural-parent.jsonl")
@@ -708,6 +728,7 @@ func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) 
 }
 
 func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	realParent := filepath.Join(root, "real-parent.jsonl")
@@ -1036,6 +1057,7 @@ func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
 }
 
 func TestParsePiSession_UsageIdentity(t *testing.T) {
+	t.Parallel()
 	const session = `{"type":"session","version":3,"id":"%s","timestamp":"2026-12-10T%[2]s:00:00Z","cwd":"/project"}
 {"type":"message","id":"12345678","parentId":null,"timestamp":"2026-12-10T%[2]s:00:00Z","message":{"role":"user","content":"prompt %[2]s"}}
 {"type":"message","id":"deadbeef","parentId":"12345678","timestamp":"2026-12-10T%[2]s:00:00.000Z","message":{"role":"assistant","content":"reply %[2]s","model":"claude-sonnet-4-20250514","usage":{"input":100,"output":%[3]d}}}
@@ -1059,6 +1081,7 @@ func TestParsePiSession_UsageIdentity(t *testing.T) {
 }
 
 func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"tree-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`,
 		`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"root"}}`,
@@ -1111,6 +1134,7 @@ func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
 // TestParsePiSession_UsageEntries checks that Pi usage entries, such as cache
 // warms, keep their tokens as hidden usage rows without breaking lineage.
 func TestParsePiSession_UsageEntries(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"usage-sess","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/tmp/project"}`,
 		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-14T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
@@ -1188,6 +1212,7 @@ func TestPiProviderParsesIOError(t *testing.T) {
 // TestParsePiAssistantMessage_BlockOrder verifies that interleaved thinking,
 // text, and tool blocks preserve their order in Content.
 func TestParsePiAssistantMessage_BlockOrder(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"order-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	// Assistant message with thinking -> text -> toolCall -> text order.
 	assistant := `{"type":"message","id":"e1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"assistant","content":[` +
@@ -1298,6 +1323,7 @@ func TestFormatPiToolUse(t *testing.T) {
 // agent__intent is normalized to description before being passed
 // to formatPiToolUse, so the Bash description line renders correctly.
 func TestParsePiAssistantMessage_IntentInToolMarker(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"intent-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	assistant := `{"type":"message","id":"e1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"assistant","content":[` +
 		`{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls","agent__intent":"List files"}}` +
@@ -1408,6 +1434,7 @@ func TestPiProviderParsesErrorCases(t *testing.T) {
 // populated from the inline message.model and message.usage fields.
 // Without this, the usage dashboard reports $0 for pi sessions.
 func TestPiProviderParsesTokenUsageFromFixture(t *testing.T) {
+	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -1458,6 +1485,7 @@ func TestPiProviderParsesTokenUsageFromFixture(t *testing.T) {
 // assistant message has no inline model field, the parser falls
 // back to the most recent model_change entry's modelId.
 func TestPiProviderParsesModelFromModelChange(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"mc-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	mc := `{"type":"model_change","id":"mc1","timestamp":"2025-01-01T10:00:00.5Z","provider":"openai","modelId":"gpt-5.4"}` + "\n"
 	user := `{"type":"message","id":"u1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"hi"}}` + "\n"
@@ -1521,6 +1549,7 @@ func TestPiProviderParsesUnknownUsageShape(t *testing.T) {
 // downstream rollups distinguish an errored request from a
 // missing usage blob.
 func TestPiProviderParsesZeroUsage(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"zu-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	asst := `{"type":"message","id":"a1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"assistant","content":"oops","model":"gpt-5.4","usage":{"input":0,"output":0}}}`
 
@@ -1546,6 +1575,7 @@ func TestPiProviderParsesZeroUsage(t *testing.T) {
 }
 
 func TestPiProviderParsesFlatCacheWriteUsage(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"cache-write-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/tmp"}` + "\n"
 	assistant := `{"type":"message","id":"assistant-1","timestamp":"2026-08-06T12:00:01Z","message":{"role":"assistant","content":"done","model":"claude-opus-4-5","usage":{"input":10,"output":3,"cacheRead":4,"cacheWrite":2}}}`
 
@@ -1565,6 +1595,7 @@ func TestPiProviderParsesFlatCacheWriteUsage(t *testing.T) {
 // without a usage block do not write an empty token_usage row,
 // since the eligibility filter requires token_usage != ”.
 func TestPiProviderParsesNoUsageNoTokenUsage(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"nu-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	asst := `{"type":"message","id":"a1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"assistant","content":"hello","model":"claude-opus-4-5"}}`
 
@@ -1913,6 +1944,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 }
 
 func TestParsePiSession_SkillExpansionKeepsTimestamp(t *testing.T) {
+	t.Parallel()
 	content := piSkillTestHeader + "\n" +
 		`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"s\" location=\"/p\">\nbody\n</skill>\n\nargs"}}` + "\n"
 	_, msgs := runPiParserTest(t, content)
@@ -1924,6 +1956,7 @@ func TestParsePiSession_SkillExpansionKeepsTimestamp(t *testing.T) {
 }
 
 func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
+	t.Parallel()
 	tag := `<skill name=\"s\" location=\"/p\">\nbody\n</skill>`
 	content := piSkillTestHeader + "\n" +
 		`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"go"}}` + "\n" +
@@ -1937,6 +1970,98 @@ func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
 		assert.Empty(t, m.SourceSubtype)
 	}
 	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
+}
+
+func TestPiInheritedMessages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, field, parent string
+		truncated           bool
+	}{
+		{"parent header", "parentSession", "pi:parent-id", false},
+		{"legacy filename", "branchedFrom", "pi:parent", false},
+		{"truncated parent", "parentSession", "pi:parent-id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
+{"type":"message","id":"a","timestamp":"2026-10-13T10:00:00Z","message":{"role":"assistant","content":"answer","model":"custom","usage":{"input":10,"output":5}}}
+{"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
+{"type":"message","id":"e","timestamp":"2026-10-15T10:00:05Z","message":{"role":"user","content":"continue"}}
+`, tc.field))
+			if tc.truncated {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id"`), 0o600))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id","parentSession":"grandparent.jsonl","timestamp":"2026-10-14T10:00:00Z"}`+"\n"), 0o600))
+			}
+			sess, rows, err := parsePiTestSession(t, path, "project", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.parent, sess.ParentSessionID)
+			require.Len(t, rows, 3)
+			if tc.truncated {
+				assert.NotEmpty(t, rows[0].TokenUsage)
+				assert.NotEmpty(t, rows[1].TokenUsage)
+				for _, row := range rows {
+					assert.NotEqual(t, SourceTypeInherited, row.SourceType)
+				}
+				return
+			}
+			for _, row := range rows[:2] {
+				assert.Equal(t, SourceTypeInherited, row.SourceType)
+				assert.Empty(t, row.TokenUsage)
+				assert.False(t, row.HasOutputTokens)
+				assert.False(t, row.HasContextTokens)
+			}
+			assert.NotEqual(t, SourceTypeInherited, rows[2].SourceType)
+			assert.Equal(t, rows[2].Timestamp, sess.StartedAt)
+			assert.Equal(t, sess.StartedAt, sess.EndedAt)
+		})
+	}
+}
+
+func TestParsePiSession_BashExecution(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/pi/encoded-cwd/session-bash.jsonl")
+	require.NoError(t, err)
+	sess, rows := runPiParserTest(t, string(data))
+	require.Len(t, rows, 4)
+	assert.Equal(t, "Review the staging release.", sess.FirstMessage)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, "```shell\n!releasecheck --target staging\n```", rows[1].Content)
+	assert.Equal(t, "```\nblockedviolet: missing approval\n```\nCommand exited with code 1", rows[2].Content)
+	assert.Equal(t, SourceSubtypeToolResult, rows[1].SourceSubtype)
+	assert.Equal(t, SourceSubtypeToolResult, rows[2].SourceSubtype)
+	assert.Equal(t, "check:command@2026-12-14T10:00:02Z", rows[1].SourceUUID)
+	assert.Equal(t, "check@2026-12-14T10:00:02Z", rows[2].SourceUUID)
+	for i := 1; i < len(rows); i++ {
+		assert.Equal(t, rows[i-1].SourceUUID, rows[i].SourceParentUUID)
+	}
+	sess, rows = runPiParserTest(t, strings.Replace(string(data), `"excludeFromContext":false`, `"excludeFromContext":true`, 1))
+	require.Len(t, rows, 2)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, rows[0].SourceUUID, rows[1].SourceParentUUID)
+
+	for _, tc := range []struct{ name, fields, want string }{
+		{"success", `"exitCode":0`, "```\n(no output)\n```\nCommand exited with code 0"},
+		{"missing exit code", `"output":""`, "```\n(no output)\n```"},
+		{"cancelled", `"cancelled":true`, "```\n(no output)\n```\n(command cancelled)"},
+		{"path", `"truncated":true,"fullOutputPath":"/work/out"`, "```\n(no output)\n```\n[Output truncated. Full output: /work/out]"},
+		{"error", `"truncated":true,"fullOutputError":"disk full"`, "```\n(no output)\n```\n[Output truncated. Could not save the full output: disk full]"},
+		{"truncated", `"truncated":true`, "```\n(no output)\n```\n[Output truncated]"},
+		{"literal", "\"output\":\"```\\nfenced\"", "````\n```\nfenced\n````"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess, rows := runPiParserTest(t, `{"type":"session","id":"example","cwd":"/work"}
+{"type":"message","message":{"role":"bashExecution","command":"echo",`+tc.fields+`}}`)
+			require.Len(t, rows, 2)
+			assert.Equal(t, "```shell\n!echo\n```", rows[0].Content)
+			assert.Empty(t, sess.FirstMessage)
+			assert.Zero(t, sess.UserMessageCount)
+			assert.Empty(t, rows[0].SourceUUID)
+			assert.Empty(t, rows[1].SourceUUID)
+			assert.Equal(t, tc.want, rows[1].Content)
+		})
+	}
 }
 
 func TestPiProviderError(t *testing.T) {

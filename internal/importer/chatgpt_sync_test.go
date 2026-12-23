@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -38,6 +39,253 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 	}
 	body := strings.TrimSuffix(strings.TrimPrefix(chatGPTChainConvID(chatGPTSyncID, chain...), "["), "]")
 	return strings.Replace(body, `"update_time":1706745710.0`, fmt.Sprintf(`"update_time":%g`, updated), 1)
+}
+
+func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	blank := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Typed"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "user_editable_context", ""},
+		chatGPTNodeSpec{"user", "multimodal_text", ""},
+	)
+	detail := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Typed"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "user_editable_context", ""},
+		chatGPTNodeSpec{"user", "multimodal_text", "Question"},
+		chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"},
+	)
+	voice := strings.NewReplacer(
+		`"text":"Question"`, `"parts":[{"content_type":"audio_transcription","text":"Question","direction":"in"}]`,
+		`"text":"Answer"`, `"parts":[{"content_type":"audio_transcription","text":"Answer","direction":"out"}]`,
+		`"update_time":1706745710.0`, `"update_time":1`,
+	).Replace(strings.Trim(detail, "[]"))
+
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, blank)
+			if mode == "import" {
+				f.write(t, "["+voice+"]")
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(t.Context(), parser.AgentChatGPT, id, browserFreshness("1000", session)))
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1", voice, &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Typed", "Reply", "", "Question", "Answer"}, messageContents(rows))
+		})
+	}
+}
+
+// chatGPTVoiceConv renders chat "cg-1", with each multimodal_text node
+// holding its text as a voice transcript.
+func chatGPTVoiceConv(chain ...chatGPTNodeSpec) string {
+	conv := chatGPTChainConvID("cg-1", chain...)
+	for _, n := range chain {
+		if n.contentType == "multimodal_text" {
+			conv = strings.Replace(conv, `"multimodal_text","text":"`+n.text+`"`,
+				`"multimodal_text","parts":[{"content_type":"audio_transcription","text":"`+n.text+`"}]`, 1)
+		}
+	}
+	return conv
+}
+
+// An earlier parser skipped transcripts, so archiving the export with its
+// transcripts hidden reproduces what that parser saved.
+func TestImportChatGPTRecoverVoiceRows(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	const markup = `Use <Entity category=\"software\" value=\"Example Synth\"/> now.`
+	question := chatGPTNodeSpec{"user", "multimodal_text", "Question"}
+	answer := chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"}
+
+	for _, tc := range []struct {
+		name  string
+		chain []chatGPTNodeSpec
+		// older rewrites the archived typed reply in an earlier format.
+		older string
+		want  []string
+	}{
+		{name: "no reply", chain: []chatGPTNodeSpec{question}, want: []string{"Question"}},
+		{
+			name:  "typed reply",
+			chain: []chatGPTNodeSpec{question, {"assistant", "text", "Reply"}},
+			want:  []string{"Question", "Reply"},
+		},
+		{
+			name:  "voice reply using a tool",
+			chain: []chatGPTNodeSpec{question, answer, {"tool", "code", "print(1)"}},
+			want:  []string{"Question", "Answer"},
+		},
+		{
+			name:  "earlier reply saved with markup",
+			chain: []chatGPTNodeSpec{{"user", "text", "Typed"}, {"assistant", "text", markup}, question, answer},
+			older: `Use <Entity category="software" value="Example Synth"/> now.`,
+			want:  []string{"Typed", "Use Example Synth now.", "Question", "Answer"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			voice := chatGPTVoiceConv(tc.chain...)
+			f := newChatGPTReplaceFixture(t, strings.ReplaceAll(voice, "audio_transcription", "unread"))
+			if tc.older != "" {
+				storeOlderParse(t, f.d, tc.older)
+			}
+			f.write(t, voice)
+			stats := f.importWith(t, f.d)
+			assert.Empty(t, stats.Refusals)
+			assert.Equal(t, 1, stats.Updated)
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, messageContents(rows))
+		})
+	}
+}
+
+// The recovered reply moves the photo and the typed reply down one row.
+func TestChatGPTRecoverVoiceKeepsImageAndModel(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	const image = "file_0000000000000000000000000000abcd"
+	voice := strings.NewReplacer(
+		`"multimodal_text","text":"Question"`, `"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Question"}]`,
+		`"multimodal_text","text":"Answer"`, `"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Answer"}]`,
+		`"content_type":"text","parts":["Photo"]`, `"content_type":"multimodal_text","parts":["Photo",{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+image+`"}]`,
+	).Replace(chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "multimodal_text", "Question"},
+		chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"},
+		chatGPTNodeSpec{"user", "text", "Photo"},
+		chatGPTNodeSpec{"assistant", "text", "Nice"},
+	))
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.d.SetToolResultImages(config.ToolResultImagesKeep)
+			photo := filepath.Join(f.dir, image+".dat")
+			require.NoError(t, os.WriteFile(photo, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+			old := strings.ReplaceAll(voice, "audio_transcription", "unread")
+			head, tail, _ := strings.CutLast(old, `"metadata":{}`)
+			f.write(t, head+`"metadata":{"model_slug":"gpt-4o"}`+tail)
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, before, 3)
+			require.Contains(t, before[1].Content, "asset://")
+			require.Equal(t, "gpt-4o", before[2].Model)
+
+			require.NoError(t, os.Remove(photo))
+			if mode == "import" {
+				f.write(t, voice)
+				stats := f.importWith(t, f.d)
+				assert.Empty(t, stats.Refusals)
+				assert.Equal(t, 1, stats.Updated)
+			} else {
+				details := 0
+				_, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(voice, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+			}
+			after, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Question", "Answer", before[1].Content, "Nice"}, messageContents(after))
+			assert.Equal(t, "gpt-4o", after[3].Model)
+		})
+	}
+}
+
+func TestChatGPTRecoverVoiceKeepsImageAfterSpeech(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	const image = "file_0000000000000000000000000000abcd"
+	voice := strings.Replace(chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Photo"},
+		chatGPTNodeSpec{"assistant", "text", "Nice"},
+	), `"content_type":"text","parts":["Photo"]`,
+		`"content_type":"multimodal_text","parts":[{"content_type":"audio_transcription","text":"Look at this"},{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+image+`"}]`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.d.SetToolResultImages(config.ToolResultImagesKeep)
+			photo := filepath.Join(f.dir, image+".dat")
+			require.NoError(t, os.WriteFile(photo, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+			f.write(t, strings.ReplaceAll(voice, "audio_transcription", "unread"))
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			link := chatGPTImageLink.FindString(before[0].Content)
+			require.NotEmpty(t, link)
+
+			require.NoError(t, os.Remove(photo))
+			if mode == "import" {
+				f.write(t, voice)
+				stats := f.importWith(t, f.d)
+				assert.Empty(t, stats.Refusals)
+				assert.Equal(t, 1, stats.Updated)
+			} else {
+				details := 0
+				_, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(voice, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+			}
+			after, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, after, 2)
+			assert.Contains(t, after[0].Content, "Look at this")
+			assert.Contains(t, after[0].Content, link)
+			assert.NotContains(t, after[0].Content, "[image unavailable]")
+
+			details := 0
+			_, err = syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745720", strings.Trim(voice, "[]"), &details), BrowserSyncOptions{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, details)
+			again, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, messageContents(after), messageContents(again), "a later sync keeps the recovered image")
+		})
+	}
+}
+
+func TestImportChatGPTRecoverVoiceKeepsCodeResultInTrash(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	chain := []chatGPTNodeSpec{
+		{"user", "multimodal_text", "Run print(42)"},
+		{"assistant", "text", "Running it."},
+		{"tool", "code", "print(42)"},
+	}
+	old := chatGPTVoiceConv(append(chain, chatGPTNodeSpec{"tool", "execution_output", "42"})...)
+	f := newChatGPTReplaceFixture(t, strings.ReplaceAll(old, "audio_transcription", "unread"))
+	f.write(t, chatGPTVoiceConv(chain...))
+	require.Equal(t, 1, f.importWith(t, f.d).Updated)
+	copies := replacedCopies(t, f.d, id)
+	require.Len(t, copies, 1)
+	rows, err := f.d.GetAllMessages(t.Context(), copies[0].ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	reply := rows[len(rows)-1]
+	require.Len(t, reply.ToolCalls, 1)
+	assert.Equal(t, "```\n42\n```", reply.ToolCalls[0].ResultContent)
+}
+
+func TestImportChatGPTRefusesRewriteOfBlankPrompt(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	f := newChatGPTReplaceFixture(t, chatGPTChainConvID("cg-1",
+		chatGPTNodeSpec{"user", "text", ""},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+	))
+	f.write(t, chatGPTChainConvID("cg-1",
+		chatGPTNodeSpec{"user", "text", "Different"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "text", "Another"},
+		chatGPTNodeSpec{"assistant", "text", "Exchange"},
+	))
+	stats := f.importWith(t, f.d)
+	assert.Len(t, stats.Refusals, 1)
+	assert.Zero(t, stats.Updated)
+	rows, err := f.d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", "Reply"}, messageContents(rows))
 }
 
 func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
@@ -115,8 +363,8 @@ func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
 	copies = replacedCopies(t, d, "chatgpt:"+chatGPTSyncID)
 	require.Len(t, copies, 2, "each replacement keeps its previous version")
 	var savedContents [][]string
-	for _, copy := range copies {
-		saved, err := d.GetAllMessages(t.Context(), copy.ID)
+	for _, replaced := range copies {
+		saved, err := d.GetAllMessages(t.Context(), replaced.ID)
 		require.NoError(t, err)
 		savedContents = append(savedContents, messageContents(saved))
 	}
@@ -1441,4 +1689,68 @@ func TestSyncChatGPTRetriesRecentDetailAheadOfList(t *testing.T) {
 	_, fresh, err := d.GetProviderStatHash(t.Context(), parser.AgentChatGPT, "chatgpt:"+chatGPTSyncID)
 	require.NoError(t, err)
 	assert.False(t, fresh)
+}
+
+func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
+	for _, role := range []string{"assistant", "tool"} {
+		for _, source := range []string{"export", "browser"} {
+			t.Run(role+"/"+source, func(t *testing.T) {
+				d := testDB(t)
+				ctx := t.Context()
+				dir := t.TempDir()
+				body := strings.ReplaceAll(chatGPTToolRunConv("42", false), "cg-tool", chatGPTSyncID)
+				if role == "assistant" {
+					body = strings.Replace(body, `"author":{"role":"tool"},"content":{"content_type":"code"`, `"author":{"role":"assistant"},"recipient":"python","content":{"content_type":"code"`, 1)
+				}
+				id := "chatgpt:" + chatGPTSyncID
+				details := 0
+				load := func() {
+					t.Helper()
+					if source == "browser" {
+						_, err := syncChatGPT(ctx, d, chatGPTSyncFetch(t, "1706745710", strings.Trim(body, "[]"), &details), BrowserSyncOptions{}, nil)
+						require.NoError(t, err)
+					} else {
+						require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(body), 0o600))
+						stats, err := ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
+						require.NoError(t, err)
+						require.Zero(t, stats.Errors)
+					}
+				}
+				read := func() db.Message {
+					t.Helper()
+					rows, err := d.GetAllMessages(ctx, id)
+					require.NoError(t, err)
+					require.NotEmpty(t, rows)
+					row := rows[len(rows)-1]
+					require.Len(t, row.ToolCalls, 1)
+					assert.JSONEq(t, `{"command":"print(42)"}`, row.ToolCalls[0].InputJSON)
+					assert.Contains(t, row.ToolCalls[0].ResultContent, "42")
+					return row
+				}
+				load()
+				before := read()
+				// Recreate the earlier parser's rows and browser freshness marker.
+				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+					query := "UPDATE tool_calls SET input_json = NULL WHERE session_id = ?"
+					if role == "assistant" {
+						query = "DELETE FROM tool_calls WHERE session_id = ?"
+					}
+					_, err := tx.ExecContext(ctx, query, id)
+					return err
+				}))
+				if source == "browser" {
+					session, err := d.GetSessionFull(ctx, id)
+					require.NoError(t, err)
+					require.NoError(t, d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745709000", session)))
+				}
+				load()
+				assert.Equal(t, before.ID, read().ID)
+				for source, pattern := range map[string]string{"tool_input": "print(42)", "tool_result": "42"} {
+					hits, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: pattern, Mode: "substring", Sources: []string{source}, Limit: 10, IncludeOneShot: true})
+					require.NoError(t, err)
+					assert.Len(t, hits.Matches, 1)
+				}
+			})
+		}
+	}
 }

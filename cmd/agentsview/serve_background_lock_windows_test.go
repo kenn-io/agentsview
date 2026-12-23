@@ -11,6 +11,7 @@ import (
 )
 
 func TestClassifyBackgroundLaunchLockResultTreatsWindowsErrorsAsContention(t *testing.T) {
+	t.Parallel()
 	locked, err := classifyBackgroundLaunchLockResult(
 		false, errors.New("helper-owned lock probe failed"),
 	)

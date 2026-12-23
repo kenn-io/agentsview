@@ -13,6 +13,7 @@ import (
 )
 
 func TestRawArchiveAcceptanceAndCopy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := RawArchiveRoot{ID: "root", ConfiguredRootID: "root", DeviceID: "device", Machine: "example", Provider: "claude", OriginalPath: "/example/sessions"}
@@ -76,6 +77,7 @@ func TestRawArchiveAcceptanceAndCopy(t *testing.T) {
 }
 
 func TestRawArchiveSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := RawArchiveRoot{ID: "root", ConfiguredRootID: "root", DeviceID: "device", Machine: "example", Provider: "codex", OriginalPath: "/example"}
@@ -106,6 +108,7 @@ func TestRawArchiveSnapshot(t *testing.T) {
 }
 
 func TestRawArchiveMigrationAndLegacyCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	legacy := testDB(t)
 	// Simulate an archive written before these additive tables existed.
@@ -127,6 +130,7 @@ func TestRawArchiveMigrationAndLegacyCopy(t *testing.T) {
 }
 
 func TestRawArchiveReadOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := RawArchiveRoot{ID: "root", ConfiguredRootID: "root", DeviceID: "device", Machine: "example", Provider: "claude", OriginalPath: "/example"}

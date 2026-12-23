@@ -8,6 +8,7 @@ import (
 )
 
 func TestUsageSlot(t *testing.T) {
+	t.Parallel()
 	base := db.UsageSlot(db.UsageFilter{}, true)
 	require.NotEmpty(t, base)
 	require.Equal(t, base, db.UsageSlot(db.UsageFilter{Partial: true, ModelAliases: map[string]string{"m": "g"}, SkipSessionCounts: true, PairwiseSides: true, TopSessionsSort: "tokens", TopSessionsByGroup: true, TopSessionsTokenTypes: db.UsageTokenTypeOutput}, true))

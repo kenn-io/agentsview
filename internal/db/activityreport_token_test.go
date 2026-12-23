@@ -9,6 +9,7 @@ import (
 )
 
 func TestActivityReportTokenRoundTripAndSignature(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{1}, 32)
 	token, err := EncodeSignedActivityReportToken(secret, []byte(`{"query":"month"}`))
 	require.NoError(t, err)
@@ -23,6 +24,7 @@ func TestActivityReportTokenRoundTripAndSignature(t *testing.T) {
 }
 
 func TestActivityReportTokenRejectsImpracticalURLLength(t *testing.T) {
+	t.Parallel()
 	_, err := EncodeSignedActivityReportToken(
 		bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte("x"), MaxActivityReportTokenLength),
 	)
@@ -31,6 +33,7 @@ func TestActivityReportTokenRejectsImpracticalURLLength(t *testing.T) {
 }
 
 func TestActivityReportTokenRejectsEmptySigningSecret(t *testing.T) {
+	t.Parallel()
 	_, err := EncodeSignedActivityReportToken(nil, []byte(`{"query":"month"}`))
 	require.ErrorIs(t, err, ErrInvalidActivityReportToken)
 

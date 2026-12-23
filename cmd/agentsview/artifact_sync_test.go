@@ -28,6 +28,7 @@ import (
 )
 
 func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
+	t.Parallel()
 	var got SyncConfig
 	cmd := newSyncCommandWithRunner(func(_ context.Context, cfg SyncConfig) {
 		got = cfg
@@ -40,6 +41,7 @@ func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
 }
 
 func TestNewSyncCommandRejectsTargetWithAdHocHost(t *testing.T) {
+	t.Parallel()
 	called := false
 	cmd := newSyncCommandWithRunner(func(context.Context, SyncConfig) {
 		called = true
@@ -132,6 +134,7 @@ func TestRunArtifactFolderSyncRedactsTargetFromErrors(t *testing.T) {
 }
 
 func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
@@ -374,6 +377,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 }
 
 func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
+	t.Parallel()
 	var got server.ArtifactExchangeRequest
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter,
@@ -407,6 +411,7 @@ func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
 }
 
 func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
+	t.Parallel()
 	var gotHost string
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter,
@@ -437,6 +442,7 @@ func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
 }
 
 func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) {
+	t.Parallel()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)

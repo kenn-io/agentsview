@@ -216,6 +216,7 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*DB, string) {
 }
 
 func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, path := seedRichUsageCacheExportArchive(t)
 
@@ -785,6 +786,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 }
 
 func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -944,6 +946,7 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 }
 
 func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -1046,6 +1049,7 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 }
 
 func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -1135,6 +1139,7 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 }
 
 func TestSessionExportRateMemoWindowExpansion(t *testing.T) {
+	t.Parallel()
 	rows := []export.EffectivePricingRow{
 		{
 			ModelPattern: "kimi-k2.6",
@@ -1173,6 +1178,7 @@ func TestSessionExportRateMemoWindowExpansion(t *testing.T) {
 }
 
 func TestSessionExportWorktreeIndexMatching(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testSessionExportDB(t)
 

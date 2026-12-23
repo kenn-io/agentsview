@@ -368,7 +368,9 @@ func newBuildStubs(t *testing.T, root string) buildStubs {
 }
 
 func (s buildStubs) env(extra ...string) []string {
-	env := envWithout("PATH", "CALL_LOG")
+	// CI sets DOWNLOAD_RETRY to a wrapper that sleeps between attempts, which
+	// would retry the stubs' deliberate failures.
+	env := envWithout("PATH", "CALL_LOG", "DOWNLOAD_RETRY")
 	env = append(env, "PATH="+s.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env = append(env, "CALL_LOG="+s.logPath)
 	return append(env, extra...)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestRestrictedListenerLogsServeError(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	server := &http.Server{ErrorLog: log.New(&logs, "", 0)}
 	closed := false
@@ -106,6 +107,7 @@ func TestRestrictedListenerShutdownDrainsBeforeClosingState(t *testing.T) {
 }
 
 func TestServerShutdownStartsBothListenerDrainsConcurrently(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHandlers := func() { releaseOnce.Do(func() { close(release) }) }
@@ -203,6 +205,7 @@ waitForBoth:
 }
 
 func TestRestrictedListenerRequiresAuthTokenForReaderGrant(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.mu.Lock()
 	srv.cfg.RequireAuth = false
@@ -233,6 +236,7 @@ func TestRestrictedListenerRequiresAuthTokenForReaderGrant(t *testing.T) {
 }
 
 func TestRestrictedListenerRejectsPublicBinding(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.cfg.AuthToken = "test-bearer"
 	dir := testutil.PrivateTempDir(t)
@@ -259,6 +263,7 @@ func TestRestrictedListenerRejectsPublicBinding(t *testing.T) {
 }
 
 func TestRestrictedListenerDefaultAvoidsOccupiedHTTPPort(t *testing.T) {
+	t.Parallel()
 	listenConfig := net.ListenConfig{}
 	proxy, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:8081")
 	if err != nil {

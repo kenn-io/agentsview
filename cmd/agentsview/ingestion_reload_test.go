@@ -93,6 +93,7 @@ func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, eng
 }
 
 func TestQueueWatchRetryTransfersAfterWatcherReplacement(t *testing.T) {
+	t.Parallel()
 	batch := agentsync.WatchBatch{Paths: []string{"session.json"}}
 	var received []agentsync.WatchBatch
 	replacement := &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) {
@@ -110,6 +111,7 @@ func TestQueueWatchRetryTransfersAfterWatcherReplacement(t *testing.T) {
 }
 
 func TestQueueWatchRetryStopsDuringEnqueue(t *testing.T) {
+	t.Parallel()
 	ingestion := &daemonIngestion{}
 	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
 		ingestion.mu.Lock()
@@ -133,6 +135,7 @@ func TestQueueWatchRetryWhenWatcherCollectionFails(t *testing.T) {
 }
 
 func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	base := t.TempDir()
 	primary := filepath.Join(base, "gemini")
@@ -216,6 +219,7 @@ func newIngestionLifecycleFixture(t *testing.T) ingestionLifecycleFixture {
 }
 
 func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	f.ingestion.OpenWatcherDispatch()
 	suspended := make(chan bool, 4)
@@ -295,6 +299,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 }
 
 func TestIdleWakePreservesImportCounts(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	pauseAfterStartup(t, f.ingestion)
 	writeReloadGeminiSession(t, f.root, "overnight")
@@ -315,6 +320,7 @@ func TestIdleWakePreservesImportCounts(t *testing.T) {
 }
 
 func TestCatchUpPollsLiveActivity(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	cfg := f.cfg
 	cfg.SyncInterval, cfg.BackgroundSyncInterval = time.Hour, 2*time.Hour
@@ -344,6 +350,7 @@ func TestCatchUpPollsLiveActivity(t *testing.T) {
 }
 
 func TestReadHoldsLiveIntervalSoLaterReadsSkipCatchUp(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	cfg := f.cfg
 	cfg.SyncInterval, cfg.BackgroundSyncInterval = time.Second, time.Hour
@@ -382,6 +389,7 @@ func TestReadHoldsLiveIntervalSoLaterReadsSkipCatchUp(t *testing.T) {
 }
 
 func TestIdleWakeRunsPeriodicPassSkippedDuringPause(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	var passes atomic.Int64
 	f.ingestion.setScheduled(func(context.Context) { passes.Add(1) })
@@ -401,6 +409,7 @@ func TestIdleWakeRunsPeriodicPassSkippedDuringPause(t *testing.T) {
 }
 
 func TestDaemonIngestionReloadWhileSuspended(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	f.ingestion.OpenWatcherDispatch()
 	f.ingestion.Suspend()
@@ -417,6 +426,7 @@ func TestDaemonIngestionReloadWhileSuspended(t *testing.T) {
 }
 
 func TestDaemonIngestionStopWaitsForCatchup(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	pauseAfterStartup(t, f.ingestion)
 	writeReloadGeminiSession(t, f.root, "overnight")
@@ -453,6 +463,7 @@ func TestDaemonIngestionStopWaitsForCatchup(t *testing.T) {
 }
 
 func TestDaemonIngestionWakeKeepsStartupDispatchClosed(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "before")
@@ -472,6 +483,7 @@ func TestDaemonIngestionWakeKeepsStartupDispatchClosed(t *testing.T) {
 }
 
 func TestActiveManualSyncDoesNotWaitForReloadOrReconcile(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	require.True(t, f.ingestion.Active())
 	// Dispatch stays closed so only an unwanted reconcile could mark this source missing.
@@ -568,6 +580,7 @@ func TestArchiveWriteRoutesHandleIdleCollection(t *testing.T) {
 // collected. Until startup opens their delivery the watchers cannot vouch for
 // the archive, so the daemon runs a discovery pass instead.
 func TestDaemonSyncChangesOnly(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "gemini")
 	writeReloadGeminiSession(t, root, "first")
@@ -619,6 +632,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 // provider its existing history needs a full pass before a sync can apply
 // collected changes alone.
 func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "gemini")
 	writeReloadGeminiSession(t, root, "existing")
@@ -753,6 +767,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 }
 
 func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	next := f.cfg
 	next.SyncInterval = 2 * time.Second
@@ -828,6 +843,7 @@ func TestIntervalReload(t *testing.T) {
 }
 
 func TestReloadDrainsRemovedRoot(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "pending")
@@ -864,6 +880,7 @@ func TestReloadDrainsRemovedRoot(t *testing.T) {
 }
 
 func TestAddedSourceRootsExcludesS3(t *testing.T) {
+	t.Parallel()
 	prev := config.Config{}
 	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions", "/local"}}}
 	assert.Equal(t, []string{"/local"}, addedSourceRoots(prev, next))

@@ -107,6 +107,7 @@ func TestZedProviderParsePhysicalAndVirtualSources(t *testing.T) {
 }
 
 func TestZedProviderLegacySchemaPhysicalAndVirtual(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -143,6 +144,7 @@ func TestZedProviderLegacySchemaPhysicalAndVirtual(t *testing.T) {
 }
 
 func TestZedProviderMalformedSchemaReturnsError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -174,6 +176,7 @@ func TestZedProviderMalformedSchemaReturnsError(t *testing.T) {
 }
 
 func TestZedProviderPropagatesParseAndFingerprintContext(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	threadID := "10431c84-c47b-4e6c-b2df-f9f3b9ad025b"
@@ -205,6 +208,7 @@ func TestZedProviderPropagatesParseAndFingerprintContext(t *testing.T) {
 }
 
 func TestZedProviderFingerprintIncludesWALSiblings(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -236,6 +240,7 @@ func TestZedProviderFingerprintIncludesWALSiblings(t *testing.T) {
 }
 
 func TestZedProviderClassifiesDeletedPhysicalDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -269,6 +274,7 @@ func TestZedProviderClassifiesDeletedPhysicalDB(t *testing.T) {
 }
 
 func TestZedProviderStoredVirtualPathFreshness(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	threadID := "10431c84-c47b-4e6c-b2df-f9f3b9ad025b"
@@ -327,6 +333,7 @@ func TestZedProviderStoredVirtualPathFreshness(t *testing.T) {
 // emits no tombstone (stored sessions preserved per the persistent-archive
 // rule).
 func TestZedProviderChangedPathTombstonesDeletedThread(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	threadsDir := filepath.Join(root, "threads")
@@ -432,6 +439,7 @@ func TestZedProviderChangedPathTombstonesDeletedThread(t *testing.T) {
 }
 
 func TestZedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	threadID := "10431c84-c47b-4e6c-b2df-f9f3b9ad025b"
@@ -462,6 +470,7 @@ func TestZedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 }
 
 func TestZedProviderIgnoresUnrelatedSidecarBasename(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -571,6 +580,7 @@ func TestShelleyProviderParsePhysicalAndVirtualSources(t *testing.T) {
 }
 
 func TestShelleyProviderFingerprintChangesForSameSecondRewrite(t *testing.T) {
+	t.Parallel()
 	root, _, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
@@ -602,6 +612,7 @@ func TestShelleyProviderFingerprintChangesForSameSecondRewrite(t *testing.T) {
 }
 
 func TestShelleyProviderFingerprintIncludesWALSiblings(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
@@ -625,6 +636,7 @@ func TestShelleyProviderFingerprintIncludesWALSiblings(t *testing.T) {
 }
 
 func TestShelleyProviderClassifiesDeletedVirtualPath(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 	virtualPath := ShelleyVirtualPath(dbPath, "cMAIN1")
@@ -645,6 +657,7 @@ func TestShelleyProviderClassifiesDeletedVirtualPath(t *testing.T) {
 }
 
 func TestShelleyProviderClassifiesDeletedPhysicalDB(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 	// Close the setup handle before deleting; Windows will not unlink a file
@@ -679,6 +692,7 @@ func TestShelleyProviderClassifiesDeletedPhysicalDB(t *testing.T) {
 // session). The surviving conversation is left to the whole-DB fan-out; a
 // vanished database emits no tombstone.
 func TestShelleyProviderChangedPathTombstonesDeletedConversation(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db) // cMAIN1 survives
 	seedShelleyConversation(
@@ -767,6 +781,7 @@ func TestShelleyProviderChangedPathTombstonesDeletedConversation(t *testing.T) {
 }
 
 func TestShelleyProviderStoredVirtualPathFreshness(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 	virtualPath := ShelleyVirtualPath(dbPath, "cMAIN1")
@@ -830,6 +845,7 @@ func TestShelleyProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 }
 
 func TestShelleyProviderIgnoresUnrelatedSidecarBasename(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -847,6 +863,7 @@ func TestShelleyProviderIgnoresUnrelatedSidecarBasename(t *testing.T) {
 }
 
 func TestZedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
+	t.Parallel()
 	// The provider's own read connection rewrites the -shm index, so a bare
 	// -shm event must not resolve to the container or every scan would
 	// schedule the next one.
@@ -881,6 +898,7 @@ func TestZedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 }
 
 func TestZedProviderFingerprintIgnoresShmSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, zedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -911,6 +929,7 @@ func TestZedProviderFingerprintIgnoresShmSibling(t *testing.T) {
 }
 
 func TestShelleyProviderIgnoresBareShmSiblingEvents(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
@@ -934,6 +953,7 @@ func TestShelleyProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 }
 
 func TestShelleyProviderFingerprintIgnoresShmSibling(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 

@@ -52,7 +52,10 @@ func (b analyticsFixtureBackend) QueryContext(ctx context.Context, query string,
 
 func TestAnalyticsModelSummaryUsesScopedCounts(t *testing.T) {
 	pool := sql.OpenDB(&analyticsFixtureDriver{rows: []driver.Rows{
-		&candidateMessageRows{}, &candidateMessageRows{}, &modelTimesRows{},
+		&candidateMessageRows{},
+		&candidateMessageRows{},
+		summaryErrorRows{empty: true},
+		&modelTimesRows{},
 	}})
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 	backend := analyticsFixtureBackend{
@@ -189,7 +192,7 @@ func (r *topSessionsRows) Next(values []driver.Value) error {
 	return nil
 }
 
-func (analyticsFixtureBackend) TopSessionsSQL(db.AnalyticsFilter, string, bool) (string, []any) {
+func (analyticsFixtureBackend) TopSessionsSQL(db.AnalyticsFilter, string) (string, []any) {
 	return "SELECT id FROM sessions", nil
 }
 

@@ -16,6 +16,7 @@ import (
 )
 
 func TestMusePersonalRejectsFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	if root := os.Getenv("AGENTSVIEW_MUSE_FIFO_TEST_ROOT"); root != "" {
 		p, ok := NewProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
@@ -45,6 +46,7 @@ func TestMusePersonalRejectsFIFOWithoutBlocking(t *testing.T) {
 }
 
 func TestMusePersonalUnreadableDirectoryIsNotAuthoritative(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("directory permissions do not exclude root")
 	}
@@ -60,6 +62,7 @@ func TestMusePersonalUnreadableDirectoryIsNotAuthoritative(t *testing.T) {
 }
 
 func TestMusePersonalUnreadableTranscriptCannotReplaceDiscoveredSource(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions do not exclude root")
 	}

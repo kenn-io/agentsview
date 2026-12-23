@@ -245,7 +245,7 @@ func TestStoredCountRepairRewritesOnlyStaleSessionRows(t *testing.T) {
 	_, s, conn := changedOnlyFixture(t)
 	before := readPushVersions(t, conn, fixtureAlphaID)
 	_, err := conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
-			0 AS dashboard_facts_version, push_version + 1 AS push_version)
+			1 AS dashboard_facts_version, push_version + 1 AS push_version)
 		FROM (SELECT * FROM sessions WHERE id = ?)`, fixtureAlphaID)
 	require.NoError(t, err)
 

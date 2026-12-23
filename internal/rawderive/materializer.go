@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -197,6 +198,21 @@ func (m Materializer) materializeValidated(ctx context.Context, identity rawsync
 			return nil, err
 		}
 		result.entries[entry.Path] = target
+	}
+	// SQLite needs a shared-memory file to open a WAL in a read-only
+	// directory. An empty read-only file makes it rebuild the index in memory.
+	if db, ok := result.entries[parser.AntigravitySummariesDBName]; ok {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, present := result.entries[parser.AntigravitySummariesDBName+suffix]; !present {
+				file, err := os.OpenFile(db+suffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o400)
+				if err != nil {
+					return nil, err
+				}
+				if err := file.Close(); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	if err := makeMaterializationReadOnly(root); err != nil {
 		return nil, err

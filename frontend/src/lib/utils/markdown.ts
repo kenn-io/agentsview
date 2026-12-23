@@ -694,6 +694,10 @@ function findUnknownXmlCandidate(
   return undefined;
 }
 
+function renderSourceBlock(source: string): string {
+  return `<pre class="unknown-xml-block"><code>${escapeHTML(source)}</code></pre>`;
+}
+
 function unknownXmlBlockExtension(): TokenizerAndRendererExtension {
   return {
     name: "unknownXmlBlock",
@@ -729,8 +733,7 @@ function unknownXmlBlockExtension(): TokenizerAndRendererExtension {
     },
     renderer(token) {
       // The tokenizer sets text to raw; raw is the typed field.
-      const text = escapeHTML(token.raw.replace(/\n$/, "") + "\n");
-      return `<pre class="unknown-xml-block"><code>${text}</code></pre>\n`;
+      return renderSourceBlock(token.raw.replace(/\n$/, "") + "\n") + "\n";
     },
   };
 }
@@ -916,11 +919,40 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
+const RENDERED_TAGS =
+  "a|abbr|b|blockquote|br|caption|cite|code|col|colgroup|dd|del|details|dfn|dl|dt|em|" +
+  "figcaption|figure|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|" +
+  "strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul|var|wbr";
+
+// Comments and formatting tags, then whole script and style elements, then any other tag.
+const HTML_TAG = new RegExp(
+  `(<!--[\\s\\S]*?-->|</?(?:${RENDERED_TAGS})(?=[\\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)` +
+    `|(<(script|style)\\b[\\s\\S]*?(?:</\\3\\s*>|$))|<[^<>]*`,
+  "gi",
+);
+
+// Browsers drop table tags in a sentence, so there they show as text.
+const TABLE_TAG = /^<\/?(?:caption|col|colgroup|table|tbody|td|tfoot|th|thead|tr)[\s/>]/i;
+
+function showLiteralTags(raw: string): string {
+  return raw.replace(HTML_TAG, (match: string, rendered?: string, source?: string) => {
+    if (rendered) return rendered;
+    return source ? renderSourceBlock(source) : escapeHTML(match);
+  });
+}
+
+// Pasted markup shows as one source block unless it holds an image or a disclosure.
+function renderHtmlBlock(raw: string, shown: string): string {
+  const startsLiteral = /^\s*(?:&lt;|<pre class="unknown-xml-block">)/.test(shown);
+  if (!startsLiteral || /<(?:img|details)\b/i.test(shown)) return shown;
+  return renderSourceBlock(raw.trimEnd());
+}
+
 function toEscapedTextToken(raw: string): MarkdownToken {
   return {
     type: "text",
     raw,
-    text: escapeTagBrackets(raw),
+    text: escapeHTML(raw),
     escaped: true,
   };
 }
@@ -951,8 +983,18 @@ function escapeTokenValue(value: unknown): unknown {
 }
 
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
-  if (token.type === "html" && shouldEscapeCustomXmlLiteral(token.raw)) {
-    return toEscapedTextToken(token.raw!);
+  if (token.type === "html") {
+    const shown = showLiteralTags(token.raw);
+    if (shown === token.raw && (token.block || !TABLE_TAG.test(token.raw))) return token;
+    if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
+      return toEscapedTextToken(token.raw);
+    }
+    return { ...token, text: renderHtmlBlock(token.raw, shown) };
+  }
+
+  // Marked passes text inside inline script and code tags through unescaped.
+  if (token.type === "text" && token.escaped && typeof token.text === "string") {
+    return { ...token, text: escapeTagBrackets(token.text) };
   }
 
   if (

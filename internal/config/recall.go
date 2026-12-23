@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -33,6 +34,8 @@ type RecallConfig struct {
 // transport only and deliberately outside that identity — moving the same
 // deployment to a new address must not orphan the corpus.
 type RecallExtractConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Enabled bool   `toml:"enabled" json:"enabled"`
 	Model   string `toml:"model" json:"model"`
 	// Deployment labels which serving instance of Model produced the
@@ -78,6 +81,8 @@ type RecallExtractConfig struct {
 // RecallExtractServerConfig is one named extraction endpoint: transport
 // settings only; model identity lives on RecallExtractConfig.
 type RecallExtractServerConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	// Endpoint is the OpenAI-compatible base URL, e.g.
 	// "http://127.0.0.1:30000/v1".
 	Endpoint string `toml:"endpoint" json:"endpoint"`
@@ -114,12 +119,12 @@ func (s RecallExtractServerConfig) APIKey() (string, error) {
 		return s.apiKey, nil
 	}
 	if strings.TrimSpace(s.APIKeyFile) != "" {
-		return readSettingSecretFile("api_key_file", s.APIKeyFile)
+		return readSettingSecretFile(s.env, "api_key_file", s.APIKeyFile)
 	}
 	if s.APIKeyEnv == "" {
 		return "", nil
 	}
-	return os.Getenv(s.APIKeyEnv), nil
+	return s.env.Get(s.APIKeyEnv), nil
 }
 
 // RecallExtractPromptsConfig selects the prompt profile and optional
@@ -193,7 +198,7 @@ func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
 	if strings.TrimSpace(server.APIKeyFile) == "" {
 		return nil
 	}
-	key, err := readSettingSecretFile(
+	key, err := readSettingSecretFile(c.env,
 		fmt.Sprintf("[recall.extract.servers.%s] api_key_file", name),
 		server.APIKeyFile)
 	if err != nil {
@@ -616,7 +621,7 @@ func (c *Config) ownsRecallKeyFile(path string) bool {
 func (c *Config) recallKeyFileInUse(value any, path string) bool {
 	switch v := value.(type) {
 	case string:
-		got, err := pathutil.ExpandHome(strings.TrimSpace(v))
+		got, err := pathutil.ExpandHomeIn(c.env, strings.TrimSpace(v))
 		if err != nil {
 			return false
 		}
@@ -647,7 +652,7 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	if err != nil {
 		return RecallExtractConfig{}, err
 	}
-	candidate, err := Default()
+	candidate, err := From(c.env).Default()
 	if err != nil {
 		return RecallExtractConfig{}, err
 	}
@@ -658,6 +663,7 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	if err := expandLocalPaths(&candidate); err != nil {
 		return RecallExtractConfig{}, err
 	}
+	candidate.shareEnv()
 	extract := candidate.Recall.Extract
 	return extract, resolveRecallExtractSecrets(&extract)
 }

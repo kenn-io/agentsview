@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigrateMoneyColumnsConvertsLegacyFloatsTransactionally(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	legacyDDL := `
 DROP TABLE usage_events;
@@ -140,6 +141,7 @@ FROM model_pricing WHERE model_pattern = 'model'`,
 }
 
 func TestOpenLegacyMoneySchemaCreatesUsablePricingBands(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := d.Path()
 	_, err := d.rawWriter().ExecContext(t.Context(), `
@@ -184,6 +186,7 @@ INSERT INTO model_pricing (
 }
 
 func TestOpenLegacyMoneyFailurePreservesPricingBandSchema(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := d.Path()
 	insertSession(t, d, "invalid-open-money-migration", "project")
@@ -237,6 +240,7 @@ SELECT input_per_mtok FROM model_pricing WHERE model_pattern = 'legacy-model'`,
 }
 
 func TestMigrateMoneyColumnsRejectsInvalidLegacyValueWithoutChangingSchema(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.rawWriter().ExecContext(t.Context(), `
 DROP TABLE usage_events;
