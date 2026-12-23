@@ -247,10 +247,17 @@ var assignmentTree = filteredSubagentTree("id = ?1", `AND NOT EXISTS (
 	SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id AND a.inherited = 0
 )`)
 
-var changedProjectKeys = `
+const projectSnapshotKeys = `
 	SELECT DISTINCT snap.machine, snap.root_path, snap.git_remote, s.project
-	FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
-	WHERE s.project != ?2 AND s.` + assignmentTree
+	FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id`
+
+var changedProjects = ` WHERE s.project != ?2 AND s.` + assignmentTree
+var changedProjectKeys = projectSnapshotKeys + changedProjects
+
+// A new session's snapshot can still hold the insert trigger's provisional folder.
+var observedProjectKeys = projectSnapshotKeys + `
+	JOIN project_identity_observations o ON o.project = s.project AND o.machine = snap.machine
+		AND o.root_path = snap.root_path AND o.git_remote = snap.git_remote` + changedProjects
 
 func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) error {
 	// Every follower has a row, so a newly linked session only needs to
@@ -276,7 +283,7 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 			WHERE inherited = 1 AND project != excluded.project`, id, project); err != nil {
 		return fmt.Errorf("saving inherited projects: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, changedProjectKeys, id, project)
+	rows, err := tx.QueryContext(ctx, observedProjectKeys, id, project)
 	if err != nil {
 		return err
 	}
@@ -315,7 +322,7 @@ func (db *DB) RestoreSubagentProjects(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, "SELECT session_id FROM session_project_assignments JOIN sessions ON sessions.id = session_id WHERE inherited = 0")
+	rows, err := tx.QueryContext(ctx, "SELECT session_id FROM session_project_assignments JOIN sessions ON sessions.id = session_id")
 	if err != nil {
 		return err
 	}

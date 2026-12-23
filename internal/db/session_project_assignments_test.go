@@ -550,3 +550,53 @@ func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, version, 248, "version 248 writers leave stale follower marks on independent moves")
 }
+
+func TestRebuildDetachedSubagentProjects(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, path, "source")
+	t.Cleanup(func() { _ = source.Close() })
+	insertSession(t, source, "root", "shop")
+	insertSession(t, source, "worker", "shop")
+	_, err := source.SetSessionExternalParent(ctx, "worker", "root")
+	require.NoError(t, err)
+	_, err = source.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = source.ClearSessionExternalParent(ctx, "worker")
+	require.NoError(t, err)
+
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	insertSession(t, d, "worker", "shop")
+	seedSubagentSession(t, d, "new", "worker", "shop", nil)
+	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	assertSessionProject(t, d, "worker", "billing")
+	assertSessionProject(t, d, "new", "billing")
+}
+
+func TestNewSubagentFolderEvidence(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session: Session{
+			ID: "child", Machine: "local", Agent: "claude", Project: "shop", Cwd: "/work/shop/api",
+			ParentSessionID: new("root"), RelationshipType: "subagent",
+		},
+		IdentityObservation: export.ProjectIdentityObservation{
+			SessionID: "child", Project: "shop", Machine: "local", RootPath: "/work/shop",
+			GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+		},
+	}})
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE project = 'billing' AND root_path = '/work/shop/api'`).Scan(&count))
+	assert.Zero(t, count)
+}
