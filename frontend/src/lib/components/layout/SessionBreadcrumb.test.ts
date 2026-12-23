@@ -681,9 +681,14 @@ describe("SessionBreadcrumb", () => {
   });
 
   it.each([
-    ["a Claude subagent with no parent recorded", "claude", "agent-a1b2c3"],
-    ["an implicit Antigravity session", "antigravity-cli", "antigravity-cli:implicit-abc"],
-  ])("keeps file actions without resume entries for %s", async (_, agent, id) => {
+    [
+      "a Claude subagent with no parent recorded",
+      "claude",
+      "agent-a1b2c3",
+      ["Open in Claude Code"],
+    ],
+    ["an implicit Antigravity session", "antigravity-cli", "antigravity-cli:implicit-abc", []],
+  ])("keeps file actions without resume entries for %s", async (_, agent, id, appEntries) => {
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
     openersService.getApiV1Openers.mockResolvedValue({
       openers: [
@@ -712,7 +717,7 @@ describe("SessionBreadcrumb", () => {
     expect(document.querySelector(".resume-btn")?.textContent?.trim()).toBe("Open");
     expect(
       Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
-    ).toEqual(["Copy directory path", "VS Code"]);
+    ).toEqual([...appEntries, "Copy directory path", "VS Code"]);
     expect(sessionsService.postApiV1SessionsByIdResume).not.toHaveBeenCalled();
 
     await unmount(component);
@@ -769,7 +774,9 @@ describe("SessionBreadcrumb", () => {
       expect(
         Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
       ).toEqual(
-        host ? ["Resume parent session"] : ["Resume parent session", "Copy directory path"],
+        host
+          ? ["Resume parent session"]
+          : ["Resume parent session", "Open in Claude Code", "Copy directory path"],
       );
       expect(document.querySelectorAll(".open-menu-divider")).toHaveLength(host ? 0 : 1);
       document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();

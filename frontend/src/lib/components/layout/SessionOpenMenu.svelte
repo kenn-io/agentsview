@@ -118,20 +118,20 @@
               <span class="open-menu-name">{m.session_breadcrumb_open_in_codex_desktop()}</span>
             </a>
           {/if}
-          {#if openers.claudeLink}
-            <div class="open-menu-divider"></div>
-            <a
-              class="open-menu-item"
-              data-testid="claude-code-link"
-              href={openers.claudeLink}
-              title={m.session_breadcrumb_open_in_claude_code()}
-            >
-              <span class="open-menu-num">
-                <CirclePlayIcon size="14" aria-hidden="true" />
-              </span>
-              <span class="open-menu-name">{m.session_breadcrumb_open_in_claude_code()}</span>
-            </a>
-          {/if}
+        {/if}
+        {#if openers.claudeLink}
+          {#if openers.canLaunch}<div class="open-menu-divider"></div>{/if}
+          <a
+            class="open-menu-item"
+            data-testid="claude-code-link"
+            href={openers.claudeLink}
+            title={m.session_breadcrumb_open_in_claude_code()}
+          >
+            <span class="open-menu-num">
+              <CirclePlayIcon size="14" aria-hidden="true" />
+            </span>
+            <span class="open-menu-name">{m.session_breadcrumb_open_in_claude_code()}</span>
+          </a>
         {/if}
         {#if openers.canCopyCommand}
           {#if openers.canLaunch}<div class="open-menu-divider"></div>{/if}
