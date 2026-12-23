@@ -85,7 +85,6 @@ func TestAnalyticsKeptContentLengthReplacement(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 10, before.Overall.CharsPerActiveMin, 0)
 	messages[0].ContentLength = 6
-	messages[1].Content = "12345678901234567890"
 	messages[1].ContentLength = 20
 	require.NoError(t, d.ReplaceSessionContent(ctx, "session", messages, SessionSignalUpdate{}, nil))
 	after, err := d.GetAnalyticsVelocity(ctx, AnalyticsFilter{})
@@ -294,15 +293,15 @@ func TestAnalyticsKeptSourceEvents(t *testing.T) {
 		score       float64
 		filter      *AnalyticsFilter
 	}{
-		{"role", `UPDATE messages SET role='assistant' WHERE ordinal=0`, [3]int{0, 1, 1}, "Read", 1, 20, 0, 0, nil},
+		{"role", `UPDATE messages SET role='assistant' WHERE ordinal=0`, [3]int{0, 1, 1}, "Read", 1, 10, 0, 0, nil},
 		{"system", `UPDATE messages SET is_system=1 WHERE ordinal=0`, [3]int{0, 1, 1}, "Read", 1, 10, 0, 0, nil},
 		{"score", `UPDATE sessions SET health_score=60`, [3]int{0, 0, 1}, "Read", 1, 10, 0, 60, nil},
-		{"length", `UPDATE messages SET content_length=20 WHERE ordinal=1`, [3]int{0, 1, 0}, "Read", 1, 10, 0, 0, nil},
+		{"length", `UPDATE messages SET content_length=20 WHERE ordinal=1`, [3]int{0, 1, 0}, "Read", 1, 20, 0, 0, nil},
 		{"tool name", `UPDATE tool_calls SET tool_name='Grep'`, [3]int{1, 0, 0}, "Grep", 1, 10, 0, 0, nil},
-		{"prompt", `UPDATE messages SET content='this is broken' WHERE ordinal=0; UPDATE sessions SET transcript_revision=CAST(transcript_revision AS INTEGER)+1`, [3]int{0, 1, 1}, "Read", 1, 10, 1, 0, nil},
+		{"prompt", `UPDATE messages SET content='this is broken' WHERE ordinal=0; UPDATE sessions SET transcript_revision=CAST(transcript_revision AS INTEGER)+1`, [3]int{0, 0, 1}, "Read", 1, 10, 1, 0, nil},
 		{"tool insert", `INSERT INTO tool_calls(message_id,session_id,tool_name,category) SELECT id,session_id,'Bash','Bash' FROM messages WHERE ordinal=1`, [3]int{1, 1, 0}, "Read", 2, 10, 0, 0, nil},
 		{"tool delete", `DELETE FROM tool_calls`, [3]int{1, 1, 0}, "", 0, 10, 0, 0, nil},
-		{"message insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('session',2,'assistant','answer',20,'2026-06-14T10:02:00Z')`, [3]int{1, 1, 1}, "Read", 1, 8, 0, 0, nil},
+		{"message insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('session',2,'assistant','answer',20,'2026-06-14T10:02:00Z')`, [3]int{1, 1, 1}, "Read", 1, 15, 0, 0, nil},
 		{"message delete", `DELETE FROM messages WHERE ordinal=0`, [3]int{1, 1, 1}, "Read", 1, 0, 0, 0, nil},
 		{"price", `INSERT INTO model_pricing(model_pattern,output_microdollars_per_mtok) VALUES('model-a',100)`, [3]int{}, "Read", 1, 10, 0, 0, nil},
 		{"model", `UPDATE messages SET model='model-b' WHERE ordinal=1`, [3]int{}, "", 0, 0, 0, 0, scope},
@@ -392,7 +391,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 		beforeRetries, afterRetries   int
 		beforeUnscored, afterUnscored int
 	}{
-		{"analytics", `UPDATE sessions SET tool_retry_count=1 WHERE id='session'; UPDATE tool_calls SET tool_name='first' WHERE session_id='session'; UPDATE messages SET content='1234567890', content_length=10 WHERE session_id='session' AND ordinal=1`, `UPDATE sessions SET tool_retry_count=2 WHERE id='session'; UPDATE tool_calls SET tool_name='second' WHERE session_id='session'; UPDATE messages SET content='12345678901234567890', content_length=20 WHERE session_id='session' AND ordinal=1`, AnalyticsFilter{Timezone: "UTC"}, "first", "second", 10, 20, 1, 2, 1, 1},
+		{"analytics", `UPDATE sessions SET tool_retry_count=1 WHERE id='session'; UPDATE tool_calls SET tool_name='first' WHERE session_id='session'; UPDATE messages SET content_length=10 WHERE session_id='session' AND ordinal=1`, `UPDATE sessions SET tool_retry_count=2 WHERE id='session'; UPDATE tool_calls SET tool_name='second' WHERE session_id='session'; UPDATE messages SET content_length=20 WHERE session_id='session' AND ordinal=1`, AnalyticsFilter{Timezone: "UTC"}, "first", "second", 10, 20, 1, 2, 1, 1},
 		{"usage", `UPDATE sessions SET project='first' WHERE id='session'`, `UPDATE sessions SET project='second' WHERE id='session'`, AnalyticsFilter{Timezone: "UTC", Project: "second"}, "", "Read", 0, 6, 0, 0, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

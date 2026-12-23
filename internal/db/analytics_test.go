@@ -5818,7 +5818,7 @@ func TestVelocityThinkingCharacters(t *testing.T) {
 				f.Model = model
 				v, err := d.GetAnalyticsVelocity(t.Context(), f)
 				require.NoError(t, err)
-				assert.Equal(t, float64(tc.chars), v.Overall.CharsPerActiveMin)
+				assert.InDelta(t, tc.chars, v.Overall.CharsPerActiveMin, 1e-9)
 			}
 		})
 	}

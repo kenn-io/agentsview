@@ -92,6 +92,8 @@ func analyticsScopeSQL(ph string, includeContent bool, projection scopeProjectio
 	fields := "has_thinking, has_tool_use, COALESCE(timestamp, ''), output_tokens, has_output_tokens, content_length, " + contentExpr
 	table := "messages"
 	switch projection {
+	case scopeStats:
+		// Use the full set of fields above.
 	case scopeVelocity:
 		table += " INDEXED BY idx_messages_velocity"
 		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, " + VelocityCharsSQL + ", ''"
