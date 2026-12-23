@@ -91,30 +91,32 @@ func AICreditsFromCost(agent string, cost money.Money) float64 {
 }
 
 // CopilotUnpricedModels tracks missing rates only for agents billed in credits.
-type CopilotUnpricedModels map[string]struct{}
+type CopilotUnpricedModels struct {
+	models map[string]struct{}
+}
 
 func (m *CopilotUnpricedModels) Add(agent, model string) {
 	if !parser.AgentNameUsesAICredits(agent) {
 		return
 	}
-	if *m == nil {
-		*m = make(CopilotUnpricedModels)
+	if m.models == nil {
+		m.models = make(map[string]struct{})
 	}
-	(*m)[model] = struct{}{}
+	m.models[model] = struct{}{}
 }
 
 // Merge includes a session only when no reported total covered its usage.
 func (m *CopilotUnpricedModels) Merge(session CopilotUnpricedModels) {
-	if len(session) == 0 {
+	if len(session.models) == 0 {
 		return
 	}
-	if *m == nil {
-		*m = make(CopilotUnpricedModels)
+	if m.models == nil {
+		m.models = make(map[string]struct{})
 	}
-	maps.Copy(*m, session)
+	maps.Copy(m.models, session.models)
 }
 
-func (m CopilotUnpricedModels) Models() []string { return slices.Sorted(maps.Keys(m)) }
+func (m *CopilotUnpricedModels) Models() []string { return slices.Sorted(maps.Keys(m.models)) }
 
 // microdollarsPerDollar converts Money.Microdollars to float64 dollars
 // for the deprecated CostUSD compatibility field.

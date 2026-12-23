@@ -427,8 +427,8 @@ func TestCopilotMissingRate(t *testing.T) {
 		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindReported}, false},
 		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindZero}, false},
 		{chDailyUsageGroupRow{ContextID: "free", Kind: chUsagePriceKindRequest}, false},
-		{chDailyUsageGroupRow{Explicit: true, CHUsageAggregateRow: CHUsageAggregateRow{Model: "demo-preview", BillableInput: 1, InputTok: 1}}, true},
-		{chDailyUsageGroupRow{Explicit: true, CHUsageAggregateRow: CHUsageAggregateRow{Model: "demo-preview"}}, false},
+		{chDailyUsageGroupRow{Explicit: true, Model: "demo-preview", BillableInput: 1, InputTok: 1}, true},
+		{chDailyUsageGroupRow{Explicit: true, Model: "demo-preview"}, false},
 	} {
 		tc.row.Events = 1
 		_, _, missing, err := chUsageGroupCost(tc.row, contexts, "", resolver)

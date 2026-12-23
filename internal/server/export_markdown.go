@@ -563,7 +563,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			patch = inputJSON
 		}
 	} else if toolName != "Write" {
-		patch = firstString(params, "patch", "patch_text", "patchText")
+		patch = firstString(params, "patch", "patch_text", "patchText", "input")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {

@@ -275,8 +275,7 @@
         note: hiddenNote,
         featured: true,
       },
-      ...(usage.colorSummary?.totals.copilotAICredits ||
-      usage.colorSummary?.totals.copilotUnpricedModels?.length
+      ...(usage.colorSummary?.totals.copilotAICredits
         ? [
             {
               label: () => m.usage_summary_copilot_ai_credits(),

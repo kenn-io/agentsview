@@ -273,12 +273,18 @@ describe("UsageSummaryCards", () => {
 
   it.each([
     { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
-    { case: "a free model sits beside an unpriced one", credits: 0, models: ["demo-preview"] },
+    { case: "only the selected project lacks rates", credits: 0, models: ["demo-preview"] },
     { case: "every model is priced", credits: 7, models: undefined },
   ])("notes partial Copilot credits when $case", async ({ credits, models }) => {
     const data = summary();
     data.totals.copilotAICredits = credits;
     data.totals.copilotUnpricedModels = models;
+    if (credits === 0) {
+      const parent = summary();
+      parent.totals.copilotAICredits = 5;
+      usage.selectedProjectKey = "pl1:sha256:selected";
+      usage.referenceSummary = parent;
+    }
     usage.summary = data;
     component = mount(UsageSummaryCards, { target: document.body });
     await tick();
