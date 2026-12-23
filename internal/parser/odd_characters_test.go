@@ -21,6 +21,7 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 		root  func(t *testing.T) string
 	}{
 		{"Cursor IDE", AgentCursorIDE, func(t *testing.T) string {
+			t.Helper()
 			raw := `{"bubbleId":"b1","type":1,"text":"cut ` + half + `","createdAt":"2026-06-21T07:27:29.606Z"}`
 			return filepath.Dir(createCursorIDEDB(t, []cursorIDETestComposer{{
 				id: "composer-1", name: "chat", createdAt: 1782026756842, updatedAt: 1782026791522,
@@ -28,6 +29,7 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 			}}))
 		}},
 		{"Trae", AgentTrae, func(t *testing.T) string {
+			t.Helper()
 			root := t.TempDir()
 			value := traeStoreValue(t, []any{map[string]any{
 				"sessionId": "s1", "createdAt": 1715340600000, "updatedAt": 1715340900000,
@@ -37,11 +39,13 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 			return root
 		}},
 		{"Windsurf", AgentWindsurf, func(t *testing.T) string {
+			t.Helper()
 			root, _ := windsurfProviderFixture(t, strings.Replace(
 				windsurfVSCodeSessionJSON("s1", "cut "+marker, "answer"), marker, half, 1))
 			return root
 		}},
 		{"Kiro", AgentKiro, func(t *testing.T) string {
+			t.Helper()
 			root := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(root, "s1.jsonl"),
 				[]byte(`{"version":"v1","kind":"Prompt","data":{"content":[{"kind":"text","data":"cut `+half+`"}]}}`+"\n"), 0o600))
@@ -49,6 +53,7 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 			return root
 		}},
 		{"Kiro current layout", AgentKiro, func(t *testing.T) string {
+			t.Helper()
 			root := t.TempDir()
 			dir := filepath.Join(root, "project-a", "sess_0123456789abcdef")
 			writeSourceFile(t, filepath.Join(dir, "messages.jsonl"), `{"payload":{"type":"user","content":"cut `+half+`"}}`+"\n")
