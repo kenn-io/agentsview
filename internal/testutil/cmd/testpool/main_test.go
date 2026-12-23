@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,11 +17,22 @@ import (
 // runFixture runs testpool on a module whose one package holds source.
 func runFixture(t *testing.T, source string) ([]event, error) {
 	t.Helper()
+	return runPackages(t, map[string]string{".": source})
+}
+
+// runPackages runs testpool on a module with one package for each directory.
+func runPackages(t *testing.T, sources map[string]string) ([]event, error) {
+	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.27\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "fixture_test.go"), []byte(source), 0o600))
+	args := []string{"-p", "2", "-shuffle", "7", "-timeout", "1m"}
+	for name, source := range sources {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, name), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name, "fixture_test.go"), []byte(source), 0o600))
+		args = append(args, "./"+name)
+	}
 	t.Chdir(dir)
-	o, err := parseOptions([]string{"-p", "2", "-shuffle", "7", "-timeout", "1m", "."})
+	o, err := parseOptions(args)
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
 	runErr := run(t.Context(), o, &stdout, &stderr)
@@ -139,6 +151,26 @@ func TestPoolReportsFailures(t *testing.T) {
 			assert.Equal(t, []string{"run", "pass"}, actions(events, "TestFine"))
 			assert.Equal(t, []string{"start", "fail"}, actions(events, ""))
 		})
+	}
+}
+
+func TestPoolKeepsPackagesApart(t *testing.T) {
+	const source = "package fixture\n\nimport \"testing\"\n\nfunc TestShared(t *testing.T) { %s }\n\nfunc TestOther(t *testing.T) {}\n"
+	events, err := runPackages(t, map[string]string{
+		"good": fmt.Sprintf(source, ""),
+		"bad":  fmt.Sprintf(source, `t.Error("broken")`),
+	})
+	require.Error(t, err)
+	byPackage := map[string][]event{}
+	for _, e := range events {
+		byPackage[e.Package] = append(byPackage[e.Package], e)
+	}
+	require.Len(t, byPackage, 2)
+	for name, result := range map[string]string{"good": "pass", "bad": "fail"} {
+		own := byPackage["example.com/fixture/"+name]
+		assert.Equal(t, []string{"start", result}, actions(own, ""), name)
+		assert.Equal(t, []string{"run", result}, actions(own, "TestShared"), name)
+		assert.Equal(t, []string{"run", "pass"}, actions(own, "TestOther"), name)
 	}
 }
 

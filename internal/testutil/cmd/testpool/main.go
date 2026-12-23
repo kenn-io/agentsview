@@ -105,7 +105,8 @@ func parseOptions(args []string) (options, error) {
 }
 
 func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
-	work, err := os.MkdirTemp("", "testpool-*")
+	// Like go test, build where GOTMPDIR says: TMPDIR may not allow executables.
+	work, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "testpool-*")
 	if err != nil {
 		return err
 	}
