@@ -995,23 +995,20 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 
 type compactReadContext struct {
 	context.Context
-	waiting chan struct{}
+	advance func()
 }
 
 // ctxio.Reader checks Err before each read, including the final EOF read.
 // Advance virtual time and let the watcher report the previous read.
 func (ctx *compactReadContext) Err() error {
-	// SQL also checks Err concurrently. Only one goroutine can call synctest.Wait.
-	ctx.waiting <- struct{}{}
-	defer func() { <-ctx.waiting }()
-	time.Sleep(compactProgressInterval)
-	synctest.Wait()
+	ctx.advance()
 	return ctx.Context.Err()
 }
 
 func TestCompactReportsProgress(t *testing.T) {
 	t.Parallel()
 	t.Run("phases", func(t *testing.T) {
+		t.Parallel()
 		database := testDB(t)
 		var phases []string
 		_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
@@ -1021,10 +1018,20 @@ func TestCompactReportsProgress(t *testing.T) {
 		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, slices.Compact(phases))
 	})
 	t.Run("checksum", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			database := testDB(t)
 			var reported bool
-			_, err := database.Compact(&compactReadContext{Context: context.Background(), waiting: make(chan struct{}, 1)}, CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+			// SQL also checks Err concurrently. Only one goroutine can call synctest.Wait.
+			waiting := make(chan struct{}, 1)
+			// Keep SQL from calling Err during test cancellation after the bubble finishes.
+			ctx := &compactReadContext{Context: context.WithoutCancel(t.Context()), advance: func() {
+				waiting <- struct{}{}
+				time.Sleep(compactProgressInterval)
+				synctest.Wait()
+				<-waiting
+			}}
+			_, err := database.Compact(ctx, CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
 				if p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0 {
 					reported = true
 				}
