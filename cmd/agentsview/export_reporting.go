@@ -58,15 +58,16 @@ func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 
 func (f *reportingExportFlags) validate() (time.Duration, error) {
 	if !export.IsSupportedReportingSchemaVersion(f.schemaVersion) {
-		return 0, fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion)
+		return 0, cliValidationError(fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion), "")
 	}
 	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
-		return 0, err
+		return 0, cliValidationError(err, "")
 	}
 	if err := export.ValidateReportingStartFolders(f.schemaVersion, f.byMachine, f.startFolders); err != nil {
-		return 0, err
+		return 0, cliValidationError(err, "")
 	}
-	return export.ParseReportingBucket(f.schemaVersion, f.bucket)
+	bucket, err := export.ParseReportingBucket(f.schemaVersion, f.bucket)
+	return bucket, cliValidationError(err, "")
 }
 
 func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
@@ -175,7 +176,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				return err
 			}
 			if fromValue == "" || toValue == "" {
-				return errors.New("--from and --to are required")
+				return cliUsageError(errors.New("--from and --to are required"), "")
 			}
 			from, err := export.ParseReportingDate(fromValue)
 			if err != nil {
@@ -186,15 +187,15 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid calendar date as YYYY-MM-DD")
 			}
 			if from.After(to) {
-				return errors.New("--from must not be after --to")
+				return cliUsageError(errors.New("--from must not be after --to"), "")
 			}
 			dayCount := int(to.Sub(from)/(24*time.Hour)) + 1
 			if dayCount > maxReportingDigestDays {
-				return fmt.Errorf(
+				return cliValidationError(fmt.Errorf(
 					"digest range contains %d dates; maximum is %d",
 					dayCount,
 					maxReportingDigestDays,
-				)
+				), "")
 			}
 
 			database, cleanup, err := deps.openDatabase(cmd)

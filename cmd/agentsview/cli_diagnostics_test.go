@@ -64,6 +64,17 @@ func TestCLIArgumentDiagnostics(t *testing.T) {
 		{"export hour 2026-13-01T00", 65, "invalid reporting hour"},
 		{"export day 2026-13-01", 65, "invalid reporting date"},
 		{"export digest --from bad --to 2026-01-01", 65, "--from"},
+		{"export digest", 64, "--from and --to"},
+		{"export digest --from 2026-01-02 --to 2026-01-01", 64, "must not be after"},
+		{"export digest --from 2026-01-01 --to 2026-02-01", 65, "maximum is 31"},
+		{"export day 2026-01-01 --schema-version 99", 65, "unsupported reporting schema"},
+		{"export hour 2026-01-01-00 --schema-version 5 --bucket bad", 65, "invalid reporting bucket"},
+		{"export conversations changes --checkpoint a --cursor b", 64, "mutually exclusive"},
+		{"export conversations changes --repositories", 64, "--tool-summaries"},
+		{"export conversations session example --repositories", 64, "--tool-summaries"},
+		{"export conversations message example msg --database-id db", 64, "--revision"},
+		{"export conversations message example msg --database-id db --revision rev --max-bytes 1", 65, "--max-bytes"},
+		{"export conversations session example --max-bytes 1", 65, "--max-bytes"},
 		{"export conversations session example --json", 64, "unknown flag"},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
