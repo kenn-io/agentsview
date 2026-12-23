@@ -7532,6 +7532,22 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	const rewind = "gemini:demo"
+	insertRewind := func(d *DB) {
+		insertSessionWithSourcePath(t, d, rewind, "gemini", "/demo/session.jsonl")
+		first := userMsg(rewind, 0, "same")
+		first.IsSystem, first.SourceSubtype = true, "withdrawn"
+		insertMessages(t, d, first, userMsg(rewind, 1, "same"))
+	}
+	insertRewind(srcDB)
+	msgs, err := srcDB.GetAllMessages(ctx, rewind)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, note := range []string{"withdrawn", "visible"} {
+		_, err = srcDB.PinMessage(ctx, rewind, msgs[i].ID, &note)
+		require.NoError(t, err)
+	}
+
 	// Unchanged duplicate set: the fresh DB has the same two
 	// identical rows, so the pin keeps its ordinal.
 	insertSession(t, srcDB, "dup-keep", "proj")
@@ -7563,6 +7579,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := testDBAtPath(t, dstPath, "dst")
 	defer dstDB.Close()
+	insertRewind(dstDB)
 	insertSession(t, dstDB, "dup-keep", "proj")
 	insertMessages(t, dstDB, identical("dup-keep", 0, 1)...)
 	insertSession(t, dstDB, "dup-changed", "proj")
@@ -7593,6 +7610,13 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 		"shifted duplicates must keep the pin")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin follows the second occurrence, not the saved ordinal")
+
+	pins, err = dstDB.ListPinnedMessages(ctx, rewind, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	for _, pin := range pins {
+		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
+	}
 }
 
 // TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply models a
@@ -10549,33 +10573,5 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, child)
 		})
-	}
-}
-
-func TestCopySessionMetadataFrom_RewindDuplicatePins(t *testing.T) {
-	ctx := t.Context()
-	const id = "gemini:demo"
-	src, dst := testDB(t), testDB(t)
-	for _, d := range []*DB{src, dst} {
-		insertSessionWithSourcePath(t, d, id, "gemini", "/demo/session.jsonl")
-		first := userMsg(id, 0, "same")
-		if d == dst {
-			first.IsSystem, first.SourceSubtype = true, "withdrawn"
-		}
-		insertMessages(t, d, first, userMsg(id, 1, "same"))
-	}
-	msgs, err := src.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	for i, note := range []string{"withdrawn", "visible"} {
-		_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
-		require.NoError(t, err)
-	}
-	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
-	pins, err := dst.ListPinnedMessages(ctx, id, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 2)
-	for _, pin := range pins {
-		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
 	}
 }

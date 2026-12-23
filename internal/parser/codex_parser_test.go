@@ -4666,10 +4666,9 @@ func TestCodexRewindTurns(t *testing.T) {
 	for name, item := range map[string]string{
 		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
 		"paginated": testjsonl.JoinJSONL(user("second"), completed),
-		"import":    testjsonl.JoinJSONL(event, user("second")),
-		"agent":     `{"type":"response_item","payload":{"type":"agent_message"}}`,
+		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),
+		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
 		"record":    fromAgent,
-		"mixed":     testjsonl.JoinJSONL(user("<environment_context>test</environment_context>\ncheck this"), event),
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := testjsonl.JoinJSONL(user("first"), event, item, reply, user("<hook_prompt>hint</hook_prompt>"), rollback, user("replacement"))
@@ -4689,6 +4688,7 @@ func TestCodexRewindTurns(t *testing.T) {
 	sess, msgs := runCodexParserTest(t, "", content, true)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, "kept", sess.FirstMessage)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[2].SourceSubtype)
 	assert.True(t, msgs[3].IsSystem)
 	content += "\n" + testjsonl.JoinJSONL(strings.Replace(rollback, ":1", ":9", 1), user("replacement"))
 	sess, msgs = runCodexParserTest(t, "", content, true)

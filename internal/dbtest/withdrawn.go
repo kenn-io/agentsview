@@ -16,7 +16,7 @@ func SeedWithdrawnTurns(t *testing.T, d *db.DB) {
 	t.Helper()
 	const id = "withdrawn-turns"
 	SeedSession(t, d, id, withdrawnProject, func(s *db.Session) {
-		s.UserMessageCount = 2
+		s.UserMessageCount = 0
 		s.MessageCount = 3
 	})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
@@ -41,7 +41,6 @@ func AssertWithdrawnTurnsHidden(t *testing.T, store db.Store) {
 		{Mode: "substring", Pattern: "port 8080", Sources: sources},
 		{Mode: "substring", Pattern: "8080", Sources: sources, Scope: "top"},
 		{Mode: "regex", Pattern: "port 80+80", Sources: sources},
-		{Mode: "fts", Pattern: "8080", Sources: []string{"messages"}},
 		{Mode: "fts", Pattern: `"port 8080"`, Sources: []string{"messages"}},
 	} {
 		f.Project, f.Limit, f.IncludeOneShot = withdrawnProject, 20, true

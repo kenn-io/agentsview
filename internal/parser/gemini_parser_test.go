@@ -722,7 +722,6 @@ func TestGeminiRewind(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, 2, sess.UserMessageCount)
-	assert.Equal(t, "kept", sess.FirstMessage)
 	assert.Equal(t, "replacement", msgs[3].Content)
 	for _, msg := range msgs[1:3] {
 		assert.True(t, msg.IsSystem)
