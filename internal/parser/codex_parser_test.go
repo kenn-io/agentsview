@@ -4660,6 +4660,7 @@ func TestCodexRewindTurns(t *testing.T) {
 	const completed = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage"}}}`
 	const rollback = `{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`
 	assert.True(t, codexIncrementalNeedsFullParse(rollback))
+	const fromAgent = `{"type":"inter_agent_communication","payload":{"author":"/root/child","recipient":"/root","content":"done","trigger_turn":true}}`
 	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
 	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
 	for name, item := range map[string]string{
@@ -4667,6 +4668,7 @@ func TestCodexRewindTurns(t *testing.T) {
 		"paginated": testjsonl.JoinJSONL(user("second"), completed),
 		"import":    testjsonl.JoinJSONL(event, user("second")),
 		"agent":     `{"type":"response_item","payload":{"type":"agent_message"}}`,
+		"record":    fromAgent,
 		"mixed":     testjsonl.JoinJSONL(user("<environment_context>test</environment_context>\ncheck this"), event),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -4692,5 +4694,29 @@ func TestCodexRewindTurns(t *testing.T) {
 	sess, msgs = runCodexParserTest(t, "", content, true)
 	assert.Equal(t, "replacement", sess.FirstMessage)
 	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.True(t, msgs[1].IsSystem)
+}
+
+func TestCodexRewindIgnoresReplayedAgentRecords(t *testing.T) {
+	const ts = "2026-12-13T11:00:00Z"
+	b := newCodexSessionBuilder(AgentCodex, false, func(string) (map[string]struct{}, bool) {
+		return map[string]struct{}{"parent-turn": {}}, true
+	}, NewCodexCollectingSink(0))
+	for _, line := range []string{
+		`{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent","cwd":"/workspace"}}`,
+		`{"type":"turn_context","payload":{"turn_id":"parent-turn"}}`,
+		`{"type":"inter_agent_communication","payload":{"author":"/root","recipient":"/root/child","content":"go","trigger_turn":true}}`,
+		`{"type":"turn_context","payload":{"turn_id":"child-turn"}}`,
+		testjsonl.CodexMsgJSON("assistant", "preamble", ts),
+		testjsonl.CodexMsgJSON("user", "discard", ts),
+		`{"type":"event_msg","payload":{"type":"user_message"}}`,
+		`{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":2}}`,
+	} {
+		_, err := b.processLine(t.Context(), line)
+		require.NoError(t, err)
+	}
+	msgs := b.sink.Messages()
+	require.Len(t, msgs, 2)
+	assert.False(t, msgs[0].IsSystem)
 	assert.True(t, msgs[1].IsSystem)
 }

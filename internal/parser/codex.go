@@ -35,6 +35,7 @@ const (
 	codexTypeHistoryMutation  = "history_mutation"
 	codexTypeTokenUsageRecord = "token_usage_record"
 	codexTypeCompacted        = "compacted"
+	codexTypeInterAgent       = "inter_agent_communication"
 	codexOriginatorExec       = "codex_exec"
 )
 
@@ -410,8 +411,6 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 	// resolves it, and a new turn expires it.
 	if lineType == codexTypeTurnContext {
 		b.expireUsageRecordAtTurn()
-	}
-	if lineType == codexTypeTurnContext {
 		b.sourceTurnID = strings.Clone(gjson.Get(line, "payload.turn_id").Str)
 		b.sourceTurnContexts = append(b.sourceTurnContexts, b.sourceTurnID)
 		b.sourceInTurn = true
@@ -478,8 +477,18 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		b.handleCompacted(payload, ts)
+	case codexTypeInterAgent:
+		b.handleInterAgentRecord(payload)
 	}
 	return false, nil
+}
+
+// handleInterAgentRecord starts a turn at a message from another agent, which
+// Codex counts when it rolls turns back. The record adds no transcript row.
+func (b *codexSessionBuilder) handleInterAgentRecord(payload gjson.Result) {
+	if !b.suppresses(codexTypeInterAgent, payload) {
+		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
+	}
 }
 
 // handleCompacted records a compaction as a system boundary carrying the
