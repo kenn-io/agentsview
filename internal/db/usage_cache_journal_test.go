@@ -335,6 +335,22 @@ func TestUsageJournaledTrustBoundaries(t *testing.T) {
 	}
 }
 
+func TestUsageBackfillExcludesTrashedSessions(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	seedJournaledUsage(t, database, "live")
+	seedJournaledUsage(t, database, "trash")
+	filter := UsageFilter{Timezone: "UTC"}
+	warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.SoftDeleteSession(t.Context(), "trash"))
+	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+	assertJournaledDailyUsageLegacy(t, database, filter)
+	_, err := database.RestoreSession(t.Context(), "trash")
+	require.NoError(t, err)
+	assertJournaledDailyUsageLegacy(t, database, filter)
+}
+
 func TestUsageJournaledLostAndDeleted(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
