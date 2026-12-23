@@ -1429,9 +1429,6 @@ func (s *Server) humaSyncSession(
 		if in.Body.UsageRefresh && errors.Is(err, syncpkg.ErrSessionRefreshNotStarted) {
 			return nil, apiErrorWithCode(http.StatusConflict, service.SessionRefreshNotStartedCode, err.Error())
 		}
-		if in.Body.Path != "" && errors.Is(err, service.ErrSessionNotFound) {
-			return nil, apiErrorWithCode(http.StatusNotFound, service.SessionNotFoundCode, err.Error())
-		}
 		if errors.Is(err, db.ErrSessionExcluded) ||
 			errors.Is(err, db.ErrSessionTrashed) ||
 			errors.Is(err, service.ErrSessionNotFound) ||

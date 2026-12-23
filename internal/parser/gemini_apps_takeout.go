@@ -22,7 +22,7 @@ import (
 type GeminiAppsParseSummary struct{ Skipped, Errors int }
 
 type GeminiAppsExportParser interface {
-	ParseGeminiAppsExport(string, func(ParseResult) error) (GeminiAppsParseSummary, error)
+	ParseGeminiAppsExport(string, *time.Location, func(ParseResult) error) (GeminiAppsParseSummary, error)
 }
 
 const geminiAppsTimestampPattern = `(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4},\s+\d{1,2}:\d{2}:\d{2}[\x{00a0}\x{202f} ]*(?:AM|PM)[\x{00a0}\x{202f} ]+(\S+)`
@@ -45,8 +45,11 @@ type geminiAppsUnsupportedError struct{ err error }
 
 func (e geminiAppsUnsupportedError) Error() string { return e.err.Error() }
 
-func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
-	return parseGeminiAppsExport(root, timeutil.LocalLocation(), callback)
+func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, host *time.Location, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
+	if host == nil {
+		host = timeutil.LocalLocation()
+	}
+	return parseGeminiAppsExport(root, host, callback)
 }
 
 // parseGeminiAppsExport parses every Gemini Apps HTML file under root. host
@@ -622,7 +625,7 @@ func parseGeminiAppsTimestamp(value, zone string, host *time.Location) (time.Tim
 		offset, ok = geminiAppsZoneOffset(zone)
 	}
 	if !ok {
-		return time.Time{}, fmt.Errorf("unsupported Gemini Apps timestamp zone %q; stop any running server with `agentsview serve stop`, then rerun the import with TZ set to the Google account's time zone", zone)
+		return time.Time{}, fmt.Errorf("unsupported Gemini Apps timestamp zone %q; rerun the import with TZ set to the Google account's time zone", zone)
 	}
 	return wall.Add(-time.Duration(offset) * time.Second).In(time.FixedZone(zone, offset)), nil
 }

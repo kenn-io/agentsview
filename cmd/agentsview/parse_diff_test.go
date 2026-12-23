@@ -35,7 +35,7 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, os.WriteFile(direct, []byte(geminiAppsCLIHTML), 0o644))
 
 	stats, err := importer.ImportPath(
-		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", nil,
+		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", nil, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
@@ -52,14 +52,14 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, archiveFile.Close())
 
 	stats, err = importer.ImportPath(
-		t.Context(), database, "gemini-apps", archivePath, t.TempDir(), "test-machine", nil,
+		t.Context(), database, "gemini-apps", archivePath, t.TempDir(), "test-machine", nil, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
 
 	_, err = importer.ImportPath(
 		t.Context(), database, "gemini-apps",
-		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine", nil,
+		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine", nil, nil,
 	)
 	require.ErrorContains(t, err, "cannot access")
 
@@ -70,7 +70,7 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 		0o644,
 	))
 	stats, err = importer.ImportPath(
-		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine", nil,
+		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine", nil, nil,
 	)
 	require.ErrorContains(t, err, "no admissible Prompted records")
 	assert.Equal(t, 1, stats.Skipped)

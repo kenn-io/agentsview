@@ -810,12 +810,12 @@ func TestDirectBackend_Sync_NilEngineIsReadOnly(t *testing.T) {
 func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	// Ephemeral engine so SyncPaths is a no-op — the test only
-	// exercises the post-sync resolver.
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	path := "/tmp/forked-session.jsonl"
+	path := filepath.Join(root, "proj", "forked-session.jsonl")
 	for _, id := range []string{"fork-a", "fork-b"} {
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID:       id,
@@ -846,10 +846,12 @@ func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 func TestDirectBackend_Sync_VSCopilotPhysicalPathResolvesSession(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	tracePath := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
+	tracePath := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
 	convID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	virtual := tracePath + "#" + convID
 	sessionID := "visualstudio-copilot:" + convID
@@ -878,12 +880,14 @@ func TestDirectBackend_Sync_VSCopilotVS2026PhysicalPathResolvesSession(
 ) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
 	convID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	sessionPath := filepath.Join(
-		"/workspace", ".vs", "SampleApp", "copilot-chat", "thread",
+		root, ".vs", "SampleApp", "copilot-chat", "thread",
 		"sessions", convID,
 	)
 	virtual := parser.VisualStudioCopilotVirtualPath(sessionPath, convID)
@@ -910,10 +914,12 @@ func TestDirectBackend_Sync_VSCopilotVS2026PhysicalPathResolvesSession(
 func TestDirectBackend_Sync_VSCopilotPhysicalPathAmbiguous(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	tracePath := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
+	tracePath := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
 	for _, convID := range []string{
 		"4a8f63f6-7626-4416-a874-fc7bd2c3f005",
 		"c0aca2e3-d1f2-4d28-bd5e-5dab29e2be28",
@@ -940,10 +946,12 @@ func TestDirectBackend_Sync_VSCopilotPhysicalPathAmbiguous(t *testing.T) {
 func TestDirectBackend_Sync_WindsurfPhysicalDBPathResolvesSession(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	dbPath := filepath.Join("/profile", "Windsurf", "User", "workspaceStorage", "hash", "state.vscdb")
+	dbPath := filepath.Join(root, "workspaceStorage", "hash", "state.vscdb")
 	virtual := parser.VirtualSourcePath(dbPath, "windsurf-session")
 	sessionID := "windsurf:windsurf-session"
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
@@ -965,10 +973,12 @@ func TestDirectBackend_Sync_WindsurfPhysicalDBPathResolvesSession(t *testing.T) 
 func TestDirectBackend_Sync_WindsurfPhysicalDBPathAmbiguous(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	dbPath := filepath.Join("/profile", "Windsurf", "User", "workspaceStorage", "hash", "state.vscdb")
+	dbPath := filepath.Join(root, "workspaceStorage", "hash", "state.vscdb")
 	for _, sessionID := range []string{"windsurf:a", "windsurf:b"} {
 		virtual := parser.VirtualSourcePath(dbPath, strings.TrimPrefix(sessionID, "windsurf:"))
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
@@ -1909,17 +1919,23 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 
 func TestDirectBackendSyncPathFailures(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	dbtest.WriteTestFile(t, path, []byte("{}"))
+	for id, stored := range map[string]string{"old": path, "relative": "./session.jsonl"} {
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "claude", Project: "proj", FilePath: &stored}))
+	}
 	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
 	assert.ErrorContains(t, err, "configured agent folder")
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: "./session.jsonl"})
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
 	assert.ErrorContains(t, err, "absolute path on the server")
+	path = filepath.Join(root, "proj", "trashed.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}"))
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "proj", FilePath: &path}))
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
@@ -1928,4 +1944,32 @@ func TestDirectBackendSyncPathFailures(t *testing.T) {
 	_, err = svc.Sync(t.Context(), service.SyncInput{ID: "trashed"})
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.ErrorContains(t, err, "from Trash, then sync again")
+}
+
+func TestDirectBackendSyncRefreshError(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}"))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "stored", Agent: "claude", Project: "proj", FilePath: &path}))
+	require.NoError(t, d.EnableArchiveOnly(t.Context()))
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: "stored"})
+	require.ErrorIs(t, err, db.ErrArchiveOnly)
+}
+
+func TestDirectBackendSyncVirtualPath(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	for _, prompt := range []string{"before", "after editing"} {
+		dbtest.WriteTestFile(t, path, []byte("# aider chat started at 2026-06-09 14:01:00\n#### "+prompt+"  \nanswer\n"))
+		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: parser.AiderVirtualPath(path, 0)})
+		require.NoError(t, err)
+		require.NotNil(t, detail.FirstMessage)
+		assert.Equal(t, prompt, *detail.FirstMessage)
+	}
 }

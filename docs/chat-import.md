@@ -45,10 +45,8 @@ The parser reads the English rendering of the export. Takeout labels each
 timestamp with a time zone abbreviation, such as `PST` or `IST`. AgentsView
 uses your computer's time zone to resolve an abbreviation it shares, and also
 knows the US zones, `UTC`, `GMT`, and `GMT+5:30`-style offsets. If the import
-reports an unsupported zone, stop the background server with
-`agentsview serve stop`, because a running server does the import in its own
-time zone. Then rerun the import with `TZ` set to your Google account's time
-zone, for example `TZ=Asia/Kolkata agentsview source import ...`.
+reports an unsupported zone, rerun it with `TZ` set to your Google account's
+time zone, for example `TZ=Asia/Kolkata agentsview source import ...`.
 Non-English exports are reported as unsupported before anything is imported.
 
 ## Import from the web UI

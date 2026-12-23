@@ -4,7 +4,10 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
+	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -47,7 +50,17 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	addr := ts.Listener.Addr().(*net.TCPAddr)
 	srv := server.New(config.Config{Host: addr.IP.String(), Port: addr.Port, DataDir: dir, InstallationID: "test"}, dbtest.OpenTestDB(t), nil)
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
-	ts.Config.Handler = srv.Handler()
+	t.Setenv("TZ", "Asia/Shanghai")
+	handler := srv.Handler()
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/import/path" {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.Contains(t, string(body), `"time_zone":"Asia/Shanghai"`)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		handler.ServeHTTP(w, r)
+	})
 	ts.Start()
 	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type ImportConfig struct {
@@ -63,7 +64,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 			return err
 		}
 
-		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, nil, &importer.ImportCallbacks{
 			OnProgress: progress,
 			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
@@ -98,8 +99,12 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if err != nil {
 		return stats, err
 	}
+	zone := timeutil.LocalLocation().String()
+	if zone == "Local" {
+		zone = ""
+	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
+		Path: path, TimeZone: &zone, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err

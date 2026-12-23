@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -36,12 +37,8 @@ func (s *Server) registerImportRoutes() {
 	var results sync.Map
 	localChrome := func(ctx huma.Context, next func(huma.Context)) {
 		r, _ := humago.Unwrap(ctx)
-		if !isLocalConnection(r, r.URL.Path == "/api/v1/import/path") {
-			message := "Chrome Sync requires a local connection"
-			if r.URL.Path == "/api/v1/import/path" {
-				message = "Importing by path only works from the computer running AgentsView"
-			}
-			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, message)
+		if !isLocalhostRequest(r) {
+			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Chrome Sync requires a local connection")
 			return
 		}
 		next(ctx)
@@ -87,8 +84,16 @@ func (s *Server) registerImportRoutes() {
 			return &struct{}{}, nil
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
+	localPath := func(ctx huma.Context, next func(huma.Context)) {
+		r, _ := humago.Unwrap(ctx)
+		if !isLocalConnection(r, true) {
+			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Importing by path only works from the computer running AgentsView")
+			return
+		}
+		next(ctx)
+	}
 	s.stream(group, http.MethodPost, "/path", "Import a chat export from a local path", s.humaImportPath,
-		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localPath) })
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
 		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
@@ -571,9 +576,10 @@ func (s *Server) notifyImport(stats importer.ImportStats) {
 }
 
 type importPathRequest struct {
-	Type    string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
-	Path    string   `json:"path" minLength:"1"`
-	Replace []string `json:"replace,omitempty"`
+	TimeZone string   `json:"time_zone,omitempty"`
+	Type     string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
+	Path     string   `json:"path" minLength:"1"`
+	Replace  []string `json:"replace,omitempty"`
 }
 
 func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPathRequest }) (*huma.StreamResponse, error) {
@@ -591,6 +597,20 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 		return nil, apiError(http.StatusNotImplemented, "import requires a local archive")
 	}
 
+	if !filepath.IsAbs(in.Body.Path) {
+		return nil, apiError(http.StatusBadRequest, "Use an absolute path for the import")
+	}
+	if err := importer.ValidateImportType(in.Body.Type, in.Body.Replace); err != nil {
+		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	var zone *time.Location
+	if in.Body.TimeZone != "" {
+		var err error
+		zone, err = time.LoadLocation(in.Body.TimeZone)
+		if err != nil {
+			return nil, apiError(http.StatusBadRequest, "Unknown time zone: "+in.Body.TimeZone)
+		}
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {
@@ -601,7 +621,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 		var stats importer.ImportStats
 		err := s.SerializeArchiveWrite(ctx, func() error {
 			var err error
-			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, &importer.ImportCallbacks{
+			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, zone, &importer.ImportCallbacks{
 				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
 				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
 			}, in.Body.Replace...)

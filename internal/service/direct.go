@@ -752,7 +752,23 @@ func (b *directBackend) Sync(
 		path = parser.ResolveSourceFilePath(storedPath)
 	}
 
-	_ = b.engine.SyncPathsContext(ctx, []string{path})
+	sourcePath := path
+	if in.ID == "" {
+		sourcePath = parser.ResolveSourceFilePath(path)
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
+		}
+		plan, err := b.engine.PlanChangedPathsContext(ctx, []string{sourcePath})
+		if err != nil {
+			return nil, fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+		}
+		if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+			return nil, fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+		}
+	}
+	if err := b.engine.SyncPathsContext(ctx, []string{sourcePath}); err != nil {
+		return nil, err
+	}
 
 	id := in.ID
 	if id == "" {
@@ -924,15 +940,9 @@ func (b *directBackend) resolveSessionIDByPath(
 func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
-	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
-	}
 	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
 	if err != nil {
 		return "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
-	}
-	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
-		return "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
 	}
 	noSession := func() (string, error) {
 		return "", fmt.Errorf("sync: %w for path %q", ErrSessionNotFound, path)
