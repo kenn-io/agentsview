@@ -495,6 +495,7 @@
   "sidebar_filters_search_branches": "Rechercher des branches...",
   "sidebar_filters_no_branches": "Aucune branche",
   "sidebar_filters_hide_unknown": "Masquer les inconnus",
+  "sidebar_filters_hide_project": "Masquer {project}",
   "sidebar_filters_agent": "Agent",
   "sidebar_filters_search_agents": "Rechercher des agents...",
   "sidebar_filters_all_agents": "Tous les agents",

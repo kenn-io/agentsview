@@ -25,6 +25,8 @@ afterEach(() => {
   sessions.filters.labels = [];
   sessions.filters.pr = "";
   sessions.filters.branch = "";
+  sessions.filters.project = "";
+  sessions.filters.excludeProjects = [];
   vi.restoreAllMocks();
 });
 
@@ -43,6 +45,47 @@ it("names the project on the branch picker when the filter is one project's bran
   sessions.filters.branch = "main";
   flushSync();
   expect(trigger.textContent?.trim()).toBe("main");
+});
+
+it("lists each excluded project and removes one from its row", async () => {
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  sessions.filters.excludeProjects = ["beta", "gamma"];
+
+  component = mount(SessionFilterControl, { target: document.body });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Hide beta" }));
+
+  expect(sessions.filters.excludeProjects).toEqual(["gamma"]);
+  expect(screen.queryByRole("button", { name: "Hide beta" })).toBeNull();
+
+  await unmount(component);
+  component = mount(SessionFilterControl, {
+    target: document.body,
+    props: { showLabelFilters: false },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.queryByRole("button", { name: "Hide gamma" })).toBeNull();
+});
+
+it("searches branches in every project of a comma-separated filter", async () => {
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+  const search = vi
+    .spyOn(MetadataService, "getApiV1BranchNames")
+    .mockResolvedValue({ branches: [], has_more: false });
+  sessions.filters.project = "alpha,beta";
+
+  component = mount(SessionFilterControl, { target: document.body });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  await fireEvent.click(document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!);
+
+  await vi.waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({ projects: ["alpha", "beta", "alpha,beta"] }),
+    ),
+  );
 });
 
 it("shows and searches machine labels while selecting the stored machine key", async () => {

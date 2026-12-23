@@ -494,6 +494,7 @@
   "sidebar_filters_include_automated": "Incluir sesiones automatizadas",
   "sidebar_filters_project": "Proyecto",
   "sidebar_filters_hide_unknown": "Ocultar desconocidos",
+  "sidebar_filters_hide_project": "Ocultar {project}",
   "sidebar_filters_agent": "Agente",
   "sidebar_filters_search_agents": "Buscar agentes...",
   "sidebar_filters_all_agents": "Todos los agentes",

@@ -476,6 +476,7 @@
   "sidebar_filters_include_automated": "包含自动会话",
   "sidebar_filters_project": "项目",
   "sidebar_filters_hide_unknown": "隐藏未知项目",
+  "sidebar_filters_hide_project": "隐藏 {project}",
   "sidebar_filters_agent": "Agent",
   "sidebar_filters_search_agents": "搜索 agents...",
   "sidebar_filters_all_agents": "所有 agents",

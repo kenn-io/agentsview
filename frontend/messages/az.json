@@ -494,6 +494,7 @@
   "sidebar_filters_include_automated": "Avtomatlaşdırılmış sessiyaları daxil et",
   "sidebar_filters_project": "Layihə",
   "sidebar_filters_hide_unknown": "Naməlumları gizlət",
+  "sidebar_filters_hide_project": "{project} layihəsini gizlət",
   "sidebar_filters_agent": "Agent",
   "sidebar_filters_search_agents": "Agentləri axtar...",
   "sidebar_filters_all_agents": "Bütün agentlər",
