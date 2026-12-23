@@ -1074,7 +1074,7 @@ func (b *directBackend) Search(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, ErrSearchUnavailable
+		return nil, b.local.FTSUnavailableError(ErrSearchUnavailable)
 	}
 	// Match the HTTP handler's clampLimit semantics: <=0 -> default,
 	// over-max -> max. (db.Search would otherwise snap an over-max
