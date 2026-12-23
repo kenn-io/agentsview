@@ -1528,7 +1528,7 @@ func (db *DB) computeOutcomeStats(
 	})
 
 	// Linked worktrees share a log. Try the next checkout only on failure.
-	var jobs [][]*checkout
+	jobs := make([][]*checkout, 0, len(entries))
 	pending := make(map[logKey]int)
 	for i := range entries {
 		e := &entries[i]
