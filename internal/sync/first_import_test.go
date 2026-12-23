@@ -881,6 +881,20 @@ const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table'
 
 func TestFirstImportToolIndex(t *testing.T) {
 	t.Parallel()
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0o700))
+	const count = firstImportWaveSize + 1
+	session := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-01-01T00:00:00Z", "run pwd").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "tool-1", "name": "Bash", "input": map[string]string{"command": "pwd"},
+		}}, "2026-01-01T00:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("tool-1", "findoutput", "2026-01-01T00:00:03Z")).String()
+	for i := range count {
+		require.NoError(t, os.WriteFile(filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i)), []byte(session), 0o600))
+	}
+
 	for _, tc := range []struct {
 		name      string
 		interrupt bool
@@ -890,19 +904,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			root := t.TempDir()
-			project := filepath.Join(root, "project")
-			require.NoError(t, os.Mkdir(project, 0700))
-			const count = 101
-			session := testjsonl.NewSessionBuilder().
-				AddClaudeUser("2026-01-01T00:00:00Z", "run pwd").
-				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
-					"type": "tool_use", "id": "tool-1", "name": "Bash", "input": map[string]string{"command": "pwd"},
-				}}, "2026-01-01T00:00:01Z")).
-				AddRaw(testjsonl.ClaudeToolResultUserJSON("tool-1", "findoutput", "2026-01-01T00:00:03Z")).String()
-			for i := range count {
-				require.NoError(t, os.WriteFile(filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i)), []byte(session), 0600))
-			}
 			path := filepath.Join(t.TempDir(), "archive.db")
 			open := func() *db.DB {
 				archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
@@ -935,11 +936,11 @@ func TestFirstImportToolIndex(t *testing.T) {
 				}
 				paused = true
 				var tables int
-				assert.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
 				assert.Zero(t, tables)
 				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{"tool_result"}, Pattern: "findoutput", Limit: count, IncludeOneShot: true})
-				assert.NoError(t, err)
-				assert.Len(t, page.Matches, 100)
+				require.NoError(t, err)
+				assert.Len(t, page.Matches, firstImportWaveSize)
 				if tc.interrupt {
 					cancel()
 				}
@@ -949,7 +950,7 @@ func TestFirstImportToolIndex(t *testing.T) {
 			select {
 			case <-archive.SearchRepairQueued():
 			default:
-				t.Fatal("first import didn't signal the search repair loop")
+				require.FailNow(t, "first import didn't signal the search repair loop")
 			}
 			if tc.interrupt {
 				require.ErrorIs(t, err, context.Canceled)
