@@ -163,20 +163,19 @@ func detectDeferrals(msgs []Message, folded []string, subjectID string) []Signal
 // Keep the original prefix for titles and fingerprints. Supply a separate
 // excerpt only when the prefix misses part of the matching sentence.
 func workaroundEvidence(text string, match int) string {
-	offset, state := 0, -1
-	for {
-		sentence, _, next := uniseg.FirstSentenceInString(text[offset:], state)
-		end := offset + len(sentence)
-		if match < end {
-			if utf8.RuneCountInString(strings.TrimRightFunc(text[:end], unicode.IsSpace)) <= workaroundContextRunes {
-				return ""
-			}
-			break
-		}
-		offset, state = end, next
+	flat := strings.NewReplacer("\r", " ", "\n", " ").Replace(text)
+	sentence, rest, state := uniseg.FirstSentenceInString(flat, -1)
+	for len(text)-len(rest) <= match {
+		sentence, rest, state = uniseg.FirstSentenceInString(rest, state)
+	}
+	end := len(text) - len(rest)
+	offset := end - len(sentence)
+	if utf8.RuneCountInString(strings.TrimRightFunc(text[:end], unicode.IsSpace)) <= workaroundContextRunes {
+		return ""
 	}
 	const lead = workaroundContextRunes / 2
-	if utf8.RuneCountInString(text[offset:match]) > lead {
+	if utf8.RuneCountInString(strings.TrimSpace(text[offset:end])) > workaroundContextRunes &&
+		utf8.RuneCountInString(text[offset:match]) > lead {
 		offset = match
 		for range lead {
 			_, size := utf8.DecodeLastRuneInString(text[:offset])

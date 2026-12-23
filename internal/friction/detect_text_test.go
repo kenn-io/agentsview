@@ -178,6 +178,10 @@ func TestDetectWorkaroundsLateMatch(t *testing.T) {
 		assert.Equal(t, original.Fingerprint(), got.Fingerprint())
 		assert.Contains(t, string(RenderMarkdown(DigestSnapshot{Signals: []Signal{got}})), action)
 	}
+	late := "When " + strings.Repeat("the printer stalls and ", 5) + "the workaround is to use CSV."
+	assert.Equal(t, late, detect(intro+late).Evidence)
+	wrapped := "Workaround:\r\nexport the table as CSV."
+	assert.Equal(t, wrapped, detect(intro[:185]+". "+wrapped).Evidence)
 	assert.Empty(t, detect("Workaround: use CSV. Next: "+intro).Evidence)
 	assert.Equal(t, "Workaround: use CSV.", detect(strings.Repeat("a", 187)+". Workaround: use CSV.").Evidence)
 	assert.Equal(t, strings.Repeat("日", 100)+"Workaround: use CSV.", detect(strings.Repeat("日", 240)+"Workaround: use CSV.").Evidence)
