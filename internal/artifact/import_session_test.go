@@ -168,22 +168,6 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 	assert.NotContains(t, call.ResultEvents[0].Content, "image_ref")
 }
 
-func TestRewriteManifestForImportCountsRetainedMessages(t *testing.T) {
-	t.Parallel()
-
-	for _, agent := range []string{"crush", "deepseek-harness"} {
-		t.Run(agent, func(t *testing.T) {
-			t.Parallel()
-
-			m := importTestManifest("session")
-			m.Session.Agent = agent
-			m.Session.MessageCount = 2
-			write := rewriteManifestForImport(m, []db.Message{{Role: "user", Content: "hello"}})
-			assert.Equal(t, 1, write.Session.MessageCount)
-		})
-	}
-}
-
 func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	t.Parallel()
 

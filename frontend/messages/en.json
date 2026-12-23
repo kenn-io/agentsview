@@ -1663,6 +1663,7 @@
   "recall_generated_export": "Export",
   "recall_generated_publish": "Publish",
   "recall_generated_publish_secret": "Secret",
+  "recall_generated_single_turn_human_hidden": "Single-turn human sessions hidden",
   "recall_generated_group_sessions": "Sessions",
   "recall_generated_group_report": "Report",
   "recall_generated_read_only_reason": "This archive is read-only, so new reports can't be generated here.",
