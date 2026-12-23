@@ -6971,7 +6971,7 @@ schemas keep their existing ordering behavior.
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
 - **Timestamps (2026-12-22):** [message.py](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py)
-  uses `datetime.now` and writes `isoformat()`. Version 249 reparses gptme
+  uses `datetime.now` and writes `isoformat()`. Version 251 reparses gptme
   logs in local time unless the timestamp includes an offset.
 - **Tool output:** gptme writes tool output as `system` messages; its only
   roles are `system`, `user`, and `assistant`. Injected `system` messages can

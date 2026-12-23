@@ -1,7 +1,7 @@
 {
   "version": 250,
   "bump": true,
-  "digest": "4382fa6661a8237fc7c8d79ccf43ddc27547d5f0309b8713e04358d90796b090",
+  "digest": "1b434d2eb8463d90a52d64a0e95b9791d3e98d2abd08f54f596a5a60aaee7f05",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -342,7 +342,8 @@
       "workspaceStorage/workspace-hash/state.vscdb#session-1": "c41a7a7a052d06c18677d08458cac9ef18b7d050f6b0cd292cbbe36d599e575c"
     },
     "workbuddy": {
-      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6"
+      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6",
+      "proj/22222222-2222-4222-8222-222222222222.jsonl": "875e8b3b05913b0d233a778fb5a6ba81e07f393602b1fb81ecf70c95ad152499"
     },
     "zcode": {
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
