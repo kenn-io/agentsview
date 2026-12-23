@@ -430,7 +430,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 	if !keepCodexType {
 		message.HasThinking = false
 		message.HasToolUse = len(message.ToolCalls) > 0
-		message.IsSystem = grokBlob && message.IsCompactBoundary
+		message.IsSystem = (message.Role == "assistant" && message.IsSystem) || (message.Role != "assistant" && grokBlob && message.IsCompactBoundary)
 	}
 	message.ContentLength = 0
 	message.SourceType = ""
@@ -912,7 +912,7 @@ func compactCopiedSessionsForUsageTx(
 			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '',
 			    has_thinking = CASE WHEN session_id IN (` + codexSessions + `) THEN has_thinking ELSE 0 END,
 			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
-			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END,
+			    content_length = 0, is_system = CASE WHEN role='assistant' OR session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' AND NOT ` + grokBlob + ` THEN '' ELSE source_uuid END,
 			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `) THEN 'usage_reply_boundary' ELSE '' END,
 			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype WHEN source_subtype='` + parser.SourceSubtypeCodexPatchEvent + `' AND session_id IN (` + codexSessions + `) THEN source_subtype ELSE '' END, prompt_source = '', direct_skills = '',

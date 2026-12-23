@@ -194,7 +194,7 @@ var deferredMigrationIndexSpecs = []struct {
 	},
 }
 
-var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending"}
+var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending", "tool_use_id"}
 
 // widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
 // createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
@@ -207,7 +207,7 @@ var widenedArchiveIndexSpecs = []struct {
 		"idx_tool_calls_session_category",
 		toolCategoryIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_category
-		 ON tool_calls(session_id, category, tool_name, message_id, observed_outcome, observed_repeat, sequence_ending)`,
+		 ON tool_calls(session_id, category, tool_name, message_id, observed_outcome, observed_repeat, sequence_ending, tool_use_id)`,
 	},
 	{
 		"idx_messages_session_role",
@@ -220,7 +220,7 @@ var widenedArchiveIndexSpecs = []struct {
 		messageVelocityIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
 		 ON messages(session_id, ordinal, role, timestamp, content_length,
-		             model, is_system, source_subtype, source_type)`,
+	             model, is_system, source_subtype, source_type, has_thinking, ` + VelocityCharsSQL + `)`,
 	},
 	{
 		"idx_sessions_search_recency",
