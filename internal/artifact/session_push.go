@@ -180,7 +180,9 @@ func encodeSessionPushData(ctx context.Context, origin string, session db.Sessio
 	// Revisions are local bookkeeping, not part of this immutable content key.
 	session.TranscriptRevision = nil
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, canonicalMessages(data.Messages), data.UsageEvents, data.PlanUsage, data.CodexCloudAccount, productionArtifactLimits(), true)
+	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, db.ArtifactExportData{
+		Messages: canonicalMessages(data.Messages), UsageEvents: data.UsageEvents, PlanUsage: data.PlanUsage, CodexCloudAccount: data.CodexCloudAccount,
+	}, productionArtifactLimits(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +232,7 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 	if envelope.Version != 1 || envelope.SessionID == "" || len(envelope.SessionID) > 1024 {
 		return zero, noWrite, errors.New("unsupported version or session ID")
 	}
-	if envelope.ExternalParentSessionID != nil && (strings.TrimSpace(*envelope.ExternalParentSessionID) != *envelope.ExternalParentSessionID || *envelope.ExternalParentSessionID == "" || len(*envelope.ExternalParentSessionID) > 1024 || *envelope.ExternalParentSessionID == envelope.SessionID) {
+	if !validExternalParent(envelope.SessionID, envelope.ExternalParentSessionID) {
 		return zero, noWrite, errors.New("invalid parent session ID")
 	}
 	if err := validateSessionPushTotal(envelope.SessionTotal); err != nil {
@@ -354,6 +356,10 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 
 // maxSessionPushTotalModels bounds a recorded total's per-model breakdown.
 const maxSessionPushTotalModels = 1024
+
+func validExternalParent(id string, parent *string) bool {
+	return parent == nil || (*parent != "" && *parent != id && len(*parent) <= 1024 && strings.TrimSpace(*parent) == *parent)
+}
 
 func validateSessionPushTotal(total *db.SessionUsageTotal) error {
 	if total == nil {

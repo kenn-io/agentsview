@@ -206,6 +206,12 @@ func downgradeImportedAssetContent(content string) string {
 func validateImportedManifest(
 	m manifest, origin, gid string, limits artifactLimits, allowQualifiedID bool,
 ) error {
+	if !validExternalParent(m.NativeSessionID, m.ExternalParentSessionID) {
+		return errors.New("invalid parent session ID")
+	}
+	if err := validateSessionPushTotal(m.SessionTotal); err != nil {
+		return err
+	}
 	if m.Origin != origin {
 		return errors.New("manifest origin is invalid")
 	}
@@ -329,15 +335,22 @@ func rewriteManifestForImport(
 	}
 	signals := signalsFromImportedSession(session)
 	signals.ToolObservations = ingest.ComputeToolObservations(session, ingest.ExtractToolCallRows(messages))
+	var externalParent *string
+	if m.ExternalParentSessionID != nil {
+		externalParent = new(prefixImportedSessionID(m.Origin, *m.ExternalParentSessionID))
+	}
 	return db.SessionBatchWrite{
-		Session:           session,
-		Messages:          messages,
-		UsageEvents:       importedUsageEvents(m.UsageEvents, importedID),
-		PlanUsage:         importedPlanUsage(m),
-		CodexCloudAccount: m.CodexCloudAccount,
-		Signals:           signals,
-		DataVersion:       m.DataVersion,
-		ReplaceMessages:   true,
+		ExternalParentSessionID: externalParent,
+		SessionTotal:            m.SessionTotal,
+		ReplaceSessionTotal:     true,
+		Session:                 session,
+		Messages:                messages,
+		UsageEvents:             importedUsageEvents(m.UsageEvents, importedID),
+		PlanUsage:               importedPlanUsage(m),
+		CodexCloudAccount:       m.CodexCloudAccount,
+		Signals:                 signals,
+		DataVersion:             m.DataVersion,
+		ReplaceMessages:         true,
 	}
 }
 

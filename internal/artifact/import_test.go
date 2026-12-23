@@ -40,7 +40,7 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			for _, parent := range []string{"manager-a", "manager-b"} {
 				_, err := source.SetSessionExternalParent(t.Context(), "worker", parent)
 				require.NoError(t, err)
-				assert.Equal(t, before, exportHash(), "launcher annotations must not change canonical content")
+				assert.NotEqual(t, before, exportHash())
 			}
 			destination := testDB(t)
 			coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
@@ -49,6 +49,13 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			require.NoError(t, err)
 			id := contractOrigin + "~worker"
 			worker, err := destination.GetSessionFull(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, worker)
+			assert.Equal(t, new(contractOrigin+"~manager-b"), worker.ParentSessionID)
+			assert.Equal(t, "subagent", worker.RelationshipType)
+			_, err = destination.ClearSessionExternalParent(t.Context(), id)
+			require.NoError(t, err)
+			worker, err = destination.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, worker)
 			assert.Nil(t, worker.ParentSessionID)

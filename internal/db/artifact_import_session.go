@@ -131,6 +131,11 @@ func (db *DB) applyArtifactImportedSession(
 		return result, err
 	}
 	if result.Written {
+		if write.ExternalParentSessionID != nil {
+			if _, err := saveLaunchedRuns(ctx, tx, *write.ExternalParentSessionID, []string{write.Session.ID}); err != nil {
+				return result, err
+			}
+		}
 		if write.ReplaceMessages {
 			if err := clearCodexForkSummaryParticipantsTx(ctx, tx, write.Session.ID); err != nil {
 				return ArtifactImportedSessionResult{}, err
