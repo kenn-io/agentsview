@@ -15,6 +15,7 @@ import (
 )
 
 func TestClaudeHookOutputUpgradePreservesArchive(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()

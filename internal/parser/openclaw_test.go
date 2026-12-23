@@ -70,6 +70,7 @@ func findOpenClawSourceForTest(t *testing.T, root, rawID string) string {
 }
 
 func TestParseOpenClawSession_Basic(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"abc-123","timestamp":"2026-02-25T10:00:00Z","cwd":"/home/user/project"}`,
 		`{"type":"model_change","id":"mc1","timestamp":"2026-02-25T10:00:00Z","provider":"anthropic","modelId":"claude-sonnet-4-6"}`,
@@ -93,6 +94,7 @@ func TestParseOpenClawSession_Basic(t *testing.T) {
 }
 
 func TestParseOpenClawSession_Thinking(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"think-123","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
 		`{"type":"message","id":"m1","timestamp":"2026-02-25T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Think about this"}],"timestamp":"2026-02-25T10:00:01Z"}}`,
@@ -106,6 +108,7 @@ func TestParseOpenClawSession_Thinking(t *testing.T) {
 }
 
 func TestParseOpenClawSession_ToolResult(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"tool-123","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
 		`{"type":"message","id":"m1","timestamp":"2026-02-25T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Read a file"}],"timestamp":"2026-02-25T10:00:01Z"}}`,
@@ -135,6 +138,7 @@ func TestParseOpenClawSession_ToolResult(t *testing.T) {
 }
 
 func TestParseOpenClawSession_RealToolCallFormat(t *testing.T) {
+	t.Parallel()
 	// Real OpenClaw output uses camelCase "toolCall" blocks for
 	// assistant tool calls and "toolResult" content blocks inside
 	// role:"toolResult" messages -- not the Anthropic snake_case
@@ -192,6 +196,7 @@ func TestParseOpenClawSession_RealToolCallFormat(t *testing.T) {
 }
 
 func TestParseOpenClawSession_OrphanToolResult(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"orphan-tr","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
 		`{"type":"message","id":"m1","timestamp":"2026-02-25T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":"2026-02-25T10:00:01Z"}}`,
@@ -214,6 +219,7 @@ func TestParseOpenClawSession_OrphanToolResult(t *testing.T) {
 }
 
 func TestParseOpenClawSession_EmptyFile(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"empty","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
 	)
@@ -224,6 +230,7 @@ func TestParseOpenClawSession_EmptyFile(t *testing.T) {
 }
 
 func TestParseOpenClawSession_AssistantUsage(t *testing.T) {
+	t.Parallel()
 	// Synthetic fixture covering the OpenClaw assistant-turn usage
 	// shape: per-message provider/model and a usage block with
 	// short-name token counts plus a nested cost object.
@@ -268,6 +275,7 @@ func TestParseOpenClawSession_AssistantUsage(t *testing.T) {
 }
 
 func TestParseOpenClawSession_AssistantUsageWithoutCost(t *testing.T) {
+	t.Parallel()
 	// Older sessions may carry a usage block without the nested
 	// cost object. Token extraction must still succeed and not
 	// crash on the missing field.
@@ -290,6 +298,7 @@ func TestParseOpenClawSession_AssistantUsageWithoutCost(t *testing.T) {
 }
 
 func TestParseOpenClawSession_PartialUsage(t *testing.T) {
+	t.Parallel()
 	// Partial usage block: only output is present in the source.
 	// applyOpenClawAssistantUsage normalizes to a 4-key JSON, but
 	// HasContextTokens must still be false. TokenPresence() must
@@ -316,6 +325,7 @@ func TestParseOpenClawSession_PartialUsage(t *testing.T) {
 }
 
 func TestParseOpenClawSession_NoUsage(t *testing.T) {
+	t.Parallel()
 	// Assistant turn without any usage block: the parser is still
 	// authoritative — both presence flags must be false and stick.
 	path, _ := writeOpenClawTestFile(t, "main",
@@ -334,6 +344,7 @@ func TestParseOpenClawSession_NoUsage(t *testing.T) {
 }
 
 func TestParseOpenClawSession_Compaction(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"compact","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
 		`{"type":"compaction","id":"c1","timestamp":"2026-02-25T10:00:01Z","summary":"Previous work summary"}`,
@@ -351,6 +362,7 @@ func TestParseOpenClawSession_Compaction(t *testing.T) {
 }
 
 func TestParseOpenClawSession_AgentIDInSessionID(t *testing.T) {
+	t.Parallel()
 	// Verify different agent subdirectories produce distinct
 	// session IDs even when the raw session ID is the same.
 	pathA, _ := writeOpenClawTestFile(t, "alpha",
@@ -374,6 +386,7 @@ func TestParseOpenClawSession_AgentIDInSessionID(t *testing.T) {
 }
 
 func TestIsOpenClawSessionFile(t *testing.T) {
+	t.Parallel()
 	accepted := []string{
 		"abc.jsonl",
 		"abc.jsonl.deleted.2026-02-19T08-59-24.951Z",
@@ -398,6 +411,7 @@ func TestIsOpenClawSessionFile(t *testing.T) {
 }
 
 func TestBestOpenClawEntry_CrossSuffix(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -419,6 +433,7 @@ func TestBestOpenClawEntry_CrossSuffix(t *testing.T) {
 }
 
 func TestDiscoverOpenClawSessions(t *testing.T) {
+	t.Parallel()
 	// Build a mock directory structure:
 	// <root>/main/sessions/sess1.jsonl
 	// <root>/main/sessions/sessions.json
@@ -442,6 +457,7 @@ func TestDiscoverOpenClawSessions(t *testing.T) {
 }
 
 func TestDiscoverOpenClawSessions_DeduplicatesArchived(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -467,6 +483,7 @@ func TestDiscoverOpenClawSessions_DeduplicatesArchived(t *testing.T) {
 }
 
 func TestDiscoverOpenClawSessions_ArchiveOnlyPicksNewest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -489,6 +506,7 @@ func TestDiscoverOpenClawSessions_ArchiveOnlyPicksNewest(t *testing.T) {
 }
 
 func TestDiscoverOpenClawSessions_DifferentSessionsNotDeduped(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -509,6 +527,7 @@ func TestDiscoverOpenClawSessions_DifferentSessionsNotDeduped(t *testing.T) {
 }
 
 func TestFindOpenClawSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -533,6 +552,7 @@ func TestFindOpenClawSourceFile(t *testing.T) {
 }
 
 func TestFindOpenClawSourceFile_ArchiveOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -550,6 +570,7 @@ func TestFindOpenClawSourceFile_ArchiveOnly(t *testing.T) {
 }
 
 func TestFindOpenClawSourceFile_PrefersActiveOverArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -568,6 +589,7 @@ func TestFindOpenClawSourceFile_PrefersActiveOverArchive(t *testing.T) {
 }
 
 func TestFindOpenClawSourceFile_ArchiveOnlyNewest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))

@@ -10,6 +10,7 @@ import (
 )
 
 func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_kilo.json",
@@ -76,6 +77,7 @@ func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
 }
 
 func TestKiloProviderDiscoversSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_kilo.json",
@@ -101,6 +103,7 @@ func TestKiloProviderDiscoversSessions(t *testing.T) {
 }
 
 func TestKiloSQLiteVirtualPathRoundTrips(t *testing.T) {
+	t.Parallel()
 	wantDBPath := filepath.Join(t.TempDir(), "kilo.db")
 	virtual := KiloSQLiteVirtualPath(wantDBPath, "ses_kilo")
 	dbPath, sessionID, ok := parseOpenCodeFormatVirtualPath(kiloFmt.dbName, virtual)

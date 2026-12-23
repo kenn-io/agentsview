@@ -139,6 +139,7 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 }
 
 func TestPendingLauncherKeepsOldEditMarker(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	path := service.PendingLauncherEditPath(dir, "codex:child")

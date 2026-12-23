@@ -20,6 +20,7 @@ import (
 )
 
 func TestPerformUpdateWithDaemonLifecycleRestartsStoppedDaemon(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{DataDir: t.TempDir()}
 	var calls []string
 
@@ -166,6 +167,7 @@ func TestPerformUpdateWithDaemonLifecycleRestartsAfterPartialStopFailure(t *test
 }
 
 func TestPerformUpdateWithDaemonLifecycleDoesNotRestartWhenNoneStopped(t *testing.T) {
+	t.Parallel()
 	var calls []string
 
 	err := performUpdateWithDaemonLifecycle(t.Context(),
@@ -193,6 +195,7 @@ func TestPerformUpdateWithDaemonLifecycleDoesNotRestartWhenNoneStopped(t *testin
 }
 
 func TestRestartDaemonAfterUpdateArgsPreserveRuntimeBind(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host:             "0.0.0.0",
 		Port:             18080,
@@ -282,6 +285,7 @@ func TestUpdateRestartPreservesPortChoice(t *testing.T) {
 }
 
 func TestRestartDaemonAfterUpdateArgsDropsLegacyNonLoopbackWithoutAuthConfig(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host: "0.0.0.0",
 		Port: 18080,
@@ -293,6 +297,7 @@ func TestRestartDaemonAfterUpdateArgsDropsLegacyNonLoopbackWithoutAuthConfig(t *
 }
 
 func TestRestartDaemonAfterUpdateArgsDropsKnownUnauthenticatedNonLoopback(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host:             "0.0.0.0",
 		Port:             18080,
@@ -306,6 +311,7 @@ func TestRestartDaemonAfterUpdateArgsDropsKnownUnauthenticatedNonLoopback(t *tes
 }
 
 func TestRestartDaemonAfterUpdateArgsKeepsLegacyNonLoopbackWithAuthConfig(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(
 		config.Config{RequireAuth: true},
 		updateDaemonStopResult{Host: "0.0.0.0", Port: 18080},

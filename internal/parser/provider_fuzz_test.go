@@ -369,6 +369,7 @@ func TestProviderFuzzSeedsReachParser(t *testing.T) {
 }
 
 func TestParsedOutputBytesCountsEveryField(t *testing.T) {
+	t.Parallel()
 	usage := []byte(`{"in":1}`)
 	result := ParseResult{
 		Session: ParsedSession{
@@ -408,6 +409,7 @@ var providerFuzzExempt = map[AgentType]string{
 // FuzzProvider function. It reruns this test binary so Go's own target
 // discovery, the same the fuzz workflow relies on, decides what exists.
 func TestProviderFuzzTargetsCoverRegistry(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), exe, "-test.run", "^FuzzProvider")

@@ -269,6 +269,7 @@ func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 }
 
 func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -402,6 +403,7 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 }
 
 func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -431,6 +433,7 @@ func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
 }
 
 func TestMigration_ThinkingTextColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -1141,6 +1144,7 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 }
 
 func TestToolCallJSONCommands(t *testing.T) {
+	t.Parallel()
 	encode := func(call ToolCall) []string {
 		data, err := json.Marshal(call)
 		require.NoError(t, err)

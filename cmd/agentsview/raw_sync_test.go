@@ -73,6 +73,7 @@ func TestValidateRawSyncWatchConfigRejectsUnsafeServerURLs(t *testing.T) {
 }
 
 func TestValidateRawSyncWatchConfigAllowsExplicitLoopbackHTTP(t *testing.T) {
+	t.Parallel()
 	for _, server := range []string{
 		"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080",
 	} {
@@ -174,6 +175,7 @@ func TestRawSyncWatchCallbackRetainsRetryScope(t *testing.T) {
 }
 
 func TestRunRawSyncLoopAuditsRetriesAndStopsOnCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		worker := &recordingRawSyncLoopWorker{}
@@ -216,6 +218,7 @@ func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
 }
 
 func TestRawSyncMissingRootIsCountedAndRegisteredAfterCreation(t *testing.T) {
+	t.Parallel()
 	rootPath := filepath.Join(t.TempDir(), "later")
 	roots := []syncpkg.WatchRoot{{Path: rootPath, Recursive: true, Exists: false}}
 	registrar := &recordingRawSyncRootRegistrar{}
@@ -235,6 +238,7 @@ func TestRawSyncMissingRootIsCountedAndRegisteredAfterCreation(t *testing.T) {
 }
 
 func TestRefreshRawSyncRootsKeepsStillMissingRoot(t *testing.T) {
+	t.Parallel()
 	rootPath := filepath.Join(t.TempDir(), "still-missing")
 	registrar := &recordingRawSyncRootRegistrar{}
 
@@ -250,6 +254,7 @@ func TestRefreshRawSyncRootsKeepsStillMissingRoot(t *testing.T) {
 }
 
 func TestRawSyncProvidersExcludeS3Roots(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	assert.Equal(t, []string{localRoot}, rawSyncFilesystemRoots([]string{
 		"", localRoot, "s3://example-bucket/raw/claude",
@@ -303,6 +308,7 @@ func TestRawSyncProvidersNormalizeRelativeRootsForCapture(t *testing.T) {
 }
 
 func TestRawSyncProvidersWatchAliasHomeIndexes(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	primary := filepath.Join(base, "codex")
 	alias := filepath.Join(base, "codex-alt")

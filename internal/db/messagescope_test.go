@@ -34,6 +34,7 @@ func TestScopeFilterMatchesDayHour(t *testing.T) {
 }
 
 func TestScopeStats(t *testing.T) {
+	t.Parallel()
 	rows := []ScopedMessage{
 		{Role: "user"},
 		{Role: "user", IsSystem: true},
@@ -51,6 +52,7 @@ func TestScopeStats(t *testing.T) {
 }
 
 func TestScopeTiming(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2024, 1, 1, 14, 0, 0, 0, time.UTC)
 	rows := []ScopedMessage{
 		{Role: "user", LocalTime: now, HasLocalTime: true, ContentLength: 12},
@@ -64,6 +66,7 @@ func TestScopeTiming(t *testing.T) {
 }
 
 func TestScopeTimingRestoresOrdinalOrderAfterReducer(t *testing.T) {
+	t.Parallel()
 	// The reviewer's case: an empty-model user (ord 0) is buffered behind a
 	// model-bearing user (ord 1) that emits immediately, then the selected
 	// assistant (ord 2) flushes the buffer. The reducer therefore emits out of

@@ -178,6 +178,7 @@ func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
 }
 
 func TestMessageNoOpPreservesUsageVersion(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	id := "usage-noop-replacement"
 	msg := usageVersionMessage(id, `{"input_tokens":1}`)
@@ -191,6 +192,7 @@ func TestMessageNoOpPreservesUsageVersion(t *testing.T) {
 }
 
 func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -236,6 +238,7 @@ func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
 // (PostgreSQL and ClickHouse) re-select the session, even when no
 // session file changed (e.g. a pricing-driven recompute).
 func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -280,6 +283,7 @@ func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
 // older session after a push target's cutoff would never re-push it
 // (PostgreSQL and ClickHouse alike).
 func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -342,6 +346,7 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 // touching a sync_marker signal, so an actual change must bump
 // local_modified_at, while a no-op call must not.
 func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -393,6 +398,7 @@ func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 }
 
 func TestListSessionsForMirrorWindowInclusiveLowerBoundUnboundedAbove(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	sessions := []Session{
@@ -443,6 +449,7 @@ func TestListSessionsForMirrorWindowInclusiveLowerBoundUnboundedAbove(t *testing
 // poison the session's marker, and permanently advance the push cutoff
 // past all future real changes.
 func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -561,6 +568,7 @@ func TestMirrorPushCutoffCoversOpenWriteTransaction(t *testing.T) {
 // closed. A push that starts then must list the child's open transaction once
 // it commits, so the cutoff waits for the writer to reopen.
 func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := testDB(t)
 		ctx := t.Context()
@@ -621,6 +629,7 @@ func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 }
 
 func TestMirrorPushCutoffStopsWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.CloseWriter())
 	t.Cleanup(func() { require.NoError(t, database.ReopenWriter()) })
@@ -633,6 +642,7 @@ func TestMirrorPushCutoffStopsWaitingWhenContextEnds(t *testing.T) {
 // A daemon push tells its client when it waits on a worker handoff long enough
 // to log it. A short handoff stays quiet.
 func TestWaitForWriterReportsALongWait(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := testDB(t)
 		require.NoError(t, database.CloseWriter())
@@ -724,6 +734,7 @@ func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
 // A push that runs out of time while a local sync holds the writer says it gave
 // up waiting, so the reader knows the push timed out.
 func TestWaitForWriterSaysItGaveUpOnATimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := testDB(t)
 		require.NoError(t, database.CloseWriter())

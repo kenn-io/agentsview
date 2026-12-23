@@ -11,6 +11,7 @@ import (
 )
 
 func TestLookupModelRates_DotDashFallback(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{
 		{
 			ModelPattern: "claude-opus-4-7",
@@ -45,6 +46,7 @@ func TestLookupModelRates_DotDashFallback(t *testing.T) {
 }
 
 func TestModelRateResolverCachesResolvedModels(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "gemini-3.5-flash",
 		Rates: export.ModelRates{

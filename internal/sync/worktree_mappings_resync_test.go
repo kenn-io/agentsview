@@ -16,6 +16,7 @@ import (
 )
 
 func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	t.Cleanup(env.engine.Close)
 	ctx := t.Context()

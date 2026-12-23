@@ -115,6 +115,7 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 }
 
 func TestConversationExportRepositoryTouches(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"app", "lib"} {
 		dir := filepath.Join(root, name, ".git")
@@ -170,6 +171,7 @@ func TestConversationExportRepositoryTouches(t *testing.T) {
 }
 
 func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -208,6 +210,7 @@ func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 }
 
 func TestObserveRepositoryTouches(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	for _, name := range []string{"app", "lib"} {
@@ -237,6 +240,7 @@ func TestObserveRepositoryTouches(t *testing.T) {
 }
 
 func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -277,6 +281,7 @@ func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
 }
 
 func TestRepositoryTouchWorkingDirectoryPrecedence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		input string
 		want  string
@@ -379,6 +384,7 @@ func checkLinkedWorktreeTouch(t *testing.T) {
 }
 
 func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
 	root := t.TempDir()
@@ -398,6 +404,7 @@ func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 }
 
 func TestRepositoryTouchesAcquireRemote(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -914,6 +921,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 }
 
 func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	appDir, libDir := filepath.Join(root, "app"), filepath.Join(root, "lib")
 	for _, name := range []string{"app", "lib"} {
@@ -1006,6 +1014,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 }
 
 func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	appDir, docsDir := filepath.Join(root, "app"), filepath.Join(root, "docs")
 	for _, dir := range []string{appDir, docsDir} {
@@ -1069,6 +1078,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 }
 
 func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))

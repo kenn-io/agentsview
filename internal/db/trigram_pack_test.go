@@ -10,6 +10,7 @@ import (
 )
 
 func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	w := d.getWriter()
@@ -123,6 +124,7 @@ func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
 }
 
 func TestToolSubstringBuildLargePackedSearchAndConfigReset(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	seedSearchSession(t, d, "s1", "proj", [][2]string{{"assistant", "running"}})

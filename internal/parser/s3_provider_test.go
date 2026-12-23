@@ -9,6 +9,7 @@ import (
 )
 
 func TestDefaultS3ProviderSessionIDAndTempPath(t *testing.T) {
+	t.Parallel()
 	p := DefaultS3Provider{
 		Agent:      AgentCursor,
 		IDPrefix:   "cursor:",
@@ -44,6 +45,7 @@ func TestDefaultS3ProviderSessionIDAndTempPath(t *testing.T) {
 }
 
 func TestDefaultS3ProviderScannerKeepAndProject(t *testing.T) {
+	t.Parallel()
 	scan := DefaultS3Provider{
 		Agent:      AgentCursor,
 		Extensions: []string{".jsonl", ".txt"},
@@ -74,6 +76,7 @@ func TestDefaultS3ProviderStatSessionUsesPlainObjectStat(t *testing.T) {
 }
 
 func TestAgentSupportsS3Discovery(t *testing.T) {
+	t.Parallel()
 	assert.True(t, AgentSupportsS3Discovery(AgentClaude))
 	assert.True(t, AgentSupportsS3Discovery(AgentCodex))
 	assert.True(t, AgentSupportsS3Discovery(AgentCursor))
@@ -83,6 +86,7 @@ func TestAgentSupportsS3Discovery(t *testing.T) {
 }
 
 func TestS3ProviderForRequiresS3DiscoveryCapability(t *testing.T) {
+	t.Parallel()
 	provider, ok := S3ProviderFor(AgentTraeX)
 	assert.False(t, ok)
 	assert.Nil(t, provider)

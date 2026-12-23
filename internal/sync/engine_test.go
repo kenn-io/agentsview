@@ -12982,3 +12982,29 @@ func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestEngine_SyncPathsReasonixEventLog(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	root := t.TempDir()
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentReasonix: {root}},
+		Machine:   "local",
+	})
+	dir := filepath.Join(root, "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	checkpoint := filepath.Join(dir, "chat.jsonl")
+	events := filepath.Join(dir, "chat.events.jsonl")
+	require.NoError(t, os.WriteFile(checkpoint, []byte(`{"role":"user","content":"original"}`), 0o644))
+	engine.SyncPaths([]string{checkpoint})
+	for _, content := range []string{"first", "other"} {
+		log := `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"original"}]}
+{"schema_version":1,"type":"append","message_index":1,"messages":[{"role":"assistant","content":"` + content + `"}]}`
+		require.NoError(t, os.WriteFile(events, []byte(log), 0o644))
+		engine.SyncPaths([]string{events})
+		msgs, err := database.GetAllMessages(t.Context(), "reasonix:chat")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, content, msgs[1].Content)
+	}
+}

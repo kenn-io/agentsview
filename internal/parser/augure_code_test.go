@@ -54,6 +54,7 @@ func TestAugureCodeSessionIDRelabel(t *testing.T) {
 }
 
 func TestRelabelCodexResultAsAugureCode(t *testing.T) {
+	t.Parallel()
 	sess := &ParsedSession{
 		ID:              "codex:child",
 		ParentSessionID: "codex:parent",
@@ -94,6 +95,7 @@ func TestRelabelCodexResultAsAugureCode(t *testing.T) {
 // TestRelabelCodexResultAsAugureCodeIncremental covers the provider's
 // incremental path, which has appended rows but no session to relabel.
 func TestRelabelCodexResultAsAugureCodeIncremental(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{{
 		ToolCalls: []ParsedToolCall{{
 			SubagentSessionID: "codex:spawned",
@@ -112,6 +114,7 @@ func TestRelabelCodexResultAsAugureCodeIncremental(t *testing.T) {
 // relabel ran, so they must be relabeled too or the stored rows keep codex:
 // links.
 func TestRelabelCodexToolCallUpdatesAsAugureCode(t *testing.T) {
+	t.Parallel()
 	updates := []ParsedToolCallUpdate{{
 		ToolUseID: "call_1",
 		ResultEvents: []ParsedToolResultEvent{{
@@ -147,6 +150,7 @@ func TestRelabelCodexToolCallUpdatesAsAugureCode(t *testing.T) {
 // (paths, prompts, and identifiers replaced), guarding the claim that
 // Augure Code rollouts are byte-compatible with the Codex format.
 func TestAugureCodeProviderParsesDeidentifiedRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70"
 	dst := filepath.Join(
@@ -218,6 +222,7 @@ func TestAugureCodeProviderParsesDeidentifiedRollout(t *testing.T) {
 // namespace: Codex, TraeX, and Augure Code share a UUID shape, so a shared
 // source key would let one agent's session resolve to another's file.
 func TestAugureCodeProviderKeepsSeparateSourceKeys(t *testing.T) {
+	t.Parallel()
 	const uuid = "3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70"
 	assert.NotEqual(
 		t,
@@ -236,6 +241,7 @@ func TestAugureCodeProviderKeepsSeparateSourceKeys(t *testing.T) {
 // session_index.jsonl watch, the index changed-path fan-out, and the
 // s3://.../raw/codex archive layout. Augure Code writes none of them.
 func TestAugureCodeProviderIgnoresCodexSidecars(t *testing.T) {
+	t.Parallel()
 	base := filepath.Join(t.TempDir(), ".augure")
 	root := filepath.Join(base, "sessions")
 	const uuid = "3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70"

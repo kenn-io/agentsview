@@ -196,6 +196,7 @@ func TestExtractProjectFromCwd_HomePathWithoutAutofs_StillWalks(t *testing.T) {
 // parser. It runs on every platform because it operates on the
 // string form of `mount`'s output.
 func TestParseMountOutputForAutofs(t *testing.T) {
+	t.Parallel()
 	// Representative macOS output mixing real filesystems with
 	// autofs entries; includes the /System/Volumes/Data firmlink
 	// prefix that must be stripped.

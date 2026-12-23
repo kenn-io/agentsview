@@ -899,6 +899,7 @@ func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
 }
 
 func TestWatcherSustainedWritesProgress(t *testing.T) {
+	t.Parallel()
 	const (
 		batchDelay  = 50 * time.Millisecond
 		minInterval = 300 * time.Millisecond
@@ -2304,6 +2305,7 @@ func TestWatcherSchedulerBackendErrorsRemainDrainable(t *testing.T) {
 }
 
 func TestWatcherCallsOnChange(t *testing.T) {
+	t.Parallel()
 	pathsCh := make(chan []string, 1)
 
 	_, dir := startTestWatcher(t, func(paths []string) {
@@ -2444,6 +2446,7 @@ func TestWatcherLifecycleStartStopRace(t *testing.T) {
 }
 
 func TestWatcherStopIdempotency(t *testing.T) {
+	t.Parallel()
 	w, _ := startTestWatcherNoCleanup(t, func(_ []string) {}, 50*time.Millisecond)
 
 	// 1. Sequential double stop
@@ -2489,6 +2492,7 @@ func TestWatcherStopIdempotency(t *testing.T) {
 }
 
 func TestWatcherIgnoresNonWriteCreate(t *testing.T) {
+	t.Parallel()
 	pathsCh := make(chan []string, 10)
 	w, dir := startTestWatcherNoCleanup(t, func(paths []string) {
 		pathsCh <- paths
@@ -2519,6 +2523,7 @@ func TestWatcherIgnoresNonWriteCreate(t *testing.T) {
 }
 
 func TestWatcherHandlesRemoveAndRename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	removePath := filepath.Join(dir, "remove.jsonl")
 	renamePath := filepath.Join(dir, "rename.jsonl")
@@ -2558,6 +2563,7 @@ func TestWatcherHandlesRemoveAndRename(t *testing.T) {
 }
 
 func TestWatcherAutoWatchesNewDirs_RespectsExcludes(t *testing.T) {
+	t.Parallel()
 	pathsCh := make(chan []string, 10)
 	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
 		pathsCh <- batch.Paths
@@ -2594,6 +2600,7 @@ func TestWatcherAutoWatchesNewDirs_RespectsExcludes(t *testing.T) {
 }
 
 func TestWatcherShallowRootDoesNotAutoWatchNewDirs(t *testing.T) {
+	t.Parallel()
 	pathsCh := make(chan []string, 10)
 	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
 		pathsCh <- batch.Paths
@@ -2626,6 +2633,7 @@ func TestWatcherShallowRootDoesNotAutoWatchNewDirs(t *testing.T) {
 // under the recursive child still need to be auto-watched so new sessions in
 // new date directories live-sync.
 func TestWatcherShallowParentDoesNotShadowRecursiveChild(t *testing.T) {
+	t.Parallel()
 	pathsCh := make(chan []string, 10)
 	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
 		pathsCh <- batch.Paths
@@ -2660,6 +2668,7 @@ func TestWatcherShallowParentDoesNotShadowRecursiveChild(t *testing.T) {
 }
 
 func TestNewWatcher_NilOnChange(t *testing.T) {
+	t.Parallel()
 	_, err := NewWatcher(time.Second, nil, nil)
 	require.Error(t, err, "NewWatcher(nil) should return error")
 	require.ErrorIs(t, err, os.ErrInvalid)
@@ -2669,6 +2678,7 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 }
 
 func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 8)
@@ -2710,6 +2720,7 @@ func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
 }
 
 func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 4)
@@ -2746,6 +2757,7 @@ func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
 }
 
 func TestWatcherLiveHandoffWaitsForMinInterval(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 4)
@@ -2778,6 +2790,7 @@ func TestWatcherLiveHandoffWaitsForMinInterval(t *testing.T) {
 }
 
 func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 4)
@@ -2891,6 +2904,7 @@ func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 }
 
 func TestFlushPendingUsesFreedLiveCallback(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 4)
@@ -2926,6 +2940,7 @@ func TestFlushPendingUsesFreedLiveCallback(t *testing.T) {
 }
 
 func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
+	t.Parallel()
 	batch := WatchBatch{Paths: []string{"/project/changed", "/elsewhere/file"}, ReconcileRoots: []string{"/project"}}
 	live := splitFlushPaths(&batch)
 	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
@@ -2934,6 +2949,7 @@ func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
 }
 
 func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		calls := make(chan WatchBatch, 3)
 		started := make(chan struct{})

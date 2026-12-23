@@ -19,6 +19,7 @@ import (
 )
 
 func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
+	t.Parallel()
 	path, old, id := copyUsageFixture(t, 23)
 	oldDB := openRawUsageCacheTestDB(t, old)
 	factsQuery := `SELECT 0, cached_session_id, fact_index, input_tokens, output_tokens FROM usage_facts ORDER BY cached_session_id, fact_index`
@@ -186,6 +187,7 @@ func copyUsageFixtureNamed(t *testing.T, format int, prefix string) (string, str
 }
 
 func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
+	t.Parallel()
 	archive, old21, id := copyUsageFixture(t, 21)
 	prior := openRawUsageCacheTestDB(t, old21)
 	var facts int
@@ -229,6 +231,7 @@ func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
+	t.Parallel()
 	path, old, id := copyUsageFixture(t, 21)
 	prior := openRawUsageCacheTestDB(t, old)
 	var facts int
@@ -376,6 +379,7 @@ func TestUsableCopiedUsageCache(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), archivePath)
 	require.NoError(t, err)

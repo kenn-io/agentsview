@@ -13,6 +13,7 @@ import (
 )
 
 func TestKiloLegacySessionNameUTF8(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	text := strings.Repeat("a", 76) + "\u65e5\u672c"
 	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []map[string]any{
@@ -26,6 +27,7 @@ func TestKiloLegacySessionNameUTF8(t *testing.T) {
 }
 
 func TestClaudePersistedToolResultUTF8(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	resultPath := filepath.Join(dir, "session", "tool-results", "large.txt")
 	require.NoError(t, os.MkdirAll(filepath.Dir(resultPath), 0o755))
