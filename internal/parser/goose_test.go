@@ -180,7 +180,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 		{"type":"image","data":"do-not-index"},
 		{"type":"systemNotification","message":"Finished review."},
 		{"type":"futureContent","secret":"ignored"}
-	]`, 1_700_000_002)
+	]`, 1_700_000_011)
 	_, err := fixture.database.ExecContext(t.Context(), `
 		INSERT INTO messages (
 			message_id, session_id, role, content_json,
@@ -238,14 +238,16 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	assert.Equal(t, "goose:parent", session.ParentSessionID)
 	assert.Equal(t, RelSubagent, session.RelationshipType)
 	assert.Equal(t, "goose-sqlite-v15", session.SourceVersion)
-	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, 5, session.MessageCount)
 	assert.Equal(t, 1, session.UserMessageCount)
 	assert.Equal(t, fixture.dbPath+"#child", session.File.Path)
 	assert.Equal(t, fingerprint.Hash, session.File.Hash)
 	assert.Equal(t, 25, session.TotalOutputTokens)
 	assert.Equal(t, 140, session.PeakContextTokens)
 
-	require.Len(t, result.Messages, 4)
+	require.Len(t, result.Messages, 5)
+	assert.True(t, result.Messages[3].IsCompactBoundary)
+	assert.Equal(t, 3, result.Messages[3].Ordinal)
 	assistant := result.Messages[1]
 	assert.Equal(t, RoleAssistant, assistant.Role)
 	assert.Equal(t, "claude-sonnet-4-6", assistant.Model)
@@ -260,11 +262,11 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	require.Len(t, result.Messages[2].ToolResults, 1)
 	assert.Equal(t, "package auth", DecodeContent(result.Messages[2].ToolResults[0].ContentRaw))
 	assert.Contains(t, result.Messages[2].Content, "Approve the proposed edit.")
-	assert.True(t, result.Messages[3].HasThinking)
-	assert.Equal(t, "[Image]\nFinished review.", result.Messages[3].Content)
-	assert.NotContains(t, result.Messages[3].Content, "do-not-display")
-	assert.NotContains(t, result.Messages[3].Content, "ignored")
-	assert.NotContains(t, result.Messages[3].Content, "internal context")
+	assert.True(t, result.Messages[4].HasThinking)
+	assert.Equal(t, "[Image]\nFinished review.", result.Messages[4].Content)
+	assert.NotContains(t, result.Messages[4].Content, "do-not-display")
+	assert.NotContains(t, result.Messages[4].Content, "ignored")
+	assert.NotContains(t, result.Messages[4].Content, "internal context")
 
 	require.Len(t, result.UsageEvents, 2)
 	firstUsage := result.UsageEvents[0]

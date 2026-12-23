@@ -1382,6 +1382,32 @@ func buildOpenCodeParsedSessionContext(
 	return sess, parsed, err
 }
 
+// The user compaction part requests a summary. Only a finished reply
+// with summary text replaces the context, even if reasoning arrived first.
+func applyOpenCodeSummary(pm *ParsedMessage, data string, parts []openCodePartRow) {
+	if gjson.Get(data, "finish").Str == "" || gjson.Get(data, "error").Exists() {
+		return
+	}
+	var texts []string
+	for _, part := range parts {
+		if extractOpenCodePartType(part.data) == "text" {
+			if text := extractOpenCodeText(part.data); text != "" {
+				texts = append(texts, text)
+			}
+		}
+	}
+	summary := strings.Join(texts, "\n")
+	if strings.TrimSpace(summary) == "" {
+		return
+	}
+	pm.Content = summary
+	pm.ContentLength = len(summary)
+	pm.IsSystem = true
+	pm.IsCompactBoundary = true
+	pm.SourceType = "system"
+	pm.SourceSubtype = "compact_boundary"
+}
+
 // decodeOpenCodeMessageRowsContext turns legacy message rows into parsed
 // messages. It reports whether any row had a user or assistant role, and how
 // many message and part rows were skipped because their data did not decode.
@@ -1425,6 +1451,9 @@ func decodeOpenCodeMessageRowsContext(
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
+		if role == RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
+			applyOpenCodeSummary(&pm, m.data, msgParts)
+		}
 		if strings.TrimSpace(pm.Content) == "" &&
 			!pm.HasToolUse {
 			var ok bool

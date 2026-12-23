@@ -111,6 +111,13 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 		b.endedAt = ts
 	}
 	switch kind {
+	case "session.compaction_complete":
+		if data.Get("success").Bool() {
+			boundary := compactBoundary(data.Get("summaryContent").Str, ts)
+			boundary.Ordinal = b.ordinal
+			b.messages = append(b.messages, boundary)
+			b.ordinal++
+		}
 	case copilotEventSessionStart:
 		b.handleSessionStart(ctx, data)
 	case copilotEventUserMessage:

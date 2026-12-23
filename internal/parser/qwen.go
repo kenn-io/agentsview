@@ -98,6 +98,14 @@ func parseQwenSession(
 				atCommand = root.Get("systemPayload.status").Str == "success"
 				continue
 			}
+			if root.Get("subtype").Str == "chat_compression" {
+				flushPending()
+				boundary := compactBoundary("", ts)
+				boundary.Ordinal = ordinal
+				messages = append(messages, boundary)
+				ordinal++
+				continue
+			}
 			// /rename and the title generator append custom_title
 			// records. The latest user title wins over the latest
 			// generated one; records written before titleSource
