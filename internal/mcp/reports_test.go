@@ -231,6 +231,13 @@ func TestServer_TermTrends(t *testing.T) {
 	assert.True(t, res.IsError)
 }
 
+func TestBlankTimezoneDefaultsToLocal(t *testing.T) {
+	t.Setenv("TZ", "Pacific/Kiritimati")
+	zone, err := toolTimezone(" ")
+	require.NoError(t, err)
+	assert.Equal(t, "Pacific/Kiritimati", zone)
+}
+
 func TestServer_LocalDateFilters(t *testing.T) {
 	t.Setenv("TZ", "Pacific/Kiritimati")
 	// June 1 at 10:00 UTC is midnight on June 2 locally.

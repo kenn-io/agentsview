@@ -42,7 +42,7 @@ func (t *toolset) clock() time.Time {
 }
 
 func toolTimezone(name string) (string, error) {
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return timeutil.LocalTimezoneOrUTC(), nil
 	}
 	return db.NormalizeSessionTimezone(name)
