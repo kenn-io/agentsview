@@ -123,3 +123,85 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 		})
 	}
 }
+
+const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
+	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
+
+func toolsIndexFixture(t *testing.T) (*DB, func() string) {
+	t.Helper()
+	d := testDB(t)
+	insertSession(t, d, "a", "project", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.MessageCount = 1
+	})
+	msg := asstMsgAt("a", 0, "read", "2024-06-01T09:00:00Z")
+	msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
+	insertMessages(t, d, msg)
+	var query string
+	previous := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) {
+		if strings.Contains(q, "FROM tool_calls tc") {
+			query = q
+		}
+	}
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	return d, func() string {
+		t.Helper()
+		require.NotEmpty(t, query)
+		q := query
+		query = ""
+		return q
+	}
+}
+
+func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
+	d, observed := toolsIndexFixture(t)
+	// Model the planner estimates on a large archive without storing its transcripts.
+	_, err := d.getWriter().Exec(t.Context(), `
+		DELETE FROM sqlite_stat1 WHERE tbl IN ('messages', 'tool_calls');
+		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+			('messages', 'idx_messages_analytics_metadata', '524921 34 1 1 1 1'),
+			('tool_calls', 'idx_tool_calls_session', '258580 21'),
+			('tool_calls', 'idx_tool_calls_session_category', '258580 21 6 4 1 1 1 1');
+		ANALYZE sqlite_schema`)
+	require.NoError(t, err)
+	reader, err := OpenReadOnly(t.Context(), d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	got, err := reader.GetAnalyticsTools(t.Context(), baseFilter())
+	require.NoError(t, err)
+	require.Equal(t, 1, got.TotalCalls)
+	q := observed()
+	plan := queryPlanOf(t, reader, q, make([]any, strings.Count(q, "?"))...)
+	assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_session_category")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_analytics_metadata")
+}
+
+func TestAnalyticsToolsIndexChanges(t *testing.T) {
+	d, observed := toolsIndexFixture(t)
+	read := func() ToolsAnalyticsResponse {
+		t.Helper()
+		rows, err := d.analyticsToolRows(t.Context(), baseFilter())
+		require.NoError(t, err)
+		return BuildToolsAnalytics(rows)
+	}
+	_, err := d.getWriter().Exec(t.Context(), narrowToolCategoryIndexSQL)
+	require.NoError(t, err)
+	before := read()
+	require.Equal(t, 1, before.TotalCalls)
+	assert.Contains(t, observed(), "INDEXED BY idx_messages_analytics_metadata")
+
+	path := d.Path()
+	require.NoError(t, d.Close())
+	d, err = OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	requireIndexColumns(t, d, "idx_tool_calls_session_category", toolCategoryIndexColumns)
+	assert.Equal(t, before, read())
+	assert.Contains(t, observed(), "INDEXED BY idx_messages_analytics_metadata")
+
+	_, err = d.getWriter().Exec(t.Context(), "DROP INDEX idx_messages_analytics_metadata")
+	require.NoError(t, err)
+	assert.Equal(t, before, read())
+	assert.NotContains(t, observed(), "INDEXED BY")
+}

@@ -5591,6 +5591,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	if err != nil || !wide {
 		return !wide, err
 	}
+	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
 	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
 	return !wide, err
 }

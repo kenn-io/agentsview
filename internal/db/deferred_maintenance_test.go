@@ -82,6 +82,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		"missing cursor cache index",
 		"missing session activity index",
 		"narrow message count index",
+		"narrow tool category index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
 	} {
@@ -106,6 +107,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
 			case "missing session activity index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_activity`)
+			case "narrow tool category index":
+				_, err = d.getWriter().ExecContext(ctx, narrowToolCategoryIndexSQL)
 			case "narrow message count index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_message_count; CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 			}
@@ -114,7 +117,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, daemon.DeferredMaintenancePending())
-			if signal == "narrow message count index" {
+			if signal == "narrow message count index" || signal == "narrow tool category index" {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
 				require.NoError(t, err)
