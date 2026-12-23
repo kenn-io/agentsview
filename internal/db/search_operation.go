@@ -18,33 +18,47 @@ func OperationPattern(f ContentSearchFilter) string {
 	return f.Pattern
 }
 
-// OperationBody returns the first matching input value and its offsets, file path, and outcome.
-func OperationBody(body, tool string, re *regexp.Regexp) (string, string, string, []int) {
+// Match restricts file operations to the input for this path and records the outcome.
+func (match ContentMatcher) Match(f ContentSearchFilter, m *ContentMatch, src int, body string) (string, int, int, bool) {
+	if f.Operation == "" {
+		return match(src, body)
+	}
 	var envelope struct {
 		Input   string `json:"input"`
 		Path    string `json:"path"`
 		Outcome string `json:"outcome"`
 	}
 	if json.Unmarshal([]byte(body), &envelope) != nil {
-		return "", "", "", nil
+		return "", 0, 0, false
 	}
 	path := ""
-	if tool == "apply_patch" {
+	m.FilePath, m.Outcome = envelope.Path, envelope.Outcome
+	if m.ToolName == "apply_patch" || m.ToolName == "patch" {
 		path = envelope.Path
 	}
-	for _, input := range operationInput(envelope.Input, path) {
-		if loc := re.FindStringIndex(input); loc != nil {
-			return input, envelope.Path, envelope.Outcome, loc
+	for _, input := range operationInput(envelope.Input, path, f.Mode == "literal") {
+		if text, start, end, ok := match(src, input); ok {
+			return text, start, end, true
 		}
 	}
-	return "", "", "", nil
+	return "", 0, 0, false
 }
 
-func operationInput(input, path string) []string {
+func operationInput(input, path string, literal bool) []string {
+	if literal && path == "" {
+		return []string{input}
+	}
 	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
-		if patch, ok := obj["patch"].(string); ok && path != "" && strings.Contains(patch, "*** Begin Patch") {
-			return []string{parser.PatchSection(patch, path)}
+		if path != "" {
+			for _, key := range []string{"patch", "patchText", "input"} {
+				if patch, ok := obj[key].(string); ok && strings.Contains(patch, "*** Begin Patch") {
+					return []string{parser.PatchSection(patch, path)}
+				}
+			}
+		}
+		if literal {
+			return []string{input}
 		}
 		var values []string
 		collectOperationStrings(obj, &values)

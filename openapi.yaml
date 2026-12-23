@@ -4707,6 +4707,8 @@ components:
           items:
             type: string
           type: array
+        file_path:
+          type: string
         input_json:
           type: string
         result_content:
@@ -21942,6 +21944,7 @@ paths:
             enum:
               - substring
               - regex
+              - literal
               - fts
               - terms
               - semantic
@@ -24595,6 +24598,30 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-md
       parameters:
+        - description: Apply transcript row visibility even when no block types are hidden
+          explode: false
+          in: query
+          name: visible
+          schema:
+            description: Apply transcript row visibility even when no block types are hidden
+            type: boolean
+        - description: Block types to leave out, matching the transcript View menu
+          explode: true
+          in: query
+          name: hide
+          schema:
+            description: Block types to leave out, matching the transcript View menu
+            items:
+              enum:
+                - user
+                - assistant
+                - thinking
+                - tool
+                - code
+                - system
+                - hook
+              type: string
+            type: array
         - description: Session ID
           in: path
           name: id

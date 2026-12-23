@@ -264,7 +264,7 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 		require.NoError(t, err)
 		assert.Len(t, page.Matches, 1, tc.pattern)
 	}
-	for _, mode := range []string{"substring", "regex"} {
+	for _, mode := range []string{"substring", "regex", "literal"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "quoted-operations", Operation: "write", Pattern: `model_reasoning_effort = "high"`, Mode: mode, Limit: 50})
 		require.NoError(t, err)
 		var paths []string
@@ -273,13 +273,13 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 		}
 		assert.ElementsMatch(t, []string{"edit.toml", "patch.toml"}, paths, mode)
 	}
-	for _, mode := range []string{"substring", "regex"} {
+	for _, mode := range []string{"substring", "regex", "literal"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "archived-operations", Operation: "write", Pattern: `setting = "enabled"`, Mode: mode, Limit: 50})
 		require.NoError(t, err)
 		assert.Len(t, page.Matches, 4, mode)
 	}
 	for _, shape := range []string{"raw", "json"} {
-		for _, mode := range []string{"substring", "regex"} {
+		for _, mode := range []string{"substring", "regex", "literal"} {
 			for _, pattern := range []string{"unique-setting", `setting = "enabled"`, "repeated-section", "sibling.txt"} {
 				f := db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Pattern: pattern, Mode: mode, Limit: 1}
 				var paths []string

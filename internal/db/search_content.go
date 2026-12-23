@@ -101,7 +101,7 @@ func WithContentScanDeadline(ctx context.Context) (context.Context, context.Canc
 // include-children / one-shot / orphan logic is shared, not reimplemented.
 type ContentSearchFilter struct {
 	Pattern       string
-	Mode          string   // "substring" (default) | "regex" | "fts" | "terms" | "semantic" | "hybrid"
+	Mode          string   // "substring" (default) | "regex" | "literal" | "fts" | "terms" | "semantic" | "hybrid"
 	KeywordOnly   bool     // internal hybrid keyword leg; skips the semantic index
 	Sources       []string // subset of {"messages","thinking","tool_input","tool_result"}
 	ExcludeSystem bool
@@ -436,7 +436,7 @@ func (db *DB) SearchContent(
 
 	if len(f.Sources) == 0 {
 		f.Sources = []string{"messages", "tool_input", "tool_result"}
-		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" {
+		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" || f.Mode == "literal" {
 			f.Sources = append(f.Sources, "thinking")
 		}
 	}
@@ -453,6 +453,8 @@ func (db *DB) SearchContent(
 		return db.searchContentSubstring(ctx, f)
 	case "regex":
 		return db.searchContentRegex(ctx, f)
+	case "literal":
+		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), [][]RegexText{LiteralRequiredText(f.Pattern)})
 	case "fts":
 		return db.searchContentFTS(ctx, f)
 	default:
@@ -479,7 +481,7 @@ func FileOperationCategories(operation string) ([]string, error) {
 
 // ApplyToolFilters checks FailedOnly, Tool, and Operation, and limits Sources
 // to the tool sources they describe: tool results for FailedOnly, tool inputs
-// and results for Tool, tool inputs for Operation. Only substring and regex
+// and results for Tool, tool inputs for Operation. Only substring, regex, and literal
 // search read those sources row by row.
 func ApplyToolFilters(f *ContentSearchFilter) error {
 	if !f.FailedOnly && f.Tool == "" && f.Operation == "" {
@@ -494,9 +496,9 @@ func ApplyToolFilters(f *ContentSearchFilter) error {
 		}
 	}
 	switch f.Mode {
-	case "", "substring", "regex":
+	case "", "substring", "regex", "literal":
 	default:
-		return searchInputErrorf("search: failed, tool, and operation filters need substring or regex mode")
+		return searchInputErrorf("search: failed, tool, and operation filters need substring, regex, or literal mode")
 	}
 	allowed := []string{"tool_input", "tool_result"}
 	if f.FailedOnly {
@@ -1161,6 +1163,14 @@ func (db *DB) searchContentRegex(
 	if err != nil {
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
+	groups := requiredLiteralGroups(OperationPattern(f))
+	for i := range groups {
+		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
+	}
+	return db.searchContentMatched(ctx, f, RegexMatcher(re), groups)
+}
+
+func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, matcher ContentMatcher, groups [][]RegexText) (ContentSearchPage, error) {
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -1168,11 +1178,8 @@ func (db *DB) searchContentRegex(
 		}
 		defer release()
 	}
-
-	groups := requiredLiteralGroups(OperationPattern(f))
 	texts := make([][]string, len(groups))
 	for i := range groups {
-		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	var probe func(*sql.Tx) ([]ContentMatch, bool, error)
@@ -1185,7 +1192,7 @@ func (db *DB) searchContentRegex(
 			if err != nil {
 				return nil, false, err
 			}
-			page := regexPage{f: f, re: re}
+			page := regexPage{f: f, match: matcher}
 			err = walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, args []any) (bool, error) {
 				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, substringCandidateFilters{})
 				if err != nil {
@@ -1198,7 +1205,7 @@ func (db *DB) searchContentRegex(
 	}
 	out, err := searchWithSubstringProbe(ctx, db, f, texts, probe,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
+			return db.matchSearchRows(ctx, tx, f, matcher, groups, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1210,14 +1217,38 @@ func (db *DB) searchContentRegex(
 	return page, nil
 }
 
-// regexSearchRows reads candidate rows for batches of the scope's sessions,
-// newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
-// more for cursor detection. It stops after the batch that fills the page.
-func (db *DB) regexSearchRows(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText,
+// ContentMatcher finds the first match in a candidate body. src is the row's
+// source number, text is the string the match is in (body, or a decoded form
+// of it), and [start,end) is the match within text.
+type ContentMatcher func(src int, body string) (text string, start, end int, ok bool)
+
+// RegexMatcher matches a compiled pattern against the stored body.
+func RegexMatcher(re *regexp.Regexp) ContentMatcher {
+	return func(_ int, body string) (string, int, int, bool) {
+		loc := re.FindStringIndex(body)
+		if loc == nil {
+			return "", 0, 0, false
+		}
+		return body, loc[0], loc[1], true
+	}
+}
+
+// LiteralMatcher matches pattern exactly, decoding JSON tool text with
+// LiteralSpan.
+func LiteralMatcher(pattern string) ContentMatcher {
+	return func(src int, body string) (string, int, int, bool) {
+		return LiteralSpan(src, body, pattern)
+	}
+}
+
+// matchSearchRows reads candidate rows for batches of the scope's sessions,
+// newest first, and keeps the matcher's matches for the page at f.Cursor, plus
+// one more for cursor detection. It stops after the batch that fills the page.
+func (db *DB) matchSearchRows(
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, match ContentMatcher, groups [][]RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
-	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
+	page := regexPage{f: f, match: match, out: make([]ContentMatch, 0)}
 	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
@@ -1238,7 +1269,7 @@ func (db *DB) regexSearchRows(
 // for cursor detection, across reads of candidate rows in order.
 type regexPage struct {
 	f      ContentSearchFilter
-	re     *regexp.Regexp
+	match  ContentMatcher
 	out    []ContentMatch
 	dedupe LegacyThinkingDedupe
 	// Regex paging has no SQL OFFSET: each page re-fetches and re-matches
@@ -1252,24 +1283,21 @@ type regexPage struct {
 // schema again on the first row, so a missing index table can surface here.
 func (p *regexPage) read(rows *sql.Rows) error {
 	defer rows.Close()
-	f, re := p.f, p.re
+	f := p.f
 	for rows.Next() {
 		var m ContentMatch
 		var body string
+		var src int
+		var rowID int64
 		var legacyThinking bool
 		if err := rows.Scan(&m.SessionID, &m.Project, &m.Agent,
 			&m.TranscriptRevision,
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
-			&m.Timestamp, &body, &legacyThinking); err != nil {
+			&m.Timestamp, &body, &src, &rowID, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
-		var loc []int
-		if f.Operation != "" {
-			body, m.FilePath, m.Outcome, loc = OperationBody(body, m.ToolName, re)
-		} else {
-			loc = re.FindStringIndex(body)
-		}
-		if loc == nil {
+		text, start, end, ok := p.match.Match(f, &m, src, body)
+		if !ok {
 			continue
 		}
 		// Message candidates sort before thinking for the same row. Record
@@ -1281,7 +1309,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			p.seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
+		m.Snippet = f.BuildSnippet(text, start, end)
 		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
@@ -1325,6 +1353,9 @@ func regexCandidateRows(
 		for _, group := range groups {
 			for _, literal := range capRegexLiterals(group) {
 				args = append(args, literal.Text)
+				if literal.Decoded {
+					args = append(args, literalEscapedArgs()...)
+				}
 			}
 		}
 	}
@@ -1342,7 +1373,11 @@ func regexCandidateRows(
 				if literal.Fold {
 					column = "lower(" + col + ")"
 				}
-				conditions = append(conditions, "instr("+column+", ?) > 0")
+				condition := "instr(" + column + ", ?) > 0"
+				if literal.Decoded {
+					condition = "(" + condition + strings.Repeat(" OR instr("+col+", ?) > 0", len(LiteralEscapedText)) + ")"
+				}
+				conditions = append(conditions, condition)
 			}
 			clause := strings.Join(conditions, " AND ")
 			if len(groups) > 1 {
@@ -1478,13 +1513,13 @@ func regexCandidateRows(
 		query := "SELECT '' AS session_id, '' AS project, '' AS agent, " +
 			"'' AS transcript_revision, '' AS location, " +
 			"'' AS role, '' AS tool_name, 0 AS ordinal, '' AS ts, '' AS body, " +
-			"0 AS row_id, 0 AS legacy_thinking " +
+			"0 AS src, 0 AS row_id, 0 AS legacy_thinking " +
 			"WHERE 0"
 		return q.QueryContext(ctx, query)
 	}
 
 	query := "SELECT session_id, project, agent, transcript_revision, location, role, tool_name, " +
-		"ordinal, ts, body, legacy_thinking FROM (" +
+		"ordinal, ts, body, src, row_id, legacy_thinking FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") ORDER BY julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return q.QueryContext(ctx, query, args...)
@@ -1538,7 +1573,7 @@ func (f ContentSearchFilter) Page(matches []ContentMatch) ContentSearchPage {
 // classify conversation units.
 func ContentSearchModeSupportsScope(mode string) bool {
 	switch mode {
-	case "", "substring", "regex", "terms", "semantic", "hybrid":
+	case "", "substring", "regex", "literal", "terms", "semantic", "hybrid":
 		return true
 	}
 	return false
@@ -1546,7 +1581,7 @@ func ContentSearchModeSupportsScope(mode string) bool {
 
 // ContentSearchScopeUnsupportedMsg is the transport-neutral message for a
 // Scope sent with a mode that ContentSearchModeSupportsScope rejects.
-const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring, regex, terms, semantic, and hybrid search modes"
+const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring, regex, literal, terms, semantic, and hybrid search modes"
 
 // substringSnippet builds the snippet for a substring match: it locates the
 // case-insensitive pattern in body (the LIKE already matched, so it is present;
@@ -1599,10 +1634,24 @@ func regexLiteralTexts(literals []RegexText) []string {
 	return texts
 }
 
+// LiteralEscapedText is raw text a decoded literal match can hide in: JSON
+// escapes of printable ASCII (\u0020 through \u007e) and code-mode calls.
+// Escapes of control characters, such as ANSI colour, don't qualify a row.
+var LiteralEscapedText = []string{`\u002`, `\u003`, `\u004`, `\u005`, `\u006`, `\u007`, "tools."}
+
+func literalEscapedArgs() []any {
+	args := make([]any, len(LiteralEscapedText))
+	for i, text := range LiteralEscapedText {
+		args[i] = text
+	}
+	return args
+}
+
 // RegexText is text required by every match and whether it folds case.
 type RegexText struct {
-	Text string
-	Fold bool
+	Text    string
+	Fold    bool
+	Decoded bool
 }
 
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
