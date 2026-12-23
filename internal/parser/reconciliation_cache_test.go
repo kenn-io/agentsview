@@ -8,6 +8,7 @@ import (
 )
 
 func TestReconciliationCacheAddIntIncrementsEachKeyIndependently(t *testing.T) {
+	t.Parallel()
 	ctx, cleanup, err := WithReconciliationCache(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup()) })

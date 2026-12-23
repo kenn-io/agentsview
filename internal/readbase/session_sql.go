@@ -57,7 +57,7 @@ func (SessionQueries) PinnedMessagesSQL(sessionID, project string) (string, []an
 }
 
 func (SessionQueries) TrashedSessionsSQL(columns string) string {
-	return "SELECT " + columns + " FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500"
+	return "SELECT " + columns + " FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
 }
 
 func (SessionQueries) ChildSessionsSQL(columns, parentID string) (string, []any) {

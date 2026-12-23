@@ -16,6 +16,7 @@ import (
 // the parameterized Pi provider: it discovers the same JSONL layout but stamps
 // the omp agent type and omp: session ID prefix.
 func TestOMPProviderParsesWithOMPIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-omp.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-omp"))
@@ -58,6 +59,7 @@ func writeReasonixSession(t *testing.T, dir, sessionID string) string {
 }
 
 func TestReasonixProviderDiscoverAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeReasonixSession(
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-123",
@@ -93,6 +95,7 @@ func TestReasonixProviderDiscoverAndParse(t *testing.T) {
 // fingerprint sums the transcript and its .jsonl.meta sidecar sizes and takes
 // the later mtime, mirroring the legacy reasonixEffectiveInfo.
 func TestReasonixProviderFingerprintFoldsSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeReasonixSession(
 		t, filepath.Join(root, "sessions"), "session-fp",
@@ -118,6 +121,7 @@ func TestReasonixProviderFingerprintFoldsSidecar(t *testing.T) {
 }
 
 func TestReasonixProviderFingerprintHashChangesForSidecarOnlyChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeReasonixSession(
 		t, filepath.Join(root, "sessions"), "session-fp-hash",
@@ -146,6 +150,7 @@ func TestReasonixProviderFingerprintHashChangesForSidecarOnlyChange(t *testing.T
 // TestReasonixProviderChangedPathSidecar verifies a .jsonl.meta sidecar event
 // classifies against its sibling transcript.
 func TestReasonixProviderChangedPathSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeReasonixSession(
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-cp",
@@ -227,6 +232,7 @@ func TestReasonixProviderChangedPathLayouts(t *testing.T) {
 }
 
 func TestReasonixProviderChangedPathDeletedSidecarAndTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeReasonixSession(
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-delete",
@@ -276,6 +282,7 @@ func writeAiderProviderHistory(t *testing.T, repo string) string {
 // updates the requested session rather than whichever run currently sits at the
 // stale positional index.
 func TestAiderProviderFindSourceRejectsStalePositionalPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -328,6 +335,7 @@ func TestAiderProviderFindSourceRejectsStalePositionalPath(t *testing.T) {
 }
 
 func TestAiderProviderDiscoverAndFanOut(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	historyPath := writeAiderProviderHistory(t, filepath.Join(root, "myrepo"))
 
@@ -365,6 +373,7 @@ func TestAiderProviderDiscoverAndFanOut(t *testing.T) {
 // TestAiderProviderFindSourceByRawID resolves a per-run session ID back to its
 // virtual run source, then parses just that run.
 func TestAiderProviderFindSourceByRawID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeAiderProviderHistory(t, filepath.Join(root, "myrepo"))
 
@@ -399,6 +408,7 @@ func TestAiderProviderFindSourceByRawID(t *testing.T) {
 // identity keeps per-run session IDs stable when the same history file is read
 // from different (temp) locations, mirroring remote sync.
 func TestAiderProviderRemoteIdentityStable(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	writeAiderProviderHistory(t, filepath.Join(rootA, "myrepo"))

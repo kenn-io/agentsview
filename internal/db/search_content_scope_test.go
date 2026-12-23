@@ -134,6 +134,7 @@ func TestSearchContentScopeSubordinateOnly(t *testing.T) {
 // universe: scope governs visibility, so false and true return the same
 // session set.
 func TestSearchContentScopeSupersedesIncludeChildren(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	searcher := seedScopeFixture(t, d)
 	d.SetVectorSearcher(searcher)
@@ -231,6 +232,7 @@ func TestSearchContentScopeStillAppliesSessionFilters(t *testing.T) {
 // semantics — a subagent child is hidden by default and reachable only via
 // IncludeChildren=true.
 func TestSearchContentFTSModeIncludeChildrenUnchanged(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -328,6 +330,7 @@ func TestSearchContentOneShotSubagentVisibleInSemanticModes(t *testing.T) {
 // path: mode "fts" with default filters keeps excluding the one-shot
 // subagent session (both as a child and as a one-shot).
 func TestSearchContentFTSModeOneShotSubagentStillExcluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")

@@ -134,8 +134,9 @@ func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 }
 
 var (
-	mdThinkingMarkedRe = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
-	mdSkillRe          = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
+	mdThinkingMarkedRe  = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
+	mdSkillInvocationRe = regexp.MustCompile(`(?s)^\[Skill: ([^\n]*?)\]\n(.*)\n\[/Skill\]$`)
+	mdSkillRe           = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
 )
 
 const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
@@ -746,6 +747,11 @@ func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
 	}
+	if msg.IsSystem && msg.SourceSubtype == "skill_invocation" {
+		if m := mdSkillInvocationRe.FindStringSubmatch(strings.TrimSpace(msg.Content)); m != nil {
+			return []markdownSegment{{Type: markdownSegmentSkill, Label: m[1], Content: m[2]}}
+		}
+	}
 	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, filtering, filtering && msg.Role == "user"), msg.ToolCalls)
 }
 
@@ -975,12 +981,14 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 			if tc.Category == "Bash" && tc.InputJSON != "" {
 				var input map[string]any
 				if json.Unmarshal([]byte(tc.InputJSON), &input) == nil {
-					cmd, ok := input["command"].(string)
-					if !ok {
-						cmd, ok = input["cmd"].(string)
-					}
-					if ok && strings.Contains(cmd, "\n") {
+					if cmd := firstString(input, "command", "cmd"); strings.Contains(cmd, "\n") {
 						rendered := "$ " + cmd
+						prefix := strings.TrimSpace(seg.Content)
+						if tail, ok := strings.CutPrefix(prefix, rendered+"\n"); ok {
+							seg.Content = rendered
+							result = append(result, seg, markdownSegment{Type: markdownSegmentText, Content: strings.TrimSpace(tail)})
+							continue
+						}
 						pos := consumedBashPrefix(rendered, seg.Content)
 						for i+1 < len(segments) {
 							next, ok := absorbBashSegment(rendered, pos, &segments[i+1])

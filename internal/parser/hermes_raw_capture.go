@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -126,7 +127,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			return nil
 		}
 		seen[home] = true
-		plan, err := hermesRawCapturePlan(ctx, raw)
+		plan, err := hermesRawCapturePlan(ctx, raw, p.Config.RawCaptureMaxEntries)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -222,10 +223,12 @@ func (p *hermesProvider) PlanRawCapture(ctx context.Context, source SourceRef) (
 	if !ok || p.spec.agent != AgentHermes || source.Provider != AgentHermes || source.Key != filepath.Join(raw.Home, "state.db") {
 		return RawCapturePlan{}, invalidRawCapturePlan("Hermes archive source unavailable")
 	}
-	return hermesRawCapturePlan(ctx, raw)
+	return hermesRawCapturePlan(ctx, raw, p.Config.RawCaptureMaxEntries)
 }
 
-func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCapturePlan, error) {
+// hermesRawCapturePlan allows maxEntries entries, or the default when it is zero.
+func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource, maxEntries int) (RawCapturePlan, error) {
+	maxEntries = cmp.Or(maxEntries, RawCaptureMaxEntries)
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
 	}
@@ -233,10 +236,10 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	addEntry := func(entry RawCaptureEntry) error {
 		// A home is one atomic source, so refuse it before backup or hashing
 		// once it has more entries than one default manifest can hold.
-		if len(plan.Entries) == RawCaptureMaxEntries {
+		if len(plan.Entries) == maxEntries {
 			return rawCaptureOmittedSourceError{fmt.Sprintf(
 				"Hermes home has at least %d manifest entries; the per-home limit is %d",
-				len(plan.Entries)+1, RawCaptureMaxEntries,
+				len(plan.Entries)+1, maxEntries,
 			)}
 		}
 		plan.Entries = append(plan.Entries, entry)
@@ -345,7 +348,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 			return nil
 		}
 		seen[home] = true
-		plan, err := hermesRawCapturePlan(ctx, raw)
+		plan, err := hermesRawCapturePlan(ctx, raw, p.Config.RawCaptureMaxEntries)
 		if errors.Is(err, ErrInvalidRawCapturePlan) {
 			// No source sends the event to the audit, which reports the
 			// rejected home as incomplete discovery.

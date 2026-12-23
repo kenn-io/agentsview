@@ -452,7 +452,7 @@ func (db *DB) Search(
 		return db.search(ctx, f, cjk)
 	}
 	key := fmt.Sprintf("%s|%t", f.Slot(), cjk)
-	if !cjk && containsCJK(f.Query) {
+	if !cjk && lexical.ContainsUnspaced(f.Query) {
 		key += "|literal"
 	}
 	version := db.searchVersion(ctx, cjk)
@@ -651,7 +651,7 @@ func (db *DB) searchAttempt(
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
-	if len(ftsQuery.literals) == 1 && uncasedCJKTerm(ftsQuery.plain) {
+	if len(ftsQuery.literals) == 1 && uncasedUnspacedTerm(ftsQuery.plain) {
 		// Every candidate already contains this term.
 		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
 	}

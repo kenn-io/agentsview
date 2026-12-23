@@ -112,6 +112,7 @@ cache_read_microdollars_per_mtok = 150000000
 // golden-file test in Task 20 owns that — but it guards the sections
 // and nil-pointer branches that are hardest to eyeball in the stub.
 func TestPrintStatsHuman_Populated(t *testing.T) {
+	t.Parallel()
 	prsOpened := 12
 	prsMerged := 9
 	stats := &db.SessionStats{
@@ -287,6 +288,7 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 // TestPrintStatsHuman_Empty guards the zero-session short
 // circuit: no optional sections, just the header + "no sessions".
 func TestPrintStatsHuman_Empty(t *testing.T) {
+	t.Parallel()
 	stats := &db.SessionStats{
 		SchemaVersion: 1,
 		Window: db.StatsWindow{
@@ -312,6 +314,7 @@ func TestPrintStatsHuman_Empty(t *testing.T) {
 
 // TestFmtInt64 covers the thousands-separator helper.
 func TestFmtInt64(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   int64
 		want string
@@ -900,6 +903,7 @@ func addDuration(ts string, d time.Duration) string {
 // the totals are short. A failed PR lookup leaves commit counts intact, and
 // multiline errors must stay indented within the affected repository's entry.
 func TestStatsHumanNamesSkippedRepos(t *testing.T) {
+	t.Parallel()
 	prsOpened := 25
 	out := renderStatsHuman(t, &db.SessionStats{
 		Totals: db.StatsTotals{SessionsAll: 1},
@@ -922,6 +926,7 @@ func TestStatsHumanNamesSkippedRepos(t *testing.T) {
 // TestStatsHumanSilentWhenNothingSkipped pins that the new lines appear only
 // when something really was missed.
 func TestStatsHumanSilentWhenNothingSkipped(t *testing.T) {
+	t.Parallel()
 	out := renderStatsHuman(t, &db.SessionStats{
 		Totals:       db.StatsTotals{SessionsAll: 1},
 		OutcomeStats: &db.StatsOutcomeStats{ReposActive: 2, Commits: 84},

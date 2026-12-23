@@ -8,6 +8,7 @@ import (
 )
 
 func TestReplaceSessionContentAtomic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	msgs := []Message{

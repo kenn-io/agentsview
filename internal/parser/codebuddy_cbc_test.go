@@ -42,6 +42,7 @@ func newTestCodeBuddyProvider(t *testing.T, roots []string, machine string) Prov
 }
 
 func TestCodeBuddyCBCParseTranscriptAndUsage(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	projects := filepath.Join(home, "projects")
 	transcript := filepath.Join(projects, "-workspace-demo", "run-0001.jsonl")
@@ -279,6 +280,7 @@ func TestCodeBuddyCBCReplayRewindAndCompaction(t *testing.T) {
 }
 
 func TestCodeBuddyCBCSubagentAndCatalog(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	projects := filepath.Join(home, "projects")
 	mainPath := filepath.Join(projects, "proj", "run-child.jsonl")
@@ -333,6 +335,7 @@ func TestCodeBuddyCBCSubagentAndCatalog(t *testing.T) {
 }
 
 func TestCodeBuddyProviderClaudeLayoutAndLegacyCoexistence(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	// Both 5.x projects/ and 4.x history/ live under one CodeBuddy home.
 	cbcConverted := filepath.Join(home, "projects", "proj", "conv_shared.jsonl")
@@ -410,6 +413,7 @@ func TestCodeBuddyProviderClaudeLayoutAndLegacyCoexistence(t *testing.T) {
 }
 
 func TestCodeBuddyCBCTruncatedTailAndMalformedLines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "projects", "p", "trunc.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -440,6 +444,7 @@ func TestCodeBuddyCBCTruncatedTailAndMalformedLines(t *testing.T) {
 }
 
 func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "projects", "p", "steps.jsonl")
 	writeCodeBuddyJSONL(t, path,
@@ -491,6 +496,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 }
 
 func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "projects", "p", "partial-usage.jsonl")
 	writeCodeBuddyJSONL(t, path,
 		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"check"}`,
@@ -517,6 +523,7 @@ func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	projA := filepath.Join(home, "projects", "proj-a")
 	projB := filepath.Join(home, "projects", "proj-b")

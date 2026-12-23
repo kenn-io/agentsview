@@ -163,7 +163,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 		var automated bool
 		err := conn.QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated)
 		return err == nil && audit == 0 && automated
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 }
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
@@ -508,7 +508,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			assert.Empty(t, launched, "startup should run in-process")
 		})
 	}

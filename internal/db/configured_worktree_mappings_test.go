@@ -86,6 +86,7 @@ func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 }
 
 func TestProjectRulesListConfiguredMachineWithoutSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetConfiguredWorktreeMappings("config-only", []worktree.Rule{

@@ -14,6 +14,7 @@
   import {
     addDays,
     endOfMonth,
+    inclusiveDayCount,
     localDateStr,
     parseLocalDate,
     startOfIsoWeek,
@@ -45,12 +46,7 @@
     metric === "messages" && scaleMode === "percent",
   );
 
-  const dayRangeCount = $derived.by(() => {
-    const from = Date.parse(`${analytics.from}T00:00:00Z`);
-    const to = Date.parse(`${analytics.to}T00:00:00Z`);
-    if (Number.isNaN(from) || Number.isNaN(to) || to < from) return 0;
-    return Math.floor((to - from) / 86_400_000) + 1;
-  });
+  const dayRangeCount = $derived(inclusiveDayCount(analytics.from, analytics.to));
   const dayViewDisabled = $derived(dayRangeCount > MAX_DAY_RANGE);
 
   $effect(() => {

@@ -10,6 +10,7 @@ import (
 )
 
 func TestGptmeProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
@@ -56,6 +57,7 @@ func TestGptmeProviderSourceMethods(t *testing.T) {
 }
 
 func TestGptmeProviderDiscoversSymlinkSessionDirectories(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
@@ -83,6 +85,7 @@ func TestGptmeProviderDiscoversSymlinkSessionDirectories(t *testing.T) {
 }
 
 func TestGptmeProviderClassifiesDeletedConversationPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
@@ -111,6 +114,7 @@ func TestGptmeProviderClassifiesDeletedConversationPath(t *testing.T) {
 }
 
 func TestGptmeProviderFindSourceUsesPersistedFallbacks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
@@ -135,6 +139,7 @@ func TestGptmeProviderFindSourceUsesPersistedFallbacks(t *testing.T) {
 }
 
 func TestGptmeProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
@@ -178,6 +183,7 @@ func TestGptmeProviderParse(t *testing.T) {
 }
 
 func TestGptmeProviderParseMissingSourceIsWholeSourceError(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{t.TempDir()},
 		Machine: "devbox",

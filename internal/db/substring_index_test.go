@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -59,6 +60,7 @@ func TestToolSubstringSynchronousBuildReportsProgress(t *testing.T) {
 }
 
 func TestToolSubstringReadOnlyScansWhenIndexModuleUnavailable(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -153,6 +155,7 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 }
 
 func TestToolSubstringGrowthRespectsKnownScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
@@ -173,6 +176,7 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=6 T
 }
 
 func TestToolSubstringGrowthCountsScopeBeforeFill(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
@@ -392,6 +396,7 @@ func regexQuoteForTest(pattern string) string {
 // replacement, and session deletion must each keep the index equal to the
 // stored text; a missing entry would hide a real match.
 func TestSubstringIndexFollowsMessageWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
@@ -439,6 +444,7 @@ func TestSubstringIndexFollowsMessageWrites(t *testing.T) {
 // bulk import that drops the search indexes falls back to scanning until it
 // rebuilds them.
 func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(ctx, path)
@@ -491,6 +497,7 @@ func testSubstringCandidates(t *testing.T, d *DB, ctx context.Context, f Content
 }
 
 func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -644,6 +651,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 // chose index filters just before the drop must rerun as a scan instead of
 // failing on the missing tables.
 func TestSubstringSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
@@ -727,6 +735,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 
 // Terms search matches the scan for case folding, wildcard escaping, and non-ASCII text.
 func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for i, msgs := range [][2]string{
@@ -769,6 +778,7 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 }
 
 func TestDaemonOpenDefersSubstringIndexRepair(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	seedSearchSession(t, d, "session", "project", [][2]string{{"user", "needle before repair"}})
@@ -805,6 +815,7 @@ func TestDaemonOpenDefersSubstringIndexRepair(t *testing.T) {
 }
 
 func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
@@ -852,6 +863,7 @@ func TestRequiredLiterals(t *testing.T) {
 // with "Expression tree is too large". The reader's depth limit is lowered
 // from the default 1000 so a 200-literal pattern crosses it.
 func TestRegexSearchCapsSQLLiterals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
 	var pattern, body strings.Builder
@@ -869,6 +881,7 @@ func TestRegexSearchCapsSQLLiterals(t *testing.T) {
 }
 
 func TestSubstringIndexQueryReachesLaterLiterals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	common := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	insertSession(t, d, "suffix", "proj", func(s *Session) { s.MessageCount = 8; s.UserMessageCount = 4 })
@@ -892,12 +905,13 @@ func TestSubstringIndexQueryReachesLaterLiterals(t *testing.T) {
 }
 
 func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj", func(s *Session) { s.UserMessageCount = 2 })
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rare-needle in message"},
-		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "another question ſearch"},
+		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rare-needle in message zzfive function failed ENOSPC"},
+		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "another question ſearch zzold zzſeed funding failed EPIPE"},
 		{SessionID: "s1", Ordinal: 2, Role: "assistant", Content: "Foo then bar", ThinkingText: "rare-needle in thought", ToolCalls: []ToolCall{
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "a", InputJSON: `{"cmd":"rare-needle"}`, ResultContent: "rare-needle output"},
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "b", InputJSON: `{"cmd":"other"}`, ResultContent: "panic in tool output"},
@@ -914,7 +928,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		hash, text, occurrenceSQL string
 	}{
 		{"call-image", "before\x00rare-needle ImageOnly call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
-		{"event-image", "before\x00rare-needle event image", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
+		{"event-image", "before\x00rare-needle event image ksk", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
 	} {
 		result, err := d.getWriter().Exec(ctx, image.occurrenceSQL, image.hash)
 		require.NoError(t, err)
@@ -990,7 +1004,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
 	}
 	assert.Len(t, toolOnly, 5)
-	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`}
+	patterns := []string{f.Pattern, `function.*ENOSPC|funding.*EPIPE`, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`, `(?i)ks(abc|k)`, `zzfive|zzold`, `zz(five|old)`, `(?i)zz(seed|old)`, `zz(five|o.d)`, `zz(five|(?i)old)`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
 		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern, Mode: "regex", Limit: 50})
@@ -1030,6 +1044,7 @@ func seedToolSubstringRows(t *testing.T, d *DB, input, result, event string) {
 }
 
 func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "RareNeedle message"}})
@@ -1148,6 +1163,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 }
 
 func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
@@ -1230,6 +1246,7 @@ func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
 }
 
 func TestToolSubstringBuildScansUntilReady(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
@@ -1269,6 +1286,7 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 }
 
 func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -1378,6 +1396,14 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 			pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
 			require.NoError(t, err)
 			assert.False(t, pending)
+
+			require.NoError(t, d.DropToolIndex(ctx))
+			var got string
+			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&got))
+			assert.Equal(t, state, got)
+			var objects int
+			require.NoError(t, d.getReader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`).Scan(&objects))
+			assert.Equal(t, 12, objects)
 		})
 	}
 }
@@ -1619,6 +1645,7 @@ func TestRegexRequiredText(t *testing.T) {
 }
 
 func TestToolSubstringScopedUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	openArchive := func() *DB {
@@ -1700,6 +1727,7 @@ func TestToolSubstringUpgradeRetry(t *testing.T) {
 }
 
 func TestToolSubstringDiscoveryFailureRetries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, err := Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1728,6 +1756,7 @@ func TestToolSubstringDiscoveryFailureRetries(t *testing.T) {
 }
 
 func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -1771,6 +1800,7 @@ func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
 }
 
 func TestSubstringCandidatesLookUpOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
@@ -1810,6 +1840,7 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 }
 
 func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "review agent"}})
@@ -1923,6 +1954,7 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 }
 
 func TestToolSubstringCandidateScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
@@ -1940,12 +1972,31 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 	require.Empty(t, candidates.toolInput.sql)
 }
 
+func TestPrefixedAlternativesLimit(t *testing.T) {
+	re, err := syntax.Parse(`prefix(aa|bb|cc|dd|ee|ff|gg|hh|ii)`, syntax.Perl)
+	require.NoError(t, err)
+	assert.Nil(t, prefixedAlternatives(re.Sub[0], re.Sub[1]))
+}
+
+func TestNestedRegexAlternatives(t *testing.T) {
+	pattern := strings.Repeat("a(", 64) + "b(xx|.)" + strings.Repeat("|.)", 64)
+	assert.Equal(t, [][]RegexText{{{Text: "a"}}}, requiredLiteralGroups(pattern))
+}
+
 func TestRequiredLiteralGroups(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
 		want    [][]RegexText
 	}{
-		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "foo"}, {Text: "alpha"}, {Text: "bar"}}, {{Text: "foo"}, {Text: "zebra"}, {Text: "bar"}}}},
+		{`function.*ENOSPC|funding.*EPIPE`, [][]RegexText{{{Text: "function"}, {Text: "ENOSPC"}}, {{Text: "funding"}, {Text: "EPIPE"}}}},
+		{`.*needle(foo(one|two|three|four|five)|bar(six|seven|eight|nine|ten))`, [][]RegexText{{{Text: "needle"}}}},
+		{`(a1x|b2y|c3z)needle(foo|qux|zap)`, [][]RegexText{{{Text: "a1x"}, {Text: "needle"}}, {{Text: "b2y"}, {Text: "needle"}}, {{Text: "c3z"}, {Text: "needle"}}}},
+		{`zzfive|zzold`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
+		{`zz(five|old)`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
+		{`zzfive|zzold|zzoak`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}, {{Text: "zzoak"}}}},
+		{`zzfive|zzoa[kr]`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzoa"}}}},
+		{`function|funding`, [][]RegexText{{{Text: "function"}}, {{Text: "funding"}}}},
+		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "fooalpha"}, {Text: "bar"}}, {{Text: "foozebra"}, {Text: "bar"}}}},
 		{`(?i)(alpha|beta)`, [][]RegexText{{{Text: "alpha", Fold: true}}, {{Text: "beta", Fold: true}}}},
 		{`foo|.*`, [][]RegexText{nil}},
 		{`(?i)sk|abcdef`, [][]RegexText{nil}},

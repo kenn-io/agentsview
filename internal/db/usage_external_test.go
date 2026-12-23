@@ -9,6 +9,7 @@ import (
 )
 
 func TestUsageGroups(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	conn, err := sql.Open("sqlite3", database.Path())
 	require.NoError(t, err)

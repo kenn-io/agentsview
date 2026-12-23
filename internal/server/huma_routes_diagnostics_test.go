@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiagnosticAppendRoute(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, nil)
 	id := uuid.NewV7().String()
 	body := fmt.Sprintf(`{"id":%q,"source":"worker","message":"launch failed","occurred_at":"2026-01-01T23:55:00Z"}`, id)

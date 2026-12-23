@@ -673,6 +673,9 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
+		if m.Role == "tool" {
+			roleClass, role = "tool", "Tool output"
+		}
 		var contentHTML string
 		content := exportMessageContent(m)
 		if label != "" {
@@ -1144,7 +1147,8 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if m.IsSystem || db.IsGoalContextPrefixed(m.Content, m.Role) ||
+		if m.IsSystem || m.Role == "tool" ||
+			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
 		}
@@ -1210,7 +1214,7 @@ func formatTimestamp(ts string) string {
 	if !ok {
 		return ts
 	}
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
 func formatDateShort(ts *string) string {

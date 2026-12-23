@@ -12,6 +12,7 @@ import (
 
 // Only a source-recorded cwd is verified.
 func TestPendingContentPathEvidence(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	e := &Engine{db: archive, machine: "machine"}
 	cwd := t.TempDir()
@@ -43,6 +44,7 @@ func TestPendingContentPathEvidence(t *testing.T) {
 }
 
 func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
+	t.Parallel()
 	checkout, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))

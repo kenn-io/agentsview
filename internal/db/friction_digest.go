@@ -32,7 +32,6 @@ var ErrFrictionSubjectsChanged = errors.New("friction subjects changed during th
 type FrictionSubject struct {
 	SubjectID, SubjectKind, Machine, FilePath, Agent string
 	IsSubAgent                                       bool
-	AlreadyDigested                                  bool
 	LastActivity                                     time.Time
 	RulesVersion                                     string
 	// SessionVersion is the PostgreSQL row version captured before reading
@@ -56,7 +55,8 @@ type FrictionDigestSubject struct {
 }
 
 // FrictionPatternUpdate is one (fingerprint, subject) contribution to local
-// recurrence counts for a digest date.
+// recurrence counts for a digest date. SubjectID and Ordinal identify the
+// day's latest example, which may come from another subject.
 type FrictionPatternUpdate struct {
 	Fingerprint, Kind, Title, Date, SubjectID string
 	Ordinal                                   *int
@@ -200,7 +200,6 @@ func (db *DB) FrictionSubjectsForDate(
 		}
 		s.SubjectKind = friction.SubjectSession
 		s.IsSubAgent = sub != 0
-		s.AlreadyDigested = digestDate != ""
 		s.Machine = machine
 		if label := labels[machine]; label != "" {
 			s.Machine = label
@@ -340,7 +339,7 @@ func (db *DB) SaveFrictionDigest(
 				kind = excluded.kind,
 				title = excluded.title,
 				occurrence_count = friction_patterns.occurrence_count + excluded.occurrence_count,
-				session_count = friction_patterns.session_count + 1,
+				session_count = friction_patterns.session_count + MIN(excluded.occurrence_count, 1),
 				first_seen_date = MIN(friction_patterns.first_seen_date, excluded.first_seen_date),
 				last_subject_id = CASE WHEN excluded.last_seen_date >= friction_patterns.last_seen_date
 					THEN excluded.last_subject_id ELSE friction_patterns.last_subject_id END,

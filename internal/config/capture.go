@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
@@ -21,8 +22,8 @@ type CaptureConfig struct {
 
 // LoadCapture reads only custom pricing from the normal read-only config
 // location. It does not construct a Config or resolve any archive backend.
-func LoadCapture() (CaptureConfig, error) {
-	data, found, err := readCaptureConfigData()
+func (l Loader) LoadCapture() (CaptureConfig, error) {
+	data, found, err := readCaptureConfigData(l.env)
 	if err != nil || !found {
 		return CaptureConfig{}, err
 	}
@@ -33,16 +34,16 @@ func LoadCapture() (CaptureConfig, error) {
 	return CaptureConfig{CustomModelPricing: customModelPricing}, nil
 }
 
-func readCaptureConfigData() ([]byte, bool, error) {
-	dataDir := dataDirFromEnv()
+func readCaptureConfigData(env environ.Env) ([]byte, bool, error) {
+	dataDir := dataDirFromEnv(env)
 	if dataDir == "" {
-		home, err := os.UserHomeDir()
+		home, err := env.HomeDir()
 		if err != nil {
 			return nil, false, fmt.Errorf("determining home directory: %w", err)
 		}
 		dataDir = filepath.Join(home, ".agentsview")
 	}
-	dataDir, err := pathutil.ExpandHome(dataDir)
+	dataDir, err := pathutil.ExpandHomeIn(env, dataDir)
 	if err != nil {
 		return nil, false, fmt.Errorf("locating capture pricing config: %w", err)
 	}

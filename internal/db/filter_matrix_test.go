@@ -152,8 +152,8 @@ func TestFilterMatrixTermination(t *testing.T) {
 			}
 			flagged := "s.termination_status IN ('tool_call_pending', 'truncated')"
 			active := activity + " > " + ph
-			stale := "(" + activity + " > " + ph + " AND " + activity + " <= " + ph + " AND " + flagged + ")"
-			unclean := "(" + activity + " <= " + ph + " AND " + flagged + ")"
+			stale := "(" + active + " AND NOT (" + active + ") AND " + flagged + ")"
+			unclean := "(NOT (" + active + ") AND " + flagged + ")"
 			for _, c := range []struct {
 				status, sql string
 				cutoffs     []time.Duration

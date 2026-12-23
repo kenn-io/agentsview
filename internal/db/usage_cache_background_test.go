@@ -18,6 +18,7 @@ import (
 )
 
 func TestUsageCacheBackfillNewestFirstAndResumesInstalledCoverage(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, fixture := range []struct {
 		id, timestamp string
@@ -73,6 +74,7 @@ func TestUsageCacheBackfillNewestFirstAndResumesInstalledCoverage(t *testing.T) 
 // facts its read snapshot saw, and the next request refills the session that
 // changed. The observable outcome, an exact answer afterwards, is unchanged.
 func TestUsageCacheBackfillPicksUpSourceChangedDuringPass(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "moving-backfill", "project", func(session *Session) {
@@ -208,6 +210,7 @@ func seedUsageBatchSessions(t *testing.T, database *DB, count int, base time.Tim
 }
 
 func TestUsageCacheBackfillBatchesNewestSessionsFirst(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageBatchSessions(t, database, usageCacheBackfillBatchSize+1,
 		time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
@@ -244,6 +247,7 @@ func TestUsageCacheBackfillBatchesNewestSessionsFirst(t *testing.T) {
 }
 
 func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T10:00:00Z"
 	insertSession(t, database, "recent-zone", "project", func(session *Session) {
@@ -292,6 +296,7 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 }
 
 func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "active", "project")
 	started := make(chan struct{})
@@ -320,6 +325,7 @@ func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
 }
 
 func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "deleted", "project", func(session *Session) {
 		session.StartedAt = Ptr("2026-08-10T10:00:00Z")
@@ -348,6 +354,7 @@ func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 }
 
 func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "deleted-during-rollup", "project", func(session *Session) {
 		session.StartedAt = Ptr("2026-08-10T10:00:00Z")
@@ -385,6 +392,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 }
 
 func TestUsageMatchingCountDiscoversWritesAfterCompletedBackfill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -405,6 +413,7 @@ func TestUsageMatchingCountDiscoversWritesAfterCompletedBackfill(t *testing.T) {
 }
 
 func TestUsageCacheIncrementalVacuumThreshold(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -430,6 +439,7 @@ func TestUsageCacheIncrementalVacuumThreshold(t *testing.T) {
 }
 
 func TestUsageCacheBackfillStopJoinsWorker(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -448,6 +458,7 @@ func TestUsageCacheBackfillStopJoinsWorker(t *testing.T) {
 }
 
 func TestCloseConnectionsStopsUsageCacheBackfill(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -488,6 +499,7 @@ func TestCloseConnectionsStopsUsageCacheBackfill(t *testing.T) {
 }
 
 func TestUsageCacheBackfillRebuildsRollupsInvalidatedByLaterBatches(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	messages := make([]Message, 0, usageCacheBackfillBatchSize+1)
@@ -539,6 +551,7 @@ func TestUsageCacheBackfillRebuildsRollupsInvalidatedByLaterBatches(t *testing.T
 }
 
 func TestReopenRestartsUsageBackfillOnlyWhenPreviouslyStarted(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.Reopen())
 	database.usageBackfillMu.Lock()
@@ -576,7 +589,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			database := testDB(t)
-			const sessionCount = 5*usageCacheBackfillBatchSize + 1
+			sessionCount := 5*usageCacheBackfillBatchSize + 1
 			const refreshedPrice = int64(2_000_000)
 			const costPerSession = refreshedPrice / 1_000_000 // Each seeded session has one input token.
 			seedUsageBatchSessions(t, database, sessionCount,
@@ -635,7 +648,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 			}})
 			openGate()
 			require.NoError(t, err)
-			assert.Equal(t, sessionCount*costPerSession, daily.Totals.TotalCost.Microdollars)
+			assert.Equal(t, int64(sessionCount)*costPerSession, daily.Totals.TotalCost.Microdollars)
 			require.NoError(t, database.WaitUsageCacheBackfill(ctx))
 			var rows, stale int
 			require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT count(*),
@@ -648,7 +661,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 	t.Run("commit-during-final-recheck", func(t *testing.T) {
 		database := testDB(t)
-		const sessionCount = usageCacheBackfillBatchSize + 1
+		sessionCount := usageCacheBackfillBatchSize + 1
 		base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 		newest := fmt.Sprintf("batch-%03d", usageCacheBackfillBatchSize)
 		messages := make([]Message, 0, sessionCount)
@@ -706,7 +719,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 	t.Run("commit-during-last-batch", func(t *testing.T) {
 		database := testDB(t)
-		const sessionCount = usageCacheBackfillBatchSize + 1
+		sessionCount := usageCacheBackfillBatchSize + 1
 		seedUsageBatchSessions(t, database, sessionCount,
 			time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
 		setUsageModelPrice(t, database, "model", 1_000_000)
@@ -742,6 +755,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 }
 
 func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "rewarm", "project", func(session *Session) {
@@ -803,6 +817,7 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 }
 
 func TestUsagePricingDigestChangesWithCommittedPricing(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	before, err := database.UsagePricingDigest(t.Context())
 	require.NoError(t, err)
@@ -818,6 +833,7 @@ func TestUsagePricingDigestChangesWithCommittedPricing(t *testing.T) {
 }
 
 func TestUsageBackfillJournalCapture(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"one", "two", "three"} {
 		insertSession(t, database, id, "project")
@@ -920,6 +936,7 @@ func TestUsageBackfillCaptureStopsAfterFirstPendingSession(t *testing.T) {
 }
 
 func TestUsageBackfillCaptureExternalSource(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "rollup-race", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 	id, err := database.GetDatabaseID(t.Context())
@@ -965,6 +982,7 @@ func runCapturedUsageBackfill(t *testing.T, database *DB, snapshot usageQuerySna
 }
 
 func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"one", "two"} {
 		insertSession(t, database, id, "project", func(session *Session) {

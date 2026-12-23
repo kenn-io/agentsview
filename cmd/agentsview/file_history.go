@@ -67,6 +67,16 @@ func newFileCommand() *cobra.Command {
 			return err
 		}
 		base := browserURL(cfg)
+		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		}
+		if rt != nil {
+			base = rt.BrowserURL
+			if base == "" {
+				base = urlFromDaemonRuntime(rt)
+			}
+		}
 		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)

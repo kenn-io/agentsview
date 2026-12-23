@@ -25,6 +25,7 @@ import (
 )
 
 func TestFrictionRunLineSkipped(t *testing.T) {
+	t.Parallel()
 	line, err := frictionRunLine(frictionRunReport{
 		Date: "2026-09-15", Written: true,
 		Summary: []byte(`{"sessions_scanned":1,"sessions_skipped":2}`),
@@ -281,6 +282,7 @@ func TestFrictionRunThroughDaemon(t *testing.T) {
 }
 
 func TestFrictionFindingsRetryColumn(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	require.NoError(t, printFrictionFindings(&out, &service.FrictionFindingPage{Findings: []service.FrictionFindingView{
 		{SessionID: "linked", MessageOrdinal: new(3), Retry: &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}},

@@ -45,6 +45,26 @@ func TestOperationBodyFileChangeContainingPatch(t *testing.T) {
 func TestOperationLiteralsKeepTextJSONLeavesAlone(t *testing.T) {
 	literals := []RegexText{{Text: "plain-text_1"}, {Text: `say "hi"`}, {Text: `C:\dir`}, {Text: "a/b"}, {Text: "<tag>"}, {Text: "tab\tstop"}, {Text: "café"}, {Text: "Folded", Fold: true}}
 	got := OperationLiterals(ContentSearchFilter{Operation: "write"}, literals)
-	assert.Equal(t, []RegexText{{Text: "plain-text_1"}, {Text: "say "}, {Text: "dir"}, {Text: "tag"}, {Text: "tab"}, {Text: "stop"}, {Text: "caf"}, {Text: "Folded", Fold: true}}, got)
+	assert.Equal(t, []RegexText{{Text: "plain-text_1", Decoded: true}, {Text: "say ", Decoded: true}, {Text: "dir", Decoded: true}, {Text: "tag", Decoded: true}, {Text: "tab", Decoded: true}, {Text: "stop", Decoded: true}, {Text: "caf", Decoded: true}, {Text: "Folded", Fold: true, Decoded: true}}, got)
 	assert.Equal(t, literals, OperationLiterals(ContentSearchFilter{}, literals))
+}
+
+func TestOperationSearchFindsEscapedTextThroughIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSession(t, d, "escaped", "proj", func(s *Session) { s.UserMessageCount = 2 })
+	calls := []ToolCall{{ToolName: "Write", Category: "Write", InputJSON: `{"content":"\u006eeedle"}`, FilePath: "escaped.txt"}}
+	for range 8 { // Enough other rows that search reads the index's candidates.
+		calls = append(calls, ToolCall{ToolName: "Write", Category: "Write", InputJSON: `{"content":"other"}`})
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "escaped", []Message{{SessionID: "escaped", Role: "assistant", HasToolUse: true, ToolCalls: calls}}))
+
+	f := ContentSearchFilter{Pattern: "needle", Operation: "write", Sources: []string{"tool_input"}, Limit: 10}
+	candidates, err := testSubstringCandidates(t, d, t.Context(), f, []string{f.Pattern})
+	require.NoError(t, err)
+	require.NotEmpty(t, candidates.toolInput.sql, "the index must narrow this search")
+	page, err := d.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "escaped.txt", page.Matches[0].FilePath)
 }

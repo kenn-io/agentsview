@@ -46,7 +46,7 @@ func (s *Analytics) GetAnalyticsVelocity(
 
 	var velocities map[string]db.SessionVelocity
 	if strings.TrimSpace(f.Model) != "" {
-		scope, err := s.ResolveMessageScope(ctx, sessionIDs, f, false)
+		scope, err := s.readMessageScope(ctx, sessionIDs, f, false, ClickHouseVelocityCharsSQL)
 		if err != nil {
 			return db.VelocityResponse{}, err
 		}

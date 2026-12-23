@@ -54,6 +54,7 @@ func TestIncompleteDiscoveryScopesRequireCompleteFailureCoverage(t *testing.T) {
 }
 
 func TestStreamDirectoryTreeContinuesAfterUnreadableSubtree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	nested := filepath.Join(root, "a-nested")
 	require.NoError(t, os.Mkdir(nested, 0o755))
@@ -91,6 +92,7 @@ func TestStreamDirectoryTreeContinuesAfterUnreadableSubtree(t *testing.T) {
 }
 
 func TestStreamDirectoryTreeYieldErrorAbortsImmediately(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"a.jsonl", "b.jsonl"} {
 		require.NoError(t, os.WriteFile(
@@ -112,6 +114,7 @@ func TestStreamDirectoryTreeYieldErrorAbortsImmediately(t *testing.T) {
 }
 
 func TestStreamDirectoryEntriesBoundsUnderlyingReadBatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := range 300 {
 		path := filepath.Join(dir, fmt.Sprintf("entry-%03d", i))
@@ -136,6 +139,7 @@ func TestStreamDirectoryEntriesBoundsUnderlyingReadBatch(t *testing.T) {
 }
 
 func TestStreamDirectoryEntriesStopsAfterMidTraversalCancellation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := range streamingDirectoryBatchSize * 3 {
 		path := filepath.Join(dir, fmt.Sprintf("entry-%03d", i))
@@ -157,6 +161,7 @@ func TestStreamDirectoryEntriesStopsAfterMidTraversalCancellation(t *testing.T) 
 }
 
 func TestStreamDirectoryEntriesRejectsReplacementWhilePaused(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(dir, 0o700))
 	for _, name := range []string{"a.jsonl", "b.jsonl"} {

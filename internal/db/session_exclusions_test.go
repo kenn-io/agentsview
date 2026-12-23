@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionExclusionCounts(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSessionExclusions(t, d)
 	dbtest.AssertSessionExclusionCounts(t, d)

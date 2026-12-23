@@ -10,6 +10,7 @@ import (
 )
 
 func TestEditDiffFileHistory(t *testing.T) {
+	t.Parallel()
 	patch := "*** Begin Patch\n*** Update File: a\n+only a\n*** Update File: b\n+only b\n*** End Patch"
 	assert.Equal(t, "*** Update File: b\n+only b", EditDiff("apply_patch", patch, "b", secrets.Redact, 200))
 	data, err := json.Marshal(map[string]string{"patch": patch})

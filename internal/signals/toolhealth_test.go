@@ -8,6 +8,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProviderCallsKeepsPatchResult(t *testing.T) {
+	calls := []ToolCallRow{
+		{ToolName: "apply_patch", ToolUseID: "local"},
+		{ToolName: "apply_patch", ToolUseID: "local", ResultContent: "failed"},
+		{ToolName: "apply_patch", ToolUseID: "full", ResultContent: "FAILED"},
+		{ToolName: "apply_patch", ToolUseID: "full"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", EventStatus: "completed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#2", EventStatus: "error"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#12", EventStatus: "completed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", MessageOrdinal: 1},
+	}
+	assert.Equal(t, []ToolCallRow{calls[1], calls[2], calls[5], calls[7]}, ProviderCalls(calls))
+}
+
 func TestComputeToolHealth_NoCalls(t *testing.T) {
 	got := ComputeToolHealth(nil)
 	assert.Equal(t, ToolHealthSignals{}, got)
@@ -672,6 +686,24 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 			}
 			b.StopTimer()
 			require.False(b, anyUnknown)
+		})
+	}
+}
+
+func TestOpenCodeMultiFilePatchHealth(t *testing.T) {
+	for _, status := range []string{"completed", "error"} {
+		t.Run(status, func(t *testing.T) {
+			call := ToolCallRow{ToolName: "patch", ToolUseID: "call_a", EventStatus: status}
+			calls := []ToolCallRow{call, call}
+			assert.Len(t, ProviderCalls(calls), 1)
+			got := ComputeToolHealth(calls)
+			assert.Zero(t, got.RetryCount)
+			want := 0
+			if status == "error" {
+				want = 1
+			}
+			assert.Equal(t, want, got.FailureSignalCount)
+			assert.Equal(t, want, got.ConsecutiveFailureMax)
 		})
 	}
 }

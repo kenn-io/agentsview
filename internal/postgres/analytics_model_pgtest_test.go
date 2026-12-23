@@ -1058,6 +1058,23 @@ func TestStoreGetAnalyticsVelocityGeminiApps(t *testing.T) {
 	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50)
 }
 
+func TestStoreGetAnalyticsVelocityTurnCycleSkipsToolOutput(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, started_at, ended_at, message_count) VALUES
+		('attached', 'test-machine', 'alpha', 'claude', '2024-06-01T09:00:00Z', '2024-06-01T09:01:00Z', 3);
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length, is_system) VALUES
+		('attached', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('attached', 1, 'tool', 'file', '2024-06-01T09:00:00Z', 4, FALSE),
+		('attached', 2, 'assistant', 'a', '2024-06-01T09:01:00Z', 1, FALSE)`)
+	require.NoError(t, err)
+	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, resp.Overall.TurnCycleSec.P50)
+}
+
 func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 	t *testing.T,
 ) {
@@ -1086,8 +1103,8 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 			 '2024-06-01T09:00:10Z'::timestamptz, 20, FALSE, 'claude-3-5-sonnet'),
 			('velocity-model-rows-001', 2, 'user', 'gpt q',
 			 '2024-06-01T09:10:00Z'::timestamptz, 5, FALSE, ''),
-			('velocity-model-rows-001', 3, 'assistant', 'reply',
-			 '2024-06-01T09:11:00Z'::timestamptz, 5, FALSE, 'gpt-4o')`)
+			('velocity-model-rows-001', 3, 'assistant', 'こんにちは',
+			 '2024-06-01T09:11:00Z'::timestamptz, 15, FALSE, 'gpt-4o')`)
 	require.NoError(t, err, "insert messages")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO tool_calls (
