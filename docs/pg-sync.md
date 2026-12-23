@@ -267,9 +267,10 @@ push to every configured target in sequence. `--all --watch` is rejected.
 1. Runs a local sync to pick up any new or modified session files.
 1. Compares local sessions against the PostgreSQL watermark to find what changed
    since the last push.
-1. Upserts sessions, messages, tool calls, and (as of 0.30.0)
-   [curation metadata](#curation-metadata) in batches of 50.
+1. Upserts sessions, messages, and tool calls in batches of 50.
 1. Advances the watermark timestamp on success.
+1. Adds local stars and pins it hasn't added before, even when no transcript
+   changed. See [Curation Metadata](#curation-metadata).
 
 Incremental pushes use a two-layer fingerprint to skip unchanged sessions.
 First, session metadata and local dependency fingerprints identify candidates.
@@ -427,15 +428,28 @@ watermark. Later pushes with the same filter set use the scoped watermark.
 
 #### Curation Metadata
 
-As of 0.30.0, `pg push` also syncs two pieces of per-user curation state
-alongside session content:
+After sending sessions, `pg push` adds each local star and pin, including the
+pin's note, to PostgreSQL once. It does this even when no transcript changed, but
+only for sessions this archive owns there. They are stored in two tables:
 
 | PostgreSQL table   | What it holds                                                                                     |
 | ------------------ | ------------------------------------------------------------------------------------------------- |
 | `starred_sessions` | One row per starred session: `session_id`, `created_at`                                           |
 | `pinned_messages`  | One row per pin: `id`, `session_id`, `message_id`, `ordinal`, `source_uuid`, `note`, `created_at` |
 
-Stars are keyed by session ID and overwrite cleanly across machines. Pins are
+Adding stars and pins never edits or removes ones already on the dashboard:
+
+- A star or pin you remove on the dashboard stays removed, and a note you edit
+  there stays edited, even after `--full`.
+- Removing a star or pin locally, or changing its note, after it was pushed isn't
+  sent. Make the same change on the dashboard.
+- If a session is deleted from PostgreSQL and pushed again, its local stars and
+  pins are added again.
+
+A pin is added only once its message in PostgreSQL matches the local one. Until
+then, each push tries again.
+
+Stars are keyed by session ID. When a push rewrites a transcript, pins are
 reconciled by `source_uuid`, a stable identifier derived from the underlying
 message, so a pin survives a re-parse that shifts message ordinals. Without
 this, pins would silently drift to the wrong message after any session resync.
@@ -446,10 +460,10 @@ message's role, text, and occurrence rank still match. If the message cannot be
 matched, the push drops the pin and note. SQLite's Trash copy does not hold
 them.
 
-The same `pg push` run populates curation tables; no separate command or flag is
-required. [`agentsview secrets`](/docs/commands/#agentsview-secrets) findings
-also push through this codepath with the same parity guarantees as session
-content (`secret_findings` table, per-session `secret_leak_count`, and the
+No separate command or flag is required.
+[`agentsview secrets`](/docs/commands/#agentsview-secrets) findings also push
+with the same parity guarantees as session content (`secret_findings` table,
+per-session `secret_leak_count`, and the
 [`has-secret`](/docs/session-api/#agentsview-session-list) list filter).
 
 #### Vector push
