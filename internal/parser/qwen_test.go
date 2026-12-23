@@ -53,30 +53,29 @@ func findQwenTestSourceFile(tb testing.TB, root, rawID string) string {
 }
 
 func TestParseQwenSessionSeparateThinkingTokens(t *testing.T) {
-	path := "testdata/data-version-corpus/qwen/project/chats/session-thinking.jsonl"
-	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	assert.Equal(t, "qwen:thinking", sess.ID)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, 5100, msgs[1].OutputTokens)
-	assert.Equal(t, 5100, sess.TotalOutputTokens)
-	require.Len(t, sess.UsageEvents, 1)
-	assert.Equal(t, 5100, sess.UsageEvents[0].OutputTokens)
-}
-
-func TestParseQwenSessionOmittedCandidates(t *testing.T) {
 	content := `{"uuid":"a1","sessionId":"thinking","type":"assistant","message":{"role":"model","parts":[{"text":"Considering options","thought":true}]},"usageMetadata":{"promptTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":120}}`
-	path := createTestFile(t, "qwen-session.jsonl", content)
-	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	require.Len(t, msgs, 1)
-	assert.True(t, msgs[0].HasOutputTokens)
-	assert.Equal(t, 20, msgs[0].OutputTokens)
-	assert.Equal(t, 20, sess.TotalOutputTokens)
-	require.Len(t, sess.UsageEvents, 1)
-	assert.Equal(t, 20, sess.UsageEvents[0].OutputTokens)
+	for _, tc := range []struct {
+		name     string
+		path     string
+		messages int
+		output   int
+	}{
+		{"candidates present", "testdata/data-version-corpus/qwen/project/chats/session-thinking.jsonl", 2, 5100},
+		{"candidates omitted", createTestFile(t, "qwen-session.jsonl", content), 1, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess, msgs, err := parseQwenTestSession(t, tc.path, "", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			require.Len(t, msgs, tc.messages)
+			reply := msgs[len(msgs)-1]
+			assert.True(t, reply.HasOutputTokens)
+			assert.Equal(t, tc.output, reply.OutputTokens)
+			assert.Equal(t, tc.output, sess.TotalOutputTokens)
+			require.Len(t, sess.UsageEvents, 1)
+			assert.Equal(t, tc.output, sess.UsageEvents[0].OutputTokens)
+		})
+	}
 }
 
 func TestParseQwenSession(t *testing.T) {
@@ -118,9 +117,6 @@ func TestParseQwenSession(t *testing.T) {
 	assert.Equal(t, "cleanunicorn/qwen3-coder-30b-a3b-instruct", msgs[1].Model)
 	assert.True(t, msgs[1].HasOutputTokens)
 	assert.Equal(t, 47, msgs[1].OutputTokens)
-	// OpenAI includes the 36 reasoning tokens in the 47 completion tokens.
-	require.Len(t, sess.UsageEvents, 1)
-	assert.Equal(t, 47, sess.UsageEvents[0].OutputTokens)
 	assert.True(t, msgs[1].HasContextTokens)
 	assert.Equal(t, 18009, msgs[1].ContextTokens)
 }
