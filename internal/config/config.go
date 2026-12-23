@@ -27,8 +27,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	tomlparser "github.com/creachadair/tomledit/parser"
-	"github.com/creachadair/tomledit/scanner"
 	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/environ"
@@ -3006,12 +3004,14 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 }
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
+	if _, present := existing[key]; present {
+		existing[key] = value
+		return c.writeConfigMap(existing)
+	}
+
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config: %w", err)
-	}
-	if data == nil {
-		data = []byte{}
 	}
 	var buf bytes.Buffer
 	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
@@ -3022,53 +3022,10 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 		}
 	}
 
-	if current, present := existing[key]; present {
-		if current != "" {
-			return fmt.Errorf("expected an empty string for %q", key)
-		}
-		span, err := rootSecretSpan(data, key)
-		if err != nil {
-			return err
-		}
-		buf.Write(data[:span.Pos])
-		buf.WriteString(strconv.Quote(value))
-		data = data[span.End:]
-	} else {
-		fmt.Fprintf(&buf, "%s = %q\n", key, value)
-	}
+	// Insert before any table, keeping the original TOML and its comments intact.
+	fmt.Fprintf(&buf, "%s = %q\n", key, value)
 	buf.Write(data)
 	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
-}
-
-// Scan the original bytes because formatting a parsed document changes whitespace.
-func rootSecretSpan(data []byte, key string) (scanner.Span, error) {
-	s := scanner.New(bytes.NewReader(data))
-	start, depth := 0, 0
-scan:
-	for s.Next() == nil {
-		switch s.Token() {
-		case scanner.Newline, scanner.Comment:
-			start = s.Span().End
-		case scanner.LBracket, scanner.LInline:
-			if depth == 0 && len(bytes.TrimSpace(data[start:s.Span().Pos])) == 0 {
-				break scan // First table header ends the root section.
-			}
-			depth++
-		case scanner.RBracket, scanner.RInline:
-			depth--
-		case scanner.Equal:
-			if depth != 0 {
-				continue
-			}
-			name, err := tomlparser.ParseKey(string(data[start:s.Span().Pos]))
-			if err == nil && name.Equals(tomlparser.Key{key}) && s.Next() == nil {
-				return s.Span(), nil
-			}
-		default:
-			continue
-		}
-	}
-	return scanner.Span{}, fmt.Errorf("cannot locate root config value for %q", key)
 }
 
 // writeConfigMap encodes a map as TOML and writes it to the

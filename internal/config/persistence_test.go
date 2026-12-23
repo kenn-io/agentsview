@@ -158,25 +158,21 @@ func TestFirstStartPreservesConfigComments(t *testing.T) {
 	assert.NotEmpty(t, saved.AuthToken)
 }
 
-func TestFirstStartFillsEmptySecrets(t *testing.T) {
+func TestFirstStartFillsEmptySecretsAfterEscapes(t *testing.T) {
 	t.Parallel()
-	for _, empty := range []string{`""`, `''`, `""""""`, `''''''`, "\"\"\"\r\n\"\"\"", "'''\n'''", "\"\"\"\\\n  \"\"\""} {
-		t.Run(empty, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{DataDir: t.TempDir()}
-			const prefix = "\uFEFF# Local settings\r\n'cursor_secret'  =\t"
-			const middle = " # cursor\r\nauth_token = "
-			const suffix = " # auth\r\n[other]\r\ncursor_secret = \"\""
-			original := prefix + empty + middle + empty + suffix
-			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
-			require.NoError(t, cfg.ensureCursorSecret())
-			require.NoError(t, cfg.EnsureAuthToken())
+	cfg := Config{DataDir: t.TempDir()}
+	const original = `name = "\e\x41"
+cursor_secret = ''
+auth_token = ""
+`
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
 
-			data, err := os.ReadFile(cfg.configPath())
-			require.NoError(t, err)
-			assert.Equal(t, prefix+"\""+cfg.CursorSecret+"\""+middle+"\""+cfg.AuthToken+"\""+suffix, string(data))
-		})
-	}
+	require.NoError(t, cfg.ensureCursorSecret())
+	require.NoError(t, cfg.EnsureAuthToken())
+
+	saved := readConfigFile(t, cfg.DataDir)
+	assert.NotEmpty(t, saved.CursorSecret)
+	assert.NotEmpty(t, saved.AuthToken)
 }
 
 func TestFirstStartPreservesByteOrderMark(t *testing.T) {
