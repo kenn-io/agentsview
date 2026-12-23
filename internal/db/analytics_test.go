@@ -5790,3 +5790,25 @@ func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
 		})
 	}
 }
+
+func TestVelocityCodeBuddyIncludesThinking(t *testing.T) {
+	d := testDB(t)
+	const id = "origin~codebuddy:demo"
+	insertSession(t, d, id, "proj", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.EndedAt = new("2024-06-01T09:01:00Z")
+		s.MessageCount = 2
+		s.Agent = "codebuddy"
+	})
+	insertMessages(t, d,
+		Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+		Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: "晴天", ThinkingText: "考", ContentLength: 9},
+	)
+	for _, model := range []string{"", "gpt"} {
+		f := baseFilter()
+		f.Model = model
+		v, err := d.GetAnalyticsVelocity(t.Context(), f)
+		require.NoError(t, err)
+		assert.Equal(t, 3.0, v.Overall.CharsPerActiveMin)
+	}
+}

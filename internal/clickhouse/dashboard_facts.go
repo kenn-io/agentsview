@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -16,7 +18,7 @@ import (
 // at this version and scan messages for the rest, so a row from an older
 // writer stays correct. Bump it when a fact's definition changes; the next
 // push from each archive then republishes every session.
-const dashboardFactsVersion = 1
+const dashboardFactsVersion = 2
 
 // chFactsKnown selects sessions rows whose dashboard facts are current.
 var chFactsKnown = "dashboard_facts_version = " + strconv.Itoa(dashboardFactsVersion)
@@ -66,10 +68,16 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 			f.thinkingMessages++
 		}
 		f.toolCalls += len(m.ToolCalls)
-		if slices.Contains(hooks, m.SourceSubtype) {
+		if slices.Contains(hooks, m.SourceSubtype) || (m.Role == "assistant" && m.IsSystem && m.ContentLength == 0) {
 			continue
 		}
 		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
+		if m.Role == "assistant" {
+			timing.ContentLength = utf8.RuneCountInString(m.Content)
+			if strings.HasPrefix(m.SessionID, "codebuddy:") || strings.Contains(m.SessionID, "~codebuddy:") {
+				timing.ContentLength += utf8.RuneCountInString(m.ThinkingText)
+			}
+		}
 		if t := timeValue(m.Timestamp); t != nil {
 			timing.Time, timing.Valid = storedDateTime64(*t), true
 		}

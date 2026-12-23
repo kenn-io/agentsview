@@ -260,7 +260,7 @@ func (db *DB) fillDashboardParts(ctx context.Context, f AnalyticsFilter, ids []s
 }
 
 func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), `+velocityCharsSQL+` FROM messages WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), `+VelocityCharsSQL+` FROM messages INDEXED BY idx_messages_velocity WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
 	if err != nil {
 		return err
 	}

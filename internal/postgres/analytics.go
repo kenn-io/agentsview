@@ -1984,10 +1984,10 @@ func (s *Store) queryVelocityMsgs(
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
 	q := `SELECT session_id, ordinal, role,
-		timestamp,
-		content_length
+		timestamp, ` + db.VelocityCharsSQL + `
 		FROM messages
 		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -2044,7 +2044,7 @@ func (s *Store) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := s.readMessageScope(ctx, sessionIDs, f, false, db.VelocityCharsSQL)
 	if err != nil {
 		return nil, err
 	}

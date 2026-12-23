@@ -90,9 +90,11 @@ func analyticsScopeSQL(ph string, includeContent bool, projection scopeProjectio
 	}
 
 	fields := "has_thinking, has_tool_use, COALESCE(timestamp, ''), output_tokens, has_output_tokens, content_length, " + contentExpr
+	table := "messages"
 	switch projection {
 	case scopeVelocity:
-		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, " + velocityCharsSQL + ", ''"
+		table += " INDEXED BY idx_messages_velocity"
+		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, " + VelocityCharsSQL + ", ''"
 	case scopeDuration:
 		// Keep the duration scan covered by idx_messages_velocity.
 		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, content_length, ''"
@@ -100,7 +102,7 @@ func analyticsScopeSQL(ph string, includeContent bool, projection scopeProjectio
 	return `
 			SELECT session_id, ordinal, role, source_subtype, is_system, model,
 				` + fields + `
-			FROM messages
+			FROM ` + table + `
 			WHERE session_id IN ` + ph + `
 			ORDER BY session_id, ordinal`
 }

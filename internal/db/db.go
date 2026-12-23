@@ -4960,7 +4960,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype",
+	"model", "is_system", "source_subtype", "has_thinking",
 }
 
 var usageSessionCoveringIndexColumns = []string{
@@ -5585,7 +5585,11 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	if needed {
 		return true, nil
 	}
-	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err := indexHasColumns(ctx, w, "idx_messages_velocity", messageVelocityIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}

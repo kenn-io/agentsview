@@ -3446,8 +3446,11 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
-// Importers may store byte lengths. SQLite length counts Unicode code points.
-const velocityCharsSQL = "CASE WHEN role = 'assistant' THEN length(content) ELSE content_length END"
+// CodeBuddy includes separate thinking text in its assistant output.
+// Use the same expression for index maintenance and report reads.
+const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN length(content) +
+	CASE WHEN substr(session_id, 1, 10) = 'codebuddy:' OR session_id LIKE '%~codebuddy:%' THEN length(thinking_text) ELSE 0 END
+	ELSE content_length END`
 
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
@@ -3466,8 +3469,8 @@ func (db *DB) queryVelocityMsgs(
 	// crashing the analytics endpoint. This matches the NULL-safe
 	// PostgreSQL and ClickHouse velocity twins.
 	query := `SELECT session_id, ordinal, role,
-		COALESCE(timestamp, ''), ` + velocityCharsSQL + `
-		FROM messages
+		COALESCE(timestamp, ''), ` + VelocityCharsSQL + `
+		FROM messages INDEXED BY idx_messages_velocity
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`

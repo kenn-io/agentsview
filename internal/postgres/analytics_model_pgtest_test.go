@@ -1086,8 +1086,8 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 			 '2024-06-01T09:00:10Z'::timestamptz, 20, FALSE, 'claude-3-5-sonnet'),
 			('velocity-model-rows-001', 2, 'user', 'gpt q',
 			 '2024-06-01T09:10:00Z'::timestamptz, 5, FALSE, ''),
-			('velocity-model-rows-001', 3, 'assistant', 'reply',
-			 '2024-06-01T09:11:00Z'::timestamptz, 5, FALSE, 'gpt-4o')`)
+			('velocity-model-rows-001', 3, 'assistant', 'こんにちは',
+			 '2024-06-01T09:11:00Z'::timestamptz, 15, FALSE, 'gpt-4o')`)
 	require.NoError(t, err, "insert messages")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO tool_calls (
