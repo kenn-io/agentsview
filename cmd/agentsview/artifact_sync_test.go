@@ -646,13 +646,11 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 
 func TestRunArtifactFolderSyncExplainsNonemptyTarget(t *testing.T) {
 	dataDir := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	database := newTestDB(t)
 	target := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(target, ".stfolder"), 0o700))
 
-	_, err = runArtifactFolderSync(t.Context(), config.Config{DataDir: dataDir}, database, SyncConfig{Target: target})
+	_, err := runArtifactFolderSync(t.Context(), config.Config{DataDir: dataDir}, database, SyncConfig{Target: target})
 	require.ErrorContains(t, err, "must be empty")
 	assert.ErrorContains(t, err, `".stfolder"`)
 	assert.ErrorContains(t, err, "if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder")
@@ -664,14 +662,18 @@ func TestRunDaemonArtifactExchangeTargetErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		status     int
+		header     string
 		body, want string
 	}{
-		{"nonempty", http.StatusUnprocessableEntity, message, message},
-		{"empty response", http.StatusUnprocessableEntity, "", "daemon artifact exchange failed"},
-		{"invalid request", http.StatusBadRequest, "invalid artifact exchange request", "daemon artifact exchange failed"},
+		{"nonempty", http.StatusBadRequest, "target-not-empty", message, message},
+		{"invalid request", http.StatusBadRequest, "", "invalid artifact exchange request", "daemon artifact exchange failed"},
+		{"wrong status", http.StatusBadGateway, "target-not-empty", "private details", "daemon artifact exchange failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("X-Agentsview-Error", tc.header)
+				}
 				http.Error(w, tc.body, tc.status)
 			}))
 			t.Cleanup(ts.Close)

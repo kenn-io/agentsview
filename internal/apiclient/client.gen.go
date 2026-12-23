@@ -8370,10 +8370,6 @@ func (c *Client) PostAPIV1ArtifactsExchangeWithResponse(ctx context.Context, opt
 		v := PostAPIV1ArtifactsExchangeErrorResponseText413(resp.Content)
 		out.Text413 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	case 422:
-		v := PostAPIV1ArtifactsExchangeErrorResponseText422(resp.Content)
-		out.Text422 = &v
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 426:
 		v := PostAPIV1ArtifactsExchangeErrorResponseText426(resp.Content)
 		out.Text426 = &v
@@ -28566,8 +28562,6 @@ type PostAPIV1ArtifactsExchangeErrorResponseText405 string
 
 type PostAPIV1ArtifactsExchangeErrorResponseText413 string
 
-type PostAPIV1ArtifactsExchangeErrorResponseText422 string
-
 type PostAPIV1ArtifactsExchangeErrorResponseText426 string
 
 type PostAPIV1ArtifactsExchangeErrorResponseText500 string
@@ -30641,7 +30635,6 @@ type PostAPIV1ArtifactsExchangeResp struct {
 	Text404      *PostAPIV1ArtifactsExchangeErrorResponseText404
 	Text405      *PostAPIV1ArtifactsExchangeErrorResponseText405
 	Text413      *PostAPIV1ArtifactsExchangeErrorResponseText413
-	Text422      *PostAPIV1ArtifactsExchangeErrorResponseText422
 	Text426      *PostAPIV1ArtifactsExchangeErrorResponseText426
 	Text500      *PostAPIV1ArtifactsExchangeErrorResponseText500
 	Text501      *PostAPIV1ArtifactsExchangeErrorResponseText501

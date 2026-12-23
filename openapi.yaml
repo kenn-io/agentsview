@@ -13421,12 +13421,6 @@ paths:
               schema:
                 type: string
           description: Request failed
-        "422":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Request failed
         "426":
           content:
             text/plain:

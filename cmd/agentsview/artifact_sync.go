@@ -175,10 +175,10 @@ func runDaemonArtifactExchange(
 		return artifact.SyncResult{}, &daemonArtifactExchangeError{cause: err}
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusUnprocessableEntity {
+	if response.StatusCode == http.StatusBadRequest && response.Header.Get("X-Agentsview-Error") == "target-not-empty" {
 		body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
-		if message := strings.TrimSpace(string(body)); err == nil && message != "" {
-			return artifact.SyncResult{}, errors.New(message)
+		if err == nil {
+			return artifact.SyncResult{}, errors.New(strings.TrimSpace(string(body)))
 		}
 	}
 	if response.StatusCode != http.StatusOK {

@@ -359,6 +359,7 @@ func TestArtifactExchangeExplainsNonemptyTarget(t *testing.T) {
 		return artifact.SyncResult{}, fmt.Errorf("private path: %w", targetErr)
 	})
 	rec := serveArtifactExchange(t, srv, "127.0.0.1:43125", artifactExchangeBody(t, t.TempDir(), false))
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "target-not-empty", rec.Header().Get("X-Agentsview-Error"))
 	assert.Equal(t, targetErr.Error()+"\n", rec.Body.String())
 }
