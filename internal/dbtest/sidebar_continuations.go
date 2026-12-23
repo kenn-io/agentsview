@@ -39,7 +39,8 @@ func SeedSidebarContinuations(t *testing.T, d *db.DB) {
 
 func AssertSidebarContinuations(t *testing.T, store interface {
 	GetSidebarSessionIndex(context.Context, db.SessionFilter) (db.SidebarSessionIndex, error)
-}) {
+},
+) {
 	t.Helper()
 	for _, tc := range []struct {
 		name   string
