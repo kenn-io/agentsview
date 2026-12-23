@@ -181,6 +181,10 @@ func requestedErrorJSON(cmd *cobra.Command, args []string) bool {
 		var flag *pflag.Flag
 		if strings.HasPrefix(arg, "--") {
 			flag = cmd.Flag(name)
+			// Even when --json itself is rejected, format the error as requested.
+			if flag == nil && name == "json" {
+				flag = &pflag.Flag{Name: name, NoOptDefVal: "true"}
+			}
 		} else {
 			short := strings.TrimPrefix(arg, "-")
 			if len(short) > 0 {

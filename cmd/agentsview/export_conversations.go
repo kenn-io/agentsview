@@ -56,7 +56,7 @@ func newConversationChangesCommand() *cobra.Command {
 				return errors.New("--checkpoint and --cursor are mutually exclusive")
 			}
 			if options.Limit < 1 || options.Limit > db.MaxSessionLimit {
-				return fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit)
+				return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
 			}
 			result, err := exportConversationChanges(command, options)
 			if err != nil {

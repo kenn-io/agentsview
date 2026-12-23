@@ -84,7 +84,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			now := deps.now()
 			hourStart, err := export.ParseReportingHourKey(args[0], now)
 			if err != nil {
-				return err
+				return cliValidationError(err, "use a closed UTC hour as YYYY-MM-DD-HH")
 			}
 			database, cleanup, err := deps.openDatabase(cmd)
 			if err != nil {
@@ -134,7 +134,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			}
 			date, err := export.ParseReportingDate(args[0])
 			if err != nil {
-				return err
+				return cliValidationError(err, "use a valid calendar date as YYYY-MM-DD")
 			}
 			database, cleanup, err := deps.openDatabase(cmd)
 			if err != nil {
@@ -179,11 +179,11 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			}
 			from, err := export.ParseReportingDate(fromValue)
 			if err != nil {
-				return fmt.Errorf("invalid --from: %w", err)
+				return cliValidationError(fmt.Errorf("invalid --from: %w", err), "use a valid calendar date as YYYY-MM-DD")
 			}
 			to, err := export.ParseReportingDate(toValue)
 			if err != nil {
-				return fmt.Errorf("invalid --to: %w", err)
+				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid calendar date as YYYY-MM-DD")
 			}
 			if from.After(to) {
 				return errors.New("--from must not be after --to")

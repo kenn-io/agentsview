@@ -41,6 +41,48 @@ func TestCLIRecoveryUsage(t *testing.T) {
 	}
 }
 
+func TestCLIArgumentDiagnostics(t *testing.T) {
+	isolateDirectCLISources(t)
+	newAgentDataDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	for _, tc := range []struct {
+		args    string
+		code    int
+		message string
+	}{
+		{"session search x --date 13/45", 65, "--date"},
+		{"session search x --date-from 13/45", 65, "--date-from"},
+		{"session search x --date-to 13/45", 65, "--date-to"},
+		{"session search x --active-since 13/45", 65, "--active-since"},
+		{"secrets list --date-from 13/45", 65, "--date-from"},
+		{"secrets scan --date-to 13/45", 65, "--date-to"},
+		{"session compactions --active-since 13/45", 65, "--active-since"},
+		{"why --json", 64, "exactly one"},
+		{"why a.go --commit abc1234 --json", 64, "exactly one"},
+		{"export sessions --limit -1 --json", 65, "--limit"},
+		{"export conversations changes --limit -1", 65, "--limit"},
+		{"export hour 2026-13-01T00", 65, "invalid reporting hour"},
+		{"export day 2026-13-01", 65, "invalid reporting date"},
+		{"export digest --from bad --to 2026-01-01", 65, "--from"},
+		{"export conversations session example --json", 64, "unknown flag"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(strings.Fields(tc.args), &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.message)
+			if strings.HasSuffix(tc.args, "--json") {
+				var diagnostic map[string]string
+				require.NoError(t, json.Unmarshal(stderr.Bytes(), &diagnostic))
+				assert.Equal(t, map[int]string{64: "usage", 65: "validation"}[tc.code], diagnostic["error"])
+				assert.NotEmpty(t, diagnostic["hint"])
+			}
+		})
+	}
+}
+
 func TestCLIRecoveryJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "list", "--bogus", "--json"}, &stdout, &stderr)

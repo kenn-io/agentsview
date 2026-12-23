@@ -56,6 +56,9 @@ Findings from candidate rules are hidden by 'secrets list' unless you pass
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateSessionDates("", dateFrom, dateTo, ""); err != nil {
+				return err
+			}
 			// Defense in depth: main enables this for normal binaries, but
 			// command-level wiring keeps ad-hoc command execution from scanning
 			// agentsview's own fixtures as leaks.
@@ -122,6 +125,9 @@ func newSecretsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateSessionDates("", dateFrom, dateTo, ""); err != nil {
+				return err
+			}
 			switch confidence {
 			case "", secrets.ConfidenceDefinite, secrets.ConfidenceCandidate, "all":
 			default:

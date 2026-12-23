@@ -29,7 +29,7 @@ const machineFilterHelp = "Exact machine IDs or aliases (comma-separated), or on
 
 const outcomeFilterHelp = "Filter by outcome (comma-separated: completed,abandoned,errored,unknown)"
 
-func validateSessionFilters(date, from, to, activeSince, outcome, grade string) error {
+func validateSessionDates(date, from, to, activeSince string) error {
 	for _, f := range []struct{ flag, value string }{
 		{"date", date}, {"date-from", from}, {"date-to", to},
 	} {
@@ -39,6 +39,13 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 	}
 	if activeSince != "" && !timeutil.IsValidTimestamp(activeSince) {
 		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
+	}
+	return nil
+}
+
+func validateSessionFilters(date, from, to, activeSince, outcome, grade string) error {
+	if err := validateSessionDates(date, from, to, activeSince); err != nil {
+		return err
 	}
 	for _, f := range []struct {
 		flag, value string
