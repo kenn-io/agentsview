@@ -1,11 +1,15 @@
 package signals
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 func TestComputeContextPressure_NoData(t *testing.T) {
@@ -127,6 +131,9 @@ func TestComputePressure(t *testing.T) {
 		wantVal  float64
 		wantPrec float64 // tolerance for float comparison
 	}{
+		{"Sonnet 4.6", 300_000, "claude-sonnet-4-6", false, 0.3, 1e-9},
+		{"Opus 4.5", 195_000, "claude-opus-4-5", false, 0.975, 1e-9},
+		{"Fable 5", 950_000, "claude-fable-5", false, 0.95, 1e-9},
 		{
 			"known model claude-sonnet-4-5",
 			100_000, "claude-sonnet-4-5",
@@ -212,6 +219,8 @@ func TestLookupWindowSize(t *testing.T) {
 		model string
 		want  int
 	}{
+		{"dotted version stays unknown", "claude-sonnet-4.6", 0},
+		{"GPT 4.1", "gpt-4.1", 1_047_576},
 		{"exact claude-opus-4-6", "claude-opus-4-6", 1_000_000},
 		{"exact gpt-4o-mini", "gpt-4o-mini", 128_000},
 		{"exact gpt-4o", "gpt-4o", 128_000},
@@ -429,4 +438,33 @@ func TestCountMidTaskCompactions(t *testing.T) {
 			assert.Equal(t, tc.wantMidTaskCount, got)
 		})
 	}
+}
+
+func TestContextWindowsMatchShippedPrices(t *testing.T) {
+	for _, price := range pricing.FallbackPricing() {
+		if strings.HasPrefix(price.ModelPattern, "claude-") {
+			assert.Positive(t, lookupWindowSize(price.ModelPattern), price.ModelPattern)
+		}
+	}
+	var providers []struct {
+		ID     string
+		Models []struct {
+			ID     string
+			Window int `json:"context_window"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(pricing.EmbeddedGenAIDocument().RawJSON(), &providers))
+	matched := 0
+	for _, provider := range providers {
+		if provider.ID != "anthropic" {
+			continue
+		}
+		for _, model := range provider.Models {
+			if window := lookupWindowSize(model.ID); window > 0 && model.Window > 0 {
+				assert.Equal(t, model.Window, window, model.ID)
+				matched++
+			}
+		}
+	}
+	assert.Positive(t, matched)
 }
