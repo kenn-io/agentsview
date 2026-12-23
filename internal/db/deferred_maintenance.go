@@ -115,6 +115,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(automation_audit) WHERE automation_audit = 1`,
 	},
 	{
+		"idx_sessions_signals_pending",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_signals_pending
+		 ON sessions(signals_pending_since) WHERE signals_pending_since IS NOT NULL`,
+	},
+	{
 		"idx_sessions_parentless_workers",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_parentless_workers
 		 ON sessions(id) WHERE ` + ParentlessWorkerSQL,
