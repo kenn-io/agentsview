@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -13,7 +14,7 @@ import (
 // Remember offers on the destination session so dashboard removals survive
 // full pushes, but deleting and republishing the session resets its offers.
 func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string) error {
-	stars, err := s.local.ListStarredSessionIDsForScope(ctx, s.projects, s.excludeProjects)
+	stars, err := s.local.StarTimesForScope(ctx, s.projects, s.excludeProjects)
 	if err != nil {
 		return err
 	}
@@ -28,10 +29,7 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 	if err != nil {
 		return err
 	}
-	starred := make(map[string]bool, len(stars))
-	for _, id := range stars {
-		starred[id] = true
-	}
+	ids := slices.AppendSeq(pinned, maps.Keys(stars))
 
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
@@ -40,7 +38,7 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, owner_marker, machine, array_to_json(offered_curation)
-		FROM sessions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE`, slices.Concat(stars, pinned))
+		FROM sessions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE`, ids)
 	if err != nil {
 		return err
 	}
@@ -81,13 +79,14 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 	}
 
 	for _, d := range owned {
-		if starred[d.id] && !slices.Contains(d.offered, "star") {
+		star := "star:" + stars[d.id]
+		if stars[d.id] != "" && !slices.Contains(d.offered, star) {
 			_, err := tx.ExecContext(ctx, `
 		WITH offered AS (
-		UPDATE sessions SET offered_curation = array_append(offered_curation, 'star')
+		UPDATE sessions SET offered_curation = array_append(offered_curation, $2)
 		WHERE id = $1 RETURNING id
 		)
-		INSERT INTO starred_sessions(session_id) SELECT id FROM offered ON CONFLICT DO NOTHING`, d.id)
+		INSERT INTO starred_sessions(session_id) SELECT id FROM offered ON CONFLICT DO NOTHING`, d.id, star)
 			if err != nil {
 				return err
 			}

@@ -1630,6 +1630,12 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	push(false)
 	checkPin("retry", "later")
 
+	require.NoError(t, local.UnstarSession(ctx, "local"))
+	_, err = local.StarSession(ctx, "local")
+	require.NoError(t, err)
+	push(false)
+	stars("local")
+
 	mapping, err := local.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "local", PathPrefix: "/work/local", Layout: db.WorktreeMappingLayoutExplicit,
 		Project: "outside", OriginalProject: "proj", Enabled: true,
