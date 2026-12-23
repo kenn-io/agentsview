@@ -352,6 +352,17 @@ func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
 	}
 }
 
+func TestOpenReadOnlyAllowsUppercaseTableName(t *testing.T) {
+	t.Parallel()
+	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
+	execRawSQLite(t, path, "ALTER TABLE branch_pushes RENAME TO temp_pushes")
+	execRawSQLite(t, path, "ALTER TABLE temp_pushes RENAME TO BRANCH_PUSHES")
+
+	readonly, err := OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, readonly.Close())
+}
+
 func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
 	basePath := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	tests := []struct {

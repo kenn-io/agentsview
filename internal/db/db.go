@@ -2789,9 +2789,26 @@ func columnNames(queryRow func(string, ...any) rowScanner, table string) ([]stri
 
 func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(tables))
-	queryRow := func(query string, args ...any) rowScanner { return conn.QueryRowContext(ctx, query, args...) }
 	for _, table := range tables {
-		columns, err := columnNames(queryRow, table)
+		columns, err := func() ([]string, error) {
+			rows, err := conn.QueryContext(ctx, "SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
+			if err != nil {
+				return nil, fmt.Errorf("reading schema %s: %w", table, err)
+			}
+			defer rows.Close()
+			var columns []string
+			for rows.Next() {
+				var name string
+				if err := rows.Scan(&name); err != nil {
+					return nil, fmt.Errorf("reading schema %s: %w", table, err)
+				}
+				columns = append(columns, name)
+			}
+			if err := rows.Err(); err != nil {
+				return nil, fmt.Errorf("reading schema %s: %w", table, err)
+			}
+			return columns, nil
+		}()
 		if err != nil {
 			return nil, err
 		}
