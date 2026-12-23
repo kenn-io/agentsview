@@ -1925,3 +1925,52 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
 }
+
+func TestExportCodexCalls(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, label, input string }{
+		{"apply_patch", "[Edit: cart.py]", "*** Begin Patch\n*** Update File: cart.py\n@@\n+total\n*** End Patch"},
+		{"exec", "[Bash]\nawait run()", "await run()"},
+		{"apply_patch", "[Edit: cart.py]", `{"path":"cart.py","kind":{"type":"update","move_path":null},"diff":"+total"}`},
+	} {
+		tc := db.ToolCall{ToolName: c.name, Category: "Edit", InputJSON: c.input}
+		assert.Empty(t, hideExportToolLabels(c.label, "codex", []db.ToolCall{tc}))
+		assert.NotContains(t, formatToolCallsForExport([]db.ToolCall{tc}), "Arguments")
+	}
+}
+
+func TestExportResultEvents(t *testing.T) {
+	t.Parallel()
+	out := formatToolCallsForExport([]db.ToolCall{
+		{ToolName: "wait", ResultContent: "one\ntwo", ResultEvents: []db.ToolResultEvent{
+			{AgentID: "a", Content: "one"}, {AgentID: "b", Content: "two"},
+		}},
+		{ToolName: "wait", ResultContent: "fallback", ResultEvents: []db.ToolResultEvent{{Status: "started"}}},
+	})
+	assert.Equal(t, 1, strings.Count(out, "one"))
+	assert.Equal(t, 1, strings.Count(out, "two"))
+	assertContainsAll(t, out, []string{"Output a", "Output b", "fallback"})
+}
+
+func TestExportMovedFile(t *testing.T) {
+	t.Parallel()
+	tc := db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: "move", FilePath: "a",
+		InputJSON: "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n+renamed-line\n*** Update File: c\n@@\n+other-line\n*** End Patch"}
+	dest, other := tc, tc
+	dest.FilePath, dest.ResultContent = "b", "moved"
+	other.FilePath = "c"
+	out := formatToolCallsForExport([]db.ToolCall{tc, dest, other})
+	assert.Equal(t, 1, strings.Count(out, "+renamed-line"))
+	assertContainsAll(t, out, []string{"moved", "+other-line"})
+}
+
+func TestExportSharedInputs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []db.ToolCall{
+		{ToolName: "Read", InputJSON: `{"path":"a","file_path":"b"}`},
+		{ToolName: "Bash", InputJSON: `{"command":"pwd","cmd":"ls"}`},
+	} {
+		view, _ := exportToolView(tc)
+		assert.Equal(t, markdownToolFallback(&tc), view)
+	}
+}

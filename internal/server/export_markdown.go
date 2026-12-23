@@ -506,15 +506,8 @@ func markdownToolFallback(tc *db.ToolCall) string {
 			return diff
 		}
 	}
-	if toolName == "Read" {
-		if path := firstString(params, "path", "file_path"); path != "" {
-			return path
-		}
-	}
-	if toolName == "Bash" {
-		if cmd := firstString(params, "command", "cmd"); cmd != "" {
-			return "$ " + cmd
-		}
+	if view, _ := readOrBashInput(toolName, params); view != "" {
+		return view
 	}
 	lines := []string{}
 	for _, key := range sortedJSONKeys(params) {
@@ -536,6 +529,20 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		lines = append(lines, fmt.Sprintf("%s: %s", key, truncateMarkdownFallback(str, 200)))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func readOrBashInput(name string, params map[string]any) (string, []string) {
+	switch name {
+	case "Read":
+		if key, path := firstField(params, "path", "file_path"); path != "" {
+			return path, []string{key}
+		}
+	case "Bash":
+		if key, command := firstField(params, "command", "cmd"); command != "" {
+			return "$ " + command, []string{key}
+		}
+	}
+	return "", nil
 }
 
 // EditDiff renders an archived edit or write. Redaction precedes truncation.

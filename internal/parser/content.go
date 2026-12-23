@@ -661,7 +661,7 @@ func ToolUseRenderingCandidates(
 	case AgentCodex:
 		full := codexToolUseRendering(name, inputJSON)
 		pairs := []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
-		return appendCodexHostedRendering(pairs, name, inputJSON)
+		return appendCodexRenderings(pairs, name, inputJSON)
 	default:
 		// Keep the existing search for providers without a selected renderer.
 	}
@@ -716,10 +716,17 @@ func ToolUseRenderingCandidates(
 			kept = append(kept, pair)
 		}
 	}
-	return appendCodexHostedRendering(kept, name, inputJSON)
+	return appendCodexRenderings(kept, name, inputJSON)
 }
 
-func appendCodexHostedRendering(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+func appendCodexRenderings(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+	if name == "apply_patch" {
+		input := gjson.Parse(inputJSON)
+		if path := input.Get("path").Str; path != "" && input.Get("kind").Exists() && input.Get("diff").Exists() {
+			full := formatToolHeader("Edit", path)
+			pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
+		}
+	}
 	if full := codexHostedRendering(name, inputJSON); full != "" {
 		pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
 	}
@@ -788,13 +795,20 @@ func geminiToolCallBlock(name, inputJSON string) (gjson.Result, bool) {
 }
 
 func codexToolUseRendering(name, inputJSON string) string {
-	block, ok := toolUseBlock(name, inputJSON)
-	if !ok {
+	if name == "" {
 		return ""
 	}
-	return formatCodexFunctionCall(
-		name, gjson.Parse(`{"arguments":`+block.Get("input").Raw+`}`),
-	)
+	args := strings.TrimSpace(inputJSON)
+	if args == "" {
+		args = "{}"
+	} else if !gjson.Valid(args) {
+		raw, err := json.Marshal(inputJSON)
+		if err != nil {
+			return ""
+		}
+		args = string(raw)
+	}
+	return formatCodexFunctionCall(name, gjson.Parse(`{"arguments":`+args+`}`))
 }
 
 // reduceToolInputToPaths keeps only the path-like arguments of a tool input.

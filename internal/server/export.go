@@ -924,19 +924,45 @@ func lastExportLabel(content, label string) int {
 	}
 }
 
-// formatToolCallsForExport renders one collapsed block per stored call. Each
-// block is built from its call alone, never from the message text.
+// A move is indexed under both paths. Show its patch section once, using
+// the row that carries the result.
 func formatToolCallsForExport(calls []db.ToolCall) string {
-	var b strings.Builder
+	type block struct {
+		call db.ToolCall
+		view string
+		used []string
+	}
+	type editKey struct{ id, diff string }
+	edits := make(map[editKey]int)
+	blocks := make([]block, 0, len(calls))
 	for _, tc := range calls {
-		writeExportToolCall(&b, tc)
+		view, used := exportToolView(tc)
+		if tc.Category == "Edit" && tc.ToolUseID != "" && view != "" {
+			key := editKey{tc.ToolUseID, view}
+			if i, ok := edits[key]; ok {
+				if tc.ResultContent != "" || hasEventContent(tc) {
+					blocks[i] = block{tc, view, used}
+				}
+				continue
+			}
+			edits[key] = len(blocks)
+		}
+		blocks = append(blocks, block{tc, view, used})
+	}
+	var b strings.Builder
+	for _, item := range blocks {
+		writeExportToolCall(&b, item.call, item.view, item.used)
 	}
 	return b.String()
 }
 
-func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
-	view, used := exportToolView(tc)
+func hasEventContent(tc db.ToolCall) bool {
+	return slices.ContainsFunc(tc.ResultEvents, func(ev db.ToolResultEvent) bool {
+		return ev.Content != ""
+	})
+}
 
+func writeExportToolCall(b *strings.Builder, tc db.ToolCall, view string, used []string) {
 	var params map[string]jsontext.Value
 	_ = json.Unmarshal([]byte(tc.InputJSON), &params)
 	var fields map[string]any
@@ -985,6 +1011,11 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		for _, key := range used {
 			delete(params, key)
 		}
+		kind, _ := fields["kind"].(map[string]any)
+		if move, present := kind["move_path"]; tc.ToolName == "apply_patch" && len(params) == 1 &&
+			len(kind) == 2 && kind["type"] == "update" && present && move == nil {
+			delete(params, "kind")
+		}
 		if len(params) > 0 {
 			rest, err := json.Marshal(params, json.Deterministic(true))
 			if err == nil {
@@ -994,7 +1025,7 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		}
 	}
 
-	if tc.ResultContent != "" {
+	if tc.ResultContent != "" && !hasEventContent(tc) {
 		body.WriteString(`<div class="tool-section">Output</div>`)
 		writeExportToolText(&body, exportToolOutput(tc.ToolName, tc.ResultContent))
 	}
@@ -1003,8 +1034,11 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		if ev.Content == "" && ev.Status != "errored" {
 			continue
 		}
-		fmt.Fprintf(&body, `<div class="tool-section">%s</div>`,
-			html.EscapeString(strings.TrimSpace("Output "+ev.Status)))
+		heading := strings.TrimSpace("Output " + ev.Status)
+		if ev.AgentID != "" {
+			heading += " " + ev.AgentID
+		}
+		fmt.Fprintf(&body, `<div class="tool-section">%s</div>`, html.EscapeString(heading))
 		writeExportToolText(&body, exportToolOutput(tc.ToolName, ev.Content))
 	}
 	// Nothing to open, such as a read whose file text is not stored.
@@ -1034,17 +1068,10 @@ func exportToolView(tc db.ToolCall) (string, []string) {
 		return "", nil
 	}
 	name := normalizeMarkdownToolName(tc.ToolName)
-	if name == "Read" {
-		if key, path := firstField(params, "path", "file_path"); path != "" {
-			return path, []string{key}
-		}
+	if tc.Category == "Bash" && name != "Read" {
+		name = "Bash"
 	}
-	if name == "Bash" || tc.Category == "Bash" {
-		if key, command := firstField(params, "command", "cmd"); command != "" {
-			return "$ " + command, []string{key}
-		}
-	}
-	return "", nil
+	return readOrBashInput(name, params)
 }
 
 func indentExportJSON(text string) string {
