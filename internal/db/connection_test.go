@@ -84,6 +84,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 }
 
 func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -111,6 +112,7 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 }
 
 func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedSearchSession(t, database, "summary", "project", [][2]string{{"user", "needle"}})
 	reader := database.rawReader()
@@ -144,6 +146,7 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {
+	t.Parallel()
 	database := &DB{}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

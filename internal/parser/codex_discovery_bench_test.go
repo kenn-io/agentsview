@@ -27,6 +27,7 @@ func BenchmarkCodexStreamingDiscovery(b *testing.B) {
 }
 
 func TestCodexStreamingDiscoveryExcludesSymlinksAndDirectories(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	name := "rollout-2026-06-01T10-00-00-00000000-0000-4000-8000-000000000001.jsonl"
 	target := filepath.Join(root, name)

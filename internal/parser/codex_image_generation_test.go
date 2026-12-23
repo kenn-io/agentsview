@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseCodexImageGenerationWithoutIDKeepsImageInInput(t *testing.T) {
+	t.Parallel()
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	item, err := json.Marshal(map[string]any{
 		"type":      "response_item",

@@ -60,6 +60,7 @@ func TestGetSessionUsageStopsDuringInMemoryAggregation(t *testing.T) {
 }
 
 func TestGetSessionUsageRowsStopsDuringInMemoryAggregation(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "rows-context", "project", func(session *Session) {
 		session.Agent = "claude"

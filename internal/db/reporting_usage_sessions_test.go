@@ -13,6 +13,7 @@ import (
 // A usage row belongs to the window by its own timestamp, or by its session's
 // start when it has none. Each session below isolates one of those cases.
 func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const inRange, outOfRange = "2026-06-10T12:00:00Z", "2026-06-12T12:00:00Z"
 	usage := `{"input_tokens":1,"output_tokens":1}`
@@ -93,6 +94,7 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 // it must build them itself: bounded reports name them, and a read-only open
 // requires them.
 func TestFreshArchiveSupportsBoundedUsageReads(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	d, err := OpenFreshIsolatedContext(t.Context(), path)

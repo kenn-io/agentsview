@@ -16,6 +16,7 @@ import (
 )
 
 func TestBranchPushLinks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "push-session", "project-a")
@@ -46,6 +47,7 @@ func TestBranchPushLinks(t *testing.T) {
 }
 
 func TestBranchPushQuotedExecutable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	insertMessages(t, d, commitMessages("push-session", `{"command":"\"/usr/bin/git\" push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
@@ -59,6 +61,7 @@ func TestBranchPushQuotedExecutable(t *testing.T) {
 }
 
 func TestBranchPushLateResultAndReplacement(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "push-session", "project-a")
@@ -151,6 +154,7 @@ func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
 }
 
 func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
+	t.Parallel()
 	const oldID = "codex:33333333-3333-4333-8333-333333333333"
 	const newID = "codex:11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222"
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
@@ -184,6 +188,7 @@ func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
 }
 
 func TestBranchPushUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
@@ -256,6 +261,7 @@ func TestBranchPushResolvePending(t *testing.T) {
 }
 
 func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	insertSession(t, source, "orphan", "project-a")
 	insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
@@ -306,6 +312,7 @@ func TestBranchPushCopyFromArchiveWithoutEvidence(t *testing.T) {
 }
 
 func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "usage", "project-a")
 	insertMessages(t, d, commitMessages("usage", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
@@ -321,6 +328,7 @@ func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 }
 
 func TestBranchPushSplitOutput(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	messages := commitMessages("push-session", `{"cmd":"git push --porcelain"}`, "Chunk ID: a\nProcess running with session ID 7\nFinal output:\nTo https://github.com/example/")
@@ -337,6 +345,7 @@ func TestBranchPushSplitOutput(t *testing.T) {
 }
 
 func TestBranchPushMissingTimeCreatesNoEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	msgs := commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")
@@ -348,6 +357,7 @@ func TestBranchPushMissingTimeCreatesNoEvidence(t *testing.T) {
 }
 
 func TestBranchPushCommandCandidates(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{
 		`{"command":"bash -lc 'git push --porcelain'"}`,
 		`{"command":"git -C \"$DIR\" push --porcelain"}`,

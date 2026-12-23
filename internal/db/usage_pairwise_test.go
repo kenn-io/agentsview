@@ -12,6 +12,7 @@ import (
 )
 
 func TestDailyUsagePairwiseSharedSessions(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	d.SetCustomPricing(map[string]config.CustomModelRate{
 		"model-a": {InputMicrodollarsPerMTok: 2000000, OutputMicrodollarsPerMTok: 10000000},
@@ -51,6 +52,7 @@ func TestDailyUsagePairwiseSharedSessions(t *testing.T) {
 }
 
 func TestDailyUsagePairwiseReportedCost(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetCustomPricing(map[string]config.CustomModelRate{"model-a": {InputMicrodollarsPerMTok: 1000000}})
 	insertSession(t, d, "copilot", "project", func(s *Session) { s.Agent = "copilot"; s.StartedAt = Ptr("2026-08-10T08:00:00Z") })
@@ -73,6 +75,7 @@ func TestDailyUsagePairwiseReportedCost(t *testing.T) {
 }
 
 func TestDailyUsagePairwiseSnapshotAttribution(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUsageSnapshotSession(t, d, "earlier", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 	seedUsageSnapshotSession(t, d, "later", "project-b", "2026-08-10T10:00:00Z", 0, 20, "model-a")
@@ -96,6 +99,7 @@ func TestDailyUsagePairwiseSnapshotAttribution(t *testing.T) {
 }
 
 func TestDailyUsagePairwiseDuplicateAndCursor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, row := range []struct{ id, project, model, at string }{
 		{"first", "project-a", "model-a", "2026-11-01T05:30:00Z"},

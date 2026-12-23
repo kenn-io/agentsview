@@ -111,6 +111,7 @@ func TestSessionCompactionsFilters(t *testing.T) {
 }
 
 func TestSessionCompactionsInvalidFlags(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--include-automated=true", "--include-one-shot=false", "--include-children=true", "--exclude-label=", "--latest-only=false", "--max-bytes=0"} {
 		_, err := executeCommand(newRootCommand(), "session", "compactions", "missing", flag)
 		name, _, _ := strings.Cut(flag, "=")

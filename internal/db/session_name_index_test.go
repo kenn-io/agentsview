@@ -88,6 +88,7 @@ func scanTitlePages(t *testing.T, d *DB) []SearchPage {
 }
 
 func TestSearchSessionNameIndexReadsOnlyListedOpenings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
 	require.True(t, hasSessionNameIndex(t.Context(), d.getReader()))
@@ -107,6 +108,7 @@ func TestSearchSessionNameIndexReadsOnlyListedOpenings(t *testing.T) {
 }
 
 func TestSearchSessionNameIndexMatchesScan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
 	require.True(t, hasSessionNameIndex(t.Context(), d.getReader()))
@@ -115,6 +117,7 @@ func TestSearchSessionNameIndexMatchesScan(t *testing.T) {
 
 // Searching a small project must not read the matching titles of another.
 func TestSearchSessionNameIndexSkipsOtherProjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
 	insertTitledSession(t, d, "small", "project-small", "", "", "malwarescan small", 3)
@@ -130,6 +133,7 @@ func TestSearchSessionNameIndexSkipsOtherProjects(t *testing.T) {
 }
 
 func TestSearchSessionNameIndexTracksWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
 	ctx := t.Context()

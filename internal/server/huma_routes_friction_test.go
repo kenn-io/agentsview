@@ -390,6 +390,7 @@ func TestVersionFrictionBuildAllowedMatchesRunRoute(t *testing.T) {
 }
 
 func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
+	t.Parallel()
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
 	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
@@ -432,6 +433,7 @@ func (d failingDiagnostics) DiagnosticSignalsForDate(
 }
 
 func TestFrictionRunRouteReportsSavedDaysOnLaterFailure(t *testing.T) {
+	t.Parallel()
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 2}
 	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
@@ -508,6 +510,7 @@ func TestFrictionErrorGroupsRoute(t *testing.T) {
 }
 
 func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.get(t, "/api/v1/version")
 	assertStatus(t, w, http.StatusOK)

@@ -49,6 +49,7 @@ func TestSearchContentSessionMetadata(t *testing.T) {
 }
 
 func TestSearchSessionMachineMetadata(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "message", "app", [][2]string{{"user", "fleetneedle text"}})
 	seedSearchSession(t, d, "title", "app", [][2]string{{"user", "unmatched content"}})

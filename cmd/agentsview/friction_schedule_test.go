@@ -143,6 +143,7 @@ func TestFrictionReviewSkipsUsageOnlyArchive(t *testing.T) {
 }
 
 func TestNewFrictionRunnerKeepsSessionReviewWhenDiagnosticsAreUnavailable(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	ended := "2026-10-01T12:00:00Z"
 	dbtest.SeedSession(t, d, "session", "project", func(s *db.Session) { s.EndedAt = &ended })

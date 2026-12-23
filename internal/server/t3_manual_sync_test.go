@@ -26,6 +26,7 @@ const (
 )
 
 func TestServerTestsIgnoreInheritedT3Data(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_TEST_T3_CHILD") == "1" {
 		te := newT3NoSyncServer(t)
 		assertStatus(t, te.post(t, "/api/v1/sync", "{}"), http.StatusOK)

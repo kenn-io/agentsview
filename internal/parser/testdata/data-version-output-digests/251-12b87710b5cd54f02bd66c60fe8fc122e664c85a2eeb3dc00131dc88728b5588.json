@@ -1,7 +1,7 @@
 {
   "version": 251,
   "bump": true,
-  "digest": "2cd52ec43d81896b4a88f6cb4a9d5b6fcd3934b21e9b6aae9a14f062675940cf",
+  "digest": "12b87710b5cd54f02bd66c60fe8fc122e664c85a2eeb3dc00131dc88728b5588",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -64,7 +64,7 @@
     },
     "cline": {
       "data/sessions/edit_paths/edit_paths.json": "1177bb8237eb03871b27d5bf1e7ce937e52debfe83718d58e56e00ac11c04ea9",
-      "data/sessions/sample_session/sample_session.json": "eb3abd193f4a79cc5c9b0f0ae75ab7cff2f9bd94946470fbbf54054fdb815b54"
+      "data/sessions/sample_session/sample_session.json": "f58023d55b90f0e392c03d6a2d191d2b0809c5fb01610b68db49525a15cabf22"
     },
     "codebuddy": {
       "history/ws_test/conv_001/index.json": "8df2c720323a42061cd1953c6ce729abb6b156035f381cd91a1ce20caf62353f"
@@ -303,7 +303,7 @@
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"
     },
     "reasonix": {
-      "projects/project/sessions/session-123.jsonl": "282afaa3df93c3d7a6d46a9fa20cb57e979b8e1b9c4e3871e01bf311df239696"
+      "projects/project/sessions/session-123.jsonl": "9307ab41a3fe4025803972fdaea40c3225f6790af52357296250defdf32be645"
     },
     "roocode": {
       "tasks/test-task-tools/history_item.json": "56bfa9410d00edd007ff6b3d29a871bbbbe4d6e5cf56aece3fdbd6d635f38ff6"

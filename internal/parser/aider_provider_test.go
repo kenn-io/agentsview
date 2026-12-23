@@ -54,6 +54,7 @@ func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 }
 
 func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))

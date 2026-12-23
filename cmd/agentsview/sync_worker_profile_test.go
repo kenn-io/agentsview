@@ -158,6 +158,7 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 // reaches its deferred profile writer, because it was killed, still leaves a
 // complete heap profile, including when it is killed before the first tick.
 func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "memory.pprof")

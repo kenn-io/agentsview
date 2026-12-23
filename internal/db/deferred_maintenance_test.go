@@ -15,6 +15,7 @@ import (
 )
 
 func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -28,6 +29,7 @@ func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
 }
 
 func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	path := d.Path()
@@ -124,6 +126,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 }
 
 func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -170,6 +173,7 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 }
 
 func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -200,6 +204,7 @@ func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
 }
 
 func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -281,6 +286,7 @@ func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
 }
 
 func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -327,6 +333,7 @@ func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 }
 
 func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -477,6 +484,7 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 }
 
 func TestWarmOpenDoesNotRebuildInsightsLookupIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -501,6 +509,7 @@ func TestWarmOpenDoesNotRebuildInsightsLookupIndex(t *testing.T) {
 }
 
 func TestClearImageTextFastNoOpWhenEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	// Closing the writer proves ClearImageText does not acquire a write lock or
@@ -510,6 +519,7 @@ func TestClearImageTextFastNoOpWhenEmpty(t *testing.T) {
 }
 
 func TestClearImageTextWaitsAcrossWriterHandoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		d := testDB(t)
@@ -561,6 +571,7 @@ func TestClearImageTextWaitsAcrossWriterHandoff(t *testing.T) {
 }
 
 func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -629,6 +640,7 @@ func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing
 }
 
 func TestDeferredDialogueDedupeResumesAndRestoresTriggers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -697,6 +709,7 @@ func TestDeferredDialogueDedupeResumesAndRestoresTriggers(t *testing.T) {
 }
 
 func TestEnsureIndexColumnsTransactionSafeForConcurrentReader(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -762,6 +775,7 @@ func TestEnsureIndexColumnsTransactionSafeForConcurrentReader(t *testing.T) {
 }
 
 func TestDaemonOpenScopesLegacyDevinSourceUUIDsSynchronously(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -801,6 +815,7 @@ func TestDaemonOpenScopesLegacyDevinSourceUUIDsSynchronously(t *testing.T) {
 }
 
 func TestDeferredConversationUsageKeyBackfillInitializesNewRowsAndPublishesLegacyEdits(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -878,6 +893,7 @@ func TestDeferredConversationUsageKeyBackfillInitializesNewRowsAndPublishesLegac
 }
 
 func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 
@@ -967,6 +983,7 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 }
 
 func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 
@@ -1163,6 +1180,7 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 }
 
 func TestSourceFreshnessIndexDeferredOnUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)

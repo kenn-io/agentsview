@@ -57,6 +57,7 @@ func typeName(record any) string {
 }
 
 func TestConversationSessionStreamIsTheWalkForOneSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -122,6 +123,7 @@ func TestConversationSessionStreamIsTheWalkForOneSession(t *testing.T) {
 }
 
 func TestConversationSessionStreamMasksAndChunksText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "leaky", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -152,6 +154,7 @@ func TestConversationSessionStreamMasksAndChunksText(t *testing.T) {
 }
 
 func TestConversationSessionStreamVisibleTextLeavesOutReasoning(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -167,6 +170,7 @@ func TestConversationSessionStreamVisibleTextLeavesOutReasoning(t *testing.T) {
 }
 
 func TestConversationSessionStreamReportsTrashedSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -193,6 +197,7 @@ func TestConversationSessionStreamReportsTrashedSession(t *testing.T) {
 }
 
 func TestConversationSessionStreamCarriesToolSummaryOnRequest(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	toolSession(t, d, "chat",
 		timedCall("Bash", "run-1", "2026-03-01T10:01:00Z", "2026-03-01T10:01:40Z"),
@@ -232,6 +237,7 @@ func TestConversationSessionStreamCarriesToolSummaryOnRequest(t *testing.T) {
 }
 
 func TestConversationSessionStreamRejectsUnknownSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	wrote := false
 	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "missing"}, func(any) error {

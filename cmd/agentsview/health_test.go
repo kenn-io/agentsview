@@ -50,6 +50,7 @@ func TestFormatPressure(t *testing.T) {
 }
 
 func TestFormatScore(t *testing.T) {
+	t.Parallel()
 	score := 87
 	assert.Empty(t, formatScore(nil), "nil score should be empty")
 	assert.Equal(t, " (score 87)", formatScore(&score))
@@ -149,6 +150,7 @@ func TestShortID(t *testing.T) {
 }
 
 func TestPrintHealthList(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	d := "D"
 	pressure := 0.62
@@ -190,6 +192,7 @@ func TestPrintHealthList(t *testing.T) {
 }
 
 func TestPrintHealthDetail(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	score := 92
 	pressure := 0.45
@@ -241,6 +244,7 @@ func TestPrintHealthDetail(t *testing.T) {
 }
 
 func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{
 			ID:           "host~abc\x1bdef\x0012345",
@@ -308,6 +312,7 @@ func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 }
 
 func TestHealthListFilterIncludesAllSessions(t *testing.T) {
+	t.Parallel()
 	got := healthListFilter(7)
 
 	assert.Equal(t, 7, got.Limit)
@@ -316,6 +321,7 @@ func TestHealthListFilterIncludesAllSessions(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -334,6 +340,7 @@ func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	parentID := "parent-session"
@@ -358,6 +365,7 @@ func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDPartialMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	writes := make([]db.SessionBatchWrite, 0, maxHealthLimit+1)

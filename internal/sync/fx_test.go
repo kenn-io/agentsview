@@ -80,6 +80,7 @@ func TestFxSyncCompanionChangesAndCompaction(t *testing.T) {
 }
 
 func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacy, v2 := filepath.Join(root, "converted"), filepath.Join(root, "v2", "converted")
 	require.NoError(t, os.MkdirAll(legacy, 0o755))
@@ -158,6 +159,7 @@ func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
 }
 
 func TestFxV2MixedModelDailyUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "v2", "mixed")
 	require.NoError(t, os.MkdirAll(dir, 0o755))

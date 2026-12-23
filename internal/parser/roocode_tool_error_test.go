@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseRooCodeSessionMistakeLimitPairing(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-mistake")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -76,6 +77,7 @@ func TestParseRooCodeSessionMistakeLimitPairing(t *testing.T) {
 }
 
 func TestParseRooCodeSessionAPIReqFailedPairing(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-apifail")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -142,6 +144,7 @@ func TestParseRooCodeSessionAPIReqFailedPairing(t *testing.T) {
 }
 
 func TestRooCodeIsToolErrorEvent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		say  string
 		ask  string
@@ -164,6 +167,7 @@ func TestRooCodeIsToolErrorEvent(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorNotPairedToCompletedRead(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-err-completed")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -229,6 +233,7 @@ func TestParseRooCodeSessionErrorNotPairedToCompletedRead(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorNotPairedAcrossNormalTurn(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-err-stale")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -298,6 +303,7 @@ func TestParseRooCodeSessionErrorNotPairedAcrossNormalTurn(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorPairsMostRecentTool(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-err-recent")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
