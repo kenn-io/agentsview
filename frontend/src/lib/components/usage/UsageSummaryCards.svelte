@@ -168,6 +168,12 @@
       : "";
   }
 
+  // True when the range has credits, or it or the selection lacks a model rate.
+  function showsCredits(): boolean {
+    const range = usage.colorSummary?.totals;
+    return !!(range?.copilotAICredits || range?.copilotUnpricedModels?.length || partialCreditsNote());
+  }
+
   function hiddenNote() {
     const cost = usage.hiddenCost;
     if (!cost) return undefined;
@@ -275,7 +281,7 @@
         note: hiddenNote,
         featured: true,
       },
-      ...(usage.colorSummary?.totals.copilotAICredits
+      ...(showsCredits()
         ? [
             {
               label: () => m.usage_summary_copilot_ai_credits(),

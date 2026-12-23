@@ -279,26 +279,37 @@ describe("UsageSummaryCards", () => {
       models: ["demo-preview"],
       selected: true,
     },
+    { case: "the range's priced models are free", credits: 0, models: ["demo-preview"] },
+    {
+      case: "only the selected model lacks rates and the range has no credits",
+      credits: 0,
+      models: ["demo-preview"],
+      selected: true,
+      rangeCredits: 0,
+    },
     { case: "every model is priced", credits: 7, models: undefined },
-  ])("notes partial Copilot credits when $case", async ({ credits, models, selected }) => {
-    const data = summary();
-    data.totals.copilotAICredits = credits;
-    data.totals.copilotUnpricedModels = models;
-    if (selected) {
-      const parent = summary();
-      parent.totals.copilotAICredits = 5;
-      usage.selectedProjectKey = "pl1:sha256:selected";
-      usage.referenceSummary = parent;
-    }
-    usage.summary = data;
-    component = mount(UsageSummaryCards, { target: document.body });
-    await tick();
+  ])(
+    "notes partial Copilot credits when $case",
+    async ({ credits, models, selected, rangeCredits = 5 }) => {
+      const data = summary();
+      data.totals.copilotAICredits = credits;
+      data.totals.copilotUnpricedModels = models;
+      if (selected) {
+        const parent = summary();
+        parent.totals.copilotAICredits = rangeCredits;
+        usage.selectedProjectKey = "pl1:sha256:selected";
+        usage.referenceSummary = parent;
+      }
+      usage.summary = data;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
 
-    expect(cardValue("Copilot AI Credits")).toBe(String(credits));
-    expect(cardSub("Copilot AI Credits")).toBe(
-      models ? `Partial: no rate for ${models.join(", ")}` : undefined,
-    );
-  });
+      expect(cardValue("Copilot AI Credits")).toBe(String(credits));
+      expect(cardSub("Copilot AI Credits")).toBe(
+        models ? `Partial: no rate for ${models.join(", ")}` : undefined,
+      );
+    },
+  );
 
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();
