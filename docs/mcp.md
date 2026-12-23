@@ -604,7 +604,7 @@ for the next page.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to
-today in UTC and `from` to 30 days before `to`. One-shot and automated sessions
+today in UTC and `from` to 29 days before `to`. One-shot and automated sessions
 are excluded unless you set `include_one_shot` or `include_automated`.
 
 `get_tool_usage` counts tool calls by category, agent, and tool name with a
