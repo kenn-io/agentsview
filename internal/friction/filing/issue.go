@@ -1,6 +1,7 @@
 package filing
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -47,8 +48,13 @@ func buildIssue(sig friction.Signal, ic issueContext) kata.CreateIssue {
 	}
 	shown := sig
 	shown.Text = shareableText(sig.Kind, sig.Text)
-	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label, &shown.Evidence} {
+	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label} {
 		*f = redact(*f)
+	}
+	if sig.Kind == friction.KindWorkaround {
+		shown.Evidence = shareableText(sig.Kind, sig.Evidence)
+	} else {
+		shown.Evidence = redact(sig.Evidence)
 	}
 	return kata.CreateIssue{
 		Title:    shown.Title(),
@@ -101,7 +107,7 @@ func detail(sig friction.Signal) string {
 	case friction.KindError:
 		return "Tool `" + oneLine(sig.ToolName) + "` failed:\n\n" + quote(sig.Text)
 	case friction.KindWorkaround:
-		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(sig.Text)
+		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(cmp.Or(sig.Evidence, sig.Text))
 	case friction.KindDeferral:
 		return "The agent put work off: \"" + oneLine(sig.Label) + "\"."
 	case friction.KindPattern:

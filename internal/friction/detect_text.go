@@ -3,7 +3,11 @@ package friction
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // The workaround patterns and labels port jilog detectors.rs:31-52. They are
@@ -57,7 +61,7 @@ const workaroundContextRunes = 200
 // firstTextMatch skips each pattern whose required literal is absent. A marker
 // for one pattern must not trigger full-text scans by every earlier pattern.
 // The regex still decides boundaries, case folding, and declaration precedence.
-func firstTextMatch(text, lower string, patterns []*regexp.Regexp, markers []string) (int, bool) {
+func firstTextMatch(text, lower string, patterns []*regexp.Regexp, markers []string) (int, int, bool) {
 	for i, marker := range markers {
 		before, _, found := strings.Cut(lower, marker)
 		if !found {
@@ -76,11 +80,11 @@ func firstTextMatch(text, lower string, patterns []*regexp.Regexp, markers []str
 			}
 			runes--
 		}
-		if patterns[i].MatchString(text[start:]) {
-			return i, true
+		if loc := patterns[i].FindStringIndex(text[start:]); loc != nil {
+			return i, start + loc[0], true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // foldAssistantTexts case-folds each assistant message for marker search, so
@@ -108,7 +112,7 @@ func detectWorkarounds(msgs []Message, folded []string, subjectID string) []Sign
 		if m.Role != "assistant" || m.Text == "" {
 			continue
 		}
-		idx, ok := firstTextMatch(m.Text, folded[i], workaroundPatterns, workaroundMarkers)
+		idx, match, ok := firstTextMatch(m.Text, folded[i], workaroundPatterns, workaroundMarkers)
 		if !ok {
 			continue
 		}
@@ -119,6 +123,7 @@ func detectWorkarounds(msgs []Message, folded []string, subjectID string) []Sign
 			Detector:    DetectorWorkaround,
 			Label:       workaroundLabels[idx],
 			Text:        TruncateRunes(m.Text, workaroundContextRunes),
+			Evidence:    workaroundEvidence(m.Text, match),
 			Ordinal:     new(m.Ordinal),
 			OccurredAt:  m.Timestamp,
 		})
@@ -138,7 +143,7 @@ func detectDeferrals(msgs []Message, folded []string, subjectID string) []Signal
 		if m.Role != "assistant" || m.Text == "" {
 			continue
 		}
-		idx, ok := firstTextMatch(m.Text, folded[i], deferralPatterns, deferralMarkers)
+		idx, _, ok := firstTextMatch(m.Text, folded[i], deferralPatterns, deferralMarkers)
 		if !ok {
 			continue
 		}
@@ -153,4 +158,34 @@ func detectDeferrals(msgs []Message, folded []string, subjectID string) []Signal
 		})
 	}
 	return out
+}
+
+// Keep the original prefix for titles and fingerprints. Supply a separate
+// excerpt only when the prefix misses part of the matching sentence.
+func workaroundEvidence(text string, match int) string {
+	offset, state := 0, -1
+	for {
+		sentence, _, next := uniseg.FirstSentenceInString(text[offset:], state)
+		end := offset + len(sentence)
+		if match < end {
+			if utf8.RuneCountInString(strings.TrimRightFunc(text[:end], unicode.IsSpace)) <= workaroundContextRunes {
+				return ""
+			}
+			break
+		}
+		offset, state = end, next
+	}
+	const lead = workaroundContextRunes / 2
+	if utf8.RuneCountInString(text[offset:match]) > lead {
+		offset = match
+		for range lead {
+			_, size := utf8.DecodeLastRuneInString(text[:offset])
+			offset -= size
+		}
+		if space := strings.IndexFunc(text[offset:match], unicode.IsSpace); space >= 0 {
+			offset += space
+		}
+	}
+	excerpt := secrets.RedactWindow(text, offset, len(text))
+	return TruncateRunes(strings.TrimLeftFunc(excerpt, unicode.IsSpace), workaroundContextRunes)
 }

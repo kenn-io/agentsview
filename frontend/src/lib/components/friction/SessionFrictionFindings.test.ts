@@ -55,6 +55,19 @@ describe("SessionFrictionFindings", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows the matching workaround instead of the introduction", async () => {
+    mocks.getApiV1FrictionFindings.mockResolvedValue({
+      findings: [finding({ kind: "workaround", text: "Introduction", evidence: "Use CSV for now." })],
+      next_cursor: "",
+    });
+    component = mount(SessionFrictionFindings, {
+      target: document.body,
+      props: { sessionId: "test-session-medium-8" },
+    });
+    await flush();
+    expect(document.body.textContent).toContain("Use CSV for now.");
+  });
+
   it("picks up findings that background review adds while the panel is open", async () => {
     vi.useFakeTimers();
     try {

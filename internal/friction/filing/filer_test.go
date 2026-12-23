@@ -246,6 +246,16 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 		keyCut string
 	}{
 		{
+			name: "workaround_evidence_url", secret: "s3cretP4ss", kept: "Use CSV for now",
+			sig: friction.Signal{Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: "Introduction",
+				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 157)+" "+url, 200)},
+		},
+		{
+			name: "workaround_evidence_escaped_key", secret: pemBody[:20], kept: "Use CSV for now",
+			sig: friction.Signal{Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: "Introduction",
+				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200)},
+		},
+		{
 			// The workaround detector keeps 200 runes: the password, not
 			// the host that marks it as a credential.
 			name: "workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
@@ -274,7 +284,7 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 				sig = keyErrorCutAfter(t, tt.keyCut)
 			}
 			sig.SubjectID, sig.SubjectKind, sig.Ordinal = "claude:s1", friction.SubjectSession, new(4)
-			require.Contains(t, sig.Text, tt.secret, "the stored text holds the secret")
+			require.Contains(t, sig.Text+sig.Evidence, tt.secret, "the stored text holds the secret")
 			s := katatest.New(t)
 			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
 
@@ -282,6 +292,7 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, req.Title, tt.secret)
 			assert.NotContains(t, req.Body, tt.secret)
+			assert.Equal(t, sig.Fingerprint(), req.Metadata[filing.MetadataFingerprint])
 			assert.Contains(t, req.Body, tt.kept, "text before the cut is still filed")
 			assert.Contains(t, req.Body, "[truncated]")
 		})
