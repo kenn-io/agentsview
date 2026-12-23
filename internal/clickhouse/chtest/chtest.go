@@ -101,6 +101,7 @@ func containerRequest(modify func(*dockercontainer.HostConfig)) testcontainers.G
 		Image:              Image,
 		ExposedPorts:       []string{"9000/tcp", "8123/tcp"},
 		Env:                map[string]string{"CLICKHOUSE_SKIP_USER_SETUP": "1"},
+		ConfigModifier:     func(c *dockercontainer.Config) { c.User = "clickhouse" },
 		HostConfigModifier: modify,
 		WaitingFor: wait.ForHTTP("/ping").WithPort("8123/tcp").
 			WithStartupTimeout(2 * time.Minute),

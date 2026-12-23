@@ -84,9 +84,13 @@ def run(args):
     cidfile = output / "container.id"
     # /state holds the disposable archive and PostgreSQL inputs. Keeping it in
     # memory avoids a disk flush per synced session; nothing reads it afterwards.
+    # The worker's own user runs everything, so it owns every artifact, including
+    # when a container is killed.
+    user, group = os.getuid(), os.getgid()
+    owner = f"uid={user},gid={group},mode=0700"
     command = ["docker", "run", "--rm", "--network=none", "--platform=linux/amd64",
-               "--hostname=docs-capture", "--shm-size=1g",
-               "--mount", "type=tmpfs,destination=/state"]
+               "--hostname=docs-capture", "--shm-size=1g", "--user", f"{user}:{group}",
+               "--tmpfs", f"/state:{owner}", "--tmpfs", f"/work:{owner}"]
     for source, target, readonly in [
         (corpus_copy, "/corpus", True), (application, "/application", True),
         (ROOT, "/capture", True), (assets / "screenshots", "/output", False),
@@ -102,7 +106,6 @@ def run(args):
         "SCREENSHOT_MANIFEST": "/corpus/manifest.json",
         "SCREENSHOT_DIR": "/output",
         "HOME": "/state/home",
-        "CAPTURE_UID": str(os.getuid()), "CAPTURE_GID": str(os.getgid()),
     }
     # Parallel capture workers; captures do not depend on how many run at once.
     if os.environ.get("SCREENSHOT_WORKERS"):
