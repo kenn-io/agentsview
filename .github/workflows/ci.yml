@@ -160,9 +160,7 @@ jobs:
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
       - name: Install lint tools
-        run: |
-          kit-retry 3 5 make lint-tools nilaway-golangci-build
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        run: kit-retry 3 5 make nilaway-golangci-build
 
       - name: Fetch Go checkers
         if: matrix.linter == 'golangci'
@@ -597,9 +595,9 @@ jobs:
         if: runner.os == 'macOS' || (runner.os == 'Windows' && matrix.testSet == 'lint')
         shell: bash
         run: |
-          version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
+          version="$(sed -nE "/^[[:space:]]*FASTGCL_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
           if [ -z "$version" ]; then
-            echo "Makefile GOLANGCI_LINT_VERSION must be nonempty" >&2
+            echo "Makefile FASTGCL_VERSION must be nonempty" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -624,7 +622,7 @@ jobs:
           export PATH="$linter_dir:$PATH"
           if [ -f "$linter_dir/custom-gcl.exe" ]; then exit 0; fi
           mkdir -p "$linter_dir"
-          kit-retry 3 5 make lint-tools nilaway-golangci-build
+          kit-retry 3 5 make nilaway-golangci-build
           mv custom-gcl.exe "$linter_dir/custom-gcl.exe"
         env:
           CGO_ENABLED: "1"
@@ -699,7 +697,7 @@ jobs:
           # The cache key validates the binary without checkout timestamps.
           if [ ! -x "$GOBIN/custom-gcl" ]; then
             mkdir -p "$GOBIN"
-            kit-retry 3 5 make lint-tools nilaway-golangci-build
+            kit-retry 3 5 make nilaway-golangci-build
             mv custom-gcl "$GOBIN/custom-gcl"
           fi
         env:

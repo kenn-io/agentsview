@@ -808,8 +808,7 @@ non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
-`make lint-tools` and `make install-hooks` after cloning (requires `uv` and a
-`prek` version that meets the minimum in [prek.toml](prek.toml)).
+`make install-hooks` after cloning (requires `uv` and a `prek` version that meets the minimum in [prek.toml](prek.toml)).
 
 ### Shared Go build cache
 
