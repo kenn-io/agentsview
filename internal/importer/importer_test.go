@@ -1956,6 +1956,12 @@ func TestImportChatGPTReimportLegacyRows(t *testing.T) {
 			dir, cleanup, err := ExtractZip(createTestZip(t, map[string]string{"conversations.json": body}))
 			require.NoError(t, err)
 			defer cleanup()
+			if legacy {
+				// The first re-import fills in the missing title.
+				stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, ImportStats{Updated: 1}, stats)
+			}
 			stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, ImportStats{Skipped: 1}, stats)
