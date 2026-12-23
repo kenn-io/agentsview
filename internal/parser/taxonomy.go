@@ -10,7 +10,7 @@ func NormalizeToolCategory(rawName string) string {
 	// Claude Code tools
 	case "Read":
 		return "Read"
-	case "Edit":
+	case "Edit", "MultiEdit", "developer__text_editor":
 		return "Edit"
 	case "Write", "NotebookEdit":
 		return "Write"

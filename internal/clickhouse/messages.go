@@ -122,7 +122,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 	rows, err := s.pageQueryContext(ctx, `
 		SELECT tc.message_id, tc.call_index, tc.tool_use_id,
 			tc.tool_name, tc.category, tc.skill_name,
-			tc.subagent_session_id, tc.input_json,
+			tc.subagent_session_id, tc.input_json, tc.file_path,
 			started.started_at, completed.completed_at,
 			s_sub.started_at, s_sub.ended_at
 		FROM tool_calls tc
@@ -159,7 +159,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 		var executionStarted, executionCompleted, startedAt, endedAt any
 		if err := rows.Scan(
 			&r.MessageID, &r.CallIndex, &r.ToolUseID, &r.ToolName, &r.Category,
-			&skill, &sub, &r.InputJSON, &executionStarted, &executionCompleted,
+			&skill, &sub, &r.InputJSON, &r.FilePath, &executionStarted, &executionCompleted,
 			&startedAt, &endedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse timing call: %w", err)

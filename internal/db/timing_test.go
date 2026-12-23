@@ -303,8 +303,17 @@ func TestMakeInputPreview(t *testing.T) {
 		category  string
 		toolName  string
 		inputJSON string
+		filePath  string
 		want      string
 	}{
+		{
+			name:      "stored path identifies the file in a shared patch",
+			category:  "Edit",
+			toolName:  "apply_patch",
+			inputJSON: `{"patchText":"*** Begin Patch\n*** Delete File: a.go\n*** Delete File: b.go\n*** End Patch"}`,
+			filePath:  "b.go",
+			want:      "b.go",
+		},
 		{
 			name:      "claude bash uses command key",
 			category:  "Bash",
@@ -380,7 +389,7 @@ func TestMakeInputPreview(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := makeInputPreview(
-				tc.category, tc.toolName, tc.inputJSON,
+				tc.category, tc.toolName, tc.inputJSON, tc.filePath,
 			)
 			assert.Equal(t, tc.want, got)
 		})

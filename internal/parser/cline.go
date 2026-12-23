@@ -702,6 +702,9 @@ func parseClineRawMessages(
 		ordinal++
 	}
 
+	for i := range parsedMessages {
+		parsedMessages[i].ToolCalls = expandPatchCalls(parsedMessages[i].ToolCalls, "input")
+	}
 	return parsedMessages, peakCtx, maxTS
 }
 

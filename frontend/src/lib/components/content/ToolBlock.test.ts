@@ -651,6 +651,21 @@ describe("ToolBlock input source and copy", () => {
     expect(diff).toContain("-before");
     expect(diff).toContain("+after");
   });
+  it("names the current file when patch calls share the same input", async () => {
+    await render({
+      toolCall: {
+        call_index: 1,
+        tool_name: "apply_patch",
+        category: "Edit",
+        file_path: "src/routes.ts",
+        input_json: JSON.stringify({
+          patchText:
+            "*** Begin Patch\n*** Delete File: src/app.ts\n*** Delete File: src/routes.ts\n*** End Patch",
+        }),
+      },
+    });
+    expect(text(".tool-header .tool-preview")).toBe("src/routes.ts");
+  });
   it("names the file in the header and copies the diff of a per-file change", async () => {
     const diff = "@@ -1 +1 @@\n-old\n+new\n";
     await render({
