@@ -111,7 +111,7 @@ func TestMessageScopeProjections(t *testing.T) {
 		},
 	}
 	scope := MessageScope{"session": rows}
-	assert.Equal(t, ScopeStats(rows), scope.StatsBySession()["session"])
+	assert.Equal(t, ScopeStats(rows), scope.StatsBySession(nil)["session"])
 	assert.Equal(t, ScopeTiming(rows), scope.TimingBySession()["session"])
 	hour := 12
 	filter := AnalyticsFilter{Model: " a, b, a, ,", Hour: &hour}.MessageScopeFilter()

@@ -1,7 +1,7 @@
 {
   "version": 247,
   "bump": true,
-  "digest": "9030fa0cac5a528de382477f43c29626a6cc3a5f715ec3606714a3a92c52a4b3",
+  "digest": "e29ae2b3bd4d099c71813bd7a26aa11ae64bffd753ecbd065bb8b8e7813d3da5",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -61,7 +61,7 @@
       "project/websearch.jsonl": "29efd6aa3c48dce0bb90d0657549db7df1b71921db3f783fd1fb668043ed2f33"
     },
     "cline": {
-      "data/sessions/sample_session/sample_session.json": "eb3abd193f4a79cc5c9b0f0ae75ab7cff2f9bd94946470fbbf54054fdb815b54"
+      "data/sessions/sample_session/sample_session.json": "f58023d55b90f0e392c03d6a2d191d2b0809c5fb01610b68db49525a15cabf22"
     },
     "codebuddy": {
       "history/ws_test/conv_001/index.json": "8df2c720323a42061cd1953c6ce729abb6b156035f381cd91a1ce20caf62353f"
@@ -155,7 +155,7 @@
       "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9"
     },
     "gptme": {
-      "2026-06-13-shell-output/conversation.jsonl": "07d91c1103875507aa12b3c3fd25c256fd182f5213ae16f5e8ee448202107dae"
+      "2026-06-13-shell-output/conversation.jsonl": "14ee44c42e047dd1dffe00de5a0c0c830fa944120cb30c7dcf2be4f71ed03316"
     },
     "grok": {
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"

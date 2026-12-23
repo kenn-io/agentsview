@@ -3613,7 +3613,7 @@ schemas keep their existing ordering behavior.
   `copilot-reported` cost source, which Copilot CLI also uses for whole-session
   totals. Model filters, and date ranges that end before the session does, show
   the estimates; a range holding only the session's end shows the whole total.
-  Data version 247 reparses stored Cline sessions to apply this.
+  Data version 248 reparses stored Cline sessions to apply this.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
@@ -5349,6 +5349,11 @@ schemas keep their existing ordering behavior.
   [ChatGPT data export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)
   were checked 2026-07-19. The help page does not publish a versioned JSON
   schema.
+- **Python programs:** [The export report](https://github.com/kenn-io/agentsview/issues/4348)
+  describes an assistant message with `recipient: "python"` and
+  `content.content_type: "code"`, followed by a tool message with
+  `content.content_type: "execution_output"`. The parser also accepts
+  `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data.
