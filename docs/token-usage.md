@@ -890,7 +890,9 @@ its usage. The dashboard card then names the model, for example
 `Partial: no rate for demo-preview`, and usage report totals list every such
 model in `copilotUnpricedModels`. To include that usage, add a
 [custom model price](#custom-model-pricing). A model priced at zero counts as
-priced, and a session with a Copilot-reported total is never partial. If no
+priced, and a session is never partial when its Copilot-reported total sets the
+cost. Model-filtered reports, and date ranges that end before the reported total,
+use catalog prices instead, so they can be partial for that session. If no
 Copilot usage in the date range has a price, the card stays hidden. If only
 the selected project has none, the card shows `0` with the note.
 
