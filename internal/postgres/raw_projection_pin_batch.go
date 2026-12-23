@@ -28,27 +28,6 @@ const rawEffectivePinCandidatesSQL = `WITH eligible AS (
  ORDER BY b.session_id,p.message_key,(p.branch_id<>'') DESC,b.branch_id
 )`
 
-func pinReferenceSQL(id, project string) (string, []any) {
-	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 1)
-	pred := b.ProjectPredicate("s.project", project, true)
-	if pred == "" {
-		pred = "TRUE"
-	}
-	return fmt.Sprintf(rawEffectivePinCandidatesSQL+`, candidates AS (
- SELECT session_id,message_key,ordinal,note,created_at,0 legacy_id FROM effective
- UNION ALL
- SELECT p.session_id,'',p.ordinal,p.note,p.created_at,p.id FROM pinned_messages p JOIN sessions s ON s.id=p.session_id
- WHERE s.provenance_kind='legacy' AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND %[1]s
- ), page AS MATERIALIZED (
- SELECT * FROM candidates ORDER BY created_at DESC,session_id,message_key,legacy_id DESC LIMIT CASE WHEN $1='' THEN 500 ELSE NULL END
- )
- SELECT p.session_id,p.message_key,p.ordinal,p.note,p.created_at,COALESCE(pm.id,0),s.project,s.agent,COALESCE(s.display_name,s.session_name),s.first_message,m.content,m.role
- FROM page p JOIN sessions s ON s.id=p.session_id
- LEFT JOIN pinned_messages pm ON pm.session_id=p.session_id AND pm.ordinal=p.ordinal
- LEFT JOIN messages m ON m.session_id=p.session_id AND m.ordinal=p.ordinal
- ORDER BY p.created_at DESC,p.session_id,p.message_key,p.legacy_id DESC`, pred), append([]any{id}, b.Args()...)
-}
-
 // pinReferencePage limits effective references before fetching any transcript.
 // Legacy and raw references share the same deterministic page, so unresolved
 // pins compete by durable creation time, not by transient materialization IDs.
@@ -60,8 +39,24 @@ func (s *RawProjectionStore) pinReferencePage(ctx context.Context, id, project s
 	if owned {
 		defer func() { _ = tx.Rollback() }()
 	}
-	query, args := pinReferenceSQL(id, project)
-	rows, err := tx.QueryContext(ctx, query, args...)
+	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 1)
+	pred := b.ProjectPredicate("s.project", project, true)
+	if pred == "" {
+		pred = "TRUE"
+	}
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(rawEffectivePinCandidatesSQL+`, candidates AS (
+ SELECT session_id,message_key,ordinal,note,created_at,0 legacy_id FROM effective
+ UNION ALL
+ SELECT p.session_id,'',p.ordinal,p.note,p.created_at,p.id FROM pinned_messages p JOIN sessions s ON s.id=p.session_id
+ WHERE s.provenance_kind='legacy' AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND %[1]s
+ ), page AS MATERIALIZED (
+ SELECT * FROM candidates ORDER BY created_at DESC,session_id,message_key,legacy_id DESC LIMIT CASE WHEN $1='' THEN 500 ELSE NULL END
+ )
+ SELECT p.session_id,p.message_key,p.ordinal,p.note,p.created_at,COALESCE(pm.id,0),s.project,s.agent,COALESCE(s.display_name,s.session_name),s.first_message,m.content,m.role
+ FROM page p JOIN sessions s ON s.id=p.session_id
+ LEFT JOIN pinned_messages pm ON pm.session_id=p.session_id AND pm.ordinal=p.ordinal
+ LEFT JOIN messages m ON m.session_id=p.session_id AND m.ordinal=p.ordinal
+ ORDER BY p.created_at DESC,p.session_id,p.message_key,p.legacy_id DESC`, pred), append([]any{id}, b.Args()...)...)
 	if err != nil {
 		return nil, err
 	}

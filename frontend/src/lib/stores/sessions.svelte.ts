@@ -1125,12 +1125,7 @@ class SessionsStore {
   setProjectFilter(project: string) {
     const prev = this.filters;
     this.resetMachineResolution();
-    this.filters = {
-      ...defaultFilters(),
-      project,
-      agent: prev.agent,
-      excludeProjects: this.excludedProjects.filter((name) => name !== project),
-    };
+    this.filters = { ...defaultFilters(), project, agent: prev.agent };
     this.dateFiltersWindowDays = null;
     this.setActiveSession(null);
     if (
