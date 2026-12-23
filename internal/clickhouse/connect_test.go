@@ -97,6 +97,17 @@ func TestTargetDatabaseName(t *testing.T) {
 	}
 }
 
+func TestInvalidURLErrorLeavesOutPassword(t *testing.T) {
+	for _, dsn := range []string{
+		"clickhouse://user:hunter2%zz@localhost:9000/db",
+		"clickhouse://user:hunter2/x@localhost:9000/db",
+	} {
+		_, err := Target{URL: dsn}.DatabaseName()
+		require.ErrorContains(t, err, "percent-encode special characters")
+		assert.NotContains(t, err.Error(), "hunter2")
+	}
+}
+
 func TestRedactDSNAndFingerprint(t *testing.T) {
 	dsn := "clickhouse://alice:s3cret@ch.example.internal:9440/agentsview?secure=true"
 	assert.Equal(t, "ch.example.internal:9440", RedactDSN(dsn))

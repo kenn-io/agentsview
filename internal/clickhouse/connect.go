@@ -70,7 +70,8 @@ func parseDSN(dsn string) (*clickhouse.Options, error) {
 func normalizeDSN(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return "", fmt.Errorf("parsing clickhouse url: %w", err)
+		// The parse error quotes the URL, password included.
+		return "", errors.New("check the host and port, and percent-encode special characters in the password")
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
 		return dsn, nil
