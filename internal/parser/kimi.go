@@ -43,9 +43,6 @@ import (
 //
 //   - The real per-turn model is unknown; turns served by a cheaper or
 //     pricier Kimi model are mis-estimated by the rate gap between them.
-//   - Kimi's aggregate logs only expose output tokens, so input and cache
-//     tokens are not priced here (see ParseKimiSession). The figure is a
-//     floor that tracks output volume, not a full invoice.
 //   - Catalog prices drift; we pin to one representative version rather
 //     than guessing per-session rates.
 //
