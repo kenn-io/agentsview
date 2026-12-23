@@ -1005,6 +1005,9 @@ func completeStoredMessagesTx(
 		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
 		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
 		if withdraw {
+			if err := deleteToolRowsForMessagesTx(tx, sessionID, []int64{id}, []int{m.Ordinal}); err != nil {
+				return 0, err
+			}
 			isSystem, subtype, hasToolUse = true, m.SourceSubtype, false
 		}
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID

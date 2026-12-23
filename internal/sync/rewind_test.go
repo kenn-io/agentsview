@@ -92,6 +92,8 @@ func TestSyncRewind(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, timing)
 					assert.Zero(t, timing.ToolCallCount)
+					assert.Empty(t, timing.ByCategory)
+					assert.Zero(t, timing.ToolDurationMs)
 				}
 				for _, row := range rows {
 					if row.IsSystem {
