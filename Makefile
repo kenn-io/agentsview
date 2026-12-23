@@ -64,7 +64,13 @@ PRICING_SNAPSHOT_FILE := internal/pricing/snapshot/litellm_snapshot.json.gz
 # they can still override.
 SQLITE_INCLUDE_DIR := .sqlite-include
 
-export CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR) $(CGO_CFLAGS)
+# Go's build cache keys on the exact flags, so leave flags that already have
+# this prefix alone: repeating it would recompile SQLite and its importers.
+SQLITE_CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR)
+ifeq ($(findstring $(SQLITE_CGO_CFLAGS),$(CGO_CFLAGS)),)
+CGO_CFLAGS := $(strip $(SQLITE_CGO_CFLAGS) $(CGO_CFLAGS))
+endif
+export CGO_CFLAGS
 
 GOPATH_FIRST := $(shell $(GO_SHELL_PATH) go env GOPATH | cut -d: -f1)
 AIR_BIN := $(shell $(GO_SHELL_PATH) if command -v air >/dev/null 2>&1; then command -v air; \

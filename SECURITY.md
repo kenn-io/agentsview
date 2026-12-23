@@ -54,21 +54,21 @@ risk via documented flags and config.
 
 ## Trust boundaries
 
-| Boundary                       | Posture                                                             | Notes                                                                  |
-| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Session files → parser         | Treated as untrusted data                                           | Parsers should not exec/eval; bugs are security-relevant.              |
-| Imports and new readers        | Treated as untrusted structured data                                | Same posture as parsers; imported archives may be remote-origin.       |
-| HTTP remote sync               | User-configured endpoints authenticated with per-host bearer tokens | Pulled archives are parsed locally as untrusted data.                  |
-| SSH remote sync                | System `ssh` client; release binary checked against `SHA256SUMS`    | `SHA256SUMS.sig` is not checked. Pulled archives are untrusted data.   |
-| Parser → SQLite / FTS5         | Trusted                                                             | Indexed content is preserved verbatim.                                 |
-| HTTP server → caller           | Loopback-trusted; bearer-gated for `/api/` when `--require-auth`    | Static assets are not gated.                                           |
-| Browser → HTTP server          | Host-header allowlist + CORS + CSP + X-Frame-Options enforced       | DNS-rebinding, framing, and cross-origin defenses.                     |
-| agentsview → PostgreSQL (push) | TLS required for non-loopback hosts                                 | Plaintext rejected unless `allow_insecure = true` is set explicitly.   |
-| agentsview → ClickHouse (push) | TLS required for non-loopback hosts                                 | Plaintext or unverified TLS rejected unless `allow_insecure = true`.   |
-| agentsview → update endpoint   | One-way outbound, opt-out                                           | Disable with `--no-update-check`.                                      |
-| agentsview → pricing catalogs  | One-way outbound, automatic                                         | Public JSON from GitHub and OpenRouter; no session data sent.          |
-| agentsview → model endpoints   | Opt-in; sends transcript content                                    | Generated insights, recall extraction, and embeddings.                 |
-| agentsview → hosted services   | Opt-in; user-supplied credentials                                   | Codex Cloud, Cursor Admin API, Kata, Docbank, GitHub, raw sync.        |
+| Boundary                       | Posture                                                             | Notes                                                                |
+| ------------------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Session files → parser         | Treated as untrusted data                                           | Parsers should not exec/eval; bugs are security-relevant.            |
+| Imports and new readers        | Treated as untrusted structured data                                | Same posture as parsers; imported archives may be remote-origin.     |
+| HTTP remote sync               | User-configured endpoints authenticated with per-host bearer tokens | Pulled archives are parsed locally as untrusted data.                |
+| SSH remote sync                | System `ssh` client; release binary checked against `SHA256SUMS`    | `SHA256SUMS.sig` is not checked. Pulled archives are untrusted data. |
+| Parser → SQLite / FTS5         | Trusted                                                             | Indexed content is preserved verbatim.                               |
+| HTTP server → caller           | Loopback-trusted; bearer-gated for `/api/` when `--require-auth`    | Static assets are not gated.                                         |
+| Browser → HTTP server          | Host-header allowlist + CORS + CSP + X-Frame-Options enforced       | DNS-rebinding, framing, and cross-origin defenses.                   |
+| agentsview → PostgreSQL (push) | TLS required for non-loopback hosts                                 | Plaintext rejected unless `allow_insecure = true` is set explicitly. |
+| agentsview → ClickHouse (push) | TLS required for non-loopback hosts                                 | Plaintext or unverified TLS rejected unless `allow_insecure = true`. |
+| agentsview → update endpoint   | One-way outbound, opt-out                                           | Disable with `--no-update-check`.                                    |
+| agentsview → pricing catalogs  | One-way outbound, automatic                                         | Public JSON from GitHub and OpenRouter; no session data sent.        |
+| agentsview → model endpoints   | Opt-in; sends transcript content                                    | Generated insights, recall extraction, and embeddings.               |
+| agentsview → hosted services   | Opt-in; user-supplied credentials                                   | Codex Cloud, Cursor Admin API, Kata, Docbank, GitHub, raw sync.      |
 
 ## Data at rest
 
@@ -124,7 +124,8 @@ address to the host it contacts.
   [Disabling Update Checks](docs/configuration.md#disabling-update-checks).
 - **Desktop updater.** The Tauri desktop build skips the server's update check.
   Instead, its own updater checks the GitHub release feed shortly after
-  launch. Set `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn it off.
+  launch. Set `disable_update_check = true` or
+  `AGENTSVIEW_DESKTOP_AUTOUPDATE=0` to turn it off.
 - **Pricing catalogs.** The server downloads public model-pricing data at
   startup and once a day after that. It fetches the LiteLLM catalog and the
   Pydantic GenAI Prices document from `raw.githubusercontent.com`, and the
@@ -279,14 +280,16 @@ content (API keys, tokens, credentials). Detected secrets are:
 - recorded as findings in the database;
 - redacted by default in CLI and UI views;
 - masked by default in every export that returns message text: the HTML and
-  Markdown session exports, Gist publishing, the raw `agentsview session export`
-  source stream, and `agentsview export conversations message`. Each has one
-  opt-out: a `reveal=true` query parameter that only localhost callers may use,
-  or a `--reveal` flag on the local CLI. Session summary and reporting exports
-  carry no message text;
+  Markdown session exports, Gist publishing, the raw
+  `agentsview session export` source stream, and
+  `agentsview export conversations message`. Each has one opt-out: a
+  `reveal=true` query parameter that only localhost callers may use, or a
+  `--reveal` flag on the local CLI. Session summary and reporting exports carry
+  no message text;
 - revealable only via localhost-gated paths or an explicit local CLI flag.
 
-Secret masking and `--reveal` apply to text only; exported image bytes are returned unmasked.
+Secret masking and `--reveal` apply to text only; exported image bytes are
+returned unmasked.
 
 This is a defense-in-depth feature, not data-loss prevention. It does not catch
 every secret pattern, does not retroactively remove secrets from the on-disk

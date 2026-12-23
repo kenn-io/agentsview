@@ -40,6 +40,7 @@ jobs:
     outputs:
       groups: ${{ steps.changes.outputs.groups }}
       all: ${{ steps.changes.outputs.all }}
+      windows-lint: ${{ steps.windows_lint.outputs.needed }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && !github.event.forced
@@ -88,6 +89,22 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/actions.lock'
 
+      # The merge commit's first parent is the base branch.
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          path: windows-lint-scope
+          persist-credentials: false
+
+      - name: Decide whether Windows lint can find anything new
+        if: github.event_name == 'pull_request'
+        id: windows_lint
+        working-directory: windows-lint-scope
+        run: |
+          needed="$(python3 scripts/windows-lint-needed.py HEAD^1)"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
   release-commands:
     needs: changes
     if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
@@ -100,7 +117,10 @@ jobs:
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     needs: changes
     if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
-    runs-on: ubuntu-latest
+    # Merge groups use Namespace so the queue does not wait for GitHub-hosted
+    # runners; see docs/agents/build.md#ci-runner-policy.
+    # golangci-lint runs out of memory on the 8 GB 4-CPU profile.
+    runs-on: ${{ github.event_name == 'merge_group' && (matrix.linter == 'golangci' && 'namespace-profile-linux-8cpu' || 'namespace-profile-linux-4cpu') || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -128,18 +148,6 @@ jobs:
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
-
-      - name: Prepare SQLite header
-        if: runner.os == 'Linux'
-        run: |
-          make sqlite-vec-header
-          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
-
-      - name: Prepare SQLite header
-        if: runner.os == 'Linux'
-        run: |
-          make sqlite-vec-header
-          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -176,7 +184,7 @@ jobs:
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
     if: &frontend-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) }}
-    runs-on: ubuntu-latest
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
@@ -265,7 +273,7 @@ jobs:
 
   docs:
     name: Docs and scripts
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 10
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -311,6 +319,7 @@ jobs:
           bash scripts/e2e-server_test.sh
           bash scripts/macos-watcher-tests_test.sh
           bash scripts/test-lease_test.sh
+          bash scripts/windows-lint-needed_test.sh
           bash desktop/scripts/test-repair-appimage-diricon.sh
 
   # Merge groups run these Linux suites. test-extended shares their steps and
@@ -320,7 +329,7 @@ jobs:
     needs: changes
     if: *go-lane
     name: &go-test-name Go ${{ matrix.testSet == 'lint' && 'Lint' || 'Test' }} (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: *linux-runner
     timeout-minutes: ${{ matrix.timeout }}
     env: &go-test-env
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -329,18 +338,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            name: ubuntu-latest, Sync
+          - name: ubuntu-latest, Sync
             package: ./internal/sync
             suite: linux-sync
             timeout: 29
-          - os: ubuntu-latest
-            name: ubuntu-latest, Other packages
+          - name: ubuntu-latest, Other packages
             testSet: other
             suite: linux-other
             timeout: 32
-          - os: ubuntu-latest
-            name: ubuntu-latest, Eval ingest
+          - name: ubuntu-latest, Eval ingest
             testSet: evalingest
             # Fixed by the Makefile's test-evalingest target.
             suite: evalingest
@@ -532,6 +538,13 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
+      # Only the Linux frontend job generates the API client with this tool.
+      - name: Warm the API client generator
+        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go tool -n oapi-codegen
+        env:
+          CGO_ENABLED: "1"
+
       - name: Resolve linter version
         id: linter_version
         if: (runner.os == 'macOS' && matrix.testSet != 'cli') || (runner.os == 'Windows' && matrix.testSet == 'lint')
@@ -711,10 +724,6 @@ jobs:
             name: windows-latest
             suite: windows
             timeout: 34
-          - os: windows-latest
-            name: windows-latest
-            testSet: lint
-            timeout: 21
           - os: macos-latest
             name: macos-latest
             suite: macos
@@ -724,6 +733,25 @@ jobs:
             testSet: cli
             suite: macos-cli
             timeout: 30
+    steps: *go-test-steps
+
+  # The Linux lint job covers files that build on both systems, so a pull
+  # request runs this job only when scripts/windows-lint-needed.py finds a
+  # change it alone can check. Other events always run it.
+  lint-windows:
+    needs: changes
+    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows-lint != 'false' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go'))) }}
+    name: *go-test-name
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    env: *go-test-env
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-latest
+            testSet: lint
+            timeout: 21
     steps: *go-test-steps
 
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
@@ -1348,7 +1376,7 @@ jobs:
     needs: changes
     if: *frontend-lane
     name: e2e (${{ matrix.browser }})
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: ${{ matrix.browser == 'chromium' && 42 || 24 }}
     env:
       PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:3000/

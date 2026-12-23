@@ -1518,3 +1518,8 @@ func extractIflowBaseSessionID(sessionID string) string {
 	// If we didn't find 5 hyphens, this is not a fork ID
 	return sessionID
 }
+
+// OpenCodeDatabaseEntry recognizes session databases and their write-ahead logs.
+func OpenCodeDatabaseEntry(name string) bool {
+	return openCodeFmt.matchesDBName(strings.TrimSuffix(name, "-wal"))
+}

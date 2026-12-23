@@ -67,17 +67,28 @@ export async function withIsolatedDaemon(page: Page, run: (base: string) => Prom
     await expect.poll(ready, { timeout: 30_000 }).toBe(true);
     await run(base);
   } finally {
-    if (server && server.exitCode === null && server.signalCode === null) {
-      const exited = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("server did not stop")), 10_000);
-        server!.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-      server.kill("SIGTERM");
-      await exited;
+    try {
+      if (server && server.exitCode === null && server.signalCode === null) {
+        const exited = new Promise<void>((resolve) => server!.once("exit", () => resolve()));
+        server.kill("SIGTERM");
+        let timer: NodeJS.Timeout | undefined;
+        const stopped = await Promise.race([
+          exited.then(() => true),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), 10_000);
+          }),
+        ]);
+        clearTimeout(timer);
+        // Soft, so a test failure that came first is still the one reported.
+        expect.soft(stopped, "server did not stop within 10s of SIGTERM").toBe(true);
+        if (!stopped) {
+          // Wait for the kill to finish so the server's files are closed before rmSync.
+          server.kill("SIGKILL");
+          await exited;
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 }

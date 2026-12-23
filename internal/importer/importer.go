@@ -287,9 +287,9 @@ func upsertConversation(
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
-	if !isNew && existing != nil && existing.MessageCount == s.MessageCount {
-		newEnd := timeStr(s.EndedAt)
-		if ptrEqual(existing.EndedAt, newEnd) {
+	if !isNew && existing != nil {
+		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
+		if unchanged || s.Agent == parser.AgentClaudeAI {
 			existingMsgs, err := store.GetAllMessages(ctx, s.ID)
 			if err != nil {
 				return importNew,
@@ -298,7 +298,7 @@ func upsertConversation(
 			// Compare in stored form: the write path sanitizes and
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
-			if same(existingMsgs, storedFormMessages(store, msgs)) {
+			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
 				if err := store.UpsertSession(ctx, sess); err != nil {
 					if errors.Is(err, db.ErrSessionExcluded) {
 						return importSkipped, nil
@@ -307,6 +307,9 @@ func upsertConversation(
 				}
 				bumpImportedSession(ctx, store, s.ID)
 				return importSkipped, nil
+			}
+			if s.Agent == parser.AgentClaudeAI {
+				matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
 			}
 		}
 	}
@@ -884,7 +887,8 @@ func compareSyncedPrefix(
 			return nil, false
 		}
 		replaceText := db.CompletesStoredText(a.Content, b)
-		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content)) && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
+		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
+			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {

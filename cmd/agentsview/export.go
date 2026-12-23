@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -287,7 +286,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.IncludeChildren, "include-children", false,
 		"Include subagent/child sessions")
 	flags.StringVar(&cfg.Outcome, "outcome", "",
-		"Filter by outcome (comma-separated: success,failure,...)")
+		outcomeFilterHelp)
 	flags.StringVar(&cfg.HealthGrade, "health-grade", "",
 		"Filter by health grade (comma-separated: A,B,C,D,F)")
 	flags.IntVar(&cfg.MinToolFailures, "min-tool-failures", 0,
@@ -346,6 +345,9 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if err := validateSessionFilters(cfg.Date, cfg.DateFrom, cfg.DateTo, cfg.ActiveSince, cfg.Outcome, cfg.HealthGrade); err != nil {
+		return err
+	}
 	if slices.Contains(cfg.StartFolderFilter, "") {
 		return errors.New("--start-folder cannot be empty")
 	}
@@ -885,28 +887,14 @@ func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 		ExcludeOneShot:   !cfg.IncludeOneShot,
 		ExcludeAutomated: !cfg.IncludeAutomated,
 		IncludeChildren:  cfg.IncludeChildren,
-		Outcome:          splitExportSessionsCSV(cfg.Outcome),
-		HealthGrade:      splitExportSessionsCSV(cfg.HealthGrade),
+		Outcome:          db.CSVFilterValues(cfg.Outcome),
+		HealthGrade:      db.CSVFilterValues(cfg.HealthGrade),
 		HasSecret:        cfg.HasSecret,
 	}
 	if cfg.MinToolFailuresSet {
 		filter.MinToolFailures = &cfg.MinToolFailures
 	}
 	return filter
-}
-
-func splitExportSessionsCSV(s string) []string {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
 }
 
 func buildExportSessionsMeta(

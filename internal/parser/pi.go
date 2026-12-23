@@ -153,13 +153,22 @@ func parsePiLikeSessionContext(
 		case "message":
 			role := gjson.Get(line, "message.role").Str
 			switch role {
-			case "user":
-				sourceParentUUID := resolveVisibleAncestor(parentID)
-				rows := parsePiUserMessages(
-					line, ordinal, entryID, sourceParentUUID,
-				)
+			case "user", "bashExecution":
+				parent := resolveVisibleAncestor(parentID)
+				var rows []ParsedMessage
+				if role == "bashExecution" {
+					if gjson.Get(line, "message.excludeFromContext").Bool() {
+						if entryID != "" {
+							visibleAncestorByID[entryID] = parent
+						}
+						continue
+					}
+					rows = parsePiBashExecution(line, ordinal, entryID, parent)
+				} else {
+					rows = parsePiUserMessages(line, ordinal, entryID, parent)
+				}
 				for _, row := range rows {
-					if !row.IsSystem {
+					if !row.IsSystem && row.SourceSubtype != SourceSubtypeToolResult {
 						if firstMessage == "" && row.Content != "" {
 							firstMessage = truncate(
 								strings.ReplaceAll(row.Content, "\n", " "),
@@ -471,6 +480,45 @@ func piUserText(line string) string {
 	return strings.Join(parts, "\n")
 }
 
+func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedMessage {
+	msg := gjson.Get(line, "message")
+	commandID := ""
+	if id != "" {
+		commandID = id + ":command"
+	}
+	command := "!" + msg.Get("command").Str
+	output := msg.Get("output").Str
+	if output == "" {
+		output = "(no output)"
+	}
+	text := piFencedBlock("", output)
+	if msg.Get("cancelled").Bool() {
+		text += "\n(command cancelled)"
+	} else if code := msg.Get("exitCode"); code.Type == gjson.Number {
+		text += fmt.Sprintf("\nCommand exited with code %d", code.Int())
+	}
+	if msg.Get("truncated").Bool() {
+		if path := msg.Get("fullOutputPath").Str; path != "" {
+			text += "\n[Output truncated. Full output: " + path + "]"
+		} else if reason := msg.Get("fullOutputError").Str; reason != "" {
+			text += "\n[Output truncated. Could not save the full output: " + reason + "]"
+		} else {
+			text += "\n[Output truncated]"
+		}
+	}
+	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
+	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
+	input.SourceSubtype = SourceSubtypeToolResult
+	result.SourceSubtype = SourceSubtypeToolResult
+	return []ParsedMessage{input, result}
+}
+
+// piFencedBlock keeps body literal in the transcript, whatever it holds.
+func piFencedBlock(lang, body string) string {
+	fence := codeFenceFor(body)
+	return fence + lang + "\n" + body + "\n" + fence
+}
+
 // parsePiUserMessages parses a message entry with role="user" into the
 // rows it produces. A skill expansion yields a skill_invocation system
 // row followed by a user row holding the text the user typed: the
@@ -779,6 +827,16 @@ func parsePiToolResultMessage(
 	content := gjson.Get(line, "message.content")
 	contentLen := toolResultContentLength(content)
 
+	// Only an explicit outcome overrides content-based failure detection.
+	var source, status string
+	if isError := gjson.Get(line, "message.isError"); isError.IsBool() {
+		source = "tool_result"
+		status = "completed"
+		if isError.Bool() {
+			status = "errored"
+		}
+	}
+
 	ts := piTimestamp(line)
 
 	return &ParsedMessage{
@@ -791,6 +849,8 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Source:        source,
+				Status:        status,
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},

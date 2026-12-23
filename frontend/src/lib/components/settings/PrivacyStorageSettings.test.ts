@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
-import { SettingsService } from "../../api/generated/index";
+import { MetadataService, SettingsService } from "../../api/generated/index";
 import { settings } from "../../stores/settings.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
 
 vi.mock("../../api/generated/index", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/generated/index")>();
@@ -249,5 +250,134 @@ describe("PrivacyStorageSettings", () => {
       true,
     );
     expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  describe("update checks", () => {
+    const name = "Check for updates automatically";
+    const checkbox = () => screen.getByRole<HTMLInputElement>("checkbox", { name });
+
+    const updateCheck = vi.spyOn(MetadataService, "getApiV1UpdateCheck");
+
+    beforeEach(() => {
+      sync.updateAvailable = false;
+      updateCheck.mockReset().mockResolvedValue({
+        update_available: true,
+        current_version: "v1.0.0",
+        latest_version: "v2.0.0",
+      });
+    });
+
+    afterEach(() => {
+      sync.updateAvailable = false;
+      sync.latestVersion = null;
+    });
+
+    it("saves the choice at once, without a pending change", async () => {
+      settings.disableUpdateCheck = false;
+      settingsService.putApiV1Settings.mockImplementation(async (patch: object) => ({
+        ...response(DEFAULTS, false),
+        ...patch,
+      }));
+      const { container } = render(PrivacyStorageSettings);
+      expect(checkbox().checked).toBe(true);
+
+      await fireEvent.click(checkbox());
+      await vi.waitFor(() => expect(settings.disableUpdateCheck).toBe(true));
+      expect(settingsService.putApiV1Settings).toHaveBeenLastCalledWith({
+        disable_update_check: true,
+      });
+      expect(checkbox().checked).toBe(false);
+      expect(container.querySelector(".pending")).toBeNull();
+
+      await vi.waitFor(() => expect(checkbox().disabled).toBe(false));
+      await fireEvent.click(checkbox());
+      await vi.waitFor(() => expect(settings.disableUpdateCheck).toBe(false));
+      expect(checkbox().checked).toBe(true);
+    });
+
+    it("returns to the saved choice when saving fails", async () => {
+      settings.disableUpdateCheck = false;
+      settingsService.putApiV1Settings.mockRejectedValue(new Error("disk full"));
+      render(PrivacyStorageSettings);
+
+      await fireEvent.click(checkbox());
+      await vi.waitFor(() => expect(settings.saveError).toBe("disk full"));
+      await vi.waitFor(() => expect(checkbox().checked).toBe(true));
+    });
+
+    describe("in a page opened with checks off", () => {
+      beforeEach(() => {
+        settings.disableUpdateCheck = true;
+        settingsService.putApiV1Settings.mockImplementation(async (patch: object) => ({
+          ...response(DEFAULTS, false),
+          ...patch,
+        }));
+      });
+
+      async function toggle() {
+        await fireEvent.click(checkbox());
+        await vi.waitFor(() => expect(checkbox().disabled).toBe(false));
+      }
+
+      it("checks once checks are turned on, but not when turned off", async () => {
+        render(PrivacyStorageSettings);
+
+        await toggle();
+        await vi.waitFor(() => expect(sync.updateAvailable).toBe(true));
+        expect(sync.latestVersion).toBe("v2.0.0");
+        expect(updateCheck).toHaveBeenCalledTimes(1);
+
+        await toggle();
+        expect(settings.disableUpdateCheck).toBe(true);
+        expect(updateCheck).toHaveBeenCalledTimes(1);
+      });
+
+      it("does not check when saving fails", async () => {
+        settingsService.putApiV1Settings.mockRejectedValue(new Error("disk full"));
+        render(PrivacyStorageSettings);
+
+        await toggle();
+        expect(settings.saveError).toBe("disk full");
+        expect(updateCheck).not.toHaveBeenCalled();
+      });
+
+      it("leaves the check to the native updater on desktop", async () => {
+        const original = sync.isDesktop;
+        Object.defineProperty(sync, "isDesktop", { value: true, configurable: true });
+        try {
+          render(PrivacyStorageSettings);
+          await toggle();
+          expect(settings.disableUpdateCheck).toBe(false);
+          expect(updateCheck).not.toHaveBeenCalled();
+        } finally {
+          Object.defineProperty(sync, "isDesktop", { value: original, configurable: true });
+        }
+      });
+    });
+
+    it("says a remote server's setting leaves this computer unchanged", () => {
+      settings.disableUpdateCheck = false;
+      localStorage.setItem("agentsview-server-url", "https://viewer.example.test");
+      try {
+        render(PrivacyStorageSettings);
+        const hint = document.getElementById(checkbox().getAttribute("aria-describedby")!);
+        expect(hint?.textContent).toContain("changes the connected server only");
+      } finally {
+        localStorage.removeItem("agentsview-server-url");
+      }
+    });
+
+    it("is locked in read-only mode and hidden for older servers", async () => {
+      settings.disableUpdateCheck = true;
+      settings.readOnly = true;
+      render(PrivacyStorageSettings);
+      expect(checkbox().disabled).toBe(true);
+      expect(checkbox().checked).toBe(false);
+      cleanup();
+
+      settings.disableUpdateCheck = null;
+      render(PrivacyStorageSettings);
+      expect(screen.queryByRole("checkbox", { name })).toBeNull();
+    });
   });
 });

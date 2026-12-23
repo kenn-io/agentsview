@@ -164,19 +164,28 @@
           if (!seen && current) sessions.loadChildSessions(id);
         });
         sessionTiming.load(id);
-        pins.loadForSession(id);
       } else {
         sessionActivity.clear();
         sessionTiming.reset();
         messages.clear();
         sessions.childSessions = new Map();
         sync.unwatchSession();
-        pins.clearSession();
       }
     });
     return () => {
       current = false;
     };
+  });
+
+  $effect(() => {
+    if (router.route !== "sessions") return;
+    const id = sessions.activeSessionId;
+    // A replacement transcript can reuse a pinned row ID for a different reply.
+    if (!id) {
+      pins.clearSession();
+    } else if (messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
+      void pins.loadForSession(id);
+    }
   });
 
   const LAST_MESSAGE = -1;
@@ -189,9 +198,13 @@
   $effect(() => {
     const ordinal = ui.pendingScrollOrdinal;
     const loading = messages.loading;
+    const loadedSession = messages.sessionId;
     const thinkingVisible = ui.isBlockVisible("thinking");
     untrack(() => {
       if (ordinal === null || ordinal === LAST_MESSAGE || loading || !messageListRef) return;
+      // A jump into another session is queued before that session loads.
+      const target = ui.pendingScrollSession;
+      if (target !== null && target !== loadedSession) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
       if (
@@ -795,7 +808,7 @@
     settings.load();
     starred.load();
     sync.loadStatus();
-    sync.loadStats();
+    sync.loadStats(sessions.metadataParams);
     sync.loadVersion();
     sync.checkForUpdate();
     sync.startPolling();

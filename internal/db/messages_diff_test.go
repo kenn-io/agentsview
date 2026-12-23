@@ -464,6 +464,7 @@ func TestCompletesStoredText(t *testing.T) {
 		{"empty stored with earlier parse", "", Message{Content: "Use x today.", PriorContent: `Use <Entity value="x"/> today.`}, false},
 		{"earlier parse extends stored but current parse is unchanged", "Use x", Message{Content: "Use x", PriorContent: "Use x<Divider/>"}, false},
 		{"no prior text", "raw", Message{Content: "clean"}, false},
+		{"structured code changed", "Hello...", Message{Role: "assistant", Content: "Hello…"}, false},
 		{"incoming extends stored text", "start", Message{Content: "start and finish"}, true},
 		{"stored differs from the earlier parse", "other", Message{Content: "clean", PriorContent: "raw"}, false},
 		{"already the current parse", "clean", Message{Content: "clean", PriorContent: "clean"}, false},

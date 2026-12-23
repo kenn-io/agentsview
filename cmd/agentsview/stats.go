@@ -151,11 +151,11 @@ func registerStatsFlags(
 	f.StringVar(since, "since", "28d",
 		"Start of window (duration like 28d, or YYYY-MM-DD)")
 	f.StringVar(until, "until", "",
-		"End of window (YYYY-MM-DD; default: now)")
+		"End of window (YYYY-MM-DD includes the full UTC day; default: now)")
 	f.StringVar(agent, "agent", "all",
 		"Filter by agent (claude, codex, cursor, ... or 'all')")
 	f.BoolVar(includeOneShot, "include-one-shot", false,
-		"Include one-shot sessions (excluded by default)")
+		"Include one-shot sessions (excluded by default except subagents)")
 	f.BoolVar(includeAutomated, "include-automated", false,
 		"Include automated sessions (excluded by default)")
 	f.StringArrayVar(includeProjects, "include-project", nil,
