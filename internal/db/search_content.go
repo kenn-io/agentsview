@@ -1692,9 +1692,9 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 }
 
 // Go factors zzfive|zzold into zz(?:five|old). Recover the full
-// literals when the prefix alone is too short for the trigram index.
+// literals so the index can also use trigrams spanning the split.
 func prefixedAlternatives(prefix, alt *syntax.Regexp) [][]RegexText {
-	if prefix.Op != syntax.OpLiteral || len(prefix.Rune) >= 3 {
+	if prefix.Op != syntax.OpLiteral {
 		return nil
 	}
 	for alt.Op == syntax.OpCapture {
@@ -1705,12 +1705,30 @@ func prefixedAlternatives(prefix, alt *syntax.Regexp) [][]RegexText {
 	}
 	var groups [][]RegexText
 	for _, branch := range alt.Sub {
+		var next *syntax.Regexp
+		if branch.Op == syntax.OpConcat {
+			branch, next = branch.Sub[0], branch.Sub[1]
+		}
 		if branch.Op != syntax.OpLiteral || branch.Flags&syntax.FoldCase != prefix.Flags&syntax.FoldCase {
 			return nil
 		}
 		literal := *branch
 		literal.Rune = slices.Concat(prefix.Rune, branch.Rune)
-		groups = append(groups, regexLiteralRuns(&literal))
+		var joined [][]RegexText
+		if next != nil {
+			joined = prefixedAlternatives(&literal, next)
+		}
+		if joined == nil {
+			runs := regexLiteralRuns(&literal)
+			if len(runs) == 0 {
+				return nil
+			}
+			joined = [][]RegexText{runs}
+		}
+		if len(groups)+len(joined) > maxRegexAlternatives {
+			return nil
+		}
+		groups = append(groups, joined...)
 	}
 	return groups
 }

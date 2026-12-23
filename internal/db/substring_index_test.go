@@ -914,7 +914,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		hash, text, occurrenceSQL string
 	}{
 		{"call-image", "before\x00rare-needle ImageOnly call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
-		{"event-image", "before\x00rare-needle event image", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
+		{"event-image", "before\x00rare-needle event image ksk", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
 	} {
 		result, err := d.getWriter().Exec(ctx, image.occurrenceSQL, image.hash)
 		require.NoError(t, err)
@@ -990,7 +990,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
 	}
 	assert.Len(t, toolOnly, 5)
-	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`, `zzfive|zzold`, `zz(five|old)`, `(?i)zz(seed|old)`, `zz(five|o.d)`, `zz(five|(?i)old)`}
+	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`, `(?i)ks(abc|k)`, `zzfive|zzold`, `zz(five|old)`, `(?i)zz(seed|old)`, `zz(five|o.d)`, `zz(five|(?i)old)`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
 		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern, Mode: "regex", Limit: 50})
@@ -1947,7 +1947,10 @@ func TestRequiredLiteralGroups(t *testing.T) {
 	}{
 		{`zzfive|zzold`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
 		{`zz(five|old)`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
-		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "foo"}, {Text: "alpha"}, {Text: "bar"}}, {{Text: "foo"}, {Text: "zebra"}, {Text: "bar"}}}},
+		{`zzfive|zzold|zzoak`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}, {{Text: "zzoak"}}}},
+		{`zzfive|zzoa[kr]`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzoa"}}}},
+		{`function|funding`, [][]RegexText{{{Text: "function"}}, {{Text: "funding"}}}},
+		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "fooalpha"}, {Text: "bar"}}, {{Text: "foozebra"}, {Text: "bar"}}}},
 		{`(?i)(alpha|beta)`, [][]RegexText{{{Text: "alpha", Fold: true}}, {{Text: "beta", Fold: true}}}},
 		{`foo|.*`, [][]RegexText{nil}},
 		{`(?i)sk|abcdef`, [][]RegexText{nil}},
