@@ -176,21 +176,6 @@ func TestFirstStartPreservesByteOrderMark(t *testing.T) {
 	}
 }
 
-func TestFirstStartPreservesCommentsAroundEmptySecrets(t *testing.T) {
-	t.Parallel()
-	cfg := Config{DataDir: t.TempDir()}
-	const before = "# Keep this example\nexample = '''\ncursor_secret = \"\"\n'''\n  cursor_secret  = "
-	const between = " # cursor\r\n'auth_token'=\t"
-	const after = " # token\n[other]\nauth_token = ''"
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(before+"\"\""+between+"''"+after), 0o600))
-	require.NoError(t, cfg.ensureCursorSecret())
-	require.NoError(t, cfg.EnsureAuthToken())
-
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.Equal(t, before+"\""+cfg.CursorSecret+"\""+between+"\""+cfg.AuthToken+"\""+after, string(data))
-}
-
 func TestCursorSecret_RegeneratedIfMissing(t *testing.T) {
 	dir := setupTestEnv(t)
 

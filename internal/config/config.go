@@ -3019,18 +3019,6 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, data []byte, key,
 	}
 
 	if _, present := existing[key]; present {
-		empty := regexp.MustCompile(`(?m)^[ \t]*["']?` + key + `["']?[ \t]*=[ \t]*(""|'')[ \t]*(?:#.*|\r?$)`)
-		for _, match := range empty.FindAllSubmatchIndex(data, -1) {
-			// A line inside a multiline string can look like a setting.
-			var prefix map[string]any
-			if err := toml.Unmarshal(data[:match[3]], &prefix); err != nil || prefix[key] != "" {
-				continue
-			}
-			buf.Write(data[:match[2]])
-			fmt.Fprintf(&buf, "%q", value)
-			buf.Write(data[match[3]:])
-			return writeConfigFileAtomically(c.configPath(), buf.Bytes())
-		}
 		existing[key] = value
 		return c.writeConfigMap(existing)
 	}
