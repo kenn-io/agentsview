@@ -1812,3 +1812,13 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
 }
+
+func TestSearchContentSubstringUnicodeCase(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO"}})
+	for _, pattern := range []string{"привет", "ärger", "hello"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, pattern)
+	}
+}

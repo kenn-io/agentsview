@@ -580,7 +580,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 }
 
 // searchContentSubstring builds a UNION ALL across the selected sources
-// with a case-insensitive LIKE, scoped to qualifying sessions, ordered by
+// with a case-insensitive substring predicate, scoped to qualifying sessions, ordered by
 // recency then ordinal, fetching Limit+1 rows for cursor detection. A query
 // of several words that can search messages also lists messages holding its
 // words after those exact matches; a fully quoted query drops its quotes and
@@ -642,12 +642,14 @@ func substringUnion(
 ) (string, []any) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin
 
-	like := "%" + escapeLike(f.Pattern) + "%"
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	contains := func(column string) string {
+		return termsContainsPredicate(b, column, f.Pattern)
+	}
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
-	var args []any
 
 	// Non-image branches emit empty snippets. substringBatchRows fetches full
 	// bodies for page rows so Go redaction sees whole secrets. Image text stays
@@ -659,6 +661,7 @@ func substringUnion(
 			SystemPrefixSQL("m.content", "m.role")
 	}
 	if hasSource(f, "messages") && !candidates.message.empty {
+		b.args = append(b.args, scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -669,14 +672,13 @@ func substringUnion(
 				0 AS src, m.id AS row_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
-			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
+			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
-		args = append(args, scopeArgs...)
-		args = append(args, like)
-		args = append(args, candidates.message.args...)
+			contains("COALESCE(m.dialogue_text, m.content)"), candidates.message.sql, sysPred))
+		b.args = append(b.args, candidates.message.args...)
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
+		b.args = append(b.args, scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -686,14 +688,14 @@ func substringUnion(
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id
 			FROM messages m JOIN sessions s ON s.id = m.session_id
-			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR m.content NOT LIKE ? ESCAPE '\') AND m.thinking_text LIKE ? ESCAPE '\'%s AND %s`,
+			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR NOT (%s)) AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			!hasSource(f, "messages"), candidates.thinking.sql, sysPred))
-		args = append(args, scopeArgs...)
-		args = append(args, like, like)
-		args = append(args, candidates.thinking.args...)
+			!hasSource(f, "messages"), contains("m.content"), contains("m.thinking_text"), candidates.thinking.sql, sysPred))
+		b.args = append(b.args, candidates.thinking.args...)
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -705,15 +707,14 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, callSQL))
-		args = append(args, scopeArgs...)
-		args = append(args, candidates.toolInput.args...)
-		args = append(args, like)
-		args = append(args, callArgs...)
+			WHERE tc.%s%s AND %s%s`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, contains("tc.input_json"), callSQL))
+		b.args = append(b.args, callArgs...)
 	}
 	if hasSource(f, "tool_result") {
 		if !candidates.toolResult.empty && f.toolResultLegacyBranches() {
+			b.args = append(b.args, scopeArgs...)
+			b.args = append(b.args, candidates.toolResult.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -725,15 +726,14 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND tc.result_content LIKE ? ESCAPE '\'
+			WHERE tc.%s%s AND %s
 			  AND `+noToolResultEventsSQL+`%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, callSQL))
-			args = append(args, scopeArgs...)
-			args = append(args, candidates.toolResult.args...)
-			args = append(args, like)
-			args = append(args, callArgs...)
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, contains("tc.result_content"), callSQL))
+			b.args = append(b.args, callArgs...)
 		}
 		if !candidates.toolEvent.empty {
+			b.args = append(b.args, scopeArgs...)
+			b.args = append(b.args, candidates.toolEvent.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -746,29 +746,27 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, eventSQL))
-			args = append(args, scopeArgs...)
-			args = append(args, candidates.toolEvent.args...)
-			args = append(args, like)
-			args = append(args, eventArgs...)
+			WHERE tre.%s%s AND %s%s`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, contains("tre.content"), eventSQL))
+			b.args = append(b.args, eventArgs...)
 		}
 	}
 	if hasSource(f, "messages") && (f.Mode == "" || f.Mode == "substring") {
-		branches = append(branches, promptImageSearchBranch(f, scope, "c.text LIKE ? ESCAPE '\\'", false))
-		args = append(args, like)
-		args = append(args, scopeArgs...)
+		branches = append(branches, promptImageSearchBranch(f, scope, contains("c.text"), false))
+		b.args = append(b.args, scopeArgs...)
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
-		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false, callSQL, eventSQL)...)
-		args = append(args, like)
-		args = append(args, scopeArgs...)
-		args = append(args, callArgs...)
-		args = append(args, like)
-		args = append(args, scopeArgs...)
-		args = append(args, eventArgs...)
+		// Both branches use the same predicate, once per call and once per event.
+		imagePredicate := contains("c.text")
+		imageArg := b.args[len(b.args)-1]
+		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, callArgs...)
+		b.args = append(b.args, imageArg)
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, eventArgs...)
 	}
-	return strings.Join(branches, " UNION ALL "), args
+	return strings.Join(branches, " UNION ALL "), b.args
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
@@ -1588,7 +1586,7 @@ func ContentSearchModeSupportsScope(mode string) bool {
 const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring, regex, literal, terms, semantic, and hybrid search modes"
 
 // substringSnippet builds the snippet for a substring match: it locates the
-// case-insensitive pattern in body (the LIKE already matched, so it is present;
+// case-insensitive pattern in body (the predicate already matched, so it is present;
 // fall back to the start of the body if case-folding cannot locate it) and
 // windows it.
 func (f ContentSearchFilter) substringSnippet(body string) string {

@@ -760,7 +760,13 @@ func (db *DB) substringCandidates(
 	if f.SessionID != "" {
 		return out, nil
 	}
-	query, ok := substringIndexGroupsQuery(groups)
+	var query string
+	var ok bool
+	if (f.Mode == "" || f.Mode == "substring") && len(groups) == 1 && len(groups[0]) == 1 {
+		query, ok = termsIndexQuery(groups[0][0])
+	} else {
+		query, ok = substringIndexGroupsQuery(groups)
+	}
 	if !ok {
 		return out, nil
 	}
@@ -959,7 +965,11 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups
 			for _, group := range groups {
 				var terms []string
 				for _, literal := range capRegexLiterals(group) {
-					terms = append(terms, "instr(lower(c.text), lower(?)) > 0")
+					if isASCIITerm(literal) {
+						terms = append(terms, "instr(lower(c.text), lower(?)) > 0")
+					} else {
+						terms = append(terms, "agentsview_terms_contains(c.text, ?)")
+					}
 					literalArgs = append(literalArgs, literal)
 				}
 				if len(terms) == 0 {
