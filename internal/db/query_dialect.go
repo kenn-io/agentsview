@@ -239,10 +239,7 @@ func SQLiteQueryDialect() QueryDialect {
 			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
 		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
-			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-				ts = t.UTC().Format(time.RFC3339Nano)
-			}
-			return sqliteInstant(sqliteLastActivity(q)) + " >= " + sqliteInstant(b.Add(ts))
+			return sqliteActivityGTE(sqliteLastActivity(q), b, ts)
 		},
 		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
 		activityParam:      func(ph string) string { return ph },
@@ -797,6 +794,13 @@ func (d QueryDialect) nonEmptyPredicateSQL(col string) string {
 		return d.nonEmptyPredicate(col)
 	}
 	return col + " > 0"
+}
+
+func sqliteActivityGTE(expr string, b *QueryBuilder, ts string) string {
+	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		ts = t.UTC().Format(time.RFC3339Nano)
+	}
+	return sqliteInstant(expr) + " >= " + sqliteInstant(b.Add(ts))
 }
 
 func (b *QueryBuilder) dateEndGTEPredicate(q func(string) string, ts string) string {

@@ -18,7 +18,7 @@ type filterMatrixDialect struct {
 }
 
 var filterMatrixDialects = []filterMatrixDialect{
-	{"sqlite", SQLiteQueryDialect(), "1", "0", "COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at) >= ?", "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
+	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
 	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
 	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
 }
@@ -231,5 +231,29 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 				assert.Equal(t, wantArgs, b.Args())
 			}
 		})
+	}
+}
+
+func TestActiveSinceInstant(t *testing.T) {
+	d := testDB(t)
+	ts := "2026-06-01T11:00:00.123Z"
+	insertSession(t, d, "s", "demo", func(s *Session) { s.StartedAt = &ts; s.EndedAt = &ts; s.MessageCount = 2; s.UserMessageCount = 2 })
+	insertMessages(t, d, Message{SessionID: "s", Role: "assistant", Timestamp: ts, Model: "claude-sonnet", TokenUsage: []byte(`{"input_tokens":100}`)})
+	for _, tc := range []struct {
+		cutoff string
+		want   int
+	}{
+		{"11:00:00Z", 1}, {"13:00:00+02:00", 1}, {"06:00:00-05:00", 1}, {"13:00:01+02:00", 0}, {"06:00:01-05:00", 0}, {"13:00:00.123000+02:00", 1},
+	} {
+		since := "2026-06-01T" + tc.cutoff
+		page, err := d.ListSessions(t.Context(), SessionFilter{ActiveSince: since})
+		require.NoError(t, err)
+		assert.Len(t, page.Sessions, tc.want, since)
+		summary, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", ActiveSince: since})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, summary.TotalSessions, since)
+		counts, err := d.GetUsageSessionCounts(t.Context(), UsageFilter{Timezone: "UTC", ActiveSince: since})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, counts.Total, since)
 	}
 }

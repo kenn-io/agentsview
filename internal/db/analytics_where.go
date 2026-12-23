@@ -48,12 +48,20 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, q("is_automated")+" = "+b.dialect.trueLiteral)
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.activityExpr(prefix)+" >= "+b.dialect.activityParam(b.Add(f.ActiveSince)))
+		preds = append(preds, b.activityGTE(prefix, f.ActiveSince))
 	}
 	if pred := b.reportTerminationPredicate(f.Termination, prefix); pred != "" {
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND ")
+}
+
+func (b *QueryBuilder) activityGTE(prefix, ts string) string {
+	expr := b.activityExpr(prefix)
+	if b.dialect.name == "sqlite" {
+		return sqliteActivityGTE(expr, b, ts)
+	}
+	return expr + " >= " + b.dialect.activityParam(b.Add(ts))
 }
 
 func (b *QueryBuilder) activityExpr(prefix string) string {
