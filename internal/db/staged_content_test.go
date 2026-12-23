@@ -487,7 +487,7 @@ func TestReplaceSessionContentStagedWithCheckpointUsesPrefixedSessionID(t *testi
 		func(map[string]StagedToolVerdict) (SessionSignalUpdate, []SecretFinding, error) {
 			return SessionSignalUpdate{}, nil, nil
 		},
-		cp, blobs, nil,
+		cp, blobs,
 	)
 	require.NoError(t, err)
 

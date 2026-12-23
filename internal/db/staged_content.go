@@ -108,7 +108,7 @@ func (db *DB) ReplaceSessionContentStaged(
 	signalsFn StagedSignalsFunc,
 ) error {
 	return db.replaceSessionContentStaged(
-		ctx, sessionID, msgs, staged, blocked, signalsFn, nil, nil, nil, nil,
+		ctx, sessionID, msgs, staged, blocked, signalsFn, nil, nil, nil,
 	)
 }
 
@@ -120,10 +120,10 @@ func (db *DB) ReplaceSessionContentStagedWithCheckpoint(
 	sessionID string, msgs []Message,
 	staged StagedToolResults, blocked map[string]bool,
 	signalsFn StagedSignalsFunc,
-	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs, toolKeys map[string]string,
+	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
 ) error {
 	return db.replaceSessionContentStaged(
-		ctx, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, nil, toolKeys,
+		ctx, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, nil,
 	)
 }
 
@@ -396,7 +396,7 @@ func (db *DB) replaceSessionContentStaged(
 	staged StagedToolResults, blocked map[string]bool,
 	signalsFn StagedSignalsFunc,
 	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-	write *SessionBatchWrite, toolKeys map[string]string,
+	write *SessionBatchWrite,
 ) error {
 	if db.ArchiveContent().OmitsToolContent() {
 		// The in-memory rows contain all retained metadata. Staged output is
@@ -496,7 +496,7 @@ func (db *DB) replaceSessionContentStaged(
 		return err
 	}
 	if err := replaceSessionMessagesTxStaged(
-		ctx, tx, sessionID, msgs, staged, blocked, write, toolKeys,
+		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {
 		return err
 	}
@@ -643,7 +643,7 @@ func detachStagedConn(ctx context.Context, conn *sql.Conn) {
 // the fly, and the event rows come from the staged handle.
 func replaceSessionMessagesTxStaged(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite, toolKeys map[string]string,
+	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
 ) error {
 	pins, err := savePinsTx(tx, sessionID, msgs)
 	if err != nil {
@@ -701,11 +701,9 @@ func replaceSessionMessagesTxStaged(
 			callOccurrences[tc.ToolUseID] = occurrence + 1
 			stageKey := StagedToolCallKey(tc.ToolUseID, occurrence)
 			forkCall, retained := false, false
-			if toolKeys != nil {
-				originalKey, mapped := toolKeys[stageKey]
-				if write != nil && write.CodexForkState != nil {
-					forkCall, retained = mapped, !mapped
-				}
+			if write != nil && write.CodexForkState != nil {
+				originalKey, mapped := write.StagedToolKeys[stageKey]
+				forkCall, retained = mapped, !mapped
 				if mapped {
 					stageKey = originalKey
 				}
@@ -792,7 +790,7 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	}
 	write = db.storageSessionBatchWrite(sanitized)
 	if err := db.replaceSessionContentStaged(ctx, write.Session.ID, write.Messages, staged, blocked, signals,
-		write.Checkpoint, write.CheckpointBlobs, &write, write.StagedToolKeys); err != nil {
+		write.Checkpoint, write.CheckpointBlobs, &write); err != nil {
 		return err
 	}
 	db.notifyUsageSessions([]string{write.Session.ID})

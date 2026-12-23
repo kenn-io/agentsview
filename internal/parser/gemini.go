@@ -195,10 +195,6 @@ func parseGeminiJSONL(
 			}
 			continue
 		}
-		msgType := rec.Get("type").Str
-		if msgType != "user" && msgType != "gemini" {
-			continue
-		}
 		msgID := rec.Get("id").Str
 		if msgID != "" {
 			// Later record with same id replaces the earlier one in

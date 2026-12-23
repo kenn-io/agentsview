@@ -1593,8 +1593,7 @@ const SourceSubtypeWithdrawn = "withdrawn"
 
 func (m *ParsedMessage) withdraw() {
 	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
-	m.ToolCalls, m.ToolResults = nil, nil
-	m.HasToolUse, m.IsCompactBoundary = false, false
+	m.IsCompactBoundary = false
 }
 
 // attachedText keeps expanded text searchable without copying prompt usage.

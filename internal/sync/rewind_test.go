@@ -91,9 +91,9 @@ func TestSyncRewind(t *testing.T) {
 					timing, err := d.GetSessionTiming(ctx, tc.id)
 					require.NoError(t, err)
 					require.NotNil(t, timing)
-					assert.Zero(t, timing.ToolCallCount)
-					assert.Empty(t, timing.ByCategory)
-					assert.Zero(t, timing.ToolDurationMs)
+					assert.Equal(t, 1, timing.ToolCallCount)
+					require.Len(t, rows[1].ToolCalls, 1)
+					assert.Contains(t, rows[1].ToolCalls[0].ResultContent, "withdrawn result")
 				}
 				for _, row := range rows {
 					if row.IsSystem {

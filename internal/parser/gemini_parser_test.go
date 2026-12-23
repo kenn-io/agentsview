@@ -734,3 +734,17 @@ func TestGeminiRewind(t *testing.T) {
 	assert.Equal(t, 50, msgs[2].ContextTokens)
 	assert.Equal(t, 12, msgs[2].OutputTokens)
 }
+
+func TestGeminiRewindToInfo(t *testing.T) {
+	t.Parallel()
+	content := `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"kept"}
+{"id":"notice","type":"info"}
+{"id":"second","type":"user","content":"discard"}
+{"$rewindTo":"notice"}`
+	_, msgs, err := parseGeminiTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.False(t, msgs[0].IsSystem)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[1].SourceSubtype)
+}

@@ -157,13 +157,8 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	sourceToolKeys := make([][]string, len(c.Messages))
 	occurrences := make(map[string]int)
 	for i, m := range c.Messages {
-		for j, call := range m.ToolCalls {
+		for _, call := range m.ToolCalls {
 			key := db.StagedToolCallKey(call.ToolUseID, occurrences[call.ToolUseID])
-			if staged != nil {
-				if original, ok := staged.callKeyByPosition[parser.ParsedToolCallPosition{MessageOrdinal: m.Ordinal, CallIndex: j}]; ok {
-					key = original
-				}
-			}
 			occurrences[call.ToolUseID]++
 			sourceToolKeys[i] = append(sourceToolKeys[i], key)
 		}

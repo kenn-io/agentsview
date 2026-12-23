@@ -731,8 +731,8 @@ func applySessionMessageDiffTx(ctx context.Context,
 			}
 		}
 		if len(toolIDs) > 0 {
-			if err := deleteToolRowsForMessagesTx(
-				contextTransaction{ctx: ctx, tx: tx}, sessionID, toolIDs, toolOrdinals,
+			if err := deleteToolRowsForMessagesTx(ctx,
+				tx, sessionID, toolIDs, toolOrdinals,
 			); err != nil {
 				return err
 			}
@@ -774,8 +774,8 @@ func applySessionMessageDiffTx(ctx context.Context,
 // deleteToolRowsForMessagesTx clears tool_calls and
 // tool_result_events for the updated messages so their rebuilt rows
 // cannot duplicate the stale ones.
-func deleteToolRowsForMessagesTx(
-	tx transactionQueries, sessionID string, ids []int64, ordinals []int,
+func deleteToolRowsForMessagesTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, ids []int64, ordinals []int,
 ) error {
 	for start := 0; start < len(ids); start += diffDeleteChunkSize {
 		end := min(start+diffDeleteChunkSize, len(ids))
@@ -787,7 +787,7 @@ func deleteToolRowsForMessagesTx(
 		// Agent-state rows use stable message/call coordinates. Clear every
 		// occurrence owned by the messages being rebuilt so removed agents and
 		// reused provider IDs cannot leave stale summary state.
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_call_occurrence_agent_state WHERE session_id = ?"+
 				" AND message_ordinal IN ("+
 				"SELECT ordinal FROM messages WHERE id IN ("+
@@ -798,7 +798,7 @@ func deleteToolRowsForMessagesTx(
 				"deleting stale tool-call occurrence state: %w", err,
 			)
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_calls WHERE message_id IN ("+
 				placeholderList(len(idArgs))+")",
 			idArgs...,
@@ -811,7 +811,7 @@ func deleteToolRowsForMessagesTx(
 		for _, ord := range ordinals[start:end] {
 			ordArgs = append(ordArgs, ord)
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_result_events WHERE session_id = ?"+
 				" AND tool_call_message_ordinal IN ("+
 				placeholderList(len(ordArgs)-1)+")",
