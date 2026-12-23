@@ -624,7 +624,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			// Codex normally sends expansions just after the visible prompt.
 			if prompt := b.skillPrompt(); prompt != nil {
 				for _, skill := range skills {
-					if !hasCodexDirectSkill(prompt, skill) {
+					if !hasCodexDirectSkill(prompt, skill.SkillName) {
 						prompt.DirectSkills = append(prompt.DirectSkills, skill)
 					}
 				}
@@ -1205,9 +1205,9 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	if name == "" {
 		return
 	}
-	skill := inferCodexSkill(ctx, name, inputJSON, b.cwd)
-	if skill.SkillName != "" && b.turnInvokedSkill(skill) {
-		skill.SkillName = ""
+	skill := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
+	if skill != "" && b.turnInvokedSkill(skill) {
+		skill = ""
 	}
 	waitAgentIDs := []string(nil)
 	outputName := name
@@ -1231,7 +1231,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		Category:  category,
 		InputJSON: inputJSON,
 		Rendering: content,
-		SkillName: skill.SkillName,
+		SkillName: skill,
 	}
 	// A reused call ID starts a new call, so judge the previous one now.
 	b.judgeLaunchCall(callID)
@@ -2335,20 +2335,12 @@ func (b *codexSessionBuilder) skillPrompt() *ParsedMessage {
 	return nil
 }
 
-func hasCodexDirectSkill(prompt *ParsedMessage, want SkillInvocation) bool {
-	return slices.ContainsFunc(prompt.DirectSkills, want.sameSkill)
-}
-
-// sameSkill compares files when both are known, and names otherwise.
-func (s SkillInvocation) sameSkill(other SkillInvocation) bool {
-	if s.sourcePath != "" && other.sourcePath != "" {
-		return s.sourcePath == other.sourcePath
-	}
-	return s.SkillName == other.SkillName
+func hasCodexDirectSkill(prompt *ParsedMessage, name string) bool {
+	return slices.ContainsFunc(prompt.DirectSkills, func(skill SkillInvocation) bool { return skill.SkillName == name })
 }
 
 // A steering prompt can separate the expansion from its read in the same turn.
-func (b *codexSessionBuilder) turnInvokedSkill(skill SkillInvocation) bool {
+func (b *codexSessionBuilder) turnInvokedSkill(skill string) bool {
 	msgs := b.sink.Messages()
 	for i := b.promptIndex - 1; i >= 0 && msgs != nil; i-- {
 		if b.sourceTurnID != "" && msgs[i].CodexOrigin.TurnID != b.sourceTurnID {
@@ -2379,8 +2371,8 @@ func (b *codexSessionBuilder) typedSkill(ctx context.Context, text string) Skill
 		return SkillInvocation{}
 	}
 	b.typedSkillSeen = true
-	name := cmp.Or(skillFrontmatterName(ctx, match[2], b.cwd), validSkillName(strings.TrimSpace(match[1])), skillNameFromPath(ctx, match[2], b.cwd))
-	return SkillInvocation{SkillName: name, sourcePath: codexSkillPath(ctx, match[2], b.cwd)}
+	name := cmp.Or(skillNameFromPath(ctx, match[2], b.cwd), validSkillName(strings.TrimSpace(match[1])))
+	return SkillInvocation{SkillName: name}
 }
 
 // preprocessCodexUserTextBlocks removes recognized injected context from each

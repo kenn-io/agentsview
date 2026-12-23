@@ -2587,13 +2587,13 @@ func TestParseCodexSessionFrom_SubagentReplaySpansOffset(t *testing.T) {
 
 func TestCodexDirectSkill(t *testing.T) {
 	read := func(id string) string {
-		return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "cat /skills/deploy-it/SKILL.md"}, tsEarlyS5)
+		return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "cd /r && cat skills/deploy-it/SKILL.md"}, tsEarlyS5)
 	}
 	prompt := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
 		testjsonl.CodexMsgJSON("user", "$deploy-it please", tsEarlyS1),
 	)
-	expansion := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<skill>\n<name>deploy-it</name>\n<path>/skills/deploy-it/SKILL.md</path>\nInstructions</skill>", tsEarlyS1))
+	expansion := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<skill>\n<name>deploy-it</name>\n<path>/r/skills/deploy-it/SKILL.md</path>\nInstructions</skill>", tsEarlyS1))
 	content := prompt + expansion + testjsonl.JoinJSONL(
 		read("first"),
 		testjsonl.CodexMsgJSON("user", "Check again", tsEarlyS5),
@@ -2603,7 +2603,7 @@ func TestCodexDirectSkill(t *testing.T) {
 	require.Len(t, msgs, 4)
 	assert.Equal(t, 2, sess.UserMessageCount)
 	assert.Equal(t, "$deploy-it please", msgs[0].Content)
-	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it", sourcePath: "/skills/deploy-it/SKILL.md"}}, msgs[0].DirectSkills)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
 	require.Len(t, msgs[3].ToolCalls, 1)
@@ -4721,12 +4721,12 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 
 	t.Run("plugin name", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(meta,
-			testjsonl.CodexMsgJSON("user", "$tools:review", tsEarlyS1),
-			testjsonl.CodexMsgJSON("user", "<skill><name>tools:review</name><path>/skills/review/SKILL.md</path></skill>", tsEarlyS1),
-			read)
+			testjsonl.CodexMsgJSON("user", "$pr:pr", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "<skill><name>pr:pr</name><path>/skills/pr/SKILL.md</path></skill>", tsEarlyS1),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/pr/SKILL.md"}, tsEarlyS5))
 		_, msgs := runCodexParserTest(t, "plugin.jsonl", content, false)
 		require.Len(t, msgs, 2)
-		assert.Equal(t, []SkillInvocation{{SkillName: "tools:review", sourcePath: "/skills/review/SKILL.md"}}, msgs[0].DirectSkills)
+		assert.Equal(t, []SkillInvocation{{SkillName: "pr"}}, msgs[0].DirectSkills)
 		require.Len(t, msgs[1].ToolCalls, 1)
 		assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
 	})
@@ -4735,29 +4735,12 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 		typed := func(plugin string) string {
 			return testjsonl.CodexMsgJSON("user", "<skill><name>"+plugin+":review</name><path>/plugins/"+plugin+"/skills/review/SKILL.md</path></skill>", tsEarlyS1)
 		}
-		cat := func(path string) string {
-			return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", path, map[string]any{"cmd": "cat " + path}, tsEarlyS5)
-		}
 		both := testjsonl.JoinJSONL(meta,
 			testjsonl.CodexMsgJSON("user", "$alpha:review $beta:review", tsEarlyS1),
 			typed("alpha"), typed("beta"), typed("alpha"))
 		_, msgs := runCodexParserTest(t, "both.jsonl", both, false)
 		require.Len(t, msgs, 1)
-		require.Len(t, msgs[0].DirectSkills, 2)
-		assert.Equal(t, "alpha:review", msgs[0].DirectSkills[0].SkillName)
-		assert.Equal(t, "beta:review", msgs[0].DirectSkills[1].SkillName)
-
-		one := testjsonl.JoinJSONL(meta,
-			testjsonl.CodexMsgJSON("user", "$alpha:review", tsEarlyS1),
-			typed("alpha"),
-			cat("/plugins/beta/skills/review/SKILL.md"),
-			cat("/plugins/alpha/skills/../skills/review/SKILL.md"))
-		_, msgs = runCodexParserTest(t, "one.jsonl", one, false)
-		require.Len(t, msgs, 3)
-		require.Len(t, msgs[1].ToolCalls, 1)
-		require.Len(t, msgs[2].ToolCalls, 1)
-		assert.Equal(t, "review", msgs[1].ToolCalls[0].SkillName)
-		assert.Empty(t, msgs[2].ToolCalls[0].SkillName)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
 	})
 
 	t.Run("interrupted replay", func(t *testing.T) {
@@ -4765,7 +4748,7 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 			testjsonl.CodexMsgJSON("user", "<turn_aborted>\ninterrupted", tsEarlyS5), prompt, expansion)
 		_, msgs := runCodexParserTest(t, "replay.jsonl", content, false)
 		require.Len(t, msgs, 1)
-		assert.Equal(t, []SkillInvocation{{SkillName: "review", sourcePath: "/skills/review/SKILL.md"}}, msgs[0].DirectSkills)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
 	})
 
 	t.Run("another prompt in the same turn", func(t *testing.T) {
@@ -4793,7 +4776,7 @@ func TestCodexTypedSkillName(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("---\nname: from-file\n---\n"), 0o600))
 	for _, tc := range []struct{ name, path, recorded, want string }{
 		{"file name field", file, "recorded", "from-file"},
-		{"recorded name", "/missing/folder/SKILL.md", "recorded", "recorded"},
+		{"recorded name", "SKILL.md", "recorded", "recorded"},
 		{"folder name", "/missing/folder/SKILL.md", "$bad", "folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4816,14 +4799,4 @@ func TestCodexTypedSkillNeedsCompleteBlock(t *testing.T) {
 			assert.Empty(t, b.typedSkill(t.Context(), text).SkillName)
 		})
 	}
-}
-
-func TestSkillInvocationSameSkill(t *testing.T) {
-	skill := func(name, path string) SkillInvocation {
-		return SkillInvocation{SkillName: name, sourcePath: path}
-	}
-	assert.True(t, skill("tools:review", "/a/SKILL.md").sameSkill(skill("review", "/a/SKILL.md")))
-	assert.False(t, skill("review", "/a/SKILL.md").sameSkill(skill("review", "/b/SKILL.md")))
-	assert.True(t, skill("review", "").sameSkill(skill("review", "/b/SKILL.md")))
-	assert.False(t, skill("review", "").sameSkill(skill("other", "/b/SKILL.md")))
 }
