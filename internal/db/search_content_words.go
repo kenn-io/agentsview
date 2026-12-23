@@ -108,7 +108,7 @@ func hasFTSPrefix(pattern string) bool {
 
 func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchFilter, contentWords, bool) {
 	words := f.Mode == "fts" && !explicitFTSExpression(f.Pattern)
-	if f.Mode != "fts" && hasSource(f, "messages") {
+	if f.Mode != "fts" {
 		var quoted bool
 		f.Pattern, quoted = unquoteContentSearch(f.Pattern)
 		words = !quoted && len(strings.Fields(f.Pattern)) > 1
