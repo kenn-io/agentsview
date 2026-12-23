@@ -17,9 +17,9 @@
   import { LatestRead } from "../../utils/latest-read.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
 
-  type View = "setup" | "progress" | "success" | "error";
+  type View = "loading" | "setup" | "confirm" | "progress" | "success" | "error";
 
-  let view: View = $state("progress");
+  let view: View = $state("loading");
   let tokenInput: string = $state("");
   let errorMessage: string = $state("");
   let result: PublishResponse | null = $state(null);
@@ -46,11 +46,7 @@
     try {
       const config = await ConfigService.getApiV1ConfigGithub({ signal });
       if (isClosed() || !configRead.isCurrent(signal)) return;
-      if (config.configured) {
-        await doPublish();
-      } else {
-        view = "setup";
-      }
+      view = config.configured ? "confirm" : "setup";
     } catch (e) {
       if (isAbortError(e) || !configRead.isCurrent(signal)) return;
       view = "setup";
@@ -144,6 +140,19 @@
       disabled={!tokenInput.trim()}
       onclick={handleSaveToken}
     />
+  {:else if view === "confirm"}
+    <Button
+      label={m.publish_cancel()}
+      tone="neutral"
+      surface="outline"
+      onclick={closeModal}
+    />
+    <Button
+      label={m.publish_confirm()}
+      tone="info"
+      surface="solid"
+      onclick={doPublish}
+    />
   {:else if view === "success"}
     <Button
       label={m.publish_open_in_browser()}
@@ -178,7 +187,7 @@
   closeLabel={m.publish_close()}
   width="440px"
   onclose={closeModal}
-  footer={view === "progress" ? undefined : actions}
+  footer={view === "loading" || view === "progress" ? undefined : actions}
 >
   {#if view === "setup"}
     <p class="setup-text">
@@ -193,6 +202,16 @@
         if (e.key === "Enter") handleSaveToken();
       }}
     />
+
+  {:else if view === "loading"}
+    <div class="progress-view">
+      <Spinner />
+    </div>
+
+  {:else if view === "confirm"}
+    <p class="confirm-text">
+      {publishSecret ? m.publish_confirm_secret() : m.publish_confirm_public()}
+    </p>
 
   {:else if view === "progress"}
     <div class="progress-view">
@@ -229,6 +248,11 @@
     font-size: 12px;
     color: var(--text-secondary);
     margin-bottom: 12px;
+  }
+
+  .confirm-text {
+    font-size: 12px;
+    color: var(--text-secondary);
   }
 
   .setup-text :global(code) {

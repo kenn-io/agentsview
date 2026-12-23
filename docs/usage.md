@@ -1440,7 +1440,8 @@ ______________________________________________________________________
 
 To share a session on GitHub Gist, press `p` or open the **More actions** menu
 in the header. The menu offers **Publish public Gist** and **Publish secret
-Gist**; pressing `p` publishes publicly.
+Gist**; pressing `p` chooses a public gist. AgentsView asks you to confirm before
+it uploads anything.
 
 ![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
 

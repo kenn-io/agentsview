@@ -73,6 +73,15 @@ async function flushAsync() {
   await tick();
 }
 
+async function confirmPublish() {
+  const button = [...document.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent?.trim() === m.publish_confirm(),
+  );
+  expect(button).toBeDefined();
+  button!.click();
+  await flushAsync();
+}
+
 describe("PublishModal", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -116,6 +125,7 @@ describe("PublishModal", () => {
     component = mount(PublishModal, { target: document.body });
     services.resolveConfig({ configured: true });
     await flushAsync();
+    await confirmPublish();
     expect(document.querySelector(".modal-error-text")?.textContent).toBe("Publish failed");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("export");
   });
@@ -135,6 +145,7 @@ describe("PublishModal", () => {
     component = mount(PublishModal, { target: document.body });
     services.resolveConfig({ configured: true });
     await flushAsync();
+    await confirmPublish();
 
     expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format });
     const baseUrl = `https://gist.github.com/${target ? "insight" : "session"}`;
@@ -149,6 +160,26 @@ describe("PublishModal", () => {
       copy!.click();
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
     }
+  });
+
+  it.each([
+    [false, m.publish_confirm_public()],
+    [true, m.publish_confirm_secret()],
+  ])("waits for confirmation before publishing with secret=%s", async (secret, warning) => {
+    ui.publishSecret = secret;
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: true });
+    await flushAsync();
+
+    expect(document.body.textContent).toContain(warning);
+    expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+
+    await confirmPublish();
+    expect(services.postApiV1SessionsByIdPublish).toHaveBeenCalledExactlyOnceWith(
+      { id: "session-123" },
+      { secret },
+    );
   });
 
   it("does not publish the active session after an insight publish closes during setup", async () => {
