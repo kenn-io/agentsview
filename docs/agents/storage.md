@@ -1547,6 +1547,14 @@ body pages. The next writable open builds or upgrades this index and logs that
 startup is waiting for the message scan. Existing rows are preserved; no parser
 resync is required.
 
+Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
+columns cover the query, so SQLite doesn't read stored tool output. Add any new
+`tool_calls` column the query reads to that index. Tools forces
+`idx_messages_analytics_metadata` because, on large archives, SQLite can choose
+rowid lookups that read message bodies. Check the index's columns before forcing
+it: daemons build or widen both indexes after they start serving, and read-only
+archives may lack them.
+
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave
@@ -1579,23 +1587,22 @@ narrows candidates. A search intersects the listed IDs for the pattern's
 sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
 Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
-filter folds case only for case-insensitive literals. A regex with
-alternatives (`foo|bar`) uses the index only when every alternative requires
-literal text of at least three characters; otherwise the search scans. Each
-alternative uses up to 32 of its trigrams. The filter keeps at most eight
-literal combinations. A part that would push past eight is left out, while
-earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
-two groups make six combinations and the third group is dropped. The tokenizer
-folds case for every script while `LIKE` and `lower()` fold only ASCII, so the
-index returns a superset and results stay identical to a scan. Patterns shorter
-than three characters and single-session searches keep the scan. Message and
-thinking branches also scan when their index lists more than a quarter of the
-messages in the scope's sessions. A capped count of the listed IDs makes that
-choice; it stops as soon as the share is passed. Substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. Each field scans when its global candidate count exceeds 4
-million or a quarter of the source rows in scope. Regex search continues to scan
-tool text.
+filter folds case only for case-insensitive literals. A regex with alternatives
+(`foo|bar`) uses the index only when every alternative requires literal text of
+at least three characters; otherwise the search scans. Each alternative uses up
+to 32 of its trigrams. The filter keeps at most eight literal combinations. A
+part that would push past eight is left out, while earlier parts still narrow:
+in `(foo|bar)(baz|qux|quux)(one|two)`, the first two groups make six
+combinations and the third group is dropped. The tokenizer folds case for every
+script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
