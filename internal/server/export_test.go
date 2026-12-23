@@ -1099,11 +1099,16 @@ func TestExportToolHeaders(t *testing.T) {
 		t.Run(tt.name+tt.header, func(t *testing.T) {
 			t.Parallel()
 			session := &db.Session{Agent: tt.agent}
-			msg := db.Message{Role: "assistant", HasToolUse: true, Content: tt.header + "\n[Bash]\n$ npm test",
+			msg := db.Message{
+				Role: "assistant", HasToolUse: true, Content: tt.header + "\n[Bash]\n$ npm test",
 				ToolCalls: []db.ToolCall{
 					{ToolName: tt.name, InputJSON: tt.input, ResultContent: "app.js"},
 					{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
-				}}
+				},
+			}
+			if tt.name == "list_directory" {
+				msg.Content = "```\n" + tt.header + "\n```\n" + msg.Content
+			}
 			out := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
 			first, shell, found := strings.Cut(out, `name="run_shell_command"`)
 			require.True(t, found)
@@ -1115,10 +1120,14 @@ func TestExportToolHeaders(t *testing.T) {
 			assert.Contains(t, generateExportHTML(session, []db.Message{msg}), `<div class="tool-block">`+tt.header+"</div>\n"+`<div class="tool-block">[Bash]`)
 		})
 	}
-	msg := db.Message{Role: "assistant", HasToolUse: true, Content: "[Find: x]\nAll done here.", ToolCalls: []db.ToolCall{{ToolName: "finder", InputJSON: `{"query":"x"}`}}}
-	out := generateExportMarkdown(&db.Session{Agent: "amp"}, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
-	assert.Contains(t, out, "All done here.")
-	assert.NotContains(t, out, "[Find:")
+	for _, header := range []string{"[Find: x]", "[Find]"} {
+		msg := db.Message{Role: "assistant", HasToolUse: true, Content: header + "\nAll done here.", ToolCalls: []db.ToolCall{{ToolName: "finder", InputJSON: `{"query":"x"}`}}}
+		out := generateExportMarkdown(&db.Session{Agent: "amp"}, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+		assert.Contains(t, out, "All done here.")
+		assert.NotContains(t, out, header)
+	}
+	calls := []db.ToolCall{{ToolName: "finder", InputJSON: "{\"query\":\"where is `parse` called?\"}"}}
+	assert.Equal(t, `<div class="tool-block">[Find: where is <code>parse</code> called?]</div>`, formatContentForExport("[Find: where is `parse` called?]", "amp", calls))
 	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Web: docs](url)", "[Web: docs][guide]", "[List: one] and [two]", "[Undo] the edit", "[FileEditor notes]", "[TaskTracker](url)"} {
 		segments := parseMarkdownText(line, true, nil, false, false)
 		require.Len(t, segments, 1, line)

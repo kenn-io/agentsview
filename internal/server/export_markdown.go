@@ -157,6 +157,8 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 	if len(calls) == 0 {
 		return nil
 	}
+	blocks := scanCodeBlockSpans(text)
+	inline := scanInlineCodeSpans(text, blocks)
 	headers := make(map[int]string)
 	lines := "\n" + text + "\n"
 	pos := 0
@@ -171,8 +173,18 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 				if i := strings.Index(header, "]\n"); i >= 0 && !headerOnlyTool(header) {
 					header = header[:i+1]
 				}
-				if i := strings.Index(lines[pos:], "\n"+header+"\n"); i >= 0 && pos+i < best {
-					best, matched = pos+i, header
+				needle := "\n" + header + "\n"
+				for start := pos; start < best; {
+					i := strings.Index(lines[start:], needle)
+					if i < 0 || start+i >= best {
+						break
+					}
+					start += i
+					if !insideCodeBlockSpan(start, blocks) && !insideInlineCodeSpan(start, inline) {
+						best, matched = start, header
+						break
+					}
+					start++
 				}
 			}
 		}
@@ -185,7 +197,7 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 }
 
 func headerOnlyTool(header string) bool {
-	name, _, _ := strings.Cut(header, ":")
+	name, _, _ := strings.Cut(strings.TrimSuffix(header, "]"), ":")
 	return name == "[List" || name == "[Find" || name == "[Web" || name == "[Undo"
 }
 

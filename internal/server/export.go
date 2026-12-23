@@ -765,8 +765,10 @@ var (
 		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
 )
 
-const legacyToolPattern = `\[(?:` + exportToolNames + `)\b[^\]]*\]`
-const toolBodyPattern = `[^\n]*(?:\n[^\n\[][^\n]*)*`
+const (
+	legacyToolPattern = `\[(?:` + exportToolNames + `)\b[^\]]*\]`
+	toolBodyPattern   = `[^\n]*(?:\n[^\n\[][^\n]*)*`
+)
 
 var toolBlockRe = regexp.MustCompile(legacyToolPattern + toolBodyPattern)
 
@@ -853,10 +855,10 @@ func formatContentForExport(text, agent string, calls []db.ToolCall) string {
 	}
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
+	s = tools.ReplaceAllString(s, `<div class="tool-block">$0</div>`)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = tools.ReplaceAllString(s, `<div class="tool-block">$0</div>`)
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
