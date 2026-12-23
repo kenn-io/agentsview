@@ -518,3 +518,41 @@ func TestSidebarActivityInstants(t *testing.T) {
 		assert.Equal(t, []string{"late", "early", "also"}, ids)
 	}
 }
+
+func TestProjectListFilters(t *testing.T) {
+	d := testDB(t)
+	for _, name := range []string{"alpha", "beta", "team,core"} {
+		insertSession(t, d, name, name, func(s *Session) { s.StartedAt = new("2026-06-01T12:00:00Z") })
+	}
+	for _, tc := range []struct {
+		include, exclude string
+		want             []string
+	}{
+		{"alpha,beta", "", []string{"alpha", "beta"}},
+		{"", "alpha,beta", []string{"team,core"}},
+		{"team,core", "", []string{"team,core"}},
+	} {
+		filter := SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}
+		page, err := d.ListSessions(t.Context(), filter)
+		require.NoError(t, err)
+		var ids []string
+		for _, s := range page.Sessions {
+			ids = append(ids, s.ID)
+		}
+		assert.ElementsMatch(t, tc.want, ids)
+		filter.SidebarTree = true
+		filter.IncludeChildren = true
+		index, err := d.GetSidebarSessionIndex(t.Context(), filter)
+		require.NoError(t, err)
+		ids = nil
+		for _, s := range index.Sessions {
+			ids = append(ids, s.ID)
+		}
+		assert.ElementsMatch(t, tc.want, ids)
+		if tc.include != "" {
+			summary, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", Project: tc.include})
+			require.NoError(t, err)
+			assert.Equal(t, len(tc.want), summary.TotalSessions)
+		}
+	}
+}

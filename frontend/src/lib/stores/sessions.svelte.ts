@@ -28,6 +28,7 @@ import {
 } from "./sessionRouteParams.js";
 import {
   defaultFilters,
+  excludedProjectParam,
   filtersToParams,
   hasDateFilters,
   loadSavedFilters,
@@ -231,10 +232,10 @@ class SessionsStore {
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
     // Don't exclude "unknown" when explicitly viewing it.
-    const exclude = f.hideUnknownProject && f.project !== "unknown" ? "unknown" : undefined;
+    const exclude = excludedProjectParam(f.excludeProjects, f.hideUnknownProject && f.project !== "unknown");
     return {
       project: f.project || undefined,
-      exclude_project: exclude,
+      exclude_project: exclude || undefined,
       machine: f.machine || undefined,
       git_branch: f.branch || undefined,
       agent: f.agent || undefined,
@@ -1306,6 +1307,14 @@ class SessionsStore {
     void this.load();
   }
 
+  removeExcludedProject(project: string) {
+    const next = this.filters.excludeProjects.filter((name) => name !== project);
+    if (next.length === this.filters.excludeProjects.length) return;
+    this.filters.excludeProjects = next;
+    this.setActiveSession(null);
+    void this.load();
+  }
+
   removeLabelFilter(label: string) {
     const next = this.filters.labels.filter((l) => l !== label);
     if (next.length === this.filters.labels.length) return;
@@ -1323,10 +1332,10 @@ class SessionsStore {
     void this.load();
   }
 
-  /** Label and pull request filters narrow only the session list; the
+  /** Named exclusions, labels, and pull requests narrow only the session list; the
    *  usage and analytics pages do not apply them. */
   get hasSessionListOnlyFilters(): boolean {
-    return this.filters.labels.length > 0 || !!this.filters.pr;
+    return this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr;
   }
 
   get hasActiveFilters(): boolean {
@@ -1362,6 +1371,7 @@ class SessionsStore {
     }
     const filters = { ...defaultFilters(), project };
     if (options.preserveLabelsAndPR) {
+      filters.excludeProjects = this.filters.excludeProjects;
       filters.labels = this.filters.labels;
       filters.pr = this.filters.pr;
     }

@@ -997,12 +997,11 @@ func sessionFilterPredicates(
 	if f.ProjectLabels != nil {
 		preds = append(preds,
 			inPredicate(q("project"), f.ProjectLabels, b))
-	} else if f.Project != "" {
-		preds = append(preds, q("project")+" = "+b.Add(f.Project))
+	} else if values := projectFilterValues(f.Project); len(values) > 0 {
+		preds = append(preds, b.ValuesPredicate(q("project"), values, true))
 	}
-	if f.ExcludeProject != "" {
-		preds = append(preds,
-			q("project")+" != "+b.Add(f.ExcludeProject))
+	if values := projectFilterValues(f.ExcludeProject); len(values) > 0 {
+		preds = append(preds, b.ValuesPredicate(q("project"), values, false))
 	}
 	if f.Machine != "" {
 		preds = append(preds,

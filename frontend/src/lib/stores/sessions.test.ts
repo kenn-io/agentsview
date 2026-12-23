@@ -2067,6 +2067,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -2109,6 +2110,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -2532,6 +2534,17 @@ describe("SessionsStore", () => {
   });
 
   describe("hideUnknownProject filter", () => {
+    it("keeps named exclusions in links and requests until removed", async () => {
+      const params = { project: "alpha,beta", exclude_project: "gamma,delta,unknown" };
+      sessions.filters = parseFiltersFromParams(params);
+      expect(filtersToParams(sessions.filters)).toEqual(params);
+      expect(sessions.hasSessionListOnlyFilters).toBe(true);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+      sessions.removeExcludedProject("gamma");
+      expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
+    });
+
     it("should send exclude_project=unknown when enabled", async () => {
       sessions.filters.hideUnknownProject = true;
       await sessions.load();
@@ -2586,7 +2599,7 @@ describe("SessionsStore", () => {
     it("should split hide-unknown from usage project exclusions", () => {
       expect(splitExcludeProjectParam("alpha,unknown,beta")).toEqual({
         hideUnknownProject: true,
-        usageExcludedProjects: "alpha,beta",
+        excludeProjects: ["alpha", "beta"],
       });
     });
 

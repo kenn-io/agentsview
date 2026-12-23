@@ -516,15 +516,18 @@ describe("UsagePage refresh behavior", () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     const saved = sessions.filters;
-    sessions.filters = { ...saved, labels: ["ticket=example"], pr: "acme/widgets" };
+    sessions.filters = { ...saved, excludeProjects: ["beta"], labels: ["ticket=example"], pr: "acme/widgets" };
     router.route = "usage";
-    router.params = { project: "proj-a" };
+    router.params = { project: "proj-a", exclude_project: "gamma" };
     usage.summary = usageSummaryWithUnsupported();
     try {
       component = mount(UsagePage, { target: document.body });
       await flushEffects();
 
       expect(sessions.filters.project).toBe("proj-a");
+      expect(sessions.filters.excludeProjects).toEqual(["beta"]);
+      expect(usage.excludedProjects).toBe("gamma");
+      expect(router.params.exclude_project).toBe("gamma");
       expect(sessions.filters.labels).toEqual(["ticket=example"]);
       expect(sessions.filters.pr).toBe("acme/widgets");
     } finally {

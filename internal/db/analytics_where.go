@@ -12,8 +12,8 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 	if values := CSVFilterValues(f.Machine); len(values) > 0 {
 		preds = append(preds, b.MachinePredicate(sessionID, q("machine"), values))
 	}
-	if f.Project != "" {
-		preds = append(preds, q("project")+" = "+b.Add(f.Project))
+	if values := projectFilterValues(f.Project); len(values) > 0 {
+		preds = append(preds, b.ValuesPredicate(q("project"), values, true))
 	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(q("project"), q("git_branch"), f.GitBranch, func(v string) string { return b.Add(v) }))

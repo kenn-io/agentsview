@@ -21,6 +21,7 @@ export interface Filters {
   dateTo: string;
   recentlyActive: boolean;
   hideUnknownProject: boolean;
+  excludeProjects: string[];
   minMessages: number;
   maxMessages: number;
   minUserMessages: number;
@@ -45,6 +46,7 @@ export function defaultFilters(): Filters {
     dateTo: "",
     recentlyActive: false,
     hideUnknownProject: false,
+    excludeProjects: [],
     minMessages: 0,
     maxMessages: 0,
     minUserMessages: 0,
@@ -141,6 +143,10 @@ export function saveFilters(filters: Filters, windowDays: number | null = null):
   filtersSetting.set({ filters, windowDays });
 }
 
+export function excludedProjectParam(projects: string[], hideUnknown: boolean): string {
+  return (hideUnknown ? [...projects, "unknown"] : projects).join(",");
+}
+
 /** Serialize a Filters object into URL query params.
  *  Default-valued fields are omitted so the URL stays clean. */
 export function filtersToParams(f: Filters): Record<string, string> {
@@ -154,7 +160,8 @@ export function filtersToParams(f: Filters): Record<string, string> {
   if (f.dateFrom) p["date_from"] = f.dateFrom;
   if (f.dateTo) p["date_to"] = f.dateTo;
   if (f.recentlyActive) p["active_since"] = "true";
-  if (f.hideUnknownProject) p["exclude_project"] = "unknown";
+  const excluded = excludedProjectParam(f.excludeProjects, f.hideUnknownProject);
+  if (excluded) p["exclude_project"] = excluded;
   if (f.minMessages > 0) p["min_messages"] = String(f.minMessages);
   if (f.maxMessages > 0) p["max_messages"] = String(f.maxMessages);
   if (f.minUserMessages > 0) {
@@ -176,7 +183,7 @@ export function hasDateFilters(f: Filters): boolean {
 
 export function splitExcludeProjectParam(raw: string | undefined): {
   hideUnknownProject: boolean;
-  usageExcludedProjects: string;
+  excludeProjects: string[];
 } {
   const projects: string[] = [];
   const seen = new Set<string>();
@@ -194,7 +201,7 @@ export function splitExcludeProjectParam(raw: string | undefined): {
   }
   return {
     hideUnknownProject,
-    usageExcludedProjects: projects.join(","),
+    excludeProjects: projects,
   };
 }
 
@@ -205,7 +212,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
   const maxMsgs = parseInt(params["max_messages"] ?? "", 10);
   const minUserMsgs = parseInt(params["min_user_messages"] ?? "", 10);
 
-  const { hideUnknownProject: hideUnknown } = splitExcludeProjectParam(params["exclude_project"]);
+  const { hideUnknownProject: hideUnknown, excludeProjects } = splitExcludeProjectParam(params["exclude_project"]);
   let project = params["project"] ?? "";
   if (hideUnknown && project === "unknown") {
     project = "";
@@ -225,6 +232,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
     dateTo: params["date_to"] ?? "",
     recentlyActive: params["active_since"] === "true",
     hideUnknownProject: hideUnknown,
+    excludeProjects,
     minMessages: Number.isFinite(minMsgs) ? minMsgs : 0,
     maxMessages: Number.isFinite(maxMsgs) ? maxMsgs : 0,
     minUserMessages: Number.isFinite(minUserMsgs) ? minUserMsgs : 0,
