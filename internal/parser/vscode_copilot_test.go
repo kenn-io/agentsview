@@ -16,6 +16,12 @@ import (
 
 const testVSCodeCopilotHardRecordLimit = 16 * 1024
 
+func TestCopilotTerminalOversizedGap(t *testing.T) {
+	var td vscodeCopilotToolData
+	td.Output.Text = "a\x1b[999999999999999999999999Cb"
+	assert.Equal(t, "a"+strings.Repeat(" ", 4096)+"b", td.terminalText())
+}
+
 func TestParseVSCodeCopilotSession(t *testing.T) {
 	tests := []struct {
 		name         string
