@@ -38,6 +38,7 @@ type Store interface {
 	FrictionDigestDates(ctx context.Context, first, last string) ([]string, error)
 	EarliestSessionDate(ctx context.Context, loc *time.Location) (string, error)
 	UpdateFrictionDigestRender(ctx context.Context, date string, markdown, summaryJSON []byte, revision int) error
+	ListFrictionPatterns(ctx context.Context, f db.FrictionPatternFilter) ([]db.FrictionPattern, string, error)
 }
 
 // DiagnosticSource yields generic diagnostic error signals dated on a local
@@ -163,6 +164,41 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 		out[i].SubjectID, out[i].Ordinal = best.SubjectID, best.Ordinal
 	}
 	return out
+}
+
+// countedPairs returns the pairs earlier builds of the date counted. Older
+// snapshots lack that list and their signals were not all counted, so a pair
+// counts only if its fingerprint has a pattern row.
+func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[patternSubject]bool, error) {
+	counted := map[patternSubject]bool{}
+	if prior == nil {
+		return counted, nil
+	}
+	pairs := slices.Clone(prior.counted)
+	for _, s := range prior.Signals {
+		pairs = append(pairs, patternSubject{s.Fingerprint(), s.SubjectID})
+	}
+	fingerprints := make([]string, len(pairs))
+	for i, pair := range pairs {
+		fingerprints[i] = pair.Fingerprint
+	}
+	slices.Sort(fingerprints)
+	recorded := map[string]bool{}
+	for chunk := range slices.Chunk(slices.Compact(fingerprints), db.MaxFrictionFingerprints) {
+		rows, _, err := r.Store.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: chunk, Limit: len(chunk)})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			recorded[row.Fingerprint] = true
+		}
+	}
+	for _, pair := range pairs {
+		if recorded[pair.Fingerprint] {
+			counted[pair] = true
+		}
+	}
+	return counted, nil
 }
 
 // diagnosticSignals returns the date's diagnostic signals in occurrence order,
@@ -387,17 +423,9 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
-	counted := map[patternSubject]bool{}
-	if prior != nil {
-		for _, pair := range prior.counted {
-			counted[pair] = true
-		}
-		// Older snapshots only recorded the signals still present at the last build.
-		if prior.counted == nil {
-			for _, s := range prior.Signals {
-				counted[patternSubject{s.Fingerprint(), s.SubjectID}] = true
-			}
-		}
+	counted, err := r.countedPairs(ctx, prior)
+	if err != nil {
+		return Report{}, err
 	}
 	updates := patternUpdates(date, signals, counted)
 	snap.counted = slices.SortedFunc(maps.Keys(counted), func(a, b patternSubject) int {

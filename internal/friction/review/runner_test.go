@@ -622,3 +622,52 @@ func TestRebuildRefreshesPatternExample(t *testing.T) {
 	assert.Equal(t, 2, rows[0].SessionCount)
 	assert.Equal(t, 2, rows[0].OccurrenceCount)
 }
+
+func TestRebuildPreUpgradeSnapshot(t *testing.T) {
+	const day = "2026-09-15"
+	failure := func(id string) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
+	}
+	counted := func(id string) db.FrictionPatternUpdate {
+		f := failure(id)
+		return db.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
+	}
+	for _, tc := range []struct {
+		name     string
+		patterns []db.FrictionPatternUpdate
+	}{
+		{"never_counted", nil},
+		{"already_counted", []db.FrictionPatternUpdate{counted("a"), counted("b")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			r := newRunner(d)
+			seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{failure("a")}},
+				subject{id: "b", ended: day + "T18:00:00Z", findings: []db.FrictionFinding{failure("b")}})
+			// A dry run's snapshot has no counted list, like a pre-upgrade one.
+			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{DryRun: true})
+			require.NoError(t, err)
+			snapshot, err := review.EncodeSnapshot(rep.Snapshot)
+			require.NoError(t, err)
+			require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+				Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: reviewNow, Revision: 1,
+				SnapshotJSON: snapshot, SummaryJSON: []byte("{}\n"), Markdown: []byte("old\n"), MarkdownSHA256: "x", RunID: "r",
+			}, []db.FrictionDigestSubject{
+				{SubjectID: "a", Date: day, SubjectKind: friction.SubjectSession},
+				{SubjectID: "b", Date: day, SubjectKind: friction.SubjectSession},
+			}, tc.patterns))
+			for range 2 {
+				_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+				require.NoError(t, err)
+				rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: 2})
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				assert.Equal(t, 2, rows[0].SessionCount)
+				assert.Equal(t, 2, rows[0].OccurrenceCount)
+				filer := filing.Filer{Store: d}
+				_, err = filer.Preview(t.Context(), rows[0].Fingerprint)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
