@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -89,11 +90,11 @@ func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
 
 // blockSQLiteSharedMemory makes the directory of dbPath read-only, so SQLite
 // cannot create the -wal and -shm files it needs to read a WAL database. The
-// directory in place of -shm keeps that true for a test run as root.
+// broken link in place of -shm keeps that true for a test run as root.
 func blockSQLiteSharedMemory(t *testing.T, dbPath string) {
 	t.Helper()
 	dir := filepath.Dir(dbPath)
-	require.NoError(t, os.Mkdir(dbPath+"-shm", 0o555))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "missing", "shm"), dbPath+"-shm"))
 	require.NoError(t, os.Chmod(dir, 0o555))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o755)) })
 }
@@ -110,25 +111,36 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 	require.NoError(t, os.WriteFile(live+"-journal", []byte("journal"), 0o600))
 
 	for _, tc := range []struct {
-		name   string
-		beside string
-		want   int
+		name, left string
+		besideLink bool
+		want       int
 	}{
 		{name: "checkpointed database", want: 1},
-		{name: "commit left in the WAL", beside: "-wal", want: 2},
-		{name: "unfinished transaction is an error", beside: "-journal"},
+		{name: "commit left in the WAL is an error", left: "-wal"},
+		{name: "unfinished transaction is an error", left: "-journal"},
+		{name: "unfinished transaction beside the link is an error", left: "-journal", besideLink: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			copied := filepath.Join(t.TempDir(), "copy.db")
-			for _, suffix := range []string{"", tc.beside} {
-				data, err := os.ReadFile(live + suffix)
+			copied, link := filepath.Join(t.TempDir(), "copy.db"), filepath.Join(t.TempDir(), "link.db")
+			leftTo, opened := copied+tc.left, link
+			if tc.besideLink {
+				leftTo = link + tc.left
+			}
+			if runtime.GOOS == "windows" {
+				// SQLite would keep its files beside the link, where nothing blocks them.
+				if tc.besideLink {
+					t.Skip("the shared memory file beside the link is not blocked")
+				}
+				opened = copied
+			}
+			for from, to := range map[string]string{live: copied, live + tc.left: leftTo} {
+				data, err := os.ReadFile(from)
 				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(copied+suffix, data, 0o600))
+				require.NoError(t, os.WriteFile(to, data, 0o600))
 			}
 			blockSQLiteSharedMemory(t, copied)
-			link := filepath.Join(t.TempDir(), "link.db")
 			require.NoError(t, os.Symlink(copied, link))
-			db, err := openSQLiteReadOnly(link, sqliteReadOptions{})
+			db, err := openSQLiteReadOnly(opened, sqliteReadOptions{})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			var count int

@@ -65,13 +65,6 @@ func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error)
 
 const sqliteImmutableParam = "&immutable=1"
 
-// sqliteReadDriver reads the schema of each database it opens. That is the
-// first point where SQLite opens the WAL files.
-var sqliteReadDriver = &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-	_, err := conn.Exec("SELECT 1 FROM sqlite_master", nil)
-	return err
-}}
-
 // sqliteReadConnector opens a live source database read-only. A WAL database
 // whose application has exited has no -wal or -shm file, and SQLite must
 // create them to read it. Where the daemon cannot write beside the database,
@@ -80,21 +73,26 @@ var sqliteReadDriver = &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQL
 // data, so the connector then opens it as immutable, which needs neither file.
 type sqliteReadConnector struct{ path, dsn string }
 
-func (sqliteReadConnector) Driver() driver.Driver { return sqliteReadDriver }
+func (sqliteReadConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
 
 func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
-	conn, err := sqliteReadDriver.Open(c.dsn)
+	// Open reads the schema, so it fails when SQLite cannot open the WAL files.
+	conn, err := c.Driver().Open(c.dsn)
 	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
 	needsWrite := sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
-	// SQLite keeps these files beside the target of a symlink.
-	path, linkErr := filepath.EvalSymlinks(c.path)
-	if !needsWrite || linkErr != nil || sqliteWALHasFrames(path+"-wal") {
+	// SQLite keeps these files beside the target of a symlink, except on
+	// Windows, where they are beside the link.
+	target, linkErr := filepath.EvalSymlinks(c.path)
+	if !needsWrite || linkErr != nil {
 		return conn, err
 	}
-	if _, statErr := os.Stat(path + "-journal"); !errors.Is(statErr, os.ErrNotExist) {
-		return conn, err
+	for _, path := range []string{c.path, target} {
+		_, statErr := os.Stat(path + "-journal")
+		if sqliteWALHasFrames(path+"-wal") || !errors.Is(statErr, os.ErrNotExist) {
+			return conn, err
+		}
 	}
-	return sqliteReadDriver.Open(c.dsn + sqliteImmutableParam)
+	return c.Driver().Open(c.dsn + sqliteImmutableParam)
 }
 
 // OpenSQLiteReadOnly opens another application's live SQLite database
