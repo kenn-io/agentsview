@@ -5296,15 +5296,27 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
-	var observedQuery string
-	previousObserver := analyticsQueryObserver
-	analyticsQueryObserver = func(query string) {
-		if strings.Contains(query, "FROM tool_calls") {
-			observedQuery = query
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	var query string
+	previous := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) {
+		if strings.Contains(q, "FROM tool_calls") {
+			query = q
 		}
 	}
-	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	return func() string {
+		t.Helper()
+		require.NotEmpty(t, query)
+		q := query
+		query = ""
+		return q
+	}
+}
+
+func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
+	observed := observeToolsQuery(t)
 	d := testDB(t)
 	ids := []string{"in", "pre", "post", "fallback"}
 	dates := []string{"2025-06-01T12:00:00Z", "2023-01-01T12:00:00Z", "2027-01-01T12:00:00Z", "2025-06-01T12:00:00Z"}
@@ -5330,8 +5342,7 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
 	from, to := f.messageWindowBoundsUTC()
 	windowPred, _ := analyticsMessageWindowPred("m.timestamp", from, to)
-	require.NotEmpty(t, observedQuery, "production tool query was not observed")
-	assert.Contains(t, observedQuery, windowPred,
+	assert.Contains(t, observed(), windowPred,
 		"production tool query must carry the message window predicate")
 	t.Log("production tool query carried the message window predicate; TotalCalls == 3; sessions == 2")
 }
