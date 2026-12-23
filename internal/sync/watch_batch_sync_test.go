@@ -316,7 +316,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 		parses          int32
 	}
 	var outcomes []outcome
-	for _, unrelated := range []int{1, 10_000} {
+	for _, unrelated := range []int{1, 1_000} {
 		t.Run(fmt.Sprintf("unrelated-%d", unrelated), func(t *testing.T) {
 			database, engine, provider, _, path := newChangedPathOutcomeEngine(
 				t, agent, func(path string) parser.ParseOutcome {

@@ -636,7 +636,7 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		return nil, fmt.Errorf("stat copilot session store %s: %w", storePath, err)
 	}
-	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: 3000})
+	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: liveStoreBusyTimeoutMS})
 	if err != nil {
 		return nil, fmt.Errorf("opening copilot session store %s: %w", storePath, err)
 	}

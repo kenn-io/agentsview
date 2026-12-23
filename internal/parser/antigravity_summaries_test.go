@@ -455,6 +455,7 @@ func fileURI(path string) string {
 // of waiting on the lock again, and a read after the failure window succeeds
 // once the lock is released, although the store's file did not change.
 func TestAntigravitySummariesRetryAfterTransientLock(t *testing.T) {
+	t.Cleanup(SetLiveStoreBusyTimeoutForTest(20))
 	root := t.TempDir()
 	store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
 		summaryTestID: {WorkspaceURIs: `["file:///tmp/ws-proj"]`},
