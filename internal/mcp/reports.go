@@ -23,9 +23,9 @@ const (
 
 // analyticsIn is the shared filter for archive analytics tools.
 type analyticsIn struct {
-	Timezone         string `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone         string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 30 days before to."`
-	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today in the selected time zone."`
+	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today in timezone."`
 	Project          string `json:"project,omitempty" jsonschema:"Filter by project."`
 	Agent            string `json:"agent,omitempty" jsonschema:"Filter by agent."`
 	Machine          string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
@@ -166,7 +166,7 @@ func (t *toolset) termTrends(
 // --- get_activity_report ---
 
 type activityReportIn struct {
-	Timezone       string `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone       string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Preset         string `json:"preset,omitempty" jsonschema:"day (default), week, month, or custom."`
 	Date           string `json:"date,omitempty" jsonschema:"Day inside the day, week, or month to report (YYYY-MM-DD). Default: today in timezone."`
 	From           string `json:"from,omitempty" jsonschema:"Custom range start (RFC3339)."`
@@ -242,7 +242,7 @@ func (t *toolset) activityReport(
 // --- compare_usage ---
 
 type compareUsageIn struct {
-	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Dimension string `json:"dimension" jsonschema:"What the two sides name: model or project."`
 	Left      string `json:"left" jsonschema:"Left side: one model or project name, or several separated by commas."`
 	Right     string `json:"right" jsonschema:"Right side, in the same form as left."`

@@ -191,7 +191,7 @@ func (t *toolset) resolveOptionalSessionID(ctx context.Context, id string) (stri
 // --- search_sessions ---
 
 type searchSessionsIn struct {
-	Timezone      string `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone      string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	DateFrom      string `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo        string `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
 	Query         string `json:"query,omitempty" jsonschema:"Search terms; required unless session_id is set. Every term must appear (AND); quote the whole query for an exact phrase. Punctuation is handled safely."`
@@ -406,7 +406,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 // --- list_sessions ---
 
 type listSessionsIn struct {
-	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Project          string   `json:"project,omitempty" jsonschema:"Filter by project name."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
@@ -1209,7 +1209,7 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Operation        string   `json:"operation,omitempty" jsonschema:"Only calls that read or wrote files: read or write. Searches tool input; not with failed."`
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
@@ -1637,7 +1637,7 @@ func isContentSearchTimeout(err error) bool {
 // --- get_usage_summary ---
 
 type usageSummaryIn struct {
-	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone, such as America/New_York. Defaults to the local time zone."`
+	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	From      string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD)."`
 	To        string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD)."`
 	Project   string `json:"project,omitempty" jsonschema:"Filter by project."`
