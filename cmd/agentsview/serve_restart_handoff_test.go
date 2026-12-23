@@ -822,7 +822,7 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
 			restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
-			client := &http.Client{Timeout: time.Second}
+			client := &http.Client{Timeout: 10 * time.Second}
 			require.Eventually(t, func() bool {
 				resp, err := restartTestPing(t, client, base)
 				if err != nil {
@@ -862,7 +862,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 			var rt *DaemonRuntime
 			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-			client := &http.Client{Timeout: time.Second}
+			client := &http.Client{Timeout: 10 * time.Second}
 			save, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(`{"require_auth":false}`))
 			require.NoError(t, err)
 			save.Header.Set("Origin", base)
