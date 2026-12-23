@@ -1693,7 +1693,7 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 
 // Go factors zzfive|zzold into zz(?:five|old). Recover the full
 // literals so the index can also use trigrams spanning the split.
-func prefixedAlternatives(prefix, alt *syntax.Regexp, visit func(*syntax.Regexp) [][]RegexText) [][]RegexText {
+func prefixedAlternatives(prefix, alt *syntax.Regexp) *syntax.Regexp {
 	if prefix.Op != syntax.OpLiteral {
 		return nil
 	}
@@ -1703,7 +1703,7 @@ func prefixedAlternatives(prefix, alt *syntax.Regexp, visit func(*syntax.Regexp)
 	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
 		return nil
 	}
-	var groups [][]RegexText
+	joined := &syntax.Regexp{Op: syntax.OpAlternate}
 	for _, branch := range alt.Sub {
 		var rest []*syntax.Regexp
 		if branch.Op == syntax.OpConcat {
@@ -1714,18 +1714,9 @@ func prefixedAlternatives(prefix, alt *syntax.Regexp, visit func(*syntax.Regexp)
 		}
 		literal := *branch
 		literal.Rune = slices.Concat(prefix.Rune, branch.Rune)
-		joined := visit(&syntax.Regexp{Op: syntax.OpConcat, Sub: append([]*syntax.Regexp{&literal}, rest...)})
-		for _, group := range joined {
-			if len(group) == 0 {
-				return nil
-			}
-		}
-		if len(groups)+len(joined) > maxRegexAlternatives {
-			return nil
-		}
-		groups = append(groups, joined...)
+		joined.Sub = append(joined.Sub, &syntax.Regexp{Op: syntax.OpConcat, Sub: append([]*syntax.Regexp{&literal}, rest...)})
 	}
-	return groups
+	return joined
 }
 
 func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
@@ -1763,13 +1754,13 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 		case syntax.OpConcat:
 			result := empty
 			for i := 0; i < len(re.Sub); i++ {
-				part := visit(re.Sub[i])
+				sub := re.Sub[i]
 				if alternatives && i+1 < len(re.Sub) {
-					if joined := prefixedAlternatives(re.Sub[i], re.Sub[i+1], visit); joined != nil && len(result)*len(joined) <= maxRegexAlternatives {
-						part = joined
-						i++
+					if joined := prefixedAlternatives(sub, re.Sub[i+1]); joined != nil {
+						sub, i = joined, i+1
 					}
 				}
+				part := visit(sub)
 				if len(result)*len(part) > maxRegexAlternatives {
 					continue
 				}

@@ -1940,6 +1940,11 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 	require.Empty(t, candidates.toolInput.sql)
 }
 
+func TestNestedRegexAlternatives(t *testing.T) {
+	pattern := strings.Repeat("a(", 64) + "b(xx|.)" + strings.Repeat("|.)", 64)
+	assert.Equal(t, [][]RegexText{{{Text: "a"}}}, requiredLiteralGroups(pattern))
+}
+
 func TestRequiredLiteralGroups(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
