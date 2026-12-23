@@ -5784,13 +5784,17 @@ func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "blocked", "project")
 	insertMessages(t, d, Message{
-		SessionID: "blocked", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ pytest",
+		SessionID: "blocked", Role: "assistant", HasToolUse: true, Content: "[Read: cart.py]",
+		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Read", Category: "Read", ToolUseID: "read", ResultContent: "ok"}},
+	}, Message{
+		SessionID: "blocked", Ordinal: 1, Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ pytest",
 		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Bash", Category: "Bash", ToolUseID: "cmd", InputJSON: `{"command":"pytest"}`}},
 	})
 	_, err := d.WriteSessionIncremental(t.Context(), "blocked", nil, IncrementalSessionUpdate{
-		MsgCount: 1, NextOrdinal: 1, BlockedResultCategories: map[string]bool{"Bash": true},
+		MsgCount: 2, NextOrdinal: 2, BlockedResultCategories: map[string]bool{"Bash": true},
 		ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "cmd", Events: []ToolResultEvent{{ToolUseID: "cmd", Source: "tool_result", Status: "error", Content: "private output"}},
+			ToolUseID: "cmd", Position: ToolCallPosition{MessageOrdinal: 1},
+			Events: []ToolResultEvent{{ToolUseID: "cmd", Source: "tool_result", Status: "error", Content: "private output"}},
 		}},
 	})
 	require.NoError(t, err)
@@ -5798,6 +5802,6 @@ func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
 	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
 	require.NoError(t, err)
 	require.Len(t, resp.Sessions, 1)
-	assert.Equal(t, new(0), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, new(1), resp.Sessions[0].MessageOrdinal)
 	assert.Equal(t, "[Bash] $ pytest", resp.Sessions[0].Excerpt)
 }
