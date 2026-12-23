@@ -1155,7 +1155,7 @@ type DB struct {
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
-	importedSignals       func(Session, []Message) SessionSignalUpdate
+	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
