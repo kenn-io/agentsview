@@ -82,13 +82,50 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 	assert.Equal(t, "claude", stored.Agent)
 }
 
+const pushFakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+
+func TestSessionPushScansPrompt(t *testing.T) {
+	ctx := t.Context()
+	source := testServer(t, 30*time.Second).db.(*db.DB)
+	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
+	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: session, ReplaceMessages: true,
+		Messages: []db.Message{{SessionID: session.ID, Role: "user", Content: "deploy with " + pushFakeAWSKey}},
+	}})
+	require.NoError(t, err)
+	payload, _, err := artifact.EncodeSessionPush(ctx, source, session.ID, "")
+	require.NoError(t, err)
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		t.Run(string(policy), func(t *testing.T) {
+			receiver := testServer(t, 30*time.Second)
+			receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
+			d := receiver.db.(*db.DB)
+			d.SetArchiveContent(policy)
+			d.SetBlockedResultFilter(nil, ingest.ComputeSignalsAndSecrets)
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, sessionPushPath, bytes.NewReader(payload))
+			r.Header.Set("Authorization", "Bearer secret")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			receiver.Handler().ServeHTTP(w, r)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			page, err := d.ListSecretFindings(ctx, db.SecretFindingFilter{Confidence: "definite"})
+			require.NoError(t, err)
+			assert.Len(t, page.Findings, 1)
+			stored, err := d.GetSessionFull(ctx, session.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			assert.Equal(t, 1, stored.SecretLeakCount)
+		})
+	}
+}
+
 func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
 		{ToolName: "Bash", Category: "Bash", ResultContent: "command not found", ResultEvents: []db.ToolResultEvent{{Source: "tool", Content: "command not found"}}},
 		{ToolName: "Read", Category: "Read", ResultContent: "file content"},
-		{ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"},
+		{ToolName: "Grep", Category: "Grep", ResultContent: pushFakeAWSKey},
 	}}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, Signals: ingest.ComputeSignalsFromMessages(session, []db.Message{message}), ReplaceMessages: true}})
 	require.NoError(t, err)
@@ -100,7 +137,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeSignalsFromMessages)
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeSignalsAndSecrets)
 	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -123,13 +160,16 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stored.ToolFailureSignalCount)
 	assert.Zero(t, stored.ConsecutiveFailureMax)
+	page, err := receiver.db.(*db.DB).ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, page.Findings)
 }
 
 func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.ResultContentBlockedCategories = []string{"Grep", "Bash"}
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsFromMessages)
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
 	receiver = New(cfg, receiver.db, nil)
 	database := receiver.db.(*db.DB)
 	session := db.Session{ID: "source~session", Agent: "claude", Machine: "source", MessageCount: 1}

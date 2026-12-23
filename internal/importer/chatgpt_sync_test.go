@@ -1335,7 +1335,7 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 
 func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
 	d := testDB(t)
-	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsFromMessages)
+	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsAndSecrets)
 	body := strings.ReplaceAll(chatGPTToolRunConv("private output", false), "cg-tool", chatGPTSyncID)
 	body = strings.TrimSuffix(strings.TrimPrefix(body, "["), "]")
 	details := 0
