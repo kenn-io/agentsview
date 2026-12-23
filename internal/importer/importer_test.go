@@ -507,6 +507,7 @@ func TestImportClaudeAIRollsBackFailedSyncMarker(t *testing.T) {
 		"messages": strings.ReplaceAll(testConversationsJSON, "Hello", "Good morning"),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			ctx := t.Context()
 			_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil, "original")
