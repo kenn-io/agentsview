@@ -42,6 +42,9 @@ func RedactDSN(dsn string) string {
 func CheckSSL(dsn string) error {
 	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
+		if _, uriErr := url.Parse(dsn); uriErr != nil && strings.Contains(dsn, "://") {
+			return errInvalidURI
+		}
 		return fmt.Errorf("parsing pg connection string: %w", err)
 	}
 	if host := plaintextHost(cfg); host != "" {

@@ -155,7 +155,7 @@ func TestInvalidURLErrorLeavesOutPassword(t *testing.T) {
 		require.ErrorContains(t, err, "percent-encode special characters")
 		assert.NotContains(t, err.Error(), "hunter2")
 		err = CheckSSL(dsn)
-		require.Error(t, err)
+		require.ErrorContains(t, err, "percent-encode special characters")
 		assert.NotContains(t, err.Error(), "hunter2")
 	}
 }
