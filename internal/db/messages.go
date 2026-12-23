@@ -159,20 +159,19 @@ type ToolResultEvent struct {
 	SummaryParticipates *bool  `json:"-"`
 }
 
-// OutcomeToolResultEvent selects a wait failure even before a later notification,
-// independent of agent order. Other calls use their last event.
+// OutcomeToolResultEvent prefers an agent's unresolved wait failure.
+// Otherwise it returns the last event.
 func OutcomeToolResultEvent(events []ToolResultEvent) *ToolResultEvent {
-	if len(events) == 0 {
-		return nil
-	}
 	var outcome *ToolResultEvent
-	for i := range events {
+	seen := make(map[string]bool)
+	for i := len(events) - 1; i >= 0; i-- {
 		e := &events[i]
-		if (e.Source == "wait_output" || e.Source == "subagent_notification") && e.Status == "errored" && (outcome == nil || e.AgentID < outcome.AgentID) {
+		if !seen[e.AgentID] && e.Status == "errored" && (e.Source == "wait_output" || e.Source == "subagent_notification") && (outcome == nil || e.AgentID < outcome.AgentID) {
 			outcome = e
 		}
+		seen[e.AgentID] = true
 	}
-	if outcome == nil {
+	if outcome == nil && len(events) > 0 {
 		return &events[len(events)-1]
 	}
 	return outcome

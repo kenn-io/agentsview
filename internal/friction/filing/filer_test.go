@@ -511,3 +511,16 @@ func TestLinkWritesRunInsideTheExclusiveSection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Retry: 1}, rep)
 }
+
+func TestWorkaroundSentenceBoundary(t *testing.T) {
+	const sentence = "Workaround:切换打印机。"
+	sig := friction.Signal{
+		Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+		SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Ordinal: new(4),
+		Text: sentence + strings.Repeat("字", 200),
+	}
+	f, _ := newFiler(t, katatest.New(t), katatest.DefaultProjectName, sig)
+	req, err := f.Preview(t.Context(), sig.Fingerprint())
+	require.NoError(t, err)
+	assert.Contains(t, req.Body, sentence+friction.TruncatedMarker)
+}

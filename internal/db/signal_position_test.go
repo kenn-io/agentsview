@@ -138,3 +138,22 @@ func TestWaitOutcomeStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitOutcomeRecovery(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s1", "project-a")
+	events := []ToolResultEvent{
+		{Source: "wait_output", AgentID: "a", Status: "errored", Content: "failed"},
+		{Source: "subagent_notification", AgentID: "a", Status: "completed", EventIndex: 1, Content: "done"},
+	}
+	assert.Equal(t, &events[1], OutcomeToolResultEvent(events))
+	insertMessages(t, d, Message{SessionID: "s1", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "wait", ResultEvents: events}}})
+	tx, err := d.getWriter().Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, tx.Rollback()) }()
+	q := signalTxQuery{tx: tx, sessionID: "s1"}
+	facts, err := q.TrailingToolCalls(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, facts, 1)
+	assert.Equal(t, "completed", facts[0].EventStatus)
+}

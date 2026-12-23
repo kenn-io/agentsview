@@ -142,9 +142,13 @@ func shareableText(k friction.Kind, text string) string {
 	if i := strings.LastIndex(head, "-----BEGIN "); i >= 0 && !pemFooterRe.MatchString(head[i:]) {
 		head = head[:i]
 	} else {
-		head = head[:max(strings.LastIndexFunc(head, unicode.IsSpace), 0)]
+		head = strings.TrimRightFunc(head, partialTokenRune)
 	}
 	return strings.TrimRightFunc(head, unicode.IsSpace) + friction.TruncatedMarker
+}
+
+func partialTokenRune(r rune) bool {
+	return !unicode.IsSpace(r) && (r <= unicode.MaxASCII || !unicode.Is(unicode.STerm, r))
 }
 
 var homePathRe = regexp.MustCompile(`(?:/Users|/home)/[^/\s'"` + "`" + `]+|[A-Za-z]:\\Users\\[^\\\s'"]+`)
