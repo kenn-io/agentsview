@@ -432,7 +432,8 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 	}
 	// A named session already explained by a class hint has visible
 	// non-system matches. Including system rows would count those twice.
-	if req.SessionID != "" && len(hints) > 0 {
+	// A failed probe leaves us unable to rule out ordinary matches.
+	if req.SessionID != "" && (!singlesOK || len(hints) > 0) {
 		return hints
 	}
 	return append(hints, systemHints(ctx, svc, req, vector, keepMatch)...)
