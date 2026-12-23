@@ -10699,3 +10699,39 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 		})
 	}
 }
+
+func TestRewoundPromptPin(t *testing.T) {
+	for _, agent := range []string{"codex", "qwen"} {
+		t.Run(agent, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = agent })
+			old := Message{SessionID: "s", Role: "user", Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
+			first := old
+			first.IsSystem, first.SourceSubtype = true, "withdrawn"
+			next := old
+			next.Ordinal = 1
+			next.Timestamp = "2026-01-01T10:01:00Z"
+			if agent == "qwen" {
+				old.Content += "\nfile contents"
+				next = Message{SessionID: "s", Ordinal: 1, Role: "tool", IsSystem: true, SourceSubtype: "withdrawn", Content: "file contents"}
+			}
+			insertMessages(t, d, old)
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			first.Ordinal, next.Ordinal = 1, 2
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first, next}))
+			stored, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, stored, 3)
+			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}

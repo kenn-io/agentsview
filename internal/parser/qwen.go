@@ -374,7 +374,11 @@ type qwenCut struct {
 }
 
 func qwenCutAt(rows int, b *qwenAssistantBuffer) qwenCut {
-	held := qwenTurnSize(b.content, strings.Join(b.thinking, "\n"), b.toolCalls, b.toolResults)
+	thinkingBytes := max(0, len(b.thinking)-1)
+	for _, part := range b.thinking {
+		thinkingBytes += len(part)
+	}
+	held := qwenTurnSize(b.content, thinkingBytes, b.toolCalls, b.toolResults)
 	return qwenCut{rows: rows, held: held, merging: b.pending}
 }
 
@@ -386,14 +390,14 @@ func (c qwenCut) start(messages []ParsedMessage) int {
 		return c.rows
 	}
 	m := messages[c.rows]
-	if qwenTurnSize(m.Content, m.ThinkingText, m.ToolCalls, m.ToolResults) > c.held {
+	if qwenTurnSize(m.Content, len(m.ThinkingText), m.ToolCalls, m.ToolResults) > c.held {
 		return c.rows
 	}
 	return c.rows + 1
 }
 
-func qwenTurnSize(content, thinking string, calls []ParsedToolCall, results []ParsedToolResult) int {
-	return len(content) + len(thinking) + len(calls) + len(results)
+func qwenTurnSize(content string, thinkingBytes int, calls []ParsedToolCall, results []ParsedToolResult) int {
+	return len(content) + thinkingBytes + len(calls) + len(results)
 }
 
 // qwenAssistantEntry holds the fields extracted from a single

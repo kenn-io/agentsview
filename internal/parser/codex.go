@@ -887,8 +887,8 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 			b.userEventPending = true
 		}
 	case "thread_rolled_back":
-		n := int(payload.Get("num_turns").Int())
-		if n <= 0 || len(b.turnStarts) == 0 {
+		n, err := strconv.Atoi(payload.Get("num_turns").Raw)
+		if err != nil || n <= 0 || len(b.turnStarts) == 0 {
 			return
 		}
 		if err := b.flushPendingAgentResultsContext(ctx); err != nil {

@@ -4660,6 +4660,11 @@ func TestCodexRewindTurns(t *testing.T) {
 	const completed = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage"}}}`
 	const rollback = `{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`
 	assert.True(t, codexIncrementalNeedsFullParse(rollback))
+	for _, raw := range []string{"true", "1.5"} {
+		bad := strings.Replace(rollback, ":1", ":"+raw, 1)
+		sess, _ := runCodexParserTest(t, "", testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "keep", ts), event, bad), true)
+		assert.Equal(t, 1, sess.UserMessageCount, raw)
+	}
 	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
 	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
 	for name, item := range map[string]string{
