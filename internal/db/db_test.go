@@ -7854,11 +7854,26 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 
 func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
 	t.Parallel()
+	checkLostPinInTrash(t, "aider", 240, "Intro\n#### Details\nExplanation")
+}
+
+func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"vscode-copilot", "positron"} {
+		t.Run(agent, func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, 259, "Intro")
+		})
+	}
+}
+
+func checkLostPinInTrash(t *testing.T, agent string, version int, replacement string) {
+	t.Helper()
 	ctx := t.Context()
-	const id = "aider:demo"
+	id := agent + ":demo"
 	src, dst := testDB(t), testDB(t)
 	for _, d := range []*DB{src, dst} {
-		insertSessionWithSourcePath(t, d, id, "aider", "/demo/.aider.chat.history.md#0")
+		insertSessionWithSourcePath(t, d, id, agent, "/demo/chat")
 	}
 	insertMessages(t, src,
 		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
@@ -7871,9 +7886,11 @@ func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testi
 	note := "Check this explanation"
 	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
 	require.NoError(t, err)
-	_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 240; UPDATE sessions SET data_version = 240")
+	_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
-	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro\n#### Details\nExplanation"})
+	err = src.SetSessionDataVersion(ctx, id, version)
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: replacement})
 	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
 
 	var content, savedNote string

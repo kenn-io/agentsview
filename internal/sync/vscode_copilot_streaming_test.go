@@ -136,6 +136,8 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 				messages, err := database.GetAllMessages(ctx, id)
 				require.NoError(t, err)
 				require.Len(t, messages, 3)
+				_, err = database.PinMessage(ctx, id, messages[2].ID, new("keep this note"))
+				require.NoError(t, err)
 				dbtest.WriteTestFile(t, path, data)
 				if mode == "live" {
 					require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
@@ -168,6 +170,14 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 				require.Len(t, messages, 2)
 				assert.Equal(t, "first", messages[0].Content)
 				assert.Equal(t, "new", messages[1].Content)
+				trashed, err := database.ListTrashedSessions(ctx)
+				require.NoError(t, err)
+				require.Len(t, trashed, 1)
+				pins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+				require.NoError(t, err)
+				require.Len(t, pins, 1)
+				assert.Equal(t, 2, pins[0].Ordinal)
+				assert.Equal(t, new("keep this note"), pins[0].Note)
 				assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 			})
 		}

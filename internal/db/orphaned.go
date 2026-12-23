@@ -3547,7 +3547,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 		)`); err != nil {
 		return fmt.Errorf("copying pinned messages: %w", err)
 	}
-	return d.trashLostAiderPinsTx(ctx, tx, sourcePath)
+	return d.trashLostPinsOnUpgradeTx(ctx, tx, sourcePath)
 }
 
 func copyPinnedMessagesForIDs(

@@ -869,9 +869,6 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			var items []any
-			if len(op.V) == 0 && op.I == nil {
-				continue
-			}
 			if len(op.V) != 0 && json.Unmarshal(op.V, &items) != nil {
 				continue
 			}
@@ -1061,9 +1058,6 @@ func jsonlPush(
 	state any, keys []string,
 	items []any, spliceIdx *int,
 ) {
-	if len(keys) == 0 {
-		return
-	}
 	parent, key := jsonlNavigate(state, keys)
 	arr, ok := jsonlChild(parent, key).([]any)
 	if !ok {
@@ -1072,8 +1066,7 @@ func jsonlPush(
 	// VS Code sets the array length before appending any new items.
 	if spliceIdx != nil {
 		idx := max(0, min(*spliceIdx, len(arr)))
-		clear(arr[idx:])
-		arr = arr[:idx]
+		arr = slices.Delete(arr, idx, len(arr))
 	}
 	jsonlSet(parent, []string{key}, append(arr, items...))
 }
