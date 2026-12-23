@@ -1700,7 +1700,7 @@ func prefixedAlternatives(prefix, alt *syntax.Regexp) *syntax.Regexp {
 	for alt.Op == syntax.OpCapture {
 		alt = alt.Sub[0]
 	}
-	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
+	if alt.Op != syntax.OpAlternate {
 		return nil
 	}
 	joined := &syntax.Regexp{Op: syntax.OpAlternate}
@@ -1755,12 +1755,16 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 			result := empty
 			for i := 0; i < len(re.Sub); i++ {
 				sub := re.Sub[i]
+				var prefix *syntax.Regexp
 				if alternatives && i+1 < len(re.Sub) {
 					if joined := prefixedAlternatives(sub, re.Sub[i+1]); joined != nil {
-						sub, i = joined, i+1
+						sub, i, prefix = joined, i+1, sub
 					}
 				}
 				part := visit(sub)
+				if prefix != nil && (len(part[0]) == 0 || len(result)*len(part) > maxRegexAlternatives) {
+					part = visit(prefix)
+				}
 				if len(result)*len(part) > maxRegexAlternatives {
 					continue
 				}

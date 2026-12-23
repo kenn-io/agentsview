@@ -1951,6 +1951,8 @@ func TestRequiredLiteralGroups(t *testing.T) {
 		want    [][]RegexText
 	}{
 		{`function.*ENOSPC|funding.*EPIPE`, [][]RegexText{{{Text: "function"}, {Text: "ENOSPC"}}, {{Text: "funding"}, {Text: "EPIPE"}}}},
+		{`.*needle(foo(one|two|three|four|five)|bar(six|seven|eight|nine|ten))`, [][]RegexText{{{Text: "needle"}}}},
+		{`(a1x|b2y|c3z)needle(foo|qux|zap)`, [][]RegexText{{{Text: "a1x"}, {Text: "needle"}}, {{Text: "b2y"}, {Text: "needle"}}, {{Text: "c3z"}, {Text: "needle"}}}},
 		{`zzfive|zzold`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
 		{`zz(five|old)`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
 		{`zzfive|zzold|zzoak`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}, {{Text: "zzoak"}}}},
