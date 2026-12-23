@@ -1916,8 +1916,15 @@ func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 
 	input := service.SyncInput{Path: root + filepath.FromSlash("/missing/../p/"+id+".jsonl")}
 	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
-	require.Error(t, err)
-	assert.Nil(t, detail)
+	if os.PathSeparator == '\\' {
+		// Windows collapses missing\.. before opening the file.
+		require.NoError(t, err)
+		require.NotNil(t, detail)
+		assert.Equal(t, id, detail.ID)
+	} else {
+		require.Error(t, err)
+		assert.Nil(t, detail)
+	}
 
 	input.Path = root + filepath.FromSlash("/p/../p/"+id+".jsonl")
 	svc := service.NewDirectBackend(d, engine)
