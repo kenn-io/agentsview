@@ -242,6 +242,20 @@ func TestSearchContentCJKWords(t *testing.T) {
 	}
 }
 
+func TestSearchContentCJKQuotedTerms(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedSearchSession(t, d, "both", "proj", [][2]string{{"user", "修复崩溃时出现 login page 错误"}})
+	seedSearchSession(t, d, "split", "proj", [][2]string{{"user", "修复崩溃时出现 login on page 错误"}})
+	for _, pattern := range []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{{"both", "message", 3}}, wordHits(page), pattern)
+	}
+}
+
 func TestSearchContentCJKExactFirst(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -250,6 +264,7 @@ func TestSearchContentCJKExactFirst(t *testing.T) {
 		[3]string{"new", "修复崩溃", "修复崩溃"},
 		[3]string{"old", "崩溃 修复", "崩溃 修复"},
 	)
+	d.messageFTSRepairPending.Store(true)
 	f := ContentSearchFilter{Pattern: "崩溃 修复", Sources: []string{"messages"}, Limit: 1}
 	page, err := d.SearchContent(t.Context(), f)
 	require.NoError(t, err)

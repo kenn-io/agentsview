@@ -575,17 +575,17 @@ func (db *DB) searchContentSubstring(
 ) (ContentSearchPage, error) {
 	pattern := f.Pattern
 	f, q, words := routeContentWords(f)
-	if !words && hasSource(f, "messages") && containsCJK(pattern) &&
-		!strings.ContainsAny(pattern, `"“”„`) && len(strings.Fields(pattern)) > 1 {
-		q = contentWords{terms: parseContentSearchTerms(pattern, true), literal: true}
-		words = true
-	}
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
 		defer release()
+	}
+	// A fully quoted query was unquoted by routeContentWords. Literal
+	// word matches don't depend on the message word index.
+	if !words && pattern == f.Pattern && hasSource(f, "messages") && containsCJK(pattern) && len(strings.Fields(pattern)) > 1 {
+		return db.searchContentWords(ctx, f, contentWords{terms: cjkContentTerms(pattern), literal: true}, true)
 	}
 	if words && db.messageFTSRepairPending.Load() {
 		return ContentSearchPage{}, ErrSearchRebuilding

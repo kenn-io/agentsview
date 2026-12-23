@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,27 @@ func ParseContentSearchTerms(pattern string) []string {
 
 // SQLite prefers non-ASCII spellings to keep its matching order-independent.
 func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
-	fields := strings.Fields(pattern)
+	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
+}
+
+var cjkQuotedPhrase = regexp.MustCompile(`"[^"]+"|[“„][^“”„]+[”“]`)
+
+func cjkContentTerms(pattern string) []string {
+	if !strings.ContainsAny(pattern, `"“„`) {
+		return parseContentSearchTerms(pattern, true)
+	}
+	var fields []string
+	start := 0
+	for _, span := range cjkQuotedPhrase.FindAllStringIndex(pattern, -1) {
+		fields = append(fields, strings.Fields(pattern[start:span[0]])...)
+		phrase, _ := unquoteContentSearch(pattern[span[0]:span[1]])
+		fields = append(fields, phrase)
+		start = span[1]
+	}
+	return uniqueContentTerms(append(fields, strings.Fields(pattern[start:])...), true)
+}
+
+func uniqueContentTerms(fields []string, preferNonASCII bool) []string {
 	seen := make(map[string]int, len(fields))
 	terms := make([]string, 0, len(fields))
 	for _, field := range fields {
