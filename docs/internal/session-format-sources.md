@@ -3733,7 +3733,12 @@ schemas keep their existing ordering behavior.
   `totalCost` in the `metadata.usage` / `metadata.aggregateUsage` object.
   Individual assistant messages also carry per-turn `metrics` (input, output,
   cache read/write tokens). Agentsview consumes the reported cost, including
-  explicit zero, and tracks the peak context window across turns.
+  explicit zero, and tracks the peak context window across turns. When messages
+  carry metrics, the reported cost replaces their catalog estimates through the
+  `copilot-reported` cost source, which Copilot CLI also uses for whole-session
+  totals. Model filters, and date ranges that end before the session does, show
+  the estimates; a range holding only the session's end shows the whole total.
+  Data version 260 reparses stored Cline sessions to apply this.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
@@ -5186,10 +5191,11 @@ schemas keep their existing ordering behavior.
     and the
     [Kimi provider usage mapping](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/chat_provider/kimi.py).
 
-- **Usage and cost:** Native usage distinguishes uncached/other input, output,
-  cache read, and cache creation. The aggregate fallback exposes only output
-  and is therefore a lower bound. Agentsview catalog-prices usage with a
-  model.
+- **Usage and cost:** When no message carries its own usage, Agentsview sums
+  [StatusUpdate.token_usage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  across the session and prices the total. [TokenUsage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/packages/kosong/src/kosong/chat_provider/__init__.py)
+  counts `input_other`, `input_cache_read`, `input_cache_creation`, and `output`
+  separately, so no tokens are counted twice.
 
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [\_generate.py](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/_generate.py#L81-L96)

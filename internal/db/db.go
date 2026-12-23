@@ -844,6 +844,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
 // (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: count Kimi input and cache tokens from StatusUpdate.)
+// (260: count Cline session costs instead of adding message estimates.)
 // (261: retain shell exit codes, typed skills, and prompt attachments.)
 const (
 	codexUsageClassificationDataVersion = 204

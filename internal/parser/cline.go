@@ -395,6 +395,9 @@ func parseClineSessionWithTeammates(
 			DedupKey: "session:" + sessionID,
 			Cost:     parsedCost,
 		}
+		if hasMessageUsage {
+			event.CostSource = copilotReportedCostSource
+		}
 		if !hasMessageUsage && usage != nil {
 			if usage.InputTokens > 0 {
 				event.InputTokens = usage.InputTokens

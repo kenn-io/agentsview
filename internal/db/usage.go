@@ -22,7 +22,7 @@ import (
 )
 
 // CopilotReportedCostSource identifies the authoritative cumulative cost
-// reported by Copilot CLI shutdown records.
+// reported by Copilot CLI or Cline for the whole session.
 const CopilotReportedCostSource = "copilot-reported"
 
 // ReportedCostForPricing returns the reported cost that prices a usage row.

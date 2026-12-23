@@ -1569,6 +1569,7 @@
   "recall_generated_export": "내보내기",
   "recall_generated_publish": "게시",
   "recall_generated_publish_secret": "비공개",
+  "recall_generated_single_turn_human_hidden": "사람이 시작한 단일 턴 세션 숨김",
   "recall_generated_group_sessions": "세션",
   "recall_generated_group_report": "보고서",
   "recall_generated_read_only_reason": "이 아카이브는 읽기 전용이라 여기서 새 보고서를 생성할 수 없습니다.",

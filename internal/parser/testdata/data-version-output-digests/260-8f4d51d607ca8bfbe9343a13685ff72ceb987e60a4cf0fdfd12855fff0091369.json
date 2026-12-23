@@ -1,9 +1,9 @@
 {
-  "version": 250,
-  "digest": "ef33229430fe981ca0e0f42868e71eec2cd2ec1807263f1b9791aa075c6558a3",
+  "version": 260,
+  "digest": "8f4d51d607ca8bfbe9343a13685ff72ceb987e60a4cf0fdfd12855fff0091369",
   "providers": {
     "claude": {
-      "project/typed-skill.jsonl": "f078d0658bc985d9f527bcfc3b4a83282e21fce31cac5b9edd963eb3e4d5ccbf"
+      "project/typed-skill.jsonl": "b5e651f986b0c5894ea4ff8054b8e273bbb4b768b78fb5230b1e6c3231afab20"
     },
     "cline": {
       "data/sessions/images/images.json": "bdca20f00dc9c00cb6158f9534f256bf65e020e46799a233f59d0105cee4dde9"

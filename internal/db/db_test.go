@@ -10866,7 +10866,7 @@ func TestTrashSubagentTree(t *testing.T) {
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
 }
 
-func TestTrashListsParentBeforeSubagents(t *testing.T) {
+func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
@@ -10877,7 +10877,7 @@ func TestTrashListsParentBeforeSubagents(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
 	trashed, err := d.ListTrashedSessions(ctx)
 	require.NoError(t, err)
-	require.Len(t, trashed, 500)
+	require.Len(t, trashed, 511)
 	assert.Equal(t, "root", trashed[0].ID)
 }
 

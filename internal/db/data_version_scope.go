@@ -165,8 +165,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentGoose,
 	},
 	258: {parser.AgentClaude},
-	259: {},
-	260: {}, // Reserved for https://github.com/kenn-io/agentsview/pull/4536; omitting this entry would force a full rebuild.
+	259: {parser.AgentKimi, parser.AgentKimiWork},
+	260: {parser.AgentCline},
 	261: {
 		parser.AgentVibe, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentGemini, parser.AgentQwen, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline,
