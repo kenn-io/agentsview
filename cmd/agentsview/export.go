@@ -373,8 +373,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}
 	}
 	if cfg.Limit <= 0 || cfg.Limit > db.MaxSessionLimit {
-		return fmt.Errorf(
-			"--limit must be between 1 and %d", db.MaxSessionLimit)
+		return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
 	}
 
 	appCfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)

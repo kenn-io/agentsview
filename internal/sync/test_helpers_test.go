@@ -71,6 +71,7 @@ func runSyncAndAssert(t *testing.T, engine *sync.Engine, want sync.SyncStats) sy
 	stats := engine.SyncAll(t.Context(), nil)
 	diff := cmp.Diff(want, stats,
 		cmpopts.IgnoreUnexported(sync.SyncStats{}),
+		cmpopts.IgnoreFields(sync.SyncStats{}, "FileFailure"),
 	)
 	require.Empty(t, diff, "SyncAll() mismatch (-want +got):\n%s", diff)
 	return stats

@@ -689,3 +689,21 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 		})
 	}
 }
+
+func TestOpenCodeMultiFilePatchHealth(t *testing.T) {
+	for _, status := range []string{"completed", "error"} {
+		t.Run(status, func(t *testing.T) {
+			call := ToolCallRow{ToolName: "patch", ToolUseID: "call_a", EventStatus: status}
+			calls := []ToolCallRow{call, call}
+			assert.Len(t, ProviderCalls(calls), 1)
+			got := ComputeToolHealth(calls)
+			assert.Zero(t, got.RetryCount)
+			want := 0
+			if status == "error" {
+				want = 1
+			}
+			assert.Equal(t, want, got.FailureSignalCount)
+			assert.Equal(t, want, got.ConsecutiveFailureMax)
+		})
+	}
+}

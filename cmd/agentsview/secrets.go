@@ -122,6 +122,9 @@ func newSecretsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateSessionDates("", dateFrom, dateTo, ""); err != nil {
+				return err
+			}
 			switch confidence {
 			case "", secrets.ConfidenceDefinite, secrets.ConfidenceCandidate, "all":
 			default:
