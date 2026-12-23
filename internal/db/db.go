@@ -836,10 +836,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (250: correct WorkBuddy prompt cache reads and writes.)
 // (251: replay Reasonix event logs and import message times.)
 // (252: distinguish copied Command Code and Pi fork messages.)
-// (253: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
+// (253: distinguish local Claude commands from unanswered prompts.)
+// (254: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 253
+	dataVersion                         = 254
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -5489,7 +5490,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.role FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_role,
@@ -5497,7 +5498,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.content FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_content

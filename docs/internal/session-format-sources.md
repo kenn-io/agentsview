@@ -169,6 +169,11 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
+  starts with `<command-name>` after a `<local-command-caveat>` record.
+  A skill prompt starts with `<command-message>` instead. Data version 253
+  marks local slash commands and `<bash-input>` as `local_command` so they
+  don't determine the final turn.
 - **Shell output (checked 2026-12-22):** Claude Code stores the output of a `!`
   command as its own `type:"user"` record, separate from the `<bash-input>`
   command, as reported in

@@ -1606,6 +1606,9 @@ func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	return row
 }
 
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+const SourceSubtypeLocalCommand = "local_command"
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop
