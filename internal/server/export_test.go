@@ -1748,3 +1748,22 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
 }
+
+func TestExportsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	session := testSession()
+	msgs := []db.Message{
+		{SessionID: "test-id", Ordinal: 0, Role: "user", Content: "use port 8080", IsSystem: true, SourceSubtype: "withdrawn"},
+		{SessionID: "test-id", Ordinal: 1, Role: "assistant", Content: "using 8080", IsSystem: true, SourceSubtype: "withdrawn"},
+		{SessionID: "test-id", Ordinal: 2, Role: "user", Content: "build finished", IsSystem: true},
+		{SessionID: "test-id", Ordinal: 3, Role: "user", Content: "use port 9090"},
+	}
+	for name, out := range map[string]string{
+		"html":     generateExportHTML(session, msgs),
+		"markdown": generateExportMarkdown(session, msgs, exportMarkdownOptions{}),
+	} {
+		assert.NotContains(t, out, "8080", name)
+		assert.Contains(t, out, "build finished", name)
+		assert.Contains(t, out, "use port 9090", name)
+	}
+}
