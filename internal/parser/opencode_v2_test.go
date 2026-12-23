@@ -317,6 +317,31 @@ func TestOpenCodeV2ToolStates(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2ForkCopiedSubagent(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := newTestDB(t)
+	t.Cleanup(func() { writer.Close() })
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_original", "project-a", "", "", 1700000000000, 1700000001000)
+	seed.AddSession("ses_fork", "project-a", "", "", 1700000002000, 1700000003000)
+	seed.AddSession("ses_child", "project-a", "ses_original", "", 1700000000000, 1700000001000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+	const call = `{"content":[{"type":"tool","id":"call_a","name":"subagent","state":{"status":"completed","metadata":{"sessionID":"ses_child"},"content":[]}}]}`
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
+('msg_a', 'ses_original', 'assistant', 1, 1700000000000, 1700000001000, ?),
+('msg_b', 'ses_fork', 'assistant', 1, 1700000002000, 1700000003000, ?)`, call, call)
+	require.NoError(t, err)
+
+	for session, want := range map[string]string{"ses_original": "opencode:ses_child", "ses_fork": ""} {
+		_, msgs, err := parseOpenCodeDBSession(path, session, "host-a")
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, want, msgs[0].ToolCalls[0].SubagentSessionID, session)
+	}
+}
+
 func TestOpenCodeV2DispatchTiming(t *testing.T) {
 	for _, tc := range []struct {
 		name, status   string

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -304,7 +305,7 @@ func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash
 	return parts, rows.Err()
 }
 
-func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]ParsedMessage, bool, string, error) {
+func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, dbPath, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]ParsedMessage, bool, string, error) {
 	hash := sha256.New()
 	var parts map[string][]openCodeV2Content
 	if partRows {
@@ -386,7 +387,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 					}
 				case "tool":
 					pm.HasToolUse = true
-					call, err := openCodeV2ToolCall(ctx, item, cwd)
+					call, err := openCodeV2OwnedToolCall(ctx, db, dbPath, sessionID, item, cwd)
 					if err != nil {
 						return nil, true, "", fmt.Errorf("decoding opencode v2 tool %s: %w", item.ID, err)
 					}
@@ -488,6 +489,30 @@ func openCodeV2CompactionUsage(boundary ParsedMessage, data openCodeV2Message, r
 		usage.SetRecordedCost(cost)
 	}
 	return usageOnlyMessage(usage)
+}
+
+// OpenCode v2 copies subagent calls into forks without naming their parent,
+// so the child's own parent_id decides which session keeps the link. A child
+// no longer in the source keeps it: its owner can't be checked.
+func openCodeV2OwnedToolCall(ctx context.Context, db *sql.DB, dbPath, sessionID string, item openCodeV2Content, cwd string) (ParsedToolCall, error) {
+	call, err := openCodeV2ToolCall(ctx, item, cwd)
+	childID := strings.TrimPrefix(call.SubagentSessionID, "opencode:")
+	if err != nil || childID == "" {
+		return call, err
+	}
+	table, err := openCodeSessionTableCached(ctx, db, dbPath, childID)
+	if err != nil {
+		return call, err
+	}
+	var parentID string
+	err = db.QueryRowContext(ctx, "SELECT COALESCE(parent_id, '') FROM "+table+" WHERE id = ?", childID).Scan(&parentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return call, nil
+	}
+	if parentID != sessionID {
+		call.SubagentSessionID = ""
+	}
+	return call, err
 }
 
 func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string) (ParsedToolCall, error) {
