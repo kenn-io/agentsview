@@ -719,6 +719,9 @@ func (b *directBackend) Sync(
 			return detail, err
 		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
+		if err := sync.ValidateLocalSessionSync(in.ID, storedPath); err != nil {
+			return nil, err
+		}
 		if storedPath == "" {
 			if b.skipUnindexed {
 				return nil, noFilePathError(in.ID)
@@ -740,7 +743,7 @@ func (b *directBackend) Sync(
 			}
 			return b.Get(ctx, in.ID)
 		}
-		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok || strings.HasPrefix(storedPath, "archive://") {
+		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok {
 			if err := b.engine.SyncSingleSessionContext(
 				ctx, in.ID,
 			); err != nil {

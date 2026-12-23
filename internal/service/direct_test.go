@@ -1058,8 +1058,22 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 }
 
 func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := "remote:/archive/session.jsonl"
+	const id = "remote~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id})
+	require.ErrorContains(t, err, "agentsview source sync --host remote")
+	assert.Nil(t, detail)
+}
+
+func TestDirectBackend_Sync_S3CodexID(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	path := "s3://bucket/archive/session.jsonl"
 	const id = "remote~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
 	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
