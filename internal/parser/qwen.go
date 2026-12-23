@@ -159,7 +159,7 @@ func parseQwenSession(
 			hasThinking := qwenHasThought(parts)
 			toolCalls := qwenExtractToolCalls(parts)
 			if strings.TrimSpace(content) == "" && !hasThinking &&
-				len(toolCalls) == 0 && !root.Get("usageMetadata").Exists() {
+				len(toolCalls) == 0 && (!root.Get("usageMetadata").Exists() || !isQwenChild("", path)) {
 				continue
 			}
 

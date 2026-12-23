@@ -437,11 +437,14 @@ func TestQwenStandaloneToolResult(t *testing.T) {
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.False(t, msgs[2].IsSystem)
 
+}
+
+func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
 	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
-	path = createTestFile(t, "usage.jsonl", prompt+"\n"+usage)
-	_, msgs, err = parseQwenTestSession(t, path, "project", "local")
+	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
-	assert.True(t, msgs[1].IsSystem)
-	assert.Equal(t, 12, msgs[1].OutputTokens)
+	assert.Equal(t, RoleUser, msgs[1].Role)
 }
