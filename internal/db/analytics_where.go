@@ -1,6 +1,9 @@
 package db
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // BuildAnalyticsWhere shares filter decisions; callers append their date and time predicates in query order.
 func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID string, datePreds []string) string {
@@ -53,12 +56,20 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, q("is_automated")+" = "+b.dialect.trueLiteral)
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.dateEndGTEPredicate(q, f.ActiveSince))
+		preds = append(preds, b.activitySincePredicate(prefix, f.ActiveSince))
 	}
 	if pred := b.reportTerminationPredicate(f.Termination, prefix); pred != "" {
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND ")
+}
+
+func (b *QueryBuilder) activitySincePredicate(prefix, cutoff string) string {
+	if t, err := time.Parse(time.RFC3339Nano, cutoff); err == nil {
+		cutoff = t.UTC().Format(time.RFC3339Nano)
+	}
+	param := b.dialect.activityParam(b.Add(cutoff))
+	return b.dialect.instant(b.activityExpr(prefix)) + " >= " + b.dialect.instant(param)
 }
 
 func (b *QueryBuilder) activityExpr(prefix string) string {

@@ -61,7 +61,7 @@ func BuildUsageSessionFilter(f UsageFilter, b *QueryBuilder, sessionID string) [
 		preds = append(preds, pred)
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.dateEndGTEPredicate(func(col string) string { return "s." + col }, f.ActiveSince))
+		preds = append(preds, b.activitySincePredicate("s.", f.ActiveSince))
 	}
 	if pred := b.reportTerminationPredicate(f.Termination, "s."); pred != "" {
 		preds = append(preds, pred)

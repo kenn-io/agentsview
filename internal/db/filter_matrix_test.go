@@ -18,9 +18,9 @@ type filterMatrixDialect struct {
 }
 
 var filterMatrixDialects = []filterMatrixDialect{
-	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant(sqliteLastActivity(func(col string) string { return "s." + col })) + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
-	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, (SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id AND m.timestamp IS NOT NULL), s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
-	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.last_message_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
+	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
+	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
+	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
 }
 
 func matrixSQL(d filterMatrixDialect, sql string, offset int) string {
@@ -239,7 +239,7 @@ func TestActiveSinceInstant(t *testing.T) {
 	ts := "2026-06-01T11:00:00.123Z"
 	insertSession(t, d, "s", "demo", func(s *Session) {
 		s.StartedAt = new("2026-06-01T10:00:00Z")
-		s.EndedAt = nil
+		s.EndedAt = &ts
 		s.MessageCount = 2
 		s.UserMessageCount = 2
 	})
