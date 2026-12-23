@@ -2339,10 +2339,12 @@ func hasCodexDirectSkill(prompt *ParsedMessage, want SkillInvocation) bool {
 	return slices.ContainsFunc(prompt.DirectSkills, want.sameSkill)
 }
 
-// sameSkill keeps skills with one name apart only when both files are known.
+// sameSkill compares files when both are known, and names otherwise.
 func (s SkillInvocation) sameSkill(other SkillInvocation) bool {
-	return s.SkillName == other.SkillName &&
-		(s.sourcePath == other.sourcePath || s.sourcePath == "" || other.sourcePath == "")
+	if s.sourcePath != "" && other.sourcePath != "" {
+		return s.sourcePath == other.sourcePath
+	}
+	return s.SkillName == other.SkillName
 }
 
 // A steering prompt can separate the expansion from its read in the same turn.
@@ -2368,7 +2370,7 @@ func (b *codexSessionBuilder) turnInvokedSkill(skill SkillInvocation) bool {
 	return false
 }
 
-var codexSkillHeader = regexp.MustCompile(`^<skill>\s*<name>([^<]+)</name>\s*<path>([^<]+)</path>`)
+var codexSkillHeader = regexp.MustCompile(`(?s)^<skill>\s*<name>([^<]+)</name>\s*<path>((?:[^<]*[/\\])?SKILL\.md)</path>.*</skill>$`)
 
 // typedSkill returns the skill a <skill> block expands, if any.
 func (b *codexSessionBuilder) typedSkill(ctx context.Context, text string) SkillInvocation {
@@ -2377,7 +2379,7 @@ func (b *codexSessionBuilder) typedSkill(ctx context.Context, text string) Skill
 		return SkillInvocation{}
 	}
 	b.typedSkillSeen = true
-	name := cmp.Or(skillNameFromPath(ctx, match[2], b.cwd), validSkillName(strings.TrimSpace(match[1])))
+	name := cmp.Or(skillFrontmatterName(ctx, match[2], b.cwd), validSkillName(strings.TrimSpace(match[1])), skillNameFromPath(ctx, match[2], b.cwd))
 	return SkillInvocation{SkillName: name, sourcePath: codexSkillPath(ctx, match[2], b.cwd)}
 }
 

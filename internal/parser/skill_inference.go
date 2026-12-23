@@ -421,6 +421,21 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	return name
 }
 
+// skillFrontmatterName returns the name: field of a SKILL.md this host may
+// read, and "" when there is none.
+func skillFrontmatterName(ctx context.Context, file, baseDir string) string {
+	file = strings.TrimSpace(file)
+	if filesystemProjectDiscoveryDisabled(ctx) || skillPathIsGlob(file) || !isSkillMarkdownPath(file) {
+		return ""
+	}
+	resolved, readable := resolveSkillPath(file, baseDir)
+	clean := filepath.Clean(resolved)
+	if !readable || !defaultProbeMetadataPath(clean) {
+		return ""
+	}
+	return validSkillName(skillNameFromFrontmatter(clean))
+}
+
 // codexSkillPath normalizes a SKILL.md path so a typed skill and a read of
 // its file compare equal. It returns "" when the file can't be located, as
 // with an unexpanded shell variable or a relative path with no base.

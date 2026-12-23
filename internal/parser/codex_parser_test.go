@@ -4726,7 +4726,7 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 			read)
 		_, msgs := runCodexParserTest(t, "plugin.jsonl", content, false)
 		require.Len(t, msgs, 2)
-		assert.Equal(t, []SkillInvocation{{SkillName: "review", sourcePath: "/skills/review/SKILL.md"}}, msgs[0].DirectSkills)
+		assert.Equal(t, []SkillInvocation{{SkillName: "tools:review", sourcePath: "/skills/review/SKILL.md"}}, msgs[0].DirectSkills)
 		require.Len(t, msgs[1].ToolCalls, 1)
 		assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
 	})
@@ -4744,8 +4744,8 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 		_, msgs := runCodexParserTest(t, "both.jsonl", both, false)
 		require.Len(t, msgs, 1)
 		require.Len(t, msgs[0].DirectSkills, 2)
-		assert.Equal(t, "review", msgs[0].DirectSkills[0].SkillName)
-		assert.Equal(t, "review", msgs[0].DirectSkills[1].SkillName)
+		assert.Equal(t, "alpha:review", msgs[0].DirectSkills[0].SkillName)
+		assert.Equal(t, "beta:review", msgs[0].DirectSkills[1].SkillName)
 
 		one := testjsonl.JoinJSONL(meta,
 			testjsonl.CodexMsgJSON("user", "$alpha:review", tsEarlyS1),
@@ -4784,4 +4784,46 @@ func TestCodexDirectSkillDeduplication(t *testing.T) {
 		require.True(t, IsIncrementalFullParseFallback(err))
 		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
 	})
+}
+
+func TestCodexTypedSkillName(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "review-folder", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+	require.NoError(t, os.WriteFile(file, []byte("---\nname: from-file\n---\n"), 0o600))
+	for _, tc := range []struct{ name, path, recorded, want string }{
+		{"file name field", file, "recorded", "from-file"},
+		{"recorded name", "/missing/folder/SKILL.md", "recorded", "recorded"},
+		{"folder name", "/missing/folder/SKILL.md", "$bad", "folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			got := b.typedSkill(t.Context(), "<skill><name>"+tc.recorded+"</name><path>"+tc.path+"</path></skill>")
+			assert.Equal(t, tc.want, got.SkillName)
+		})
+	}
+}
+
+func TestCodexTypedSkillNeedsCompleteBlock(t *testing.T) {
+	for name, text := range map[string]string{
+		"unclosed":      "<skill><name>review</name><path>/skills/review/SKILL.md</path>",
+		"trailing text": "<skill><name>review</name><path>/skills/review/SKILL.md</path></skill> why?",
+		"not SKILL.md":  "<skill><name>review</name><path>/skills/review/notes.md</path></skill>",
+		"SKILL.md tail": "<skill><name>review</name><path>/skills/review/MYSKILL.md</path></skill>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			assert.Empty(t, b.typedSkill(t.Context(), text).SkillName)
+		})
+	}
+}
+
+func TestSkillInvocationSameSkill(t *testing.T) {
+	skill := func(name, path string) SkillInvocation {
+		return SkillInvocation{SkillName: name, sourcePath: path}
+	}
+	assert.True(t, skill("tools:review", "/a/SKILL.md").sameSkill(skill("review", "/a/SKILL.md")))
+	assert.False(t, skill("review", "/a/SKILL.md").sameSkill(skill("review", "/b/SKILL.md")))
+	assert.True(t, skill("review", "").sameSkill(skill("review", "/b/SKILL.md")))
+	assert.False(t, skill("review", "").sameSkill(skill("other", "/b/SKILL.md")))
 }
