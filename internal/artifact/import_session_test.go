@@ -792,6 +792,31 @@ func (s *failingImportOpenStore) Open(
 	return s.ArtifactStore.Open(ctx, ref)
 }
 
+func TestLoadImportedSessionRejectsInvalidCounts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		total, users int
+	}{
+		{"negative total", -1, 0},
+		{"negative user count", 1, -1},
+		{"more users than messages", 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newTestArtifactStore(t)
+			m := importTestManifest("session")
+			createImportTestClosure(t, store, &m, []db.Message{{Role: "user", Content: "hello"}})
+			m.Session.MessageCount = tc.total
+			m.Session.UserMessageCount = tc.users
+			hash := createImportTestManifest(t, store, m, false)
+			_, outcome, err := loadImportedSession(t.Context(), testDB(t), store, contractOrigin, contractOrigin+"~session", hash, productionArtifactLimits())
+			require.NoError(t, err)
+			assert.Contains(t, outcome.reason, "manifest user message count is invalid")
+		})
+	}
+}
+
 func TestManifestValidationReason(t *testing.T) {
 	t.Parallel()
 	store := newTestArtifactStore(t)

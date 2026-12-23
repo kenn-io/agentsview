@@ -247,6 +247,10 @@ func validateImportedManifest(
 }
 
 func validateImportedClosure(m manifest, messages []db.Message) error {
+	// Provider counts can include removed messages or exclude retained ones.
+	if m.Session.UserMessageCount < 0 || m.Session.UserMessageCount > m.Session.MessageCount {
+		return errors.New("manifest user message count is invalid")
+	}
 	ordinals := make(map[int]struct{}, len(messages))
 
 	for _, message := range messages {
