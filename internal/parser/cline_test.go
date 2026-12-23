@@ -983,6 +983,7 @@ func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
 
 	// Authoritative zero cost must be preserved on usage event with 0 tokens
 	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, copilotReportedCostSource, sess.UsageEvents[0].CostSource)
 	require.NotNil(t, sess.UsageEvents[0].Cost)
 	assert.Equal(t, money.MustParseDollars("0"), *sess.UsageEvents[0].Cost)
 	assert.Zero(t, sess.UsageEvents[0].InputTokens)
