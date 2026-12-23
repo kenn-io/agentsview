@@ -24,6 +24,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -13124,4 +13125,41 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, msgs[3].ID, pins[0].MessageID)
+}
+
+func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "default", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(e.Close)
+	const id = "qwenpaw:default:chat"
+	for _, data := range []string{
+		`{"agent":{"memory":{"content":[
+			[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"read"}]},[]],
+			[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]]
+		]}}}`,
+		`{"agent":{"state":{"context":[
+			{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"read"}]},
+			{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"a","name":"read_file","input":"{}"}]}
+		]}}}`,
+		`{"agent":{"state":{"context":[]}}}`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(data), 0o600))
+		e.SyncAll(ctx, nil)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 2, session.MessageCount)
+		assert.Equal(t, 1, session.UserMessageCount)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+	}
 }

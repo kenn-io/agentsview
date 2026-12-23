@@ -7186,7 +7186,8 @@ schemas keep their existing ordering behavior.
   `sessions/<name>.json` file. When state is absent or null, QwenPaw reads the
   1.x `[message, marks]` pairs in `agent.memory.content`.
 - **Evidence:** `source`.
-- **Upstream:** See QwenPaw's
+- **Upstream:** Clone `https://github.com/agentscope-ai/QwenPaw.git` at
+  `a15a69fca73e67c17dc47326e933eaa259fa0d8d`:
   [state writer and loader](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/react_agent.py#L200-L253),
   [legacy converter](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/_compat/message.py),
   and [scroll manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/manager.py).
@@ -7194,12 +7195,14 @@ schemas keep their existing ordering behavior.
   defines messages in `message/_base.py` and blocks in `message/_block.py`.
   New messages use `created_at` and `tool_call` blocks with JSON string inputs.
 - **Usage and cost:** AgentsView doesn't read token counts or calculate costs.
-- **AgentsView:** `internal/parser/qwenpaw.go` and
+- **Agentsview:** `internal/parser/qwenpaw.go` and
   `internal/parser/qwenpaw_provider.go` read only the saved conversation window.
   Sync keeps archived messages when QwenPaw 2 compacts or clears that window.
   It matches messages by ID and older rows by role, timestamp, text, and tool
   call IDs. It keeps archived blocks when a message splits and retains each
   tool call's first non-empty output. It doesn't read `history.db`.
+  Usage-only archives match older rows by role and timestamp and keep the
+  larger of the archived and incoming counts for messages and user messages.
   AgentScope hints
   contain a string or text and data blocks. The
   [memory manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/memoryspace.py#L47)

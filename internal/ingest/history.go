@@ -334,36 +334,48 @@ func reconcileGrokAgentHostTranscript(
 			byText[key] = append(byText[key], i)
 		}
 	}
-	merged := mergeOrderedHistory(prefix, fresh[:cut], compacted, func(i, next int) (int, bool) {
+	var merged []db.Message
+	if compacted {
+		merged = make([]db.Message, 0, len(fresh))
+	}
+	next := 0
+	for i := range stored {
 		old := prefix[i]
-		if old.SourceUUID != "" {
-			at, found := byID[old.SourceUUID]
-			return at, found && at >= next
-		}
-		if options.ArchiveContent.UsageOnly() && cut > 0 {
-			return -1, true // 1.x usage rows have neither text nor identity.
-		}
-		key := textKey{old.Role, stored[i].Content}
-		positions := byText[key]
-		for len(positions) > 0 && positions[0] < next {
-			positions = positions[1:]
-		}
-		byText[key] = positions
-		if len(positions) == 0 {
-			return 0, false
-		}
-		at := positions[0]
-		if !old.IsSystem {
-			db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
-			if old.Content != stored[i].Content {
-				fresh[at].PriorContent = old.Content
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			if options.ArchiveContent.UsageOnly() && cut > 0 {
+				continue // 1.x usage rows have neither text nor identity.
+			}
+			key := textKey{old.Role, stored[i].Content}
+			positions := byText[key]
+			for len(positions) > 0 && positions[0] < next {
+				positions = positions[1:]
+			}
+			byText[key] = positions
+			found = false
+			if len(positions) > 0 {
+				at, found = positions[0], true
 			}
 		}
-		return at, true
-	})
+		if found && at >= next {
+			if old.SourceUUID == "" && !old.IsSystem {
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if old.Content != stored[i].Content {
+					fresh[at].PriorContent = old.Content
+				}
+			}
+			if compacted {
+				merged = append(merged, fresh[next:at+1]...)
+			}
+			next = at + 1
+		} else if compacted {
+			merged = append(merged, old)
+		}
+	}
 	if !compacted {
 		return result, ctx.Err()
 	}
+	merged = append(merged, fresh[next:cut]...)
 
 	// A shortened snapshot can replay an old prompt after the summary.
 	// Identical replies are separate occurrences, including across a join.
@@ -762,33 +774,6 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
 }
 
-// Keep archive-only rows between matches. A match before next has
-// already been emitted. A pin-only pass updates fresh without copying it.
-func mergeOrderedHistory(archived, fresh []db.Message, emit bool, match func(int, int) (int, bool)) []db.Message {
-	var merged []db.Message
-	if emit {
-		merged = make([]db.Message, 0, max(len(archived), len(fresh)))
-	}
-	next := 0
-	for i := range archived {
-		at, found := match(i, next)
-		if !found {
-			if emit {
-				merged = append(merged, archived[i])
-			}
-		} else if at >= next {
-			if emit {
-				merged = append(merged, fresh[next:at+1]...)
-			}
-			next = at + 1
-		}
-	}
-	if emit {
-		merged = append(merged, fresh[next:]...)
-	}
-	return merged
-}
-
 // QwenPaw joins blocks with newlines. A compacted window can start
 // partway through the archived message and include new blocks.
 func joinQwenPawBlocks(old, fresh string) string {
@@ -833,23 +818,35 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	for i, m := range fresh {
 		byID[m.SourceUUID] = i
 	}
-	merged := mergeOrderedHistory(prior.Messages, fresh, true, func(index, next int) (int, bool) {
-		old := prior.Messages[index]
+	usageOnly := options.ArchiveContent.UsageOnly()
+	merged := make([]db.Message, 0, max(len(prior.Messages), len(fresh)))
+	next := 0
+	for _, old := range prior.Messages {
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
 			at = next + slices.IndexFunc(fresh[next:], func(m db.Message) bool {
-				return old.Timestamp != "" && m.Timestamp == old.Timestamp && m.Role == old.Role && m.Content == old.Content &&
+				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
+					return false
+				}
+				return usageOnly || m.Content == old.Content &&
 					slices.EqualFunc(old.ToolCalls, m.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
 			})
-			if found = at >= next; found {
+			found = at >= next
+			if found {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
 			}
 		}
-		if found && at >= next {
-			restoreQwenPawBlocks(old, &fresh[at])
+		if !found {
+			merged = append(merged, old)
+		} else if at >= next {
+			if !usageOnly {
+				restoreQwenPawBlocks(old, &fresh[at])
+			}
+			merged = append(merged, fresh[next:at+1]...)
+			next = at + 1
 		}
-		return at, found
-	})
+	}
+	merged = append(merged, fresh[next:]...)
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i
@@ -861,7 +858,13 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	if prior.Session.FirstMessage != nil {
 		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, false); err != nil {
+	if usageOnly {
+		// Usage archives omit user rows, so the merged rows can't supply counts.
+		session.MessageCount = max(prior.Session.MessageCount, session.MessageCount)
+		session.UserMessageCount = max(prior.Session.UserMessageCount, session.UserMessageCount)
+		candidate.Parsed.Session.CountsAuthoritative = true
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {
 		return HistoryResult{}, err
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
