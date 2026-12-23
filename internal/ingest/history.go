@@ -788,6 +788,22 @@ func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
 	fresh.HasToolUse = len(calls) > 0
 }
 
+func matchesQwenPawLines(saved, converted string) bool {
+	if saved == converted || saved == "" {
+		return true
+	}
+	lines := strings.Split(saved, "\n")
+	for line := range strings.SplitSeq(converted, "\n") {
+		if line == lines[0] {
+			lines = lines[1:]
+			if len(lines) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // QwenPaw 2 saves a sliding window. Keep gaps in the archive, replacing
 // each overlapping message with its latest version.
 func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
@@ -806,7 +822,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
 					return false
 				}
-				return usageOnly || strings.Contains(m.Content, old.Content) &&
+				return usageOnly || matchesQwenPawLines(old.Content, m.Content) &&
 					slices.EqualFunc(old.ToolCalls, m.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
 			})
 			found = at >= next

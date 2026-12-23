@@ -1301,3 +1301,40 @@ func TestQwenPawReplacesMessageText(t *testing.T) {
 	require.Len(t, msg.ToolCalls, 1)
 	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
 }
+
+func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
+	t.Parallel()
+	const converted = "read\nFile 'a.pdf' is available at: /a.pdf\nsummarize"
+	for _, tc := range []struct {
+		name  string
+		saved []string
+		fresh string
+		want  []string
+	}{
+		{"same timestamp", []string{"yes", "yes please"}, "yes please", []string{"yes", "yes please"}},
+		{"inserted file", []string{"read\nsummarize"}, converted, []string{converted}},
+		{"reordered lines", []string{"summarize\nread"}, converted, []string{"summarize\nread", converted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			message := func(content string) db.Message {
+				return db.Message{Role: "user", Timestamp: "2026-01-01T00:00:00Z", Content: content}
+			}
+			prior := &ingest.PriorSession{}
+			for _, saved := range tc.saved {
+				prior.Messages = append(prior.Messages, message(saved))
+			}
+			candidate := ingest.Candidate{
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+				Messages: []db.Message{message(tc.fresh)},
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			var got []string
+			for _, m := range result.Candidate.Messages {
+				got = append(got, m.Content)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
