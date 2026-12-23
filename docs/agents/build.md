@@ -27,8 +27,9 @@ likely to break together:
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
 - `Docs and scripts`
-- the Linux `test` suites: Sync, Other packages (including the SQLite schema and
-  data-version tests in `internal/db` and `internal/parser`), and Eval ingest
+- the Linux `test` job: every Go package (including the SQLite schema and
+  data-version tests in `internal/db` and `internal/parser`), the eval-ingest
+  build tag, and the simulator
 - `e2e (chromium)`
 
 Two PRs that bump a version to the same number make the same edit, so Git merges
@@ -36,13 +37,12 @@ them without a conflict. For the SQLite data version, the merge group catches
 this: `TestParsedOutputMatchesDataVersion` fails when one version has two bump
 records, and two `dataVersionScopes` entries for one version do not compile.
 
-Merge groups skip `test-extended` (Windows, macOS, the x86-64-v2 startup check,
-and the simulator), the isolated Windows suites, the race detector, the
-PostgreSQL, CockroachDB, and ClickHouse integration suites, WebKit e2e, desktop
-unit tests, and the released-command check. PostgreSQL and ClickHouse schema
-changes therefore rely on the integration suites that run on every PR and on
-`main`. A break that only a skipped suite catches surfaces in `main` CI after
-the merge.
+Merge groups skip `test-extended` (Windows, macOS, and the x86-64-v2 startup
+check), the race detector, the PostgreSQL, CockroachDB, and ClickHouse
+integration suites, WebKit e2e, desktop unit tests, and the released-command
+check. PostgreSQL and ClickHouse schema changes therefore rely on the
+integration suites that run on every PR and on `main`. A break that only a
+skipped suite catches surfaces in `main` CI after the merge.
 
 When you add a job, decide which group it belongs to. A job skips merge groups
 when its `if` includes `github.event_name != 'merge_group'`. A matrix cannot
@@ -66,6 +66,21 @@ gh workflow run ci.yml --ref <branch>
 
 A test that builds only with the `race` tag does not run on pull requests, so
 give it a second tag that a regular job builds.
+
+## Go test jobs
+
+Each Go test job spends several minutes on checkout, cache restore, and
+compilation before its first test. Prefer adding tests to an existing job over
+adding a job or splitting one by test name. If a job approaches its time limit
+because a package runs its tests one at a time, run that package through
+[testpool](testing.md#testpool) first.
+
+When a job tests packages that its cache owner does not, add those packages to
+the owner's step that warms test builds, or every pull request recompiles them.
+
+The race detector jobs set `GORACE=atexit_sleep_ms=50`. By default a race binary
+sleeps for a second before it exits, and CLI tests start hundreds of child
+processes.
 
 ## CI runner policy
 
@@ -139,8 +154,8 @@ ancestor permissions satisfy their checks.
   and the race detector can only check code paths that run.
 - The flag changes the cache key of every cgo package and the packages that
   import them. A cache owner whose tests use the flag must also build with the
-  default flags before saving, as the Linux Other packages and Windows test
-  shards do, or jobs that restore its cache rebuild SQLite.
+  default flags before saving, as the Linux and Windows test jobs do, or jobs
+  that restore its cache rebuild SQLite.
 - Jobs that restore the Linux test cache must compile with the exact flags its
   owner used: the `fts5` tag, `-trimpath`, and `CGO_CFLAGS` from the
   `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys
