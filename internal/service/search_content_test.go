@@ -590,3 +590,22 @@ func TestDirectSearchContentConceptsCancelsOtherLeg(t *testing.T) {
 	require.ErrorContains(t, err, "concept failed")
 	assert.ErrorIs(t, store.canceledErr, context.Canceled)
 }
+
+func TestContentContextSkipsWithdrawnMessages(t *testing.T) {
+	t.Parallel()
+	store := &fakeContentStore{
+		page: db.ContentSearchPage{Matches: []db.ContentMatch{{SessionID: "s", Ordinal: 1}}},
+		windows: map[string][]db.Message{
+			contextWindowKey("s", 1): {
+				{Ordinal: 0, IsSystem: true, SourceSubtype: "withdrawn", Content: "old"},
+				{Ordinal: 1, Content: "new"},
+				{Ordinal: 2, IsSystem: true, Content: "notice"},
+			},
+		},
+	}
+	res, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "new", Context: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Matches, 1)
+	assert.Empty(t, res.Matches[0].ContextBefore)
+	assert.Len(t, res.Matches[0].ContextAfter, 1)
+}

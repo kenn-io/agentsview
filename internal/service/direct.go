@@ -1587,7 +1587,7 @@ func (b *directBackend) enrichContentContext(
 				// The search's system filter covers its context too, so a
 				// caller that excluded hook output does not get it back as
 				// a neighbouring message.
-				if excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
 					continue
 				}
 				if !reveal {

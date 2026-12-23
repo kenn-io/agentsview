@@ -1836,7 +1836,7 @@ func (db *DB) searchContentFTS(
 		return ContentSearchPage{}, err
 	}
 	scope, scopeArgs := sessionScopeSubquery(f)
-	sysPred := notWithdrawnSQL("m")
+	sysPred := NotWithdrawnSQL("m")
 	if f.ExcludeSystem {
 		sysPred += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
@@ -2202,18 +2202,18 @@ func LexicalEventAnchorJoinSQL() string {
 // be absent for orphan result events, which inherit only session lineage.
 func LexicalAnchorScopeSQL(f ContentSearchFilter, sessionAlias, anchorAlias string, dialect QueryDialect) string {
 	if f.Scope != "top" && f.Scope != "subordinate" {
-		return notWithdrawnSQL(anchorAlias)
+		return NotWithdrawnSQL(anchorAlias)
 	}
 	predicate := "(" + SubordinateSessionSQL(sessionAlias) + " OR COALESCE(" + anchorAlias + ".is_sidechain, " + dialect.FalseLiteral() + "))"
 	if f.Scope == "top" {
-		return notWithdrawnSQL(anchorAlias) + " AND NOT " + predicate
+		return NotWithdrawnSQL(anchorAlias) + " AND NOT " + predicate
 	}
-	return notWithdrawnSQL(anchorAlias) + " AND " + predicate
+	return NotWithdrawnSQL(anchorAlias) + " AND " + predicate
 }
 
-// notWithdrawnSQL drops rows the user rewound. Their tool calls and results
+// NotWithdrawnSQL drops rows the user rewound. Their tool calls and results
 // share the message anchor, so they go with them.
-func notWithdrawnSQL(anchorAlias string) string {
+func NotWithdrawnSQL(anchorAlias string) string {
 	return "COALESCE(" + anchorAlias + ".source_subtype, '') <> 'withdrawn'"
 }
 
@@ -3011,7 +3011,7 @@ func (db *DB) enrichSemanticHits(
 				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
 				"FROM hits h " +
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
-				"JOIN sessions s ON s.id = m.session_id"
+				"JOIN sessions s ON s.id = m.session_id WHERE " + NotWithdrawnSQL("m")
 
 			rows, err := db.getReader().QueryContext(ctx, query, args...)
 			if err != nil {
