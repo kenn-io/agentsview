@@ -627,6 +627,39 @@ func TestArtifactImportedManifestHashesChunksWithinSQLiteVariableLimit(
 	}, got)
 }
 
+func TestArtifactCheckpointStageCarriesQuarantineForSameManifest(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	landing := ArtifactCheckpointLanding{Origin: "peer-a1b2c3", CheckpointSize: 100}
+	entries := []ArtifactCheckpointSession{
+		{GID: landing.Origin + "~one", ManifestHash: strings.Repeat("a", 64)},
+		{GID: landing.Origin + "~two", ManifestHash: strings.Repeat("b", 64)},
+	}
+	for _, sequence := range []int{1, 2} {
+		landing.Sequence = sequence
+		landing.CheckpointSHA256 = fmt.Sprintf("%064x", sequence)
+		_, err := database.RecordArtifactPeerCheckpointHead(ctx, ArtifactPeerCheckpointHead(landing))
+		require.NoError(t, err)
+		require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 1))
+		require.NoError(t, database.StageArtifactCheckpointSessions(ctx, landing, entries))
+		require.NoError(t, database.CompleteArtifactCheckpointStage(ctx, landing, len(entries)))
+		if sequence == 1 {
+			for _, entry := range entries {
+				entry.QuarantineReason = "corrupt segment"
+				marked, err := database.MarkArtifactCheckpointSessionAttempted(ctx, landing, entry, 1)
+				require.NoError(t, err)
+				require.True(t, marked)
+			}
+			entries[1].ManifestHash = strings.Repeat("c", 64)
+		}
+	}
+	pending, err := database.PendingArtifactCheckpointSessions(ctx, landing, 2, 10)
+	require.NoError(t, err)
+	entries[0].QuarantineReason = "corrupt segment"
+	assert.ElementsMatch(t, entries, pending)
+}
+
 func TestArtifactCheckpointStagePagesDeferredSessionsAndLands(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)

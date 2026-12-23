@@ -249,21 +249,19 @@ func (db *DB) stageArtifactCheckpointSessions(
 		}
 		var satisfied int
 		if err := tx.QueryRowContext(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM artifact_imported_sessions
-				WHERE origin = ? AND gid = ? AND manifest_hash = ?
-			)`,
-			landing.Origin, entry.GID, entry.ManifestHash,
-		).Scan(&satisfied); err != nil {
-			return fmt.Errorf("matching staged artifact session provenance: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO artifact_checkpoint_stage_sessions (
-				origin, sequence, gid, manifest_hash, satisfied
-			) VALUES (?, ?, ?, ?, ?)`,
-			landing.Origin, landing.Sequence,
-			entry.GID, entry.ManifestHash, satisfied,
-		); err != nil {
+				origin, sequence, gid, manifest_hash, satisfied, quarantine_reason
+			) VALUES (?1, ?2, ?3, ?4, EXISTS (
+				SELECT 1 FROM artifact_imported_sessions
+				WHERE origin = ?1 AND gid = ?3 AND manifest_hash = ?4
+			), COALESCE((
+				SELECT quarantine_reason FROM artifact_checkpoint_stage_sessions
+				WHERE origin = ?1 AND sequence < ?2 AND gid = ?3 AND manifest_hash = ?4
+				  AND quarantine_reason <> ''
+				ORDER BY sequence DESC LIMIT 1
+			), '')) RETURNING satisfied`,
+			landing.Origin, landing.Sequence, entry.GID, entry.ManifestHash,
+		).Scan(&satisfied); err != nil {
 			return fmt.Errorf("staging artifact checkpoint session: %w", err)
 		}
 		insertedCount++
