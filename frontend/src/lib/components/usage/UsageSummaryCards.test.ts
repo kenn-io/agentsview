@@ -273,7 +273,12 @@ describe("UsageSummaryCards", () => {
 
   it.each([
     { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
-    { case: "only the selected project lacks rates", credits: 0, models: ["demo-preview"], selected: true },
+    {
+      case: "only the selected project lacks rates",
+      credits: 0,
+      models: ["demo-preview"],
+      selected: true,
+    },
     { case: "priced usage is free", credits: 0, models: ["demo-preview"] },
     { case: "every model is priced", credits: 7, models: undefined },
   ])("notes partial Copilot credits when $case", async ({ credits, models, selected }) => {
