@@ -2202,6 +2202,48 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	}
 }
 
+func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		runtimeAuth bool
+		configFile  string
+		want        []string
+	}{
+		{"launch flag", true, "", []string{"serve", "--require-auth"}},
+		{"config file", true, "require_auth = true\n", []string{"serve"}},
+		{"auth off", false, "", []string{"serve"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			writeTestConfig(t, dir, tt.configFile)
+			host, port := testPingServer(t)
+			_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: true},
+				dir, host, port, "1.0.0", "", false, tt.runtimeAuth, false, nil,
+			)
+			require.NoError(t, err)
+			setTestVersion(t, "1.1.0")
+			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *DaemonRuntime) error {
+				RemoveDaemonRuntime(dir)
+				return nil
+			})
+
+			errStarted := errors.New("replacement child started")
+			oldStart := startServeBackgroundProcessForEnsure
+			var gotArgs []string
+			startServeBackgroundProcessForEnsure = func(_ context.Context, _ config.Config, args []string) (*exec.Cmd, string, error) {
+				gotArgs = append([]string(nil), args...)
+				return nil, "test.log", errStarted
+			}
+			t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
+
+			cfg := config.Config{DataDir: dir}
+			_, err = ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
+			require.ErrorIs(t, err, errStarted)
+			assert.Equal(t, tt.want, gotArgs)
+		})
+	}
+}
+
 func TestRunServeBackgroundAdoptsPersistenceWithoutNoSyncWhenReplacingOlderDaemon(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
 		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t, persistent) })
