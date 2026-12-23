@@ -524,6 +524,12 @@ func parseKimiSessionWithFallbackModel(
 		}
 
 		switch msgType {
+		case "CompactionEnd":
+			flushAssistantTurn()
+			boundary := compactBoundary("", currentTS)
+			boundary.Ordinal = ordinal
+			messages = append(messages, boundary)
+			ordinal++
 		case "TurnBegin", "SteerInput":
 			flushAssistantTurn()
 

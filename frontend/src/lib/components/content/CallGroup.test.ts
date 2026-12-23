@@ -106,3 +106,32 @@ describe("CallGroup measured timing", () => {
     unmount(component);
   });
 });
+
+it("renders both files when a multi-file patch shares a call ID", async () => {
+  const calls: CallTiming[] = ["a.ts", "b.ts"].map((input_preview, call_index) => ({
+    call_index,
+    tool_use_id: "patch",
+    tool_name: "apply_patch",
+    category: "Edit",
+    duration_ms: null,
+    is_parallel: true,
+    input_preview,
+  }));
+  const component = mount(CallGroup, {
+    target: document.body,
+    props: {
+      calls,
+      barScalePct: () => 0,
+      onCallClick: vi.fn(),
+      onSubagentExpand: vi.fn(),
+      expandedSubagentIds: new Set<string>(),
+    },
+  });
+  await tick();
+
+  const rows = document.querySelectorAll(".call");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).toContain("a.ts");
+  expect(rows[1]?.textContent).toContain("b.ts");
+  unmount(component);
+});

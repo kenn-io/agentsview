@@ -14,6 +14,7 @@ import (
 )
 
 func TestConversationPruneJobClosedWriter(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	_, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
 	require.NoError(t, err)

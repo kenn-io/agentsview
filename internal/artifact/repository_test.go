@@ -10,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	docsqlite "go.kenn.io/docbank/sqlite"
-	"go.kenn.io/docbank/sqlite/mattn"
 	"go.kenn.io/docbank/sqlite/modernc"
 )
 
@@ -34,7 +32,7 @@ func TestOpenRepositoryOwnsCompressedDocbankContent(t *testing.T) {
 func TestOpenRepositorySupportsDocbankSQLiteDrivers(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []docsqlite.Driver{mattn.Driver{}, modernc.Driver{}} {
+	for _, driver := range testDocbankDrivers() {
 		t.Run(driver.Name(), func(t *testing.T) {
 			t.Parallel()
 			repository, err := openRepository(t.Context(), t.TempDir(), driver)

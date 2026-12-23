@@ -39,6 +39,7 @@ func hermesRawResolvedPlanPaths(t *testing.T, roots ...string) map[string][]stri
 }
 
 func TestHermesRawCapturePlanSkipsTranscriptShapedNonFiles(t *testing.T) {
+	t.Parallel()
 	home := canonicalRawCaptureTestPath(t, t.TempDir())
 	createHermesStateDB(t, home)
 	writeHermesRawTranscript(t, home, "kept.jsonl")
@@ -54,6 +55,7 @@ func TestHermesRawCapturePlanSkipsTranscriptShapedNonFiles(t *testing.T) {
 }
 
 func TestHermesRawCapturePlanFollowsLinksOnlyWithinHome(t *testing.T) {
+	t.Parallel()
 	base := canonicalRawCaptureTestPath(t, t.TempDir())
 	home := filepath.Join(base, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -84,6 +86,7 @@ func TestHermesRawCapturePlanFollowsLinksOnlyWithinHome(t *testing.T) {
 }
 
 func TestHermesRawCapturePlanKeepsProfilesIsolatedFromLinks(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(canonicalRawCaptureTestPath(t, t.TempDir()), ".hermes", "profiles")
 	alpha := filepath.Join(container, "alpha")
 	beta := filepath.Join(container, "beta")

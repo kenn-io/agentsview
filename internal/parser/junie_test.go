@@ -37,6 +37,7 @@ func parseJunieProviderSession(
 }
 
 func TestParseJunieSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "session-260101-120000-abcd"
 	sessionDir := filepath.Join(root, sessionID)
@@ -132,6 +133,7 @@ func TestParseJunieSession(t *testing.T) {
 }
 
 func TestParseJunieSessionRejectsInvalidReportedCost(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"kind":"SessionA2uxEvent","event":{"agentEvent":{"kind":"LlmResponseMetadataEvent","modelUsage":[{"model":"test","cost":-1}]}}}`+"\n",
@@ -144,6 +146,7 @@ func TestParseJunieSessionRejectsInvalidReportedCost(t *testing.T) {
 }
 
 func TestJunieSourceSetDiscoversOnlyEventStreams(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, path := range []string{
 		filepath.Join(root, "session-one", "events.jsonl"),
@@ -213,6 +216,7 @@ func TestJunieSourceSetDiscoversOnlyEventStreams(t *testing.T) {
 }
 
 func TestJunieDiscoveryContinuesAfterRootRemoval(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	roots := []string{filepath.Join(parent, "a"), filepath.Join(parent, "b")}
 	for i, root := range roots {
@@ -240,6 +244,7 @@ func TestJunieDiscoveryContinuesAfterRootRemoval(t *testing.T) {
 }
 
 func TestParseJunieSessionKeepsCompleteEventsBeforeTruncatedLine(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(
@@ -253,6 +258,7 @@ func TestParseJunieSessionKeepsCompleteEventsBeforeTruncatedLine(t *testing.T) {
 }
 
 func TestJunieFingerprintKeepsExistingSummaryEncoding(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -341,6 +347,7 @@ func TestJunieScopedDiscoveryPreparesOnlyRequestedRoots(t *testing.T) {
 }
 
 func TestJunieSourceSetReusesIndexSnapshotWhileParsing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-one")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -456,6 +463,7 @@ func TestJunieIndexChangeWorkIsBoundedByChangedSessions(t *testing.T) {
 }
 
 func TestParseJunieTitleOnlySessionWithoutIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-fallback", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -474,6 +482,7 @@ func TestParseJunieTitleOnlySessionWithoutIndex(t *testing.T) {
 }
 
 func TestParseJunieSessionRejectsSymlinkedIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "outside-index.jsonl")
 	require.NoError(t, os.WriteFile(target, []byte(
@@ -496,6 +505,7 @@ func TestParseJunieSessionRejectsSymlinkedIndex(t *testing.T) {
 }
 
 func TestJunieIndexChangeIgnoresSymlinkedSessionDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "events.jsonl"), []byte(
@@ -524,6 +534,7 @@ func TestJunieIndexChangeIgnoresSymlinkedSessionDirectory(t *testing.T) {
 }
 
 func TestJunieSessionDirectorySwapCannotEscapeRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-safe")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -557,6 +568,7 @@ func TestJunieSessionDirectorySwapCannotEscapeRoot(t *testing.T) {
 }
 
 func TestJunieConfiguredRootSwapCannotEscapeRoot(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "configured")
 	sessionDir := filepath.Join(root, "session-safe")
@@ -597,6 +609,7 @@ func TestJunieConfiguredRootSwapCannotEscapeRoot(t *testing.T) {
 }
 
 func TestJunieDiscoveryFindsRecreatedConfiguredRoot(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "configured")
 	writeSession := func(prompt string) {
@@ -631,6 +644,7 @@ func TestJunieDiscoveryFindsRecreatedConfiguredRoot(t *testing.T) {
 }
 
 func TestJunieRecreatedRootDiscardsPreviousIndexMetadata(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "configured")
 	sessionDir := filepath.Join(root, "session-safe")
@@ -675,6 +689,7 @@ func TestJunieRecreatedRootDiscardsPreviousIndexMetadata(t *testing.T) {
 }
 
 func TestJunieFindSourceRefreshesIndexSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -786,6 +801,7 @@ func TestJunieFindSourcePreservesPendingIndexChanges(t *testing.T) {
 }
 
 func TestJunieIncompleteIndexDoesNotReplaceCachedSnapshot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, sessionID := range []string{"session-a", "session-b"} {
 		path := filepath.Join(root, sessionID, "events.jsonl")
@@ -821,6 +837,7 @@ func TestJunieIncompleteIndexDoesNotReplaceCachedSnapshot(t *testing.T) {
 }
 
 func TestJunieUnavailableIndexSessionDoesNotStayPending(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "index.jsonl")
 	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
@@ -899,6 +916,7 @@ func TestJunieIndexStatErrorPreservesBaseline(t *testing.T) {
 }
 
 func TestOpenJuniePinnedFileRejectsReplacement(t *testing.T) {
+	t.Parallel()
 	rootPath := t.TempDir()
 	path := filepath.Join(rootPath, "events.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("before"), 0o600))

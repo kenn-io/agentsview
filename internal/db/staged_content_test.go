@@ -13,6 +13,7 @@ import (
 )
 
 func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
+	t.Parallel()
 	key := StagedToolCallKey("call_a", 0)
 	require.NotContains(t, key, "\x00")
 	require.True(t, strings.HasPrefix(key, "6:call_a:"))
@@ -34,6 +35,7 @@ func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
 // and gains true as soon as any message row exists, regardless of whether
 // that row carries a tool call.
 func TestStagedSessionHasStoredMessagesTx(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -61,6 +63,7 @@ func TestStagedSessionHasStoredMessagesTx(t *testing.T) {
 }
 
 func TestStagedSessionContentDigestIncludesReasoningEffort(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-effort", "proj")
 	insertMessages(t, d, Message{
@@ -185,6 +188,7 @@ func (s *scratchStagedResults) Close() error {
 // writer pool must both succeed, and after each one the writer connection
 // must be free of the codex_staging schema.
 func TestReplaceSessionContentStagedAttachLifecycle(t *testing.T) {
+	t.Parallel()
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "staged.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -253,6 +257,7 @@ func TestReplaceSessionContentStagedAttachLifecycle(t *testing.T) {
 }
 
 func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) {
+	t.Parallel()
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "staged-idempotent.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -425,6 +430,7 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 }
 
 func TestReplaceSessionContentStagedWithCheckpointUsesPrefixedSessionID(t *testing.T) {
+	t.Parallel()
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "staged-prefix.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -504,6 +510,7 @@ func TestReplaceSessionContentStagedWithCheckpointUsesPrefixedSessionID(t *testi
 // an aborted publish must still detach the scratch schema so the next
 // publish on the same writer connection can attach again.
 func TestReplaceSessionContentStagedRollbackDetaches(t *testing.T) {
+	t.Parallel()
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "staged.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })

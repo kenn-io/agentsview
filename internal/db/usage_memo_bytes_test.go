@@ -30,6 +30,7 @@ func TestTopSessionMemoCountsGroupMetadata(t *testing.T) {
 }
 
 func TestDailyUsageMemoCountsPairwiseSides(t *testing.T) {
+	t.Parallel()
 	sessions := make([]string, 8192)
 	for i := range sessions {
 		sessions[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)

@@ -74,6 +74,7 @@ func TestWorktreeMappingSessionScopeQueryIgnoresStats(t *testing.T) {
 }
 
 func TestWorktreeProjectMappingsCRUDNormalizesAndScopesByMachine(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -102,6 +103,7 @@ func TestWorktreeProjectMappingsCRUDNormalizesAndScopesByMachine(t *testing.T) {
 }
 
 func TestWorktreeProjectMappingOriginalProjectIsSetOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	prefix := filepath.Join(t.TempDir(), "service.worktrees")
@@ -157,6 +159,7 @@ func TestWorktreeProjectMappingOriginalProjectIsSetOnce(t *testing.T) {
 }
 
 func TestWorktreeProjectMappingMachinesIncludeSessionsAndMappings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -183,6 +186,7 @@ func TestWorktreeProjectMappingMachinesIncludeSessionsAndMappings(t *testing.T) 
 }
 
 func TestSchemaColumnMigrationAddsWorktreeOriginalProject(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(ctx, path)
@@ -213,6 +217,7 @@ func TestSchemaColumnMigrationAddsWorktreeOriginalProject(t *testing.T) {
 }
 
 func TestWorktreeProjectMappingsRejectInvalidAndDuplicateRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	prefix := filepath.Join(t.TempDir(), "repo.worktrees")
@@ -242,6 +247,7 @@ func TestWorktreeProjectMappingsRejectInvalidAndDuplicateRows(t *testing.T) {
 }
 
 func TestWorktreeProjectMappingsLayoutResolution(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -286,6 +292,7 @@ func TestWorktreeProjectMappingsLayoutResolution(t *testing.T) {
 }
 
 func TestResolveWorktreeProjectFromSortedMappings(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	layoutRoot := filepath.Join(root, "service")
 	layoutPrefix := filepath.Join(layoutRoot, "service.worktrees")
@@ -355,6 +362,7 @@ func TestResolveWorktreeProjectFromSortedMappings(t *testing.T) {
 }
 
 func TestApplyWorktreeProjectMappingsLayout(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -414,6 +422,7 @@ func TestApplyWorktreeProjectMappingsLayout(t *testing.T) {
 }
 
 func TestWorktreeMappingEmptyCWD(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -454,6 +463,7 @@ func TestWorktreeMappingEmptyCWD(t *testing.T) {
 }
 
 func TestResolveWorktreeProjectMappingUsesLongestPrefixAndBoundaries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -499,6 +509,7 @@ func TestResolveWorktreeProjectMappingUsesLongestPrefixAndBoundaries(t *testing.
 }
 
 func TestResolveWorktreeProjectMappingMatchesRootPrefix(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -575,6 +586,7 @@ func TestResolveWorktreeProjectMappingPreservesPortableRootIdentity(t *testing.T
 }
 
 func TestApplyWorktreeProjectMappingsUpdatesOnlyCurrentMachineAndEnabledRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -616,6 +628,7 @@ func TestApplyWorktreeProjectMappingsUpdatesOnlyCurrentMachineAndEnabledRows(t *
 }
 
 func TestApplyWorktreeProjectMappingsBumpsLocalModifiedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	prefix := filepath.Join(t.TempDir(), "repo.worktrees")
@@ -645,6 +658,7 @@ func TestApplyWorktreeProjectMappingsBumpsLocalModifiedAt(t *testing.T) {
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdSiblingFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -686,6 +700,7 @@ func TestApplyWorktreeProjectMappings_EmptyCwdSiblingFallback(t *testing.T) {
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdConflictingSiblingsNoFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -737,6 +752,7 @@ func TestApplyWorktreeProjectMappings_EmptyCwdConflictingSiblingsNoFallback(t *t
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdUnmappedSiblingNoFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -784,6 +800,7 @@ func TestApplyWorktreeProjectMappings_EmptyCwdUnmappedSiblingNoFallback(t *testi
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdNoSiblingNoUpdate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -826,6 +843,7 @@ func TestApplyWorktreeProjectMappings_EmptyCwdNoSiblingNoUpdate(t *testing.T) {
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdSameProjectNoUpdate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -1516,6 +1534,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRemovesDeletedPrecopy(
 }
 
 func TestCopyWorktreeProjectMappingsFromOldSchemaDefaultsLayout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	srcPath := filepath.Join(dir, "old-src.db")
@@ -1620,6 +1639,7 @@ func TestCopyWorktreeProjectMappingsFromFillsOnlyEmptyOriginalProject(
 }
 
 func TestCopySessionMetadataFromOldWorktreeMappingSchemaDefaultsLayout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	srcPath := filepath.Join(dir, "old-src.db")

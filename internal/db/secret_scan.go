@@ -48,7 +48,7 @@ func scanStoredSecretFindingsTx(
 			&source.CallIndex, &source.EventIndex, &content); err != nil {
 			return nil, 0, err
 		}
-		for _, match := range secrets.Scan(content) {
+		for _, match := range secrets.ScanField(source.LocationKind, content, secrets.Scan) {
 			finding := source
 			finding.SessionID = sessionID
 			finding.RuleName = match.Rule

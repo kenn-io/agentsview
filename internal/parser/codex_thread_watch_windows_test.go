@@ -31,6 +31,7 @@ func TestCodexThreadWatchPath(t *testing.T) {
 }
 
 func TestCodexForkInventoryLongWindowsRoot(t *testing.T) {
+	t.Parallel()
 	factory, cfg, _ := codexForkInventoryFixture(t, 0)
 	root := filepath.Join(t.TempDir(), strings.Repeat("a", 100), strings.Repeat("b", 100), strings.Repeat("c", 100))
 	require.NoError(t, os.MkdirAll(root, 0o700))
@@ -54,6 +55,7 @@ func TestCodexForkInventoryLongWindowsRoot(t *testing.T) {
 }
 
 func TestCodexThreadWatchFindsChangesWithUnchangedDirectoryTimes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	var cache codexThreadFileCache
 	t.Cleanup(func() { cache.invalidate([]string{root}) })
@@ -132,6 +134,7 @@ func TestCodexThreadWatchRecoversAfterNotificationFailure(t *testing.T) {
 }
 
 func TestCodexThreadWatchReclaimsWatchesClosedByMissingParent(t *testing.T) {
+	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	require.NoError(t, os.Remove(filepath.Join(cfg.Roots[0], "rollout-2026-09-01T10-00-00-"+revertThread+".jsonl")))
 	retained := func(c require.TestingT) int {

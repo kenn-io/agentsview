@@ -13,12 +13,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/environ"
 	kg "go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -47,11 +47,13 @@ var (
 // value must be rejected by its caller rather than silently making an
 // anonymous request.
 type Config struct {
-	Enabled          bool
-	Hub              bool
-	Endpoint         string
-	Token            string
-	TokenEnv         string
+	Enabled  bool
+	Hub      bool
+	Endpoint string
+	Token    string
+	TokenEnv string
+	// Env holds the variable TokenEnv names. The zero value is the process.
+	Env              environ.Env
 	TokenRequired    bool
 	Project          string
 	Actor            string
@@ -105,6 +107,7 @@ type Client struct {
 	baseURL       string
 	token         string
 	tokenEnv      string
+	env           environ.Env
 	tokenRequired bool
 	actor         string
 	project       string
@@ -164,6 +167,7 @@ func newClient(cfg Config, endpoint string) (*Client, error) {
 		baseURL:       base,
 		token:         cfg.Token,
 		tokenEnv:      strings.TrimSpace(cfg.TokenEnv),
+		env:           cfg.Env,
 		tokenRequired: cfg.TokenRequired || strings.TrimSpace(cfg.TokenEnv) != "",
 		actor:         strings.TrimSpace(cfg.Actor),
 		project:       strings.TrimSpace(cfg.Project),
@@ -241,7 +245,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	token := c.token
 	if c.tokenEnv != "" {
-		token = os.Getenv(c.tokenEnv)
+		token = c.env.Get(c.tokenEnv)
 	}
 	if token == "" && c.tokenRequired {
 		return fmt.Errorf("%w: bearer token is unavailable", ErrNotReady)

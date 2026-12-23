@@ -160,6 +160,7 @@ func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
 }
 
 func TestCodexMaterializedForkDoesNotTrackTemporaryRoot(t *testing.T) {
+	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	source.Opaque = MaterializedFileSource{Path: source.Opaque.(codexSource).Path}
 	ctx := WithCodexParentInventoryBatch(t.Context())
@@ -429,6 +430,7 @@ func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
 }
 
 func TestCodexForkInventoryBatchRechecksParentFiles(t *testing.T) {
+	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	ctx := WithCodexParentInventoryBatch(t.Context())
 	parse := func() ParseResultOutcome {
@@ -517,6 +519,7 @@ func BenchmarkCodexForkInventoryBatchDatedDirectories(b *testing.B) {
 }
 
 func TestCodexHasParentRollout(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const rollout = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -561,6 +564,7 @@ func TestCodexHasParentRollout(t *testing.T) {
 }
 
 func TestCodexHasParentRolloutInLabeledHome(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
@@ -586,6 +590,7 @@ func TestCodexHasParentRolloutInLabeledHome(t *testing.T) {
 }
 
 func TestCodexLabeledForkResolvesAndCapturesParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessions := filepath.Join(root, "label", ".codex-run-v1-a", "sessions", "2026", "09", "01")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))

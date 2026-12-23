@@ -42,6 +42,45 @@ written before dialogue existed have matching fingerprints. Session fingerprints
 include nullable dialogue values so later dialogue-only changes trigger another
 write. The marker is set after a clean full push.
 
+**Content search finds candidate sessions in text indexes.** `messages`,
+`tool_calls`, `tool_result_events`, and `image_text` carry `text` indexes over
+the three-character pieces of their lowercased text, so any literal of three
+characters or more can be looked up, including one inside a word or path. A
+search first asks the indexes which sessions could match, newest first, with the
+number of candidate rows in each. It then runs the exact search over the fewest
+newest sessions that can fill the page and widens if they fall short. Ranked
+word searches do this once per rank: exact text, every word, one word fewer, and
+so on. Results are those of a full scan.
+
+- A search scans, as before, when its text has no literal of three characters,
+  or none without a Greek sigma, whose lowercase form depends on its
+  neighbors.
+- Schema setup adds the indexes to an existing mirror and builds each table's
+  together, as one background mutation. A lookup misses matches in a table
+  without them and is slow in a part without them, so searches scan until
+  `system.parts` shows index data in every part. A push that deletes rows from
+  one of these tables waits for that build.
+- The indexes take about 14% of the size of the uncompressed text, and make bulk
+  inserts of tool output about 10x slower and merges 1.3x slower.
+
+On a mirror of 395,000 messages and 152,000 tool results, reading from the page
+cache, for a page of 20:
+
+| Search                            | Scan (s) | Indexed (s) | Speed-up | Bytes read         |
+| --------------------------------- | -------- | ----------- | -------- | ------------------ |
+| Rare identifier                   | 0.678    | 0.329       | 2.1x     | 1.5 GiB to 76 MiB  |
+| Common word                       | 0.761    | 0.378       | 2.0x     | 1.5 GiB to 95 MiB  |
+| Three words                       | 1.406    | 0.937       | 1.5x     | 2.9 GiB to 256 MiB |
+| Two words, messages and thinking  | 4.429    | 0.809       | 5.5x     | 1.1 GiB to 594 MiB |
+| Two words, hybrid keywords        | 10.168   | 1.312       | 7.8x     | 1.2 GiB to 1.2 GiB |
+| Regex with a common literal       | 0.887    | 1.082       | 0.8x     | 1.2 GiB to 779 MiB |
+| Rare phrase made of common pieces | 4.008    | 4.356       | 0.9x     | 2.5 GiB to 3.5 GiB |
+
+A scan reads the text of the whole mirror, so its cost grows with the mirror. An
+indexed search reads the sessions that fill the page. The last two rows are the
+exceptions: most rows with the pieces do not match, so the search widens to most
+of the candidates.
+
 ## Boundaries
 
 - SQLite is never deleted, dropped, truncated, or recreated for a ClickHouse

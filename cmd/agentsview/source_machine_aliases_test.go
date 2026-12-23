@@ -9,6 +9,7 @@ import (
 )
 
 func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
+	t.Parallel()
 	database := newTestDB(t)
 	started, ended := "2026-06-15T10:00:00Z", "2026-06-15T10:05:00Z"
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{

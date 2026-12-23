@@ -55,7 +55,7 @@ type SessionBatchWrite struct {
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
 	// CompleteStoredRows preserves message IDs while completing text, model, and source identity.
-	// It adds missing calls and fills empty results and missing events on matching calls.
+	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
@@ -1042,6 +1042,7 @@ func completeStoredMessagesTx(
 
 func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
 	var missing, withEvents []ToolCall
+	var filledProgram bool
 	for i, call := range m.ToolCalls {
 		call.CallIndex = ResolvedToolCallIndex(i, call)
 		var storedID string
@@ -1051,7 +1052,22 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		} else if err != nil {
 			return false, err
 		}
-		if len(call.ResultEvents) == 0 || err == nil && storedID != call.ToolUseID {
+		if err == nil && storedID != call.ToolUseID {
+			continue
+		}
+		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.ToolName == "code_interpreter" && call.InputJSON != "" {
+			res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
+				WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, call.InputJSON, id, call.CallIndex, call.ToolName)
+			if err != nil {
+				return false, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			filledProgram = filledProgram || n > 0
+		}
+		if len(call.ResultEvents) == 0 {
 			continue
 		}
 		var hasEvents bool
@@ -1065,7 +1081,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		}
 	}
 	if len(missing) == 0 && len(withEvents) == 0 {
-		return false, nil
+		return filledProgram, nil
 	}
 	m.ToolCalls = missing
 	if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {
@@ -1104,12 +1120,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	upsertResult, err := upsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
@@ -1156,17 +1167,8 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return err
 		}
 	}
-	if !upsertResult.inserted &&
-		upsertResult.previousProject != upsertResult.currentProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, write.Session.ID,
-			[]string{
-				upsertResult.previousProject,
-				upsertResult.currentProject,
-			},
-		); err != nil {
-			return err
-		}
+	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
 		return err

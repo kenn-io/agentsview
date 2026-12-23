@@ -12,6 +12,7 @@ import (
 )
 
 func TestFindAvailablePortWildcardZeroRetriesCrossFamilyCollision(t *testing.T) {
+	t.Parallel()
 	testutil.RequireWildcardListen(t)
 	occupiedListener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "0.0.0.0:0")
 	require.NoError(t, err, "bind IPv4 wildcard")
@@ -64,6 +65,7 @@ func TestFindAvailablePortWildcardZeroRetriesCrossFamilyCollision(t *testing.T) 
 // A port can pass the probe and be taken before the search binds it. The
 // search must then try the next candidate instead of failing.
 func TestListenAvailablePortSkipsPortTakenAfterProbe(t *testing.T) {
+	t.Parallel()
 	var bound []int
 	ln, err := listenAvailablePort(t.Context(), "127.0.0.1", 49687,
 		selectEphemeralPort,
@@ -93,6 +95,7 @@ func TestListenAvailablePortHoldsEphemeralPort(t *testing.T) {
 }
 
 func TestListenProbesRejectOccupiedPort(t *testing.T) {
+	t.Parallel()
 	// Hold the socket throughout the probe so the port stays occupied.
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -138,6 +141,7 @@ func TestListenProbesWildcardRejectOccupiedPort(t *testing.T) {
 // leaving any of the 99 ports after an ephemeral listener available. Real bind
 // rejection is covered separately by the listen probe tests above.
 func TestFindAvailablePortSkipsOccupied(t *testing.T) {
+	t.Parallel()
 	var probed, bound []int
 	ln, err := listenAvailablePort(t.Context(), "127.0.0.1", 49687,
 		selectEphemeralPort,

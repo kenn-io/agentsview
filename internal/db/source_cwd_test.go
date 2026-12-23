@@ -9,6 +9,7 @@ import (
 )
 
 func TestGetCwdByAgentPathScopesIdentityAndPreservesEmptyRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "cursor-project/agent-transcripts/session.jsonl"
 	emptyPath := "empty.jsonl"
@@ -49,6 +50,7 @@ func TestGetCwdByAgentPathScopesIdentityAndPreservesEmptyRows(t *testing.T) {
 }
 
 func TestGetCwdByAgentPathUsesSourceMissingPreservationRow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "cursor-project/agent-transcripts/revive.jsonl"
 	require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -68,6 +70,7 @@ func TestGetCwdByAgentPathUsesSourceMissingPreservationRow(t *testing.T) {
 }
 
 func TestUpdateCwdByAgentPathDoesNotTouchUnchangedRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "cursor-project/agent-transcripts/steady.jsonl"
 	require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -92,6 +95,7 @@ func TestUpdateCwdByAgentPathDoesNotTouchUnchangedRows(t *testing.T) {
 }
 
 func TestUpdateSessionCwdByIdentityScopesSourceOwnership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "cursor-project/agent-transcripts/scoped.jsonl"
 	otherPath := "other-project/agent-transcripts/scoped.jsonl"
@@ -124,6 +128,7 @@ func TestUpdateSessionCwdByIdentityScopesSourceOwnership(t *testing.T) {
 }
 
 func TestUpdateSessionCwdDoesNotTouchUserTrashedRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "cursor-project/agent-transcripts/trashed.jsonl"
 	require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -145,6 +150,7 @@ func TestUpdateSessionCwdDoesNotTouchUserTrashedRows(t *testing.T) {
 }
 
 func TestStaleDataVersionAgentPathsMatchesPerPathForm(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	stalePath := "cursor-project/agent-transcripts/stale.jsonl"
 	freshPath := "cursor-project/agent-transcripts/fresh.jsonl"

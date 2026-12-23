@@ -25,6 +25,7 @@ import (
 )
 
 func TestPrintSessionDetailShowsSecretLeak(t *testing.T) {
+	t.Parallel()
 	d := &service.SessionDetail{}
 	d.ID = "s1"
 	d.SecretLeakCount = 3
@@ -36,6 +37,7 @@ func TestPrintSessionDetailShowsSecretLeak(t *testing.T) {
 }
 
 func TestPrintSessionDetailHidesZeroSecretLeak(t *testing.T) {
+	t.Parallel()
 	d := &service.SessionDetail{}
 	d.ID = "s1"
 	d.SecretLeakCount = 0
@@ -46,6 +48,7 @@ func TestPrintSessionDetailHidesZeroSecretLeak(t *testing.T) {
 }
 
 func TestPrintSessionDetailShowsForkSource(t *testing.T) {
+	t.Parallel()
 	d := &service.SessionDetail{}
 	d.ID = "fork"
 	d.ForkedFromSessionID = "original"
@@ -198,6 +201,7 @@ func (trashedSuffixStore) FindSessionIDsByRawSuffix(context.Context, string, int
 }
 
 func TestResolveStoreSessionIDTrashedExact(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "abc", "project")
 	dbtest.SeedSession(t, d, "codex:abc", "project")

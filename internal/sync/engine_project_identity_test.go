@@ -16,6 +16,7 @@ import (
 )
 
 func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})

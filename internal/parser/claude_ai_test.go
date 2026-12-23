@@ -71,6 +71,7 @@ const testExportJSON = `[
 ]`
 
 func TestParseClaudeAIExport(t *testing.T) {
+	t.Parallel()
 	var results []ParseResult
 	err := parseClaudeAIExport(
 		strings.NewReader(testExportJSON),
@@ -114,6 +115,7 @@ func TestParseClaudeAIExport(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_ContentBlocks(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-blocks",
 		"name": "Block Test",
@@ -172,6 +174,7 @@ func TestParseClaudeAIExport_ContentBlocks(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_AttachmentContent(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachments",
 		"name": "Attachment Test",
@@ -219,6 +222,7 @@ func TestParseClaudeAIExport_AttachmentContent(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_AttachmentFallbackPaths(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachment-fallbacks",
 		"name": "Attachment Fallback Test",
@@ -279,6 +283,7 @@ func TestParseClaudeAIExport_AttachmentFallbackPaths(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_IgnoredAttachments(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachments-ignored",
 		"name": "Attachment Ignore Test",
@@ -338,6 +343,7 @@ func TestParseClaudeAIExport_IgnoredAttachments(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_TextFallbackPreservesWhitespace(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-fallback",
 		"name": "Fallback Test",
@@ -375,6 +381,7 @@ func TestParseClaudeAIExport_TextFallbackPreservesWhitespace(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_EmptyArray(t *testing.T) {
+	t.Parallel()
 	var results []ParseResult
 	err := parseClaudeAIExport(
 		strings.NewReader("[]"),
@@ -388,6 +395,7 @@ func TestParseClaudeAIExport_EmptyArray(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_InvalidJSON(t *testing.T) {
+	t.Parallel()
 	err := parseClaudeAIExport(
 		strings.NewReader("{not json"),
 		func(r ParseResult) error { return nil },
@@ -505,6 +513,7 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 // agentic chat: an assistant turn holds text, tool_use, tool_result, and
 // text blocks in order, and a tool_result names its call by tool_use_id.
 func TestParseClaudeAIDetail_ToolBlocks(t *testing.T) {
+	t.Parallel()
 	const detail = `{
   "uuid": "agentic-chat",
   "name": "Rename a file",
@@ -579,6 +588,7 @@ func TestParseClaudeAIDetail_ToolBlocks(t *testing.T) {
 // A message whose blocks hold only tool calls still shows the top-level
 // text an export carries alongside them.
 func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
+	t.Parallel()
 	const export = `[{
   "uuid": "tool-only",
   "name": "Tools",
@@ -606,6 +616,7 @@ func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
 // Attachment text survives a message whose blocks hold only metadata and
 // whose top-level text is empty.
 func TestParseClaudeAIExport_AttachmentWithMetadataOnlyBlocks(t *testing.T) {
+	t.Parallel()
 	const export = `[{
   "uuid": "attachment-only",
   "name": "Config",

@@ -1167,7 +1167,8 @@ func TestIncrementalMaintainerIgnoresToolResultFinalRole(t *testing.T) {
 	t.Parallel()
 	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "Done."},
-		{SessionID: "s1", Ordinal: 1, Role: "user", SourceSubtype: string(parser.SourceSubtypeToolResult)},
+		{SessionID: "s1", Ordinal: 1, Role: "user", SourceSubtype: parser.SourceSubtypeToolResult},
+		{SessionID: "s1", Ordinal: 2, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
 	})
 	q := &fakeSignalQuery{
 		sess:     &db.Session{QualitySignalVersion: db.CurrentQualitySignalVersion},

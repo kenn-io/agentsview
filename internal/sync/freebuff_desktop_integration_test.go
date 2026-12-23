@@ -57,6 +57,7 @@ func seedFreebuffDesktopStore(t *testing.T, projectsRoot, slug, threadID, rootPa
 }
 
 func TestSyncFreebuffDesktopLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := seedFreebuffDesktopStore(t, root, "demo-a", "thread-001", "/workspace/demo")
 	archive := openTestDB(t)
@@ -120,6 +121,7 @@ func TestSyncFreebuffDesktopLifecycle(t *testing.T) {
 // source ID across sessions, so both turns count only when the ID names its
 // thread.
 func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	seedFreebuffDesktopStore(t, root, "proj-a", "thread-a", "/workspace/a")
 	seedFreebuffDesktopStore(t, root, "proj-b", "thread-b", "/workspace/b")

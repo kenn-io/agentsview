@@ -18,6 +18,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -70,6 +71,7 @@
   let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
   // 0: the result itself; 1: its copy-session-ID cell.
   let selectedColumn = $state<0 | 1>(0);
+  const composition = { composing: false };
   const uid = $props.id();
   const gridId = `${uid}-results`;
   let inputValue: string = $state(restored?.query ?? "");
@@ -271,7 +273,7 @@
   // The range picker claims Escape at document level. Handle the outer
   // palette at window level so one keypress dismisses only the top layer.
   function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented) {
+    if (e.key === "Escape" && !ignoreShortcut(e)) {
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -399,7 +401,7 @@
     tabindex="-1"
     {@attach trapFocus}
   >
-    <div class="palette-input-wrap">
+    <div class="palette-input-wrap" use:protectFindInput={composition}>
       <SearchIcon class="search-icon" size="14" strokeWidth="2" aria-hidden="true" />
       <input
         bind:this={inputRef}

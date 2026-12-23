@@ -179,8 +179,7 @@ func (s *Store) enrichSemanticHitChunk(
 			m.timestamp, m.content,
 			s.relationship_type, COALESCE(s.parent_session_id, ''),
 			m.is_sidechain, m.is_system
-		FROM refs r
-		JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal
+		FROM `+refMessagesSQL+` m
 		JOIN sessions s ON s.id = m.session_id`, args...)
 	if err != nil {
 		return fmt.Errorf("clickhouse semantic search enrich: %w", err)

@@ -13,6 +13,7 @@ import (
 // symlinkPollingObligations preserves the agent from the watchScope when
 // building PollingScope values.
 func TestSymlinkPollingObligationsCarryProviderAgent(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	symRoot := filepath.Join(parent, "sessions-symlink")
 	dir := filepath.Join(parent, "provider-dir")

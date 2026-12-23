@@ -3,6 +3,8 @@ package db
 import (
 	"sort"
 	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Model-scoped analytics core. The matched-message reducer
@@ -50,10 +52,12 @@ type MessageInput struct {
 // string for downstream timing (e.g. Signals evidence) alongside the localized
 // time used for the day/hour match.
 type ScopedMessage struct {
+	timingGroup     int
 	SessionID       string
 	Ordinal         int
 	Role            string
 	SourceSubtype   string
+	Model           string
 	Content         string
 	IsSystem        bool
 	HasThinking     bool
@@ -132,6 +136,11 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 	return s
 }
 
+// Parsers retain usage without a visible reply as an empty system assistant row.
+func hiddenUsageRow(role string, system bool, length int) bool {
+	return role == "assistant" && system && length == 0
+}
+
 // ScopeTiming projects matched rows into the velocity timing view in ordinal
 // (conversation) order. The reducer emits a selected non-assistant row ahead of
 // an earlier buffered user turn (see ScopeReducer), so emitted rows can be out
@@ -139,13 +148,12 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 // position, so the timing view is re-sorted by ordinal here without disturbing
 // the emit order the message and stats projections rely on.
 func ScopeTiming(rows []ScopedMessage) []TimingMessage {
-	ordered := make([]ScopedMessage, len(rows))
-	copy(ordered, rows)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Ordinal < ordered[j].Ordinal
-	})
+	ordered := orderedScope(rows)
 	out := make([]TimingMessage, 0, len(ordered))
 	for _, row := range ordered {
+		if hiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
+			continue
+		}
 		out = append(out, TimingMessage{
 			Role:          row.Role,
 			Time:          row.LocalTime,
@@ -154,4 +162,29 @@ func ScopeTiming(rows []ScopedMessage) []TimingMessage {
 		})
 	}
 	return out
+}
+
+func orderedScope(rows []ScopedMessage) []ScopedMessage {
+	ordered := make([]ScopedMessage, len(rows))
+	copy(ordered, rows)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Ordinal < ordered[j].Ordinal
+	})
+	return ordered
+}
+
+// ScopeActiveSeconds excludes gaps across replies from other models.
+func ScopeActiveSeconds(rows []ScopedMessage) float64 {
+	var prev ScopedMessage
+	var seconds float64
+	for _, row := range orderedScope(rows) {
+		if parser.IsClaudeHookSubtype(row.SourceSubtype) {
+			continue
+		}
+		if prev.timingGroup == row.timingGroup && prev.HasLocalTime && row.HasLocalTime {
+			seconds += min(ActiveGapCapSec, max(0, row.LocalTime.Sub(prev.LocalTime).Seconds()))
+		}
+		prev = row
+	}
+	return seconds
 }

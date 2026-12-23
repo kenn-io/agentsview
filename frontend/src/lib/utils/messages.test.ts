@@ -357,6 +357,7 @@ describe("isPromptMessage", () => {
     ["injected command output", { content: "<local-command-stdout>ok</local-command-stdout>" }],
     ["a reminder-only row", { content: "<system-reminder>ctx</system-reminder>" }],
     ["shell output", { content: "<bash-stdout>hello</bash-stdout>" }],
+    ["truncated shell output", { content: "<bash-stderr>interrupted" }],
     [
       "shell output that prints a closing tag",
       { content: "<bash-stdout>a </bash-stdout> b</bash-stdout>" },

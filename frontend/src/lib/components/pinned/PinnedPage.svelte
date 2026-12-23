@@ -162,8 +162,9 @@
               class="role-badge"
               class:user={pin.role === "user"}
               class:assistant={pin.role === "assistant"}
+              class:tool={pin.role === "tool"}
             >
-              {pin.role === "user" ? "U" : "A"}
+              {pin.role === "user" ? "U" : pin.role === "tool" ? "T" : "A"}
             </span>
             <span class="pin-agent">{info.agent}</span>
             <span class="pin-session-name">{truncate(info.name, 60)}</span>
@@ -293,6 +294,11 @@
   .role-badge.user {
     background: var(--accent-blue);
     color: var(--accent-blue-foreground);
+  }
+
+  .role-badge.tool {
+    background: var(--text-muted);
+    color: var(--bg-surface);
   }
 
   .pin-agent {

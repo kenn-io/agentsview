@@ -15,7 +15,7 @@ import (
 func TestContentScopeExactSessionAndBranch(t *testing.T) {
 	where, args := contentScope(db.ContentSearchFilter{
 		SessionID: "target-session", GitBranchExact: "feature/memory",
-	})
+	}, "")
 
 	assert.Contains(t, where, "id = ?")
 	assert.Contains(t, where, "git_branch = ?")

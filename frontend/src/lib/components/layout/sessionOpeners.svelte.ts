@@ -17,6 +17,7 @@ import {
   buildResumeCommand,
   formatResumeResponseCommand,
   canResumeSession,
+  reportTranscriptGone,
 } from "../../utils/resume.js";
 
 interface SessionDirectoryResponse {
@@ -203,7 +204,8 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
+    } catch (error) {
+      if (reportTranscriptGone(error)) return;
       // Fall back to local command build.
     }
     await this.copyLocalResumeCommand(session);
@@ -226,7 +228,8 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
+    } catch (error) {
+      if (reportTranscriptGone(error)) return;
       // Fall back to local build.
     }
     await this.copyLocalResumeCommand(session);
@@ -284,7 +287,8 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
+    } catch (error) {
+      if (reportTranscriptGone(error)) return;
       // Fall back to local command build.
     }
     await this.copyLocalResumeCommand(session);

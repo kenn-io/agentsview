@@ -65,6 +65,7 @@ func parseWarpAll(dbPath, machine string) ([]ParseResult, error) {
 }
 
 func TestForgeProviderSourceMethodsAndParse(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -101,6 +102,7 @@ func TestForgeProviderSourceMethodsAndParse(t *testing.T) {
 }
 
 func TestDBBackedProviderRawCaptureUsesOnePhysicalDatabaseSource(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -243,6 +245,7 @@ func TestDBBackedProviderRawCaptureReportsDiscoveryCompleteness(t *testing.T) {
 }
 
 func TestDBBackedProviderRawSnapshotSessionsFanOutLogicalSessions(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -295,6 +298,7 @@ func TestDBBackedProviderRawSnapshotSessionsFanOutLogicalSessions(t *testing.T) 
 }
 
 func TestResolveRawSnapshotSessionsLeavesFileShapedProvidersAlone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dir, "session.jsonl"), []byte("{}\n"), 0o600,
@@ -312,6 +316,7 @@ func TestResolveRawSnapshotSessionsLeavesFileShapedProvidersAlone(t *testing.T) 
 }
 
 func TestPiebaldProviderSourceMethodsAndParse(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	seedPiebaldProviderBasicChat(t, dbPath)
 	root := filepath.Dir(dbPath)
@@ -354,6 +359,7 @@ func TestPiebaldProviderSourceMethodsAndParse(t *testing.T) {
 }
 
 func TestWarpProviderSourceMethodsAndParse(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 	seedWarpConversation(t, seeder)
@@ -390,6 +396,7 @@ func TestWarpProviderSourceMethodsAndParse(t *testing.T) {
 }
 
 func TestDBBackedProviderFingerprintIgnoresUnrelatedRows(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -426,6 +433,7 @@ func TestDBBackedProviderFingerprintIgnoresUnrelatedRows(t *testing.T) {
 }
 
 func TestDBBackedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
+	t.Parallel()
 	// Opening a WAL-mode database as a reader rewrites its -shm index. If that
 	// event resolved to the container, every scan would schedule the next
 	// one and rewrite every member session in between.
@@ -453,6 +461,7 @@ func TestDBBackedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 }
 
 func TestDBBackedProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -497,6 +506,7 @@ func TestDBBackedProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
 }
 
 func TestDBBackedProviderStoredVirtualPathFreshness(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)
@@ -547,6 +557,7 @@ func TestDBBackedProviderStoredVirtualPathFreshness(t *testing.T) {
 }
 
 func TestDBBackedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	defer db.Close()
 	seedForgeConversation(t, seeder)
@@ -597,6 +608,7 @@ func TestDBBackedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 }
 
 func TestDBBackedProviderMissingDBSkipsAndPreservesSessions(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newForgeTestDB(t)
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)

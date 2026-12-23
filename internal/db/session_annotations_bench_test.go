@@ -76,7 +76,8 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 					_, err := d.SetSessionExternalParent(b.Context(), s.ID, "launcher")
 					require.NoError(b, err)
 				}
-				writer := d.getWriter()
+				writer, err := d.getWriter().current()
+				require.NoError(b, err)
 				b.ReportAllocs()
 				b.ResetTimer()
 				for range b.N {
@@ -86,7 +87,7 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 					}
 					// Autocommit is a measurement baseline; production keeps row and parent recomputation atomic.
 					d.mu.Lock()
-					_, err := upsertSessionExec(b.Context(), writer.ExecContext, writer.QueryRowContext, d.sessionForStorage(s), true)
+					_, err := upsertSessionExec(b.Context(), writer, d.sessionForStorage(s), true)
 					d.mu.Unlock()
 					require.NoError(b, err)
 				}
