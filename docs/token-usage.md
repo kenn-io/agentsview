@@ -913,7 +913,7 @@ Until the next reported charge, in sessions with an added estimate:
   previous reported total. If a later total is lower, the earlier amounts are
   reduced to match it.
 - Models split each increase in proportion to their estimated costs in the
-  built-in catalog. If no model has a price, AgentsView uses token counts
+  built-in catalog. If any model lacks a price, AgentsView uses token counts
   instead. If all weights are zero, it splits the increase evenly.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.

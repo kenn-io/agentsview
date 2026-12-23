@@ -1447,6 +1447,16 @@ func TestCopilotResumedCharges(t *testing.T) {
 			}
 		})
 	}
+	t.Run("missing model price", func(t *testing.T) {
+		const shutdown = `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":1000}},"unknown-model-x":{"usage":{"inputTokens":3000}}}}}`
+		path := writeCopilotJSONL(t, start, shutdown, reply)
+		_, _, rows := parseCopilotFull(t, path, "local")
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			require.NotNil(t, row.Cost)
+			assert.Equal(t, int64(row.InputTokens)*20, row.Cost.Microdollars)
+		}
+	})
 	t.Run("unchanged bill on quit", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000}}`, reply)
 		_, _, rows := parseCopilotFull(t, path, "local")

@@ -553,22 +553,22 @@ func (b *copilotSessionBuilder) hasUncoveredReply() bool {
 var copilotRates = sync.OnceValue(export.FallbackRateMap)
 
 func copilotChargeWeights(rows []ParsedUsageEvent) []money.Money {
-	weights := make([]money.Money, len(rows))
-	priced := false
-	for i, row := range rows {
+	weights := make([]money.Money, 0, len(rows))
+	for _, row := range rows {
 		rates, ok := pricing.Resolve(copilotRates(), row.Model)
 		if !ok {
-			continue
+			break
 		}
 		// Shutdown rows aggregate requests, so request-size tiers don't apply.
 		cost, err := rates.CostForTokensScoped(false, row.InputTokens, row.OutputTokens, row.ReasoningTokens,
 			row.CacheCreationInputTokens, 0, row.CacheReadInputTokens)
-		if err == nil {
-			weights[i] = cost
-			priced = true
+		if err != nil {
+			break
 		}
+		weights = append(weights, cost)
 	}
-	if !priced {
+	if len(weights) != len(rows) {
+		weights = weights[:len(rows)]
 		for i, row := range rows {
 			weights[i].Microdollars = int64(row.InputTokens + row.OutputTokens + row.CacheReadInputTokens + row.CacheCreationInputTokens)
 		}
