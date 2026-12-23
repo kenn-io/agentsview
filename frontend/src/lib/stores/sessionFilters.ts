@@ -143,8 +143,12 @@ export function saveFilters(filters: Filters, windowDays: number | null = null):
   filtersSetting.set({ filters, windowDays });
 }
 
+export function projectExclusions(projects: string[], hideUnknown: boolean): string[] {
+  return hideUnknown ? [...projects, "unknown"] : projects;
+}
+
 export function excludedProjectParam(projects: string[], hideUnknown: boolean): string {
-  return (hideUnknown ? [...projects, "unknown"] : projects).join(",");
+  return projectExclusions(projects, hideUnknown).join(",");
 }
 
 /** Serialize a Filters object into URL query params.
@@ -197,7 +201,7 @@ export function splitExcludeProjectParam(raw: string | undefined): {
     }
     if (seen.has(trimmed)) continue;
     seen.add(trimmed);
-    projects.push(trimmed);
+    projects.push(value);
   }
   return {
     hideUnknownProject,

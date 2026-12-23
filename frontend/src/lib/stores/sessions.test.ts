@@ -2552,6 +2552,11 @@ describe("SessionsStore", () => {
       expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
     });
 
+    it("preserves comma spacing for exact project exclusions", () => {
+      sessions.initFromParams({ exclude_project: "team, core" });
+      expect(filtersToParams(sessions.filters).exclude_project).toBe("team, core");
+    });
+
     it("should send exclude_project=unknown when enabled", async () => {
       sessions.filters.hideUnknownProject = true;
       await sessions.load();

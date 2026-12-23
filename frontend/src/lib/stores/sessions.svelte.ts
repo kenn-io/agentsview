@@ -1117,9 +1117,9 @@ class SessionsStore {
 
   get excludedProjects(): string[] {
     const names = this.filters.excludeProjects;
-    if (names.length < 2) return names;
+    if (!names.length) return names;
     const whole = names.join(",");
-    return this.projects.some((p) => p.name === whole) ? [whole] : names;
+    return this.projects.some((p) => p.name === whole) ? [whole] : names.map((name) => name.trim());
   }
 
   setProjectFilter(project: string) {

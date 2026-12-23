@@ -28,6 +28,7 @@ afterEach(() => {
   sessions.filters.branch = "";
   sessions.filters.project = "";
   sessions.filters.excludeProjects = [];
+  sessions.filters.hideUnknownProject = false;
   vi.restoreAllMocks();
 });
 
@@ -79,9 +80,8 @@ it.each([
   const search = vi
     .spyOn(MetadataService, "getApiV1BranchNames")
     .mockResolvedValue({ branches: [], has_more: false });
-  sessions.filters.project = "alpha,beta";
   sessions.projects = known.map((name) => ({ name, session_count: 1 }));
-  sessions.filters.excludeProjects = ["team", "core"];
+  sessions.initFromParams({ project: "alpha,beta", exclude_project: "team,core,unknown" });
 
   component = mount(SessionFilterControl, { target: document.body });
   await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -89,7 +89,7 @@ it.each([
 
   await vi.waitFor(() =>
     expect(search).toHaveBeenCalledWith(
-      expect.objectContaining({ projects, exclude_projects: excluded }),
+      expect.objectContaining({ projects, exclude_projects: [...excluded, "unknown"] }),
     ),
   );
 });

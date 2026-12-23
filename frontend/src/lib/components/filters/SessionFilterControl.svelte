@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { projectExclusions } from "../../stores/sessionFilters.js";
   import { untrack, type Snippet } from "svelte";
   import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
@@ -197,6 +198,8 @@
     ));
   }
 
+  const branchExclusions = $derived(projectExclusions(sessions.excludedProjects, sessions.filters.hideUnknownProject && sessions.filters.project !== "unknown"));
+
   function searchSessionBranches(params: {
     projects?: string[];
     search: string;
@@ -204,7 +207,7 @@
   }) {
     return searchBranches({
       ...params,
-      excludeProjects: showLabelFilters ? sessions.excludedProjects : undefined,
+      excludeProjects: showLabelFilters ? branchExclusions : undefined,
       includeOneShot: sessions.filters.includeOneShot,
       includeAutomated: sessions.filters.includeAutomated,
       scope: "roots",
