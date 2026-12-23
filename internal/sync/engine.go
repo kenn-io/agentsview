@@ -1653,10 +1653,11 @@ func (j *syncJob) containerResultPath() string {
 	return j.path
 }
 
-const (
-	reconciliationRetryPathLimit     = 256
-	reconciliationRetryPathByteLimit = 64 * 1024
-)
+const reconciliationRetryPathLimit = 256
+
+// reconciliationRetryPathByteLimit is a variable so tests can cross it with a
+// short path.
+var reconciliationRetryPathByteLimit = 64 * 1024
 
 func reconciliationRetryPathBytes(paths []string) int {
 	bytes := 0
