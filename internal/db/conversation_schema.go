@@ -97,18 +97,25 @@ func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle,
 	if _, err := tx.ExecContext(ctx, conversationSchemaSQL); err != nil {
 		return fmt.Errorf("creating conversation export state: %w", err)
 	}
-	added, err := applyColumnMigrations([]schemaColumnMigration{
+	columns := make(migrationColumns)
+	queryRow := func(query string, args ...any) rowScanner { return tx.QueryRowContext(ctx, query, args...) }
+	exec := func(query string, args ...any) (sql.Result, error) { return tx.ExecContext(ctx, query, args...) }
+	added, err := columns.applyColumnMigrations([]schemaColumnMigration{
 		{"conversation_messages", "visible_digest", "ALTER TABLE conversation_messages ADD COLUMN visible_digest TEXT NOT NULL DEFAULT ''"},
 		{"conversation_messages", "visible_text_bytes", "ALTER TABLE conversation_messages ADD COLUMN visible_text_bytes INTEGER NOT NULL DEFAULT 0"},
 		{"conversation_messages", "visible_gap", "ALTER TABLE conversation_messages ADD COLUMN visible_gap TEXT NOT NULL DEFAULT 'visible_text_unavailable'"},
-		{"conversation_messages", "usage_key", "ALTER TABLE conversation_messages ADD COLUMN usage_key TEXT"},
-		{"conversation_messages", "usage_revision", "ALTER TABLE conversation_messages ADD COLUMN usage_revision INTEGER NOT NULL DEFAULT 0"},
-	}, func(query string, args ...any) rowScanner { return tx.QueryRowContext(ctx, query, args...) },
-		func(query string, args ...any) (sql.Result, error) { return tx.ExecContext(ctx, query, args...) }, nil)
+	}, queryRow, exec, nil)
 	if err != nil {
 		return err
 	}
 	if err := ensureConversationVisibleSchema(ctx, tx, added["conversation_messages.visible_digest"], deferBackfills, usageOnly); err != nil {
+		return err
+	}
+	added, err = columns.applyColumnMigrations([]schemaColumnMigration{
+		{"conversation_messages", "usage_key", "ALTER TABLE conversation_messages ADD COLUMN usage_key TEXT"},
+		{"conversation_messages", "usage_revision", "ALTER TABLE conversation_messages ADD COLUMN usage_revision INTEGER NOT NULL DEFAULT 0"},
+	}, queryRow, exec, nil)
+	if err != nil {
 		return err
 	}
 	if err := ensureConversationUsageSchema(ctx, tx, added["conversation_messages.usage_key"], deferBackfills); err != nil {

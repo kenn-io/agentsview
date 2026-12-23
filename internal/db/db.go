@@ -2530,7 +2530,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 	if _, err := tx.ExecContext(ctx, exportIdentitySchemaSQL); err != nil {
 		return fmt.Errorf("initializing export identity schema: %w", err)
 	}
-	if _, err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		exportIdentityColumnMigrations,
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -3851,7 +3851,7 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 			"creating provider_freshness side-table: %w", err)
 	}
 
-	if _, err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		schemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -3891,14 +3891,15 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	return nil
 }
 
-func applyColumnMigrations(
+type migrationColumns map[string][]string
+
+func (columns migrationColumns) applyColumnMigrations(
 	migrations []schemaColumnMigration,
 	queryRow func(string, ...any) rowScanner,
 	exec func(string, ...any) (sql.Result, error),
 	progress OpenProgressFunc,
 ) (map[string]bool, error) {
 	var added map[string]bool
-	columns := make(map[string][]string)
 	for _, m := range migrations {
 		names, checked := columns[m.table]
 		if !checked {
@@ -3994,7 +3995,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *writerHandle, progress
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		legacySchemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -6597,7 +6598,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	}
 
 	// This additive search column requires no schema-repair rebuild.
-	if _, err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		[]schemaColumnMigration{{"messages", "dialogue_text", "ALTER TABLE messages ADD COLUMN dialogue_text TEXT"}},
 		func(query string, args ...any) rowScanner { return w.QueryRowContext(ctx, query, args...) },
 		func(query string, args ...any) (sql.Result, error) { return w.ExecContext(ctx, query, args...) },

@@ -111,6 +111,13 @@ func TestConversationUpgradeBackfillsVisibleTextAndUsageTogether(t *testing.T) {
 	_, err = d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	removeConversationUsageColumns(t, d)
+	_, err = d.getWriter().Exec(ctx, `CREATE TRIGGER check_visible_backfill_order
+BEFORE UPDATE OF visible_digest ON conversation_messages
+WHEN EXISTS (SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='usage_key')
+BEGIN
+ SELECT RAISE(ABORT, 'usage columns added before visible backfill');
+END;`)
+	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	removeVisibleProjectionColumns(t, path)
 
