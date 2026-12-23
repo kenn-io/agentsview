@@ -236,7 +236,10 @@ describe("PublishModal", () => {
     await tick();
     expect(document.activeElement?.textContent?.trim()).toBe(m.publish_creating_public());
 
-    finishUpload({ gist_url: "https://gist.github.com/a", view_url: "https://gist.github.com/a/view" });
+    finishUpload({
+      gist_url: "https://gist.github.com/a",
+      view_url: "https://gist.github.com/a/view",
+    });
     await flushAsync();
     await tick();
     expect(document.activeElement).toBe(findButton(m.publish_close_btn()));
