@@ -258,13 +258,13 @@ func storedConversation(store db.Store, session db.Session) db.Session {
 }
 
 // Count and end time were checked before comparing messages.
-func sameConversationMetadata(old *db.Session, next db.Session) bool {
+func sameConversationMetadata(old *db.Session, next db.Session, usageOnly bool) bool {
 	return old.SourceMissingAt == nil &&
 		(old.ProjectAssigned || old.Project == next.Project) &&
 		old.Machine == next.Machine && old.Agent == next.Agent &&
 		old.AgentLabel == next.AgentLabel && old.Entrypoint == next.Entrypoint &&
 		old.SessionKind == next.SessionKind && old.ForkedFromSessionID == next.ForkedFromSessionID &&
-		old.IsAutomated == next.IsAutomated &&
+		(!usageOnly || old.IsAutomated == next.IsAutomated) &&
 		old.UserMessageCount == next.UserMessageCount &&
 		ptrEqual(old.StartedAt, next.StartedAt) &&
 		ptrEqual(old.FirstMessage, next.FirstMessage) &&
@@ -320,19 +320,12 @@ func upsertConversation(
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
 			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
-				if sameConversationMetadata(existing, stored) {
+				if sameConversationMetadata(existing, stored, storeArchiveContent(store).UsageOnly()) {
 					return importSkipped, nil
 				}
 				metadataOnly = true
 			} else if s.Agent == parser.AgentClaudeAI {
 				matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
-			}
-		}
-		// A retry will skip identical rows, so mark the session for sync
-		// before writing. Bump again afterward for syncs racing the write.
-		if localDB, ok := store.(*db.DB); ok {
-			if err := localDB.BumpLocalModifiedAt(ctx, s.ID); err != nil {
-				return importNew, fmt.Errorf("marking conversation for sync: %w", err)
 			}
 		}
 	}
