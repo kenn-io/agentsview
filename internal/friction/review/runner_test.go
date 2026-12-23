@@ -184,7 +184,7 @@ func TestBuildDate(t *testing.T) {
 				`SELECT occurrence_count FROM friction_patterns WHERE fingerprint = ?`, fp).Scan(&occ))
 			assert.Equal(t, 1, occ)
 		}},
-		{name: "rebuild_does_not_count_new_findings_on_old_member", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "rebuild_counts_new_findings_on_old_member", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "quiet", ended: "2026-09-15T10:00:00Z"})
 			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
@@ -194,7 +194,7 @@ func TestBuildDate(t *testing.T) {
 			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
 			require.NoError(t, err)
 			require.Len(t, rep.Snapshot.Signals, 1)
-			assert.Equal(t, 0, rowCount(t, d, "friction_patterns"), "old member's new findings never change recurrence")
+			assert.Equal(t, 1, rowCount(t, d, "friction_patterns"))
 		}},
 		{name: "dry_run_writes_nothing", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
@@ -529,6 +529,68 @@ func TestPatternLatestExample(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, req.Body, "sample output evening")
 			assert.Contains(t, req.Body, "/sessions/codex/evening?msg=11")
+		})
+	}
+}
+
+func TestRebuildPatternCounts(t *testing.T) {
+	const day = "2026-09-15"
+	for _, tc := range []struct {
+		name          string
+		initialErrors int
+		late, drop    bool
+	}{
+		{"both", 2, false, false},
+		{"one", 1, false, false},
+		{"neither", 0, false, false},
+		{"late_session", 1, true, false},
+		{"disappears_and_returns", 1, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			r := newRunner(d)
+			sessions := []subject{{id: "a", ended: day + "T08:00:00Z"}, {id: "b", ended: day + "T18:00:00Z"}}
+			if tc.drop {
+				sessions = sessions[:1]
+			}
+			failures := func(id string) []db.FrictionFinding {
+				return []db.FrictionFinding{finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)}
+			}
+			for i := range tc.initialErrors {
+				sessions[i].findings = failures(sessions[i].id)
+			}
+			if tc.late {
+				seed(t, d, sessions[0])
+			} else {
+				seed(t, d, sessions...)
+			}
+			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+			require.NoError(t, err)
+			if tc.late {
+				seed(t, d, sessions[1])
+			}
+			if tc.drop {
+				require.NoError(t, d.UpdateSessionSignals(t.Context(), "a", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "removed"}}))
+				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+				require.NoError(t, err)
+				require.Empty(t, rep.Snapshot.Signals)
+			}
+			for _, s := range sessions {
+				require.NoError(t, d.UpdateSessionSignals(t.Context(), s.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: failures(s.id), RulesVersion: friction.RulesVersion, Hash: "updated-" + s.id}}))
+			}
+			for range 2 {
+				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+				require.NoError(t, err)
+				require.Len(t, rep.Snapshot.Signals, len(sessions))
+				rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: len(sessions)})
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				assert.Equal(t, len(sessions), rows[0].SessionCount)
+				assert.Equal(t, len(sessions), rows[0].OccurrenceCount)
+				filer := filing.Filer{Store: d}
+				_, err = filer.Preview(t.Context(), rows[0].Fingerprint)
+				require.NoError(t, err)
+			}
 		})
 	}
 }

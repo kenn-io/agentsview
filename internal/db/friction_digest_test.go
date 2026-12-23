@@ -207,7 +207,7 @@ func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
 	assert.False(t, byID["root"].IsSubAgent)
 }
 
-func TestFrictionSubjectsIdentifyPriorMembership(t *testing.T) {
+func TestFrictionSubjectsIncludeOldAndNewMembers(t *testing.T) {
 	d := testDB(t)
 	seedFrictionSession(t, d, "old", "", "2026-09-15T01:00:00Z", nil)
 	seedFrictionSession(t, d, "new", "", "2026-09-15T02:00:00Z", nil)
@@ -216,9 +216,7 @@ func TestFrictionSubjectsIdentifyPriorMembership(t *testing.T) {
 	got, err := d.FrictionSubjectsForDate(t.Context(), "2026-09-15", time.UTC, true)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	byID := map[string]FrictionSubject{got[0].SubjectID: got[0], got[1].SubjectID: got[1]}
-	assert.True(t, byID["old"].AlreadyDigested)
-	assert.False(t, byID["new"].AlreadyDigested)
+	assert.ElementsMatch(t, []string{"old", "new"}, []string{got[0].SubjectID, got[1].SubjectID})
 }
 
 func testDigest(date string, revision int) FrictionDigest {

@@ -207,11 +207,7 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			all, err := s.FrictionSubjectsForDate(ctx, "2026-09-15", time.UTC, true)
 			require.NoError(t, err)
 			require.Len(t, all, 3)
-			membership := map[string]bool{}
-			for _, subject := range all {
-				membership[subject.SubjectID] = subject.AlreadyDigested
-			}
-			assert.Equal(t, map[string]bool{"a": true, "b": false, "excluded": false}, membership)
+			assert.ElementsMatch(t, []string{"a", "b", "excluded"}, []string{all[0].SubjectID, all[1].SubjectID, all[2].SubjectID})
 
 			latest, err := s.LatestFrictionDigestDate(ctx)
 			require.NoError(t, err)

@@ -32,7 +32,6 @@ var ErrFrictionSubjectsChanged = errors.New("friction subjects changed during th
 type FrictionSubject struct {
 	SubjectID, SubjectKind, Machine, FilePath, Agent string
 	IsSubAgent                                       bool
-	AlreadyDigested                                  bool
 	LastActivity                                     time.Time
 	RulesVersion                                     string
 	// SessionVersion is the PostgreSQL row version captured before reading
@@ -201,7 +200,6 @@ func (db *DB) FrictionSubjectsForDate(
 		}
 		s.SubjectKind = friction.SubjectSession
 		s.IsSubAgent = sub != 0
-		s.AlreadyDigested = digestDate != ""
 		s.Machine = machine
 		if label := labels[machine]; label != "" {
 			s.Machine = label

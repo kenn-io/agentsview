@@ -225,7 +225,6 @@ func (s *Store) FrictionSubjectsForDate(
 			sub.LastActivity = last.Time.UTC()
 		}
 		sub.SubjectKind = friction.SubjectSession
-		sub.AlreadyDigested = digestDate != ""
 		sub.Machine = machine
 		if label := labels[machine]; label != "" {
 			sub.Machine = label

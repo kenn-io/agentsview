@@ -131,21 +131,20 @@ func signalFromFinding(f db.FrictionFinding, s db.FrictionSubject) friction.Sign
 }
 
 // patternUpdates emits one update per (fingerprint, subject), skipping
-// subjects already counted by an earlier build of the same date.
-func patternUpdates(date string, sigs []friction.Signal, skip map[string]bool) []db.FrictionPatternUpdate {
-	type key struct{ fp, subject string }
-	idx := map[key]int{}
+// pairs already counted by an earlier build of the same date.
+func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubject]bool) []db.FrictionPatternUpdate {
+	idx := map[patternSubject]int{}
 	latest := map[string]friction.Signal{}
 	out := []db.FrictionPatternUpdate{}
 	for _, s := range sigs {
 		if s.SubjectKind == friction.SubjectDiagnostic {
 			continue
 		}
-		k := key{s.Fingerprint(), s.SubjectID}
-		if best := latest[k.fp]; !s.OccurredAt.Before(best.OccurredAt) {
-			latest[k.fp] = s
+		k := patternSubject{s.Fingerprint(), s.SubjectID}
+		if best := latest[k.Fingerprint]; !s.OccurredAt.Before(best.OccurredAt) {
+			latest[k.Fingerprint] = s
 		}
-		if skip[s.SubjectID] {
+		if counted[k] {
 			continue
 		}
 		if i, ok := idx[k]; ok {
@@ -154,9 +153,12 @@ func patternUpdates(date string, sigs []friction.Signal, skip map[string]bool) [
 		}
 		idx[k] = len(out)
 		out = append(out, db.FrictionPatternUpdate{
-			Fingerprint: k.fp, Kind: string(s.Kind), Title: s.Title(), Date: date,
+			Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
 			Occurrences: 1,
 		})
+	}
+	for k := range idx {
+		counted[k] = true
 	}
 	for i, u := range out {
 		best := latest[u.Fingerprint]
@@ -387,27 +389,35 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
+	counted := map[patternSubject]bool{}
+	if prior != nil {
+		for _, pair := range prior.counted {
+			counted[pair] = true
+		}
+		// Older snapshots only recorded the signals still present at the last build.
+		if prior.counted == nil {
+			for _, s := range prior.Signals {
+				if s.SubjectKind != friction.SubjectDiagnostic {
+					counted[patternSubject{s.Fingerprint(), s.SubjectID}] = true
+				}
+			}
+		}
+	}
+	updates := patternUpdates(date, signals, counted)
+	snap.counted = slices.SortedFunc(maps.Keys(counted), func(a, b patternSubject) int {
+		if a.Fingerprint != b.Fingerprint {
+			return strings.Compare(a.Fingerprint, b.Fingerprint)
+		}
+		return strings.Compare(a.SubjectID, b.SubjectID)
+	})
 	snapJSON, err := EncodeSnapshot(snap)
 	if err != nil {
 		return Report{}, err
 	}
 	runID := uuid.NewV7()
 	revision := 1
-	counted := map[string]bool{}
-	for _, subject := range subjects {
-		if subject.AlreadyDigested {
-			counted[subject.SubjectID] = true
-		}
-	}
 	if existing != nil {
 		revision = existing.Revision + 1
-	}
-	if prior != nil {
-		for _, s := range prior.Signals {
-			if s.SubjectKind == friction.SubjectDiagnostic {
-				counted[s.SubjectID] = true
-			}
-		}
 	}
 	sum := sha256.Sum256(md)
 	digest := db.FrictionDigest{
@@ -423,7 +433,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	for _, id := range diagIDs {
 		members = append(members, db.FrictionDigestSubject{SubjectID: id, Date: date, SubjectKind: friction.SubjectDiagnostic})
 	}
-	err = r.Store.SaveFrictionDigest(ctx, digest, members, patternUpdates(date, signals, counted))
+	err = r.Store.SaveFrictionDigest(ctx, digest, members, updates)
 	if errors.Is(err, db.ErrFrictionDigestConflict) {
 		log.Printf("friction review: %s: another builder wrote this digest first", date)
 		return Report{Date: date, Snapshot: snap}, nil
