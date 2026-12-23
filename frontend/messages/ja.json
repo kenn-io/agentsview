@@ -307,6 +307,7 @@
   "message_content_role_agent": "エージェント",
   "message_content_role_teammate": "チームメイト",
   "message_content_role_user": "ユーザー",
+  "message_content_role_tool": "ツール出力",
   "message_content_copy_message": "メッセージをコピーする",
   "message_content_copy_link": "メッセージへのリンクをコピー",
   "message_content_copied_message": "コピーされたメッセージ",
