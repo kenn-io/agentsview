@@ -342,6 +342,7 @@ func TestDecodeContent(t *testing.T) {
 }
 
 func TestDecodeContent_ToolResultImages(t *testing.T) {
+	const replayPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
 	tests := []struct {
 		name string
 		raw  string
@@ -351,6 +352,46 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 			name: "anthropic base64 image only",
 			raw:  `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`,
 			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "pi and openclaw native base64 image only",
+			raw:  `[{"type":"image","data":"AAEC","mimeType":"image/png"}]`,
+			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "pi and openclaw native image preserves order, text, and exact bytes",
+			raw:  `[{"type":"image","mimeType":"image/png","data":"` + replayPNG + `"},{"type":"text","text":"native tool image caption"}]`,
+			want: `[{"image_url":"data:image/png;base64,` + replayPNG + `","type":"input_image"},{"text":"native tool image caption","type":"text"}]`,
+		},
+		{
+			name: "native image trims mime type parameters and data padding",
+			raw:  `[{"type":"image","mimeType":" Image/PNG; charset=binary ","data":" AAEC "}]`,
+			want: `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`,
+		},
+		{
+			name: "native image rejects non-string mime type",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":42,"data":"AAEC"}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects non-string data",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":["AAEC"]}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects non-image mime type",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"text/plain","data":"AAEC"}]`,
+			want: "caption",
+		},
+		{
+			name: "native image rejects empty data",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":"   "}]`,
+			want: "caption",
+		},
+		{
+			name: "invalid nested source does not fall back to native fields",
+			raw:  `[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"},"mimeType":"image/png","data":"AAEC"}]`,
+			want: "",
 		},
 		{
 			name: "anthropic text and base64 image preserve block order",
@@ -381,6 +422,90 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, DecodeContent(tt.raw))
+			assert.Equal(t, len(tt.want), toolResultContentLength(gjson.Parse(tt.raw)))
+		})
+	}
+}
+
+func TestNativeInlineToolResultImagePackageRegression(t *testing.T) {
+	const (
+		png     = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+		caption = "native tool image caption"
+		want    = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"` + caption + `","type":"text"}]`
+	)
+	lines := []string{
+		`{"type":"session","version":3,"id":"native-image-session","timestamp":"2026-08-17T20:53:20+00:00","cwd":"/workspace/example"}`,
+		`{"type":"message","id":"user-1","timestamp":"2026-08-17T20:53:21+00:00","message":{"role":"user","content":[{"type":"text","text":"fixture prompt"}]}}`,
+		`{"type":"message","id":"answer-1","timestamp":"2026-08-17T20:53:22+00:00","message":{"role":"assistant","content":[{"type":"text","text":"fixture answer"}],"model":"gpt-5.5","provider":"openai","usage":{"input":9,"output":3}}}`,
+		`{"type":"message","id":"call-1","timestamp":"2026-08-17T20:53:26+00:00","message":{"role":"assistant","content":[{"type":"toolCall","id":"compat-call","name":"Read","arguments":{}}]}}`,
+		`{"type":"message","id":"result-1","timestamp":"2026-08-17T20:53:27+00:00","message":{"role":"toolResult","toolCallId":"compat-call","toolName":"Read","isError":false,"content":[{"type":"image","data":"` + png + `","mimeType":"image/png"},{"type":"text","text":"` + caption + `"}]}}`,
+	}
+
+	parsePi := func(t *testing.T) []ParsedMessage {
+		_, messages := runPiParserTest(t, strings.Join(lines, "\n")+"\n")
+		return messages
+	}
+	parseOpenClawJSONL := func(t *testing.T) []ParsedMessage {
+		path, _ := writeOpenClawTestFile(t, "main", lines...)
+		_, messages, err := parseOpenClawSessionForTest(t, path, "", "test")
+		require.NoError(t, err)
+		return messages
+	}
+	parseOpenClawSQLite := func(t *testing.T) []ParsedMessage {
+		root := t.TempDir()
+		createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
+			"native-image-session": lines,
+		})
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "main", "sessions"), 0o755))
+		provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+			Roots: []string{root}, Machine: "test",
+		})
+		require.True(t, ok)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{
+			Source: sources[0], Fingerprint: fingerprint,
+		})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		return outcome.Results[0].Result.Messages
+	}
+
+	tests := []struct {
+		name  string
+		parse func(*testing.T) []ParsedMessage
+	}{
+		{"pi JSONL", parsePi},
+		{"openclaw JSONL", parseOpenClawJSONL},
+		{"openclaw SQLite", parseOpenClawSQLite},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			messages := tt.parse(t)
+			var answer, result *ParsedMessage
+			for i := range messages {
+				if messages[i].Role == RoleAssistant && messages[i].Content == "fixture answer" {
+					answer = &messages[i]
+				}
+				if len(messages[i].ToolResults) > 0 {
+					result = &messages[i]
+				}
+			}
+			require.NotNil(t, answer, "assistant usage message")
+			assert.Equal(t, 3, answer.OutputTokens)
+			assert.True(t, answer.HasOutputTokens)
+			assert.Equal(t, 9, answer.ContextTokens)
+			assert.True(t, answer.HasContextTokens)
+
+			require.NotNil(t, result, "tool result message")
+			require.Len(t, result.ToolResults, 1)
+			tr := result.ToolResults[0]
+			assert.Equal(t, "compat-call", tr.ToolUseID)
+			assert.Equal(t, want, tr.DecodedContent())
+			assert.Equal(t, len(want), tr.ContentLength)
 		})
 	}
 }

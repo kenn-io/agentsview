@@ -1,0 +1,12 @@
+{
+  "version": 269,
+  "digest": "1f89c4b0e5beddf491c7a710d25a9be1d8d7ade77d9804ae20f01e727ae40da7",
+  "providers": {
+    "openclaw": {
+      "main/sessions/019a0000-0000-7000-8000-000000000001.jsonl": "ecf37bc75463a84105de196f756e7d3a96bc586e342db2607fbdc28f5bf1b4d7"
+    },
+    "pi": {
+      "project/019a0000-0000-7000-8000-000000000001.jsonl": "ea686adb7acbc0ef00bd4f91a700028a040e28e44f4d5a2c4f1fb7762a232812"
+    }
+  }
+}

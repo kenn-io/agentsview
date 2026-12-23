@@ -201,9 +201,10 @@ func toolResultContentLength(content gjson.Result) int {
 
 // DecodeContent extracts the display payload from a raw JSON tool result
 // content value (the ContentRaw field of ParsedToolResult). It handles plain
-// strings, text arrays, Anthropic base64 image-bearing arrays (normalizing
-// image blocks into canonical input_image blocks alongside text), and iFlow
-// nested response objects.
+// strings, text arrays, base64 image-bearing arrays (Anthropic nested source
+// blocks and Pi/OpenClaw native image blocks, normalizing images into
+// canonical input_image blocks alongside text), and iFlow nested response
+// objects.
 func DecodeContent(raw string) string {
 	if decoded, ok := decodeJSONString(raw); ok {
 		return decoded
@@ -243,15 +244,29 @@ func toolResultBlockImageURL(block gjson.Result) (string, bool) {
 	if block.Get("type").Str != "image" {
 		return "", false
 	}
-	source := block.Get("source")
-	if source.Get("type").Str != "base64" {
+	if source := block.Get("source"); source.Exists() {
+		if source.Get("type").Str != "base64" {
+			return "", false
+		}
+		return inlineBase64ImageURL(
+			source.Get("media_type").Str, source.Get("data").Str,
+		)
+	}
+	if block.Get("mimeType").Type != gjson.String ||
+		block.Get("data").Type != gjson.String {
 		return "", false
 	}
-	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(source.Get("media_type").Str))
+	return inlineBase64ImageURL(
+		block.Get("mimeType").Str, block.Get("data").Str,
+	)
+}
+
+func inlineBase64ImageURL(mediaType, data string) (string, bool) {
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(mediaType))
 	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "image/") {
 		return "", false
 	}
-	data := strings.TrimSpace(source.Get("data").Str)
+	data = strings.TrimSpace(data)
 	if data == "" {
 		return "", false
 	}

@@ -338,14 +338,19 @@ func applyOpenClawAssistantUsage(
 	}
 }
 
-// extractToolResultText extracts plain text from an OpenClaw
-// tool result content field (which is an array of blocks).
+// extractToolResultText returns the content used to measure an OpenClaw
+// tool result. Image-bearing arrays normalize through the shared decoder so
+// their measured length matches the decoded result; text-only bodies keep
+// their newline-joined blocks.
 func extractToolResultText(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.Str
 	}
 	if !content.IsArray() {
 		return ""
+	}
+	if normalized, ok := decodeImageBearingContentArray(content); ok {
+		return normalized
 	}
 
 	var parts []string

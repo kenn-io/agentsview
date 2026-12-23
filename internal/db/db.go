@@ -855,9 +855,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (267: retain Aider, Copilot, and Gemini working directories.)
 // (268: discard rewound turns in VS Code Copilot and Positron chats.)
 // (269: distinguish Codex shell commands from unanswered prompts.)
+// (270: recover native inline images in Pi format and OpenClaw tool results.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 269
+	dataVersion                         = 270
 )
 
 const archiveOnlyVersionBase = 1 << 20

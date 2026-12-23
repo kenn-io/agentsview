@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Session Format Source Inventory
@@ -4336,6 +4336,15 @@ schemas keep their existing ordering behavior.
   stores it under `message`. Data version 241 reparses the Pi family so
   explicit success or failure takes precedence over text in tool output.
   Results without a flag keep content-based detection.
+- **Tool-result images (2026-12-23):** Checked against the shipped
+  [`@earendil-works/pi-coding-agent` 1.11.0](https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.11.0.tgz)
+  and its `@earendil-works/pi-ai` dependency: `ImageContent` is
+  `{"type":"image","data":<base64>,"mimeType":<image/*>}`, and
+  `ToolResultMessage.content` is `(TextContent | ImageContent)[]`. The session
+  manager serializes message entries to JSONL unchanged. Agentsview normalizes
+  each valid native image block into the canonical `input_image` data-URL block
+  beside text, preserving the exact payload bytes and matching content-length
+  measurements; non-image and invalid blocks retain prior text decoding.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
   and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
   Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical
@@ -5115,6 +5124,18 @@ schemas keep their existing ordering behavior.
 - **Dialogue projection:** Reverified 2026-10-17 against parser fixtures.
   Structured text blocks retain literal markers separately from reasoning and
   tool calls.
+- **Tool-result images (2026-12-23):** At the pinned revision,
+  [`ImageContent`](https://github.com/openclaw/openclaw/blob/40d31f34813c2a01284b097c0d0d785fbb173400/packages/llm-core/src/types.ts#L248-L253)
+  is `{"type":"image","data":<base64>,"mimeType":<image/*>}` and
+  [`ToolResultMessage.content`](https://github.com/openclaw/openclaw/blob/40d31f34813c2a01284b097c0d0d785fbb173400/packages/llm-core/src/types.ts#L328-L337)
+  is `(TextContent | ImageContent)[]`. The
+  [JSONL serializer](https://github.com/openclaw/openclaw/blob/40d31f34813c2a01284b097c0d0d785fbb173400/src/config/sessions/transcript-jsonl.ts#L12-L17)
+  and
+  [SQLite transcript write](https://github.com/openclaw/openclaw/blob/40d31f34813c2a01284b097c0d0d785fbb173400/src/config/sessions/session-accessor.sqlite-transcript-write.ts#L182-L193)
+  persist each entry's message unchanged. Agentsview normalizes valid inline
+  image blocks into canonical `input_image` data-URL blocks beside text,
+  preserving exact payload bytes and matching measured content lengths;
+  non-image and invalid blocks keep prior text decoding.
 - **Format:** Per-agent session JSONL managed by the OpenClaw session store.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/openclaw/openclaw.git` at
