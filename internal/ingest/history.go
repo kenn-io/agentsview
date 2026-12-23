@@ -334,7 +334,7 @@ func reconcileGrokAgentHostTranscript(
 			byText[key] = append(byText[key], i)
 		}
 	}
-	merged, err := mergeOrderedHistory(ctx, prefix, fresh[:cut], compacted, func(i, next int) (int, bool) {
+	merged := mergeOrderedHistory(prefix, fresh[:cut], compacted, func(i, next int) (int, bool) {
 		old := prefix[i]
 		if old.SourceUUID != "" {
 			at, found := byID[old.SourceUUID]
@@ -361,8 +361,8 @@ func reconcileGrokAgentHostTranscript(
 		}
 		return at, true
 	})
-	if err != nil || !compacted {
-		return result, err
+	if !compacted {
+		return result, ctx.Err()
 	}
 
 	// A shortened snapshot can replay an old prompt after the summary.
@@ -764,16 +764,13 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 
 // Keep archive-only rows between matches. A match before next has
 // already been emitted. A pin-only pass updates fresh without copying it.
-func mergeOrderedHistory(ctx context.Context, archived, fresh []db.Message, emit bool, match func(int, int) (int, bool)) ([]db.Message, error) {
+func mergeOrderedHistory(archived, fresh []db.Message, emit bool, match func(int, int) (int, bool)) []db.Message {
 	var merged []db.Message
 	if emit {
 		merged = make([]db.Message, 0, max(len(archived), len(fresh)))
 	}
 	next := 0
 	for i := range archived {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		at, found := match(i, next)
 		if !found {
 			if emit {
@@ -789,7 +786,7 @@ func mergeOrderedHistory(ctx context.Context, archived, fresh []db.Message, emit
 	if emit {
 		merged = append(merged, fresh[next:]...)
 	}
-	return merged, ctx.Err()
+	return merged
 }
 
 // QwenPaw joins blocks with newlines. A compacted window can start
@@ -798,7 +795,7 @@ func joinQwenPawBlocks(old, fresh string) string {
 	if strings.HasPrefix(fresh, old) {
 		return fresh
 	}
-	if fresh == "" || strings.HasPrefix(old, fresh) {
+	if strings.HasPrefix(old, fresh) {
 		return old
 	}
 	for tail := old; tail != ""; {
@@ -816,18 +813,12 @@ func restoreQwenPawBlocks(old db.Message, fresh *db.Message) {
 	fresh.ThinkingText = joinQwenPawBlocks(old.ThinkingText, fresh.ThinkingText)
 	fresh.HasThinking = fresh.ThinkingText != ""
 	calls := slices.Clone(old.ToolCalls)
-	seen := make(map[string]int, len(calls))
-	for i, call := range calls {
-		seen[call.ToolUseID] = i
-	}
 	for _, call := range fresh.ToolCalls {
-		if i, ok := seen[call.ToolUseID]; ok {
-			if calls[i].ResultContent == "" {
-				calls[i] = call
-			}
-		} else {
-			seen[call.ToolUseID] = len(calls)
+		i := slices.IndexFunc(calls, func(c db.ToolCall) bool { return c.ToolUseID == call.ToolUseID })
+		if i < 0 {
 			calls = append(calls, call)
+		} else if calls[i].ResultContent == "" {
+			calls[i] = call
 		}
 	}
 	fresh.ToolCalls = calls
@@ -839,28 +830,19 @@ func restoreQwenPawBlocks(old db.Message, fresh *db.Message) {
 func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
 	fresh := candidate.Messages
 	byID := make(map[string]int, len(fresh))
-	type legacyKey struct{ role, timestamp string }
-	byTime := make(map[legacyKey][]int)
 	for i, m := range fresh {
 		byID[m.SourceUUID] = i
-		if m.Timestamp != "" {
-			key := legacyKey{m.Role, m.Timestamp}
-			byTime[key] = append(byTime[key], i)
-		}
 	}
-	merged, err := mergeOrderedHistory(ctx, prior.Messages, fresh, true, func(index, next int) (int, bool) {
+	merged := mergeOrderedHistory(prior.Messages, fresh, true, func(index, next int) (int, bool) {
 		old := prior.Messages[index]
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
-			found = false
-			for _, i := range byTime[legacyKey{old.Role, old.Timestamp}] {
-				if i >= next && old.Content == fresh[i].Content && slices.EqualFunc(old.ToolCalls, fresh[i].ToolCalls, func(a, b db.ToolCall) bool {
-					return a.ToolUseID == b.ToolUseID
-				}) {
-					at, found = i, true
-					db.SetLegacyPinOrdinal(&fresh[i], old.Ordinal)
-					break
-				}
+			at = next + slices.IndexFunc(fresh[next:], func(m db.Message) bool {
+				return old.Timestamp != "" && m.Timestamp == old.Timestamp && m.Role == old.Role && m.Content == old.Content &&
+					slices.EqualFunc(old.ToolCalls, m.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
+			})
+			if found = at >= next; found {
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
 			}
 		}
 		if found && at >= next {
@@ -868,9 +850,6 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 		}
 		return at, found
 	})
-	if err != nil {
-		return HistoryResult{}, err
-	}
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i

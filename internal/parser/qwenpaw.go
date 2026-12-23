@@ -119,17 +119,13 @@ func parseQwenPawSession(
 		Agent:   AgentQwenPaw,
 	}
 
-	state := gjson.GetBytes(raw, "agent.state")
-	v2 := state.Type != gjson.Null
+	v2 := gjson.GetBytes(raw, "agent.state").Type != gjson.Null
 	field := "agent.memory.content"
-	var contentArr gjson.Result
 	if v2 {
 		sess.SourceVersion = "qwenpaw-2"
 		field = "agent.state.context"
-		contentArr = state.Get("context")
-	} else {
-		contentArr = gjson.GetBytes(raw, field)
 	}
+	contentArr := gjson.GetBytes(raw, field)
 	if !contentArr.Exists() {
 		return nil, nil, fmt.Errorf(
 			"qwenpaw: %s missing in %s", field, path,
@@ -148,9 +144,6 @@ func parseQwenPawSession(
 		msgJSON := entry
 		if !v2 {
 			msgJSON = entry.Get("0")
-			if entry.IsArray() && !msgJSON.Exists() {
-				return true
-			}
 		} else if entry.Get("role").Str == "user" && entry.Get("name").Str == "memory" {
 			// The scroll manager inserts a history index as a user message.
 			return true
