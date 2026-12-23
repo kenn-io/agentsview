@@ -585,7 +585,7 @@ func (s *Server) notifyImport(stats importer.ImportStats) {
 }
 
 type importPathRequest struct {
-	Type    string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
+	Type    string   `json:"type"`
 	Path    string   `json:"path" minLength:"1"`
 	Replace []string `json:"replace,omitempty"`
 	// TimeZone is the caller's IANA zone; empty means the server's own.

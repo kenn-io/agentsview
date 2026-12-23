@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestFormatImportSummaryRefusalReasons(t *testing.T) {
@@ -57,10 +58,12 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	f, err := os.Create(archive)
 	require.NoError(t, err)
 	z := zip.NewWriter(f)
-	entry, err := z.Create("conversations.json")
-	require.NoError(t, err)
-	_, err = entry.Write([]byte(`[{"id":"chat","title":"Test","current_node":"n","mapping":{"n":{"id":"n","message":{"id":"m","create_time":1706745600,"author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}]`))
-	require.NoError(t, err)
+	for name, data := range testjsonl.ChatGPTImageExport() {
+		entry, err := z.Create(name)
+		require.NoError(t, err)
+		_, err = entry.Write([]byte(data))
+		require.NoError(t, err)
+	}
 	require.NoError(t, z.Close())
 	require.NoError(t, f.Close())
 	if os.PathSeparator == '/' {
@@ -94,4 +97,21 @@ func TestDirectImportMissingExport(t *testing.T) {
 	dir := testDataDir(t)
 	err := importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: filepath.Join(dir, "missing")})
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestAbsoluteImportPathEmpty(t *testing.T) {
+	t.Parallel()
+	_, err := absoluteImportPath("")
+	require.Error(t, err)
+}
+
+func TestImportViaDaemonInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	if os.PathSeparator != '/' {
+		t.Skip("requires byte-oriented paths")
+	}
+	path := filepath.Join(t.TempDir(), "chat-\xff")
+	require.NoError(t, os.Mkdir(path, 0o755))
+	_, err := importViaDaemon(t.Context(), "", "", ImportConfig{Type: "chatgpt", Path: path}, nil)
+	require.ErrorContains(t, err, "UTF-8")
 }

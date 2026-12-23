@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
@@ -91,10 +92,10 @@ func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index..
 
 // Preserve directory checks like "export.zip/." when the service opens the path.
 func absoluteImportPath(path string) (string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("cannot access %s: %w", path, err)
+	}
 	if os.PathSeparator == '\\' {
-		if _, err := os.Stat(path); err != nil {
-			return "", err
-		}
 		return filepath.Abs(path)
 	}
 	if filepath.IsAbs(path) {
@@ -113,12 +114,15 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if err != nil {
 		return stats, err
 	}
+	if !utf8.ValidString(path) {
+		return stats, errors.New("import path must be valid UTF-8")
+	}
 	api, err := apiclient.NewHTTPClient(url, token, nil)
 	if err != nil {
 		return stats, err
 	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, TimeZone: importTimeZone(), Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
+		Path: path, TimeZone: importTimeZone(), Type: cfg.Type, Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err
@@ -137,8 +141,8 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 // importTimeZone returns this process's IANA zone name for the service to use,
 // or nil when it has no name to send.
 func importTimeZone() *string {
-	name := timeutil.LocalLocation().String()
-	if name == "Local" {
+	name := timeutil.BestEffortLocalTimezone()
+	if name == "" {
 		return nil
 	}
 	return &name

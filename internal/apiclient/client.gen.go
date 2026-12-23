@@ -25980,24 +25980,6 @@ func (f FrictionFilingItemState) Validate() error {
 	}
 }
 
-type ImportPathRequestType string
-
-const (
-	Chatgpt    ImportPathRequestType = "chatgpt"
-	ClaudeAi   ImportPathRequestType = "claude-ai"
-	GeminiApps ImportPathRequestType = "gemini-apps"
-)
-
-// Validate checks if the ImportPathRequestType value is valid
-func (i ImportPathRequestType) Validate() error {
-	switch i {
-	case Chatgpt, ClaudeAi, GeminiApps:
-		return nil
-	default:
-		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ImportPathRequestType value, got: %v", i))
-	}
-}
-
 type IntegrationsdocbankMatchState string
 
 const (
@@ -35546,26 +35528,14 @@ func (f FrictionSummary) Validate() error {
 }
 
 type ImportPathRequest struct {
-	Path     string                `json:"path" validate:"required,min=1"`
-	Replace  []string              `json:"replace,omitempty"`
-	TimeZone *string               `json:"time_zone,omitempty"`
-	Type     ImportPathRequestType `json:"type" validate:"required"`
+	Path     string   `json:"path" validate:"required,min=1"`
+	Replace  []string `json:"replace,omitempty"`
+	TimeZone *string  `json:"time_zone,omitempty"`
+	Type     string   `json:"type" validate:"required"`
 }
 
 func (i ImportPathRequest) Validate() error {
-	var errors runtime.ValidationErrors
-	if err := typesValidator.Var(i.Path, "required,min=1"); err != nil {
-		errors = errors.Append("Path", err)
-	}
-	if v, ok := any(i.Type).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Type", err)
-		}
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
 }
 
 type IntegrationsdocbankMatch struct {

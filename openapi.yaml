@@ -6334,10 +6334,6 @@ components:
         time_zone:
           type: string
         type:
-          enum:
-            - claude-ai
-            - chatgpt
-            - gemini-apps
           type: string
       required:
         - type

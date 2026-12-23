@@ -50,19 +50,27 @@ func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, mac
 }
 
 func resolveImportSource(path, kind string) (string, func(), error) {
-	if strings.HasSuffix(strings.ToLower(path), ".zip") {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("cannot access %s: %w", path, err)
+	}
+	isZip := strings.HasSuffix(strings.ToLower(path), ".zip")
+	if info.IsDir() && kind == "claude-ai" && !isZip {
+		path = filepath.Join(path, "conversations.json")
+		info, err = os.Stat(path)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot access %s: %w", path, err)
+		}
+	}
+	if !info.Mode().IsRegular() && (kind == "claude-ai" || isZip) {
+		return "", nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if isZip {
 		dir, cleanup, err := ExtractZip(path)
 		if err == nil && kind == "claude-ai" {
 			dir = filepath.Join(dir, "conversations.json")
 		}
 		return dir, cleanup, err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", nil, fmt.Errorf("cannot access %s: %w", path, err)
-	}
-	if info.IsDir() && kind == "claude-ai" {
-		path = filepath.Join(path, "conversations.json")
 	}
 	return path, nil, nil
 }
