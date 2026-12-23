@@ -80,6 +80,9 @@ func qwenParseFile(
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
+		if parent := gjson.GetBytes(data, "parentAgentId").Str; parent != "" {
+			sess.ParentSessionID += ":subagent:agent-" + parent
+		}
 		model := firstNonEmptyJSONLString(gjson.GetBytes(data, "model").Str, gjson.GetBytes(data, "persistedCliFlags.model").Str)
 		for i := range msgs {
 			if msgs[i].Role == RoleAssistant && msgs[i].Model == "" {

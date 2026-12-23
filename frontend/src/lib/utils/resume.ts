@@ -100,6 +100,7 @@ type ResumeSession = {
   agent: string;
   id: string;
   cwd?: string | null;
+  relationship_type?: string | null;
 };
 
 function isImplicitAntigravitySession(id: string): boolean {
@@ -109,6 +110,7 @@ function isImplicitAntigravitySession(id: string): boolean {
 
 export function canResumeSession(session: ResumeSession): boolean {
   if (!supportsResume(session.agent)) return false;
+  if (session.agent === "gemini" && session.relationship_type === "subagent") return false;
   if (session.agent !== "antigravity-cli") return true;
   return !!session.cwd && !isImplicitAntigravitySession(session.id);
 }

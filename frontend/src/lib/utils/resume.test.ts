@@ -343,3 +343,9 @@ describe("formatResumeResponseCommand", () => {
     expect(formatResumeResponseCommand("cursor", null)).toBeNull();
   });
 });
+
+it("offers resume only for the main Gemini session", () => {
+  const session = { agent: "gemini", id: "gemini:abc" };
+  expect(canResumeSession(session)).toBe(true);
+  expect(canResumeSession({ ...session, relationship_type: "subagent" })).toBe(false);
+});

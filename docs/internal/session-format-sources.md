@@ -4606,7 +4606,9 @@ schemas keep their existing ordering behavior.
   [agent-transcript.ts](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts).
   Its records carry the parent's session ID, so Agentsview builds a separate
   ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
-  `qwen:<parent>`. When an assistant message has no model, Agentsview uses
+  `qwen:<parent>` unless the sidecar names a `parentAgentId`. In that case,
+  the parent is `qwen:<parent>:subagent:agent-<parentAgentId>`.
+  When an assistant message has no model, Agentsview uses
   `model` from the `agent-<id>.meta.json` beside the transcript, or
   `persistedCliFlags.model` if that is empty. Token usage from a record with
   no text, thought, or tool call counts toward the assistant turn around it. A

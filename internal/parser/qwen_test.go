@@ -425,3 +425,12 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestQwenStandaloneToolResult(t *testing.T) {
+	path := createTestFile(t, "result.jsonl", `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolResults, 1)
+	assert.False(t, msgs[0].IsSystem)
+}

@@ -461,7 +461,7 @@ func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
 	}
 
 	*b = qwenAssistantBuffer{}
-	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse {
+	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse && len(msg.ToolResults) == 0 {
 		return usageOnlyMessage(msg)
 	}
 	return msg, true

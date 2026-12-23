@@ -263,19 +263,7 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 				return nil
 			}
 			return streamDirectoryEntries(ctx, chatDir, func(entry os.DirEntry) error {
-				path := filepath.Join(chatDir, entry.Name())
-				if entry.IsDir() && IsValidSessionID(entry.Name()) {
-					return streamDirectoryEntries(ctx, path, func(child os.DirEntry) error {
-						if !child.IsDir() && geminiChildFilename(child.Name()) {
-							return emit(filepath.Join(path, child.Name()))
-						}
-						return nil
-					})
-				}
-				if !entry.IsDir() && isGeminiSessionFilename(entry.Name()) {
-					return emit(path)
-				}
-				return nil
+				return emitGeminiChatEntry(ctx, chatDir, entry, emit)
 			})
 		})
 		if projects != nil {
@@ -284,6 +272,22 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 		if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func emitGeminiChatEntry(ctx context.Context, chatDir string, entry os.DirEntry, emit func(string) error) error {
+	path := filepath.Join(chatDir, entry.Name())
+	if entry.IsDir() && IsValidSessionID(entry.Name()) {
+		return streamDirectoryEntries(ctx, path, func(child os.DirEntry) error {
+			if !child.IsDir() && geminiChildFilename(child.Name()) {
+				return emit(filepath.Join(path, child.Name()))
+			}
+			return nil
+		})
+	}
+	if !entry.IsDir() && isGeminiSessionFilename(entry.Name()) {
+		return emit(path)
 	}
 	return nil
 }
@@ -297,7 +301,7 @@ func (s geminiSourceSet) discoverRoot(
 	}
 	sources := make([]SourceRef, 0)
 	seen := make(map[string]struct{})
-	paths := s.discoverSessionPaths(root)
+	paths := s.discoverSessionPaths(ctx, root)
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -323,7 +327,7 @@ func (s geminiSourceSet) discoverRoot(
 // hash directories are followed (matching the watcher). Project resolution is
 // applied by sourceRef via BuildGeminiProjectMap/ResolveGeminiProject, so this
 // helper only enumerates source paths.
-func (s geminiSourceSet) discoverSessionPaths(root string) []string {
+func (s geminiSourceSet) discoverSessionPaths(ctx context.Context, root string) []string {
 	if root == "" {
 		return nil
 	}
@@ -344,24 +348,12 @@ func (s geminiSourceSet) discoverSessionPaths(root string) []string {
 		if err != nil {
 			continue
 		}
-		for _, sf := range entries {
-			if sf.IsDir() && IsValidSessionID(sf.Name()) {
-				dir := filepath.Join(chatsDir, sf.Name())
-				children, _ := os.ReadDir(dir)
-				for _, child := range children {
-					if !child.IsDir() && geminiChildFilename(child.Name()) {
-						paths = append(paths, filepath.Join(dir, child.Name()))
-					}
-				}
-			}
-			if sf.IsDir() {
-				continue
-			}
-			name := sf.Name()
-			if !isGeminiSessionFilename(name) {
-				continue
-			}
-			paths = append(paths, filepath.Join(chatsDir, name))
+		for _, entry := range entries {
+			// Collected discovery skips unreadable folders and keeps their siblings.
+			_ = emitGeminiChatEntry(ctx, chatsDir, entry, func(path string) error {
+				paths = append(paths, path)
+				return nil
+			})
 		}
 	}
 	return paths

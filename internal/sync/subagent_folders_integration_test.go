@@ -24,11 +24,10 @@ func TestSyncSubagentFolders(t *testing.T) {
 {"id":"a1","timestamp":"2026-12-20T13:30:02Z","type":"gemini","content":"Done","tokens":{"input":10,"output":20}}`, `{"id":"u2","timestamp":"2026-12-20T13:31:00Z","type":"user","content":"followup"}`},
 		{parser.AgentQwen, "atlas/chats/parent01.jsonl", "atlas/subagents/parent01/agent-1.jsonl", "qwen:parent01", "qwen:parent01:subagent:agent-1", `{"sessionId":"parent01","timestamp":"2026-12-20T13:20:00Z","type":"user","message":{"role":"user","parts":[{"text":"TASK"}]}}
 {"sessionId":"parent01","timestamp":"2026-12-20T13:20:01Z","type":"assistant","message":{"role":"model","parts":[{"text":"Done"}]},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}`, `{"type":"user","message":{"role":"user","parts":[{"text":"followup"}]}}`},
-		{parser.AgentKimi, "atlas/parent01/wire.jsonl", "atlas/parent01/subagents/worker01/wire.jsonl", "kimi:atlas:parent01", "kimi:atlas:subagents:worker01:parent01", `{"type":"metadata","protocol_version":"1.4","created_at":1797771600000}
-{"type":"turn.prompt","input":[{"type":"text","text":"TASK"}],"time":1797771600001}
-{"type":"context.append_loop_event","event":{"type":"step.begin","uuid":"s"},"time":1797771600002}
-{"type":"context.append_loop_event","event":{"type":"tool.call","toolCallId":"t","name":"Shell","args":{}},"time":1797771600003}
-{"type":"context.append_loop_event","event":{"type":"step.end","uuid":"s","usage":{"inputOther":10,"output":20}},"time":1797771600004}`, `{"type":"turn.prompt","input":[{"type":"text","text":"followup"}],"time":1797771600005}`},
+		{parser.AgentKimi, "atlas/parent01/wire.jsonl", "atlas/parent01/subagents/worker01/wire.jsonl", "kimi:atlas:parent01", "kimi:atlas:subagents:worker01:parent01", `{"type":"metadata","protocol_version":"1.3"}
+{"timestamp":1797771600,"message":{"type":"TurnBegin","payload":{"user_input":[{"type":"text","text":"TASK"}]}}}
+{"timestamp":1797771601,"message":{"type":"ContentPart","payload":{"type":"text","text":"Done"}}}
+{"timestamp":1797771602,"message":{"type":"StatusUpdate","payload":{"context_tokens":10,"token_usage":{"output":20}}}}`, `{"timestamp":1797771603,"message":{"type":"TurnBegin","payload":{"user_input":[{"type":"text","text":"followup"}]}}}`},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			t.Parallel()

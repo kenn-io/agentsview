@@ -1845,6 +1845,9 @@ func (s *Server) humaResumeSession(
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
+	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,

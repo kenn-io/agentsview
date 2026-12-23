@@ -2121,3 +2121,14 @@ func resumeInDir(dir, cmd string) string {
 	}
 	return "cd '" + dir + "' && " + cmd
 }
+
+func TestResumeGeminiSubagent(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "gemini:worker", "atlas", 1, func(s *db.Session) {
+		s.Agent = "gemini"
+		s.RelationshipType = "subagent"
+	})
+	w := te.post(t, "/api/v1/sessions/gemini:worker/resume", `{"command_only":true}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Gemini subagents")
+}

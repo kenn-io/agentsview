@@ -248,9 +248,9 @@ func TestQwenSubagentSources(t *testing.T) {
 	assert.Equal(t, "atlas", ref.ProjectHint)
 	before, err := p.Fingerprint(t.Context(), refs[0])
 	require.NoError(t, err)
-	for _, tc := range []struct{ body, model string }{
-		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback"},
-		{`{"model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary"},
+	for _, tc := range []struct{ body, model, parent string }{
+		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback", "qwen:parent01"},
+		{`{"parentAgentId":"b","model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary", "qwen:parent01:subagent:agent-b"},
 	} {
 		writeSourceFile(t, meta, tc.body)
 		changed, err := p.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: meta, WatchRoot: root})
@@ -264,6 +264,7 @@ func TestQwenSubagentSources(t *testing.T) {
 		require.Len(t, out.Results, 1)
 		r := out.Results[0].Result
 		require.Len(t, r.Messages, 1)
+		assert.Equal(t, tc.parent, r.Session.ParentSessionID)
 		assert.Equal(t, tc.model, r.Messages[0].Model)
 		assert.Equal(t, fp.Size, r.Session.File.Size)
 		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
