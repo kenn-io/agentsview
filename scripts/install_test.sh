@@ -69,6 +69,20 @@ assert_eq "curl failure returns empty" "" "$(get_latest_version || true)"
 MOCK_CURL_EXIT=0
 
 echo
+dest=$(mktemp -d)
+mkdir "$dest/agentsview"
+find_install_dir() { echo "$dest"; }
+get_latest_version() { echo v1; }
+download() { tar -czf "$2" -C "$dest/src" agentsview; }
+mkdir "$dest/src"
+touch "$dest/src/agentsview"
+if output=$(AGENTSVIEW_SKIP_CHECKSUM=1 main 2>&1); then
+    echo "FAIL: installed over a directory"
+    exit 1
+fi
+[[ "$output" != *"Installation complete!"* ]] || exit 1
+find "$dest" -delete
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 

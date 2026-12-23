@@ -93,3 +93,23 @@ success_leftovers="$(find "$success_install_dir" -maxdepth 1 -type f -name 'agen
     fail "successful install left temporary files: $success_leftovers"
 
 echo "PASS: install recipe keeps installed binary executable"
+
+mv "$success_install_dir/agentsview" "$success_work/old"
+mkdir "$success_install_dir/agentsview"
+if (cd "$success_work" && eval "$success_recipe"); then
+    fail "install succeeded over a directory"
+fi
+[ -z "$(ls -A "$success_install_dir/agentsview")" ] || fail "install wrote into a directory"
+
+cjk_recipe="$(PATH="$fakebin:$PATH" HOME="$home" make -C "$REPO_ROOT" -n install-cjk-fts | sed -n '/^set -e; if /,$p')"
+[ -n "$cjk_recipe" ] || fail "could not extract CJK install recipe"
+set +e
+output=$(
+    cd "$work" || exit 1
+    install() { return 1; }
+    eval "$cjk_recipe"
+)
+status=$?
+set -e
+[ "$status" -ne 0 ] || fail "CJK install ignored a failed copy"
+[[ "$output" != *"Installed CJK"* ]] || fail "CJK install reported success"

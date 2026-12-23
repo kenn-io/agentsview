@@ -153,6 +153,9 @@ install: build-release
 		fi; \
 		mkdir -p "$$INSTALL_DIR"; \
 	fi; \
+	if [ -d "$$INSTALL_DIR/agentsview" ]; then \
+		echo "$$INSTALL_DIR/agentsview is a directory" >&2; exit 1; \
+	fi; \
 	echo "Installing to $$INSTALL_DIR/agentsview"; \
 	tmp="$$(mktemp "$$INSTALL_DIR/agentsview.tmp.XXXXXX")" || exit $$?; \
 	cleanup() { rm -f "$$tmp"; }; \
@@ -171,7 +174,7 @@ simple-fts:
 
 # Install the binary and its CJK-search sidecar in sibling bin/lib trees.
 install-cjk-fts: install simple-fts
-	@if [ -d "$(HOME)/.local/bin" ]; then \
+	@set -e; if [ -d "$(HOME)/.local/bin" ]; then \
 		INSTALL_DIR="$(HOME)/.local/bin"; \
 	else \
 		INSTALL_DIR="$${GOBIN:-$$(go env GOBIN)}"; \
