@@ -2775,7 +2775,7 @@ func TestFullResyncNamesUnreadableFile(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
 	_, stats, err := runLocalSyncResult(t.Context(), cfg, database, true)
-	require.ErrorContains(t, err, "the archive was rebuilt")
+	require.ErrorContains(t, err, "the archive was rebuilt with 1 failure: ")
 	assert.ErrorContains(t, err, path)
 	assert.ErrorContains(t, err, "invalid Gemini session")
 	require.True(t, stats.ArchiveRebuilt)
@@ -2804,10 +2804,10 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	}))
 	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
 	require.ErrorContains(t, err, detail)
-	assert.ErrorContains(t, err, "the archive was rebuilt with 3 failures")
+	assert.ErrorContains(t, err, "the archive was rebuilt with 3 failures, including "+detail)
 	var diagnostic cliDiagnosticError
 	applyCLIRecovery(nil, err, &diagnostic)
-	assert.Contains(t, diagnostic.hint, "session file")
+	assert.Equal(t, "resolve the reported error, then run the same command again", diagnostic.hint)
 }
 
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {

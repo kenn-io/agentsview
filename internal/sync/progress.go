@@ -521,9 +521,9 @@ func (e RebuildFileError) Error() string { return string(e) }
 func (s *SyncStats) ProcessingError() error {
 	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
 		if s.Failed > 1 {
-			return RebuildFileError(fmt.Sprintf("the archive was rebuilt with %d failures. Could not read session file %s", s.Failed, s.FileFailure))
+			return RebuildFileError(fmt.Sprintf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure))
 		}
-		return RebuildFileError("the archive was rebuilt, but one session file could not be read: " + s.FileFailure)
+		return RebuildFileError("the archive was rebuilt with 1 failure: " + s.FileFailure)
 	}
 	return errors.New("local sync processing incomplete")
 }
