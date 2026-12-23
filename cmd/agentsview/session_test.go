@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -3632,4 +3633,14 @@ func TestSessionSyncLocalRelativePath(t *testing.T) {
 	want, err := filepath.Abs("session.jsonl")
 	require.NoError(t, err)
 	assert.Equal(t, want, classifySyncArg("./session.jsonl").Path)
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.MkdirAll("sessions/sub", 0755))
+		require.NoError(t, os.Symlink("sessions/sub", "link"))
+		require.NoError(t, os.WriteFile("sessions/session.jsonl", []byte("target"), 0644))
+		path := classifySyncArg("link/../session.jsonl").Path
+		require.True(t, filepath.IsAbs(path))
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, "target", string(data))
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -65,7 +66,13 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())
 	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
-	f, err := os.Create("chat.zip")
+	archive := "chat.zip"
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.MkdirAll("exports/sub", 0755))
+		require.NoError(t, os.Symlink("exports/sub", "link"))
+		archive = "link/../chat.zip"
+	}
+	f, err := os.Create(archive)
 	require.NoError(t, err)
 	z := zip.NewWriter(f)
 	entry, err := z.Create("conversations.json")
@@ -76,7 +83,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	require.NoError(t, f.Close())
 	require.NoError(t, os.Mkdir("takeout", 0755))
 	for _, tc := range []struct{ kind, path, html, want string }{
-		{"chatgpt", "chat.zip", "", "1 new"},
+		{"chatgpt", archive, "", "1 new"},
 		{"gemini-apps", "takeout", geminiAppsCLIHTML, "1 new"},
 		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
 	} {

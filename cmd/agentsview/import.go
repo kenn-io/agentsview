@@ -91,7 +91,7 @@ func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index..
 
 func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, progress func(importer.ImportStats)) (importer.ImportStats, error) {
 	var stats importer.ImportStats
-	path, err := filepath.Abs(cfg.Path)
+	path, err := absoluteSourcePath(cfg.Path)
 	if err != nil {
 		return stats, err
 	}

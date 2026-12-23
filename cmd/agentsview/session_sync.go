@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -114,7 +115,7 @@ func classifySyncArg(arg string) service.SyncInput {
 	if err != nil || !fi.Mode().IsRegular() {
 		return service.SyncInput{ID: arg}
 	}
-	if abs, err := filepath.Abs(arg); err == nil {
+	if abs, err := absoluteSourcePath(arg); err == nil {
 		arg = abs
 	}
 	return service.SyncInput{Path: arg}
@@ -137,4 +138,19 @@ func looksLikePath(arg string) bool {
 		return true
 	}
 	return strings.ContainsAny(arg, `/\`)
+}
+
+// Preserve .. after symlinks so the daemon opens the same file as the CLI.
+func absoluteSourcePath(path string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(path)
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(dir, "/") + "/" + strings.TrimPrefix(path, "./"), nil
 }

@@ -12,8 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-var ErrUnknownImportType = errors.New("unknown import type")
-
 func ValidateImportType(kind string, replace []string) error {
 	switch kind {
 	case "chatgpt", "claude-ai":
@@ -22,7 +20,7 @@ func ValidateImportType(kind string, replace []string) error {
 			return errors.New("--replace is not supported for gemini-apps imports")
 		}
 	default:
-		return fmt.Errorf("%w: %s (use claude-ai, chatgpt, or gemini-apps)", ErrUnknownImportType, kind)
+		return fmt.Errorf("unknown import type: %s (use claude-ai, chatgpt, or gemini-apps)", kind)
 	}
 	return nil
 }
