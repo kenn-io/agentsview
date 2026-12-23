@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1938,6 +1939,12 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 3, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	require.Empty(t, candidates.toolInput.sql)
+}
+
+func TestPrefixedAlternativesLimit(t *testing.T) {
+	re, err := syntax.Parse(`prefix(aa|bb|cc|dd|ee|ff|gg|hh|ii)`, syntax.Perl)
+	require.NoError(t, err)
+	assert.Nil(t, prefixedAlternatives(re.Sub[0], re.Sub[1]))
 }
 
 func TestNestedRegexAlternatives(t *testing.T) {

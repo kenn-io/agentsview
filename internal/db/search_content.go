@@ -1700,7 +1700,7 @@ func prefixedAlternatives(prefix, alt *syntax.Regexp) *syntax.Regexp {
 	for alt.Op == syntax.OpCapture {
 		alt = alt.Sub[0]
 	}
-	if alt.Op != syntax.OpAlternate {
+	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
 		return nil
 	}
 	joined := &syntax.Regexp{Op: syntax.OpAlternate}
