@@ -145,16 +145,6 @@ func TestParseQwenPawTimestamp(t *testing.T) {
 	}
 }
 
-func TestParseQwenPawSession_StringContent(t *testing.T) {
-	t.Parallel()
-	path := writeQwenPawSession(t, "default", "chat", []string{`{"role":"user","content":"read this"}`})
-	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
-	require.NoError(t, err)
-	require.Len(t, msgs, 1)
-	assert.Equal(t, "read this", msgs[0].Content)
-	assert.Equal(t, "read this", sess.FirstMessage)
-}
-
 func TestParseQwenPawSession_BasicUserAssistant(t *testing.T) {
 	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1776607601691",

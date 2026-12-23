@@ -828,6 +828,9 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 			found = at >= next
 			if found {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if fresh[at].Content != old.Content {
+					fresh[at].PriorContent = old.Content
+				}
 			}
 		}
 		if !found {

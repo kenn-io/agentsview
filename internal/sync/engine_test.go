@@ -13089,7 +13089,9 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"second"}]},[]]
 	]}}}`)
 	require.Len(t, msgs, 7)
-	_, err := database.PinMessage(ctx, id, msgs[3].ID, nil)
+	_, err := database.PinMessage(ctx, id, msgs[2].ID, nil)
+	require.NoError(t, err)
+	_, err = database.PinMessage(ctx, id, msgs[3].ID, nil)
 	require.NoError(t, err)
 	const window = `{"agent":{"state":{"context":[
 		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"File 'a.pdf' is available at: /a.pdf"},{"type":"text","text":"continue"}]},
@@ -13118,8 +13120,8 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	assert.Equal(t, "reply", msgs[7].SourceUUID)
 	pins, err := database.ListPinnedMessages(ctx, id, "")
 	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	assert.Equal(t, msgs[3].ID, pins[0].MessageID)
+	require.Len(t, pins, 2)
+	assert.ElementsMatch(t, []int64{msgs[2].ID, msgs[3].ID}, []int64{pins[0].MessageID, pins[1].MessageID})
 }
 
 func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {

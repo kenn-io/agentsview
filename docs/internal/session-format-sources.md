@@ -7184,8 +7184,7 @@ schemas keep their existing ordering behavior.
 
 - **Format:** QwenPaw 2 saves messages in `agent.state.context` in each workspace
   `sessions/<name>.json` file. When state is absent or null, QwenPaw reads the
-  1.x `[message, marks]` pairs in `agent.memory.content`. A 1.x message can
-  store `content` as a string or an array of blocks.
+  1.x `[message, marks]` pairs in `agent.memory.content`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/agentscope-ai/QwenPaw.git` at
   `a15a69fca73e67c17dc47326e933eaa259fa0d8d`:
