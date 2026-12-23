@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -46,6 +47,8 @@ type SkillInvocation struct {
 	SkillName string         `json:"name"`
 	Timestamp string         `json:"timestamp,omitempty"`
 	ToolCall  *SkillToolCall `json:"tool_call,omitempty"`
+	// sourcePath tells same-named skills apart during a parse; never stored.
+	sourcePath string
 }
 
 // SkillToolCall locates a call even when the provider omits its ID.
@@ -77,17 +80,22 @@ func inferCodexSkillName(ctx context.Context, toolName, inputJSON string) string
 	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, "")
 }
 
-// inferCodexSkillNameWithBase infers a Codex skill name, resolving
+// inferCodexSkillNameWithBase returns the name of the skill a Codex call reads.
+func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallbackBaseDir string) string {
+	return inferCodexSkill(ctx, toolName, inputJSON, fallbackBaseDir).SkillName
+}
+
+// inferCodexSkill infers a Codex skill read, resolving
 // relative SKILL.md paths against the tool call's own workdir/cwd
 // hint when present, otherwise against fallbackBaseDir (typically
 // the session working directory from session_meta).
-func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallbackBaseDir string) string {
+func inferCodexSkill(ctx context.Context, toolName, inputJSON, fallbackBaseDir string) SkillInvocation {
 	if !isCodexShellTool(toolName) {
-		return ""
+		return SkillInvocation{}
 	}
 	cmd := skillCommandFromInput(inputJSON)
 	if !strings.Contains(cmd, "SKILL.md") {
-		return ""
+		return SkillInvocation{}
 	}
 	baseDir := skillBaseDirFromInput(inputJSON)
 	if baseDir == "" {
@@ -95,10 +103,10 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 	}
 	for _, path := range skillPathsFromCommand(cmd) {
 		if name := skillNameFromPath(ctx, path, baseDir); name != "" {
-			return name
+			return SkillInvocation{SkillName: name, sourcePath: codexSkillPath(ctx, path, baseDir)}
 		}
 	}
-	return ""
+	return SkillInvocation{}
 }
 
 // Inspect command arguments only. The shell parser keeps quoted operators
@@ -411,6 +419,23 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		skillNameByPath.Store(clean, name)
 	}
 	return name
+}
+
+// codexSkillPath normalizes a SKILL.md path so a typed skill and a read of
+// its file compare equal. It returns "" when the file can't be located, as
+// with an unexpanded shell variable or a relative path with no base.
+func codexSkillPath(ctx context.Context, file, baseDir string) string {
+	file = strings.TrimSpace(file)
+	if !filesystemProjectDiscoveryDisabled(ctx) {
+		file, _ = resolveSkillPath(file, baseDir)
+	}
+	file = strings.ReplaceAll(file, "\\", "/")
+	// Accept a Windows drive path even when parsing on another system.
+	drive := len(file) > 2 && file[1:3] == ":/"
+	if (!drive && !strings.HasPrefix(file, "/")) || strings.ContainsAny(file, "$`") {
+		return ""
+	}
+	return path.Clean(file)
 }
 
 // validSkillName returns name when it can be a skill name and ""
