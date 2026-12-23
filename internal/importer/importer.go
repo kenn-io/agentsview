@@ -329,6 +329,7 @@ func upsertConversation(
 		}
 	}
 
+	sess.BumpLocalModifiedAt = true
 	if metadataOnly {
 		err = store.UpsertSession(ctx, sess)
 	} else {
@@ -341,25 +342,15 @@ func upsertConversation(
 		return importNew, fmt.Errorf("writing conversation: %w", err)
 	}
 	if metadataOnly {
-		bumpImportedSession(ctx, store, s.ID)
 		return importSkipped, nil
 	}
 	// Keep search intact if the first write fails; suspend it for later writes.
 	fts.suspend(ctx)
-	bumpImportedSession(ctx, store, s.ID)
 
 	if existing == nil {
 		return importNew, nil
 	}
 	return importUpdated, nil
-}
-
-func bumpImportedSession(ctx context.Context, store db.Store, sessionID string) {
-	if localDB, ok := store.(*db.DB); ok {
-		if err := localDB.BumpLocalModifiedAt(ctx, sessionID); err != nil {
-			log.Printf("import: bumping local_modified_at for %s: %v", sessionID, err)
-		}
-	}
 }
 
 // assetResolverAdapter bridges the importer's AssetIndex / CopyAsset

@@ -500,6 +500,32 @@ func TestImportAdvancesLocalModifiedAt(t *testing.T) {
 		"local_modified_at must be set after import so PG push picks up session_name changes")
 }
 
+func TestImportClaudeAIRollsBackFailedSyncMarker(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string]string{
+		"metadata": testConversationsJSON,
+		"messages": strings.ReplaceAll(testConversationsJSON, "Hello", "Good morning"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil, "original")
+			require.NoError(t, err)
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `CREATE TRIGGER reject_marker BEFORE UPDATE OF local_modified_at ON sessions
+					WHEN NEW.id = 'claude-ai:import-test-001' BEGIN SELECT RAISE(ABORT, 'marker failed'); END`)
+				return err
+			}))
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(data), nil, "replacement")
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Errors)
+			session, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
+			require.NoError(t, err)
+			assert.Equal(t, "original", session.Machine)
+		})
+	}
+}
+
 func TestImportClaudeAIRetryRenameAfterFailedBump(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
