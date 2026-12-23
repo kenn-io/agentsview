@@ -524,13 +524,6 @@ func selectArtifactExportSessionIDs(
 	return ids, nil
 }
 
-func (m manifest) encodeForExport() ([]byte, error) {
-	if err := m.validateLauncherMetadata(); err != nil {
-		return nil, err
-	}
-	return canonicalJSON(m)
-}
-
 func exportLoadedSessionToStore(
 	ctx context.Context,
 	store artifactCreator,
@@ -615,7 +608,7 @@ func exportLoadedSessionToStore(
 		CaptureCoverage:       wireCoverage,
 		CodexCloudAccount:     codexCloudAccount,
 	}
-	data, err := m.encodeForExport()
+	data, err := canonicalJSON(m)
 	if err != nil {
 		return "", false, fmt.Errorf(
 			"%w: encoding manifest for %s: %w",

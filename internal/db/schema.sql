@@ -1709,7 +1709,6 @@ CREATE TABLE IF NOT EXISTS artifact_checkpoint_stage_sessions (
     gid                TEXT NOT NULL,
     manifest_hash      TEXT NOT NULL,
     attempt_generation INTEGER NOT NULL DEFAULT 0,
-    quarantine_reason  TEXT NOT NULL DEFAULT '',
     satisfied         INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (origin, sequence, gid),
     FOREIGN KEY (origin, sequence)

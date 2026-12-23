@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -200,8 +201,10 @@ func (c *StoreImportCoordinator) Finalize(
 		ctx,
 		db.ArtifactImportVersions{
 			Checkpoint: checkpointFormatVersion,
-			Manifest:   manifestFormatVersion,
-			Segment:    messageSegmentFormatVersion,
+			// Retry session files each sync so the decoder can name each
+			// session that still needs an upgrade.
+			Manifest: math.MaxInt,
+			Segment:  math.MaxInt,
 		},
 		c.activeAttemptGeneration,
 		c.drainLimit,
@@ -524,7 +527,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 				if err := c.rememberFutureRequirement(work, future); err != nil {
 					return err
 				}
-				result.Omitted = append(result.Omitted, SessionOmission{staged.GID, future.Error()})
+				result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "upgrade AgentsView: " + future.Error()})
 				deferred = true
 				if err := c.markCheckpointSessionAttempted(
 					ctx, landing, staged,
@@ -534,12 +537,6 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 				continue
 			}
 			return err
-		}
-		// Quarantine removes the dependency, so retries only see a missing file.
-		if outcome.state == importClosureInvalid {
-			staged.QuarantineReason = outcome.reason
-		} else if outcome.state == importClosureDeferred && staged.QuarantineReason != "" {
-			outcome.reason = staged.QuarantineReason
 		}
 		if outcome.reason != "" {
 			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, outcome.reason})

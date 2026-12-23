@@ -3223,10 +3223,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE artifact_checkpoint_stages ADD COLUMN decoder_version INTEGER NOT NULL DEFAULT 1",
 		},
 		{
-			"artifact_checkpoint_stage_sessions", "quarantine_reason",
-			"ALTER TABLE artifact_checkpoint_stage_sessions ADD COLUMN quarantine_reason TEXT NOT NULL DEFAULT ''",
-		},
-		{
 			"artifact_checkpoint_stage_sessions", "satisfied",
 			"ALTER TABLE artifact_checkpoint_stage_sessions ADD COLUMN satisfied INTEGER NOT NULL DEFAULT 0",
 		},

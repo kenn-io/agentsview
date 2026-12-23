@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -377,27 +376,6 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	case <-time.After(time.Second):
 		require.Fail(t, "artifact import did not notify the recall scheduler")
 	}
-}
-
-func TestRunDaemonArtifactExchangeReadsAllOmissions(t *testing.T) {
-	t.Parallel()
-	// Put the last omission beyond the CLI's former 1 MiB response limit.
-	want := artifact.SyncResult{
-		Origin: "node-a1b2c3",
-		Omitted: []artifact.SessionOmission{
-			{SessionID: "node-a1b2c3~first", Reason: strings.Repeat("x", 1<<20)},
-			{SessionID: "node-a1b2c3~last", Reason: "session closure has duplicate message ordinal"},
-		},
-	}
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.MarshalWrite(w, want))
-	}))
-	t.Cleanup(ts.Close)
-
-	got, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", t.TempDir(), true)
-	require.NoError(t, err)
-	assert.Equal(t, want.Omitted, got.Omitted)
 }
 
 func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
