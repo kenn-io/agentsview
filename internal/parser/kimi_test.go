@@ -321,6 +321,7 @@ func TestParseKimiSession_SessionLevelTokensEmitUsageEvent(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			lines := []string{
 				`{"type": "metadata", "protocol_version": "1.3"}`,
 				`{"timestamp": 1704067200.0, "message": {"type": "TurnBegin", "payload": {"user_input": [{"type": "text", "text": "Hello"}]}}}`,
