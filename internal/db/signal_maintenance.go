@@ -284,6 +284,18 @@ func (q signalTxQuery) SignalState(
 	return st, true, nil
 }
 
+// Match OutcomeToolResultEvent for incremental signal updates.
+const toolOutcomeStatusSQL = `COALESCE((
+    SELECT tre.status
+    FROM tool_result_events tre
+    WHERE tre.session_id = tc.session_id
+      AND tre.tool_call_message_ordinal = m.ordinal
+      AND tre.call_index = COALESCE(tc.call_index, 0)
+    ORDER BY CASE WHEN tre.source = 'wait_output' AND tre.status = 'errored' THEN 0 ELSE 1 END,
+             tre.event_index DESC, tre.id DESC
+    LIMIT 1
+), '')`
+
 func (q signalTxQuery) TrailingToolCalls(
 	ctx context.Context, n int,
 ) ([]ToolCallSignalFact, error) {
@@ -292,14 +304,7 @@ func (q signalTxQuery) TrailingToolCalls(
 		       tc.tool_name, tc.category, COALESCE(tc.input_json, ''),
 		       `+ToolCallResultContentSQL("tc", "m.ordinal")+`,
 		       COALESCE(tc.result_content_length, 0), COALESCE(tc.tool_use_id, ''),
-		       COALESCE((
-		           SELECT tre.status FROM tool_result_events tre
-		           WHERE tre.session_id = tc.session_id
-		             AND tre.tool_call_message_ordinal = m.ordinal
-		             AND tre.call_index = COALESCE(tc.call_index, 0)
-		           ORDER BY tre.event_index DESC, tre.id DESC
-		           LIMIT 1
-		       ), '')
+		       `+toolOutcomeStatusSQL+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		WHERE tc.session_id = ?
@@ -381,14 +386,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 		       tc.tool_name, tc.category, COALESCE(tc.input_json, ''),
 		       `+ToolCallResultContentSQL("tc", "m.ordinal")+`,
 		       COALESCE(tc.result_content_length, 0), COALESCE(tc.tool_use_id, ''),
-		       COALESCE((
-		           SELECT tre.status FROM tool_result_events tre
-		           WHERE tre.session_id = tc.session_id
-		             AND tre.tool_call_message_ordinal = m.ordinal
-		             AND tre.call_index = COALESCE(tc.call_index, 0)
-		           ORDER BY tre.event_index DESC, tre.id DESC
-		           LIMIT 1
-		       ), ''),
+		       `+toolOutcomeStatusSQL+`,
 		       `+eventCountSQL+`,
 		       CASE WHEN `+eventCountSQL+`=1 THEN COALESCE((SELECT tre.content FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_call_message_ordinal=m.ordinal AND tre.call_index=COALESCE(tc.call_index,0) LIMIT 1), '') ELSE '' END
 		FROM wanted

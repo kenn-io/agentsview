@@ -267,8 +267,8 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 		for callIndex, call := range message.ToolCalls {
 			db.RestoreToolCallResultContent(&call)
 			status := ""
-			if count := len(call.ResultEvents); count > 0 {
-				status = call.ResultEvents[count-1].Status
+			if outcome := db.OutcomeToolResultEvent(call.ResultEvents); outcome != nil {
+				status = outcome.Status
 			}
 			rows = append(rows, signals.ToolCallRow{
 				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,

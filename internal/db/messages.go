@@ -159,6 +159,25 @@ type ToolResultEvent struct {
 	SummaryParticipates *bool  `json:"-"`
 }
 
+// OutcomeToolResultEvent selects a wait failure even before a later notification,
+// independent of agent order. Other calls use their last event.
+func OutcomeToolResultEvent(events []ToolResultEvent) *ToolResultEvent {
+	if len(events) == 0 {
+		return nil
+	}
+	var outcome *ToolResultEvent
+	for i := range events {
+		e := &events[i]
+		if e.Source == "wait_output" && e.Status == "errored" && (outcome == nil || e.AgentID < outcome.AgentID) {
+			outcome = e
+		}
+	}
+	if outcome == nil {
+		return &events[len(events)-1]
+	}
+	return outcome
+}
+
 // ErrToolResultMetadataMissing requires reparsing a source before appending
 // results to a call whose archived events predate raw result metadata.
 var ErrToolResultMetadataMissing = errors.New("tool result raw metadata missing")

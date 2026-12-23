@@ -1201,3 +1201,73 @@ func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provi
 	require.True(tb, ok)
 	return provider
 }
+
+func TestCodexWaitOutcomeParity(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
+	const sessionID = "codex:" + uuid
+	const failed = `"a":{"errored":"review failed"}`
+	const done = `"b":{"completed":"done"}`
+	const otherFailure = `"b":{"errored":"other failure"}`
+	var baseline *db.FrictionFinding
+	for _, tc := range []struct {
+		statuses, first string
+		failures        int
+	}{
+		{failed + "," + done, "a", 1}, {done + "," + failed, "b", 1},
+		{failed + "," + otherFailure, "a", 1}, {otherFailure + "," + failed, "b", 1},
+		{`"a":{"completed":"ok"},` + done, "a", 0},
+	} {
+		transcript := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "check the change", "2024-01-01T10:00:01Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("wait_agent", "call_wait", map[string]any{"ids": []string{"a", "b"}}, "2024-01-01T10:00:02Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{`+tc.statuses+`}}`, "2024-01-01T10:00:03Z"),
+		)
+		for _, threshold := range []int64{0, 1} {
+			t.Run(fmt.Sprintf("%s/staged=%t", tc.statuses, threshold == 1), func(t *testing.T) {
+				ctx := t.Context()
+				database := openTestDB(t)
+				engine := syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+				_, err := engine.BackfillFriction(ctx)
+				require.NoError(t, err)
+				session, err := database.GetSessionFull(ctx, sessionID)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.EqualValues(t, tc.failures, session.ToolFailureSignalCount)
+				msgs, err := database.GetAllMessages(ctx, sessionID)
+				require.NoError(t, err)
+				var events []db.ToolResultEvent
+				for _, m := range msgs {
+					for _, call := range m.ToolCalls {
+						events = append(events, call.ResultEvents...)
+					}
+				}
+				require.Len(t, events, 2)
+				assert.Equal(t, tc.first, events[0].AgentID)
+				groups, err := database.FrictionErrorGroups(ctx, sessionID, 10)
+				require.NoError(t, err)
+				assert.Len(t, groups, tc.failures)
+				findings, err := database.SessionFrictionFindings(ctx, sessionID)
+				require.NoError(t, err)
+				var failures []db.FrictionFinding
+				for _, f := range findings {
+					if f.Kind == string(friction.KindError) {
+						failures = append(failures, f)
+					}
+				}
+				require.Len(t, failures, tc.failures)
+				if tc.failures == 0 {
+					return
+				}
+				got := failures[0]
+				assert.Equal(t, "review failed", got.Text)
+				require.NotNil(t, got.ErrorGroupKey)
+				if baseline == nil {
+					baseline = &got
+				}
+				assert.Equal(t, baseline.Evidence, got.Evidence)
+				assert.Equal(t, baseline.ErrorGroupKey, got.ErrorGroupKey)
+			})
+		}
+	}
+}

@@ -521,8 +521,8 @@ func TestStaleFrictionSessions(t *testing.T) {
 	require.NoError(t, d.replaceSessionFriction(ctx, "skipped", nil,
 		skipped.RulesVersion, skipped.Hash))
 
-	// Text order puts friction-v10 below friction-v3; newer rules still win.
-	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4"} {
+	// Text order puts friction-v10 below friction-v5; newer rules still win.
+	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v6"} {
 		insertSession(t, d, newer, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
 			newer, FrictionHash(nil, newer)))

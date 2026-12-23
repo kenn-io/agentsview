@@ -108,8 +108,7 @@ func frictionErrorGroupKey(agent string, sig friction.Signal, calls map[int][]db
 	}
 	text, length := call.ResultContent, call.ResultContentLength
 	var source string
-	if n := len(call.ResultEvents); n > 0 {
-		last := call.ResultEvents[n-1]
+	if last := db.OutcomeToolResultEvent(call.ResultEvents); last != nil {
 		if last.Status != "" {
 			text, length, source = last.Content, last.ContentLength, last.Source
 		} else {
@@ -192,8 +191,7 @@ func FrictionRawInput(
 				ResultContent:  tc.ResultContent,
 				Timestamp:      ts,
 			}
-			if n := len(tc.ResultEvents); n > 0 {
-				last := tc.ResultEvents[n-1]
+			if last := db.OutcomeToolResultEvent(tc.ResultEvents); last != nil {
 				c.LastEventContent = last.Content
 				c.LastEventSource = last.Source
 				c.EventStatus = last.Status
