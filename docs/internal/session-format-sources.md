@@ -7184,7 +7184,8 @@ schemas keep their existing ordering behavior.
 
 - **Format:** QwenPaw 2 saves messages in `agent.state.context` in each workspace
   `sessions/<name>.json` file. When state is absent or null, QwenPaw reads the
-  1.x `[message, marks]` pairs in `agent.memory.content`.
+  1.x `[message, marks]` pairs in `agent.memory.content`. A 1.x message can
+  store `content` as a string or an array of blocks.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/agentscope-ai/QwenPaw.git` at
   `a15a69fca73e67c17dc47326e933eaa259fa0d8d`:
@@ -7198,13 +7199,16 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/qwenpaw.go` and
   `internal/parser/qwenpaw_provider.go` read only the saved conversation window.
   Sync keeps archived messages when QwenPaw 2 compacts or clears that window.
-  It matches messages by ID and older rows by role, timestamp, text, and tool
-  call IDs. It keeps archived blocks when a message splits and retains each
-  tool call's first non-empty output. It doesn't read `history.db`.
-  Usage-only archives match older rows by role and timestamp and keep the
-  larger of the archived and incoming counts for messages and user messages.
-  AgentScope hints
-  contain a string or text and data blocks. The
+  Sync matches messages by ID. For older messages without IDs, the role,
+  timestamp, and tool call IDs must match, and the converted text must contain
+  the saved text. Conversion can add a line for an attached file. Sync uses the
+  latest text and keeps each tool call's first non-empty output. It doesn't
+  read `history.db`.
+  Usage-only archives match older rows by role and timestamp. Sync adds messages
+  newer than the archived end time to the stored totals, counting only non-system
+  user messages toward the user total. Each total is at least the count in the
+  current file.
+  AgentScope hints contain a string or text and data blocks. The
   [memory manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/memoryspace.py#L47)
   treats `loop_continuation` and `auto_continue` as synthetic user messages.
   QwenPaw uses `~/.copaw` if it exists and `~/.qwenpaw` otherwise.

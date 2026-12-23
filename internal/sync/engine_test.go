@@ -13082,7 +13082,7 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	msgs := save(`{"agent":{"memory":{"content":[
 		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],
-		[{"role":"user","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"continue"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:01","content":[{"type":"file","filename":"a.pdf","source":{"type":"url","url":"/a.pdf"}},{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"b","name":"read_file"}]},[]],
 		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"first"}]},[]],
@@ -13092,22 +13092,20 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	_, err := database.PinMessage(ctx, id, msgs[3].ID, nil)
 	require.NoError(t, err)
 	const window = `{"agent":{"state":{"context":[
-		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"continue"}]},
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"File 'a.pdf' is available at: /a.pdf"},{"type":"text","text":"continue"}]},
 		{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{}"}]},
 		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},
 		{"id":"next","role":"assistant","content":[{"type":"tool_call","id":"c","name":"read_file"}]},
-		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"second"}]},
-		{"id":"split","role":"assistant","content":[{"type":"text","text":"first part"},{"type":"tool_call","id":"d","name":"read_file"},{"type":"text","text":"last part"}]}
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"second"}]}
 	]}}}`
-	pruned := strings.Replace(window, `{"type":"text","text":"first part"},{"type":"tool_call","id":"d","name":"read_file"},`, "", 1)
-	for _, data := range []string{window, strings.Replace(pruned, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
+	for _, data := range []string{window, strings.Replace(window, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
 		msgs = save(data)
-		require.Len(t, msgs, 9)
+		require.Len(t, msgs, 8)
 		assert.Equal(t, "call", msgs[3].SourceUUID)
 	}
 	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:04","content":[{"type":"text","text":"continue"}]}]}}}`)
-	require.Len(t, msgs, 10)
-	for i, content := range []string{"continue", "", "continue", "", "done", "first", "", "second", "first part\nlast part", "continue"} {
+	require.Len(t, msgs, 9)
+	for i, content := range []string{"continue", "", "File 'a.pdf' is available at: /a.pdf\ncontinue", "", "done", "first", "", "second", "continue"} {
 		assert.Equal(t, i, msgs[i].Ordinal)
 		assert.Equal(t, content, msgs[i].Content)
 	}
@@ -13118,9 +13116,6 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
 	assert.Equal(t, "next", msgs[6].SourceUUID)
 	assert.Equal(t, "reply", msgs[7].SourceUUID)
-	assert.Equal(t, "split", msgs[8].SourceUUID)
-	require.Len(t, msgs[8].ToolCalls, 1)
-	assert.Equal(t, "d", msgs[8].ToolCalls[0].ToolUseID)
 	pins, err := database.ListPinnedMessages(ctx, id, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
@@ -13162,4 +13157,14 @@ func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, msgs, 1)
 	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(`{"agent":{"state":{"context":[
+		{"id":"again","role":"user","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"again"}]},
+		{"id":"auto","role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"created_at":"2026-05-04T10:00:03","content":[]}
+	]}}}`), 0o600))
+	e.SyncAll(ctx, nil)
+	session, err := database.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, 2, session.UserMessageCount)
 }

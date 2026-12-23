@@ -220,7 +220,9 @@ func parseQwenPawMessage(
 	}
 	var textParts []string
 	content := msg.Get("content")
-	if content.IsArray() {
+	if content.Type == gjson.String {
+		textParts = append(textParts, content.Str)
+	} else if content.IsArray() {
 		content.ForEach(func(_, block gjson.Result) bool {
 			kind := block.Get("type").Str
 			// The 1.x converter promotes tool carriers to assistant but keeps their name.
@@ -235,9 +237,6 @@ func parseQwenPawMessage(
 					textParts = append(textParts, t)
 				}
 			case "hint":
-				if !v2 {
-					return true
-				}
 				hint := block.Get("hint")
 				if hint.Type == gjson.String {
 					textParts = append(textParts, hint.Str)
@@ -258,9 +257,6 @@ func parseQwenPawMessage(
 					pm.ThinkingText += th
 				}
 			case "tool_use", "tool_call":
-				if (kind == "tool_call") != v2 {
-					return true
-				}
 				tc := ParsedToolCall{
 					ToolUseID: block.Get("id").Str,
 					ToolName:  block.Get("name").Str,

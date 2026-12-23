@@ -774,29 +774,7 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
 }
 
-// QwenPaw joins blocks with newlines. A compacted window can start
-// partway through the archived message and include new blocks.
-func joinQwenPawBlocks(old, fresh string) string {
-	if strings.HasPrefix(fresh, old) {
-		return fresh
-	}
-	if strings.HasPrefix(old, fresh) {
-		return old
-	}
-	for tail := old; tail != ""; {
-		if strings.HasPrefix(fresh, tail) {
-			return old + fresh[len(tail):]
-		}
-		_, tail, _ = strings.Cut(tail, "\n")
-	}
-	return old + "\n" + fresh
-}
-
-func restoreQwenPawBlocks(old db.Message, fresh *db.Message) {
-	fresh.Content = joinQwenPawBlocks(old.Content, fresh.Content)
-	fresh.ContentLength = len(fresh.Content)
-	fresh.ThinkingText = joinQwenPawBlocks(old.ThinkingText, fresh.ThinkingText)
-	fresh.HasThinking = fresh.ThinkingText != ""
+func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
 	calls := slices.Clone(old.ToolCalls)
 	for _, call := range fresh.ToolCalls {
 		i := slices.IndexFunc(calls, func(c db.ToolCall) bool { return c.ToolUseID == call.ToolUseID })
@@ -828,7 +806,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
 					return false
 				}
-				return usageOnly || m.Content == old.Content &&
+				return usageOnly || strings.Contains(m.Content, old.Content) &&
 					slices.EqualFunc(old.ToolCalls, m.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
 			})
 			found = at >= next
@@ -840,7 +818,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 			merged = append(merged, old)
 		} else if at >= next {
 			if !usageOnly {
-				restoreQwenPawBlocks(old, &fresh[at])
+				restoreQwenPawToolOutputs(old, &fresh[at])
 			}
 			merged = append(merged, fresh[next:at+1]...)
 			next = at + 1
@@ -860,8 +838,18 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	}
 	if usageOnly {
 		// Usage archives omit user rows, so the merged rows can't supply counts.
-		session.MessageCount = max(prior.Session.MessageCount, session.MessageCount)
-		session.UserMessageCount = max(prior.Session.UserMessageCount, session.UserMessageCount)
+		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
+		for _, m := range fresh {
+			if prior.Session.EndedAt == nil || !sessionTimeAfter(&m.Timestamp, prior.Session.EndedAt) {
+				continue
+			}
+			total++
+			if m.Role == "user" && !m.IsSystem {
+				users++
+			}
+		}
+		session.MessageCount = max(total, session.MessageCount)
+		session.UserMessageCount = max(users, session.UserMessageCount)
 		candidate.Parsed.Session.CountsAuthoritative = true
 	}
 	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {

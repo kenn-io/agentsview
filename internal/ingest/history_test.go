@@ -1281,3 +1281,23 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		})
 	}
 }
+
+func TestQwenPawReplacesMessageText(t *testing.T) {
+	t.Parallel()
+	prior := &ingest.PriorSession{Messages: []db.Message{{
+		SourceUUID: "reply", Role: "assistant", Content: "old", ThinkingText: "old thought",
+		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}},
+	}}}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "new", ContentLength: 3}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 1)
+	msg := result.Candidate.Messages[0]
+	assert.Equal(t, "new", msg.Content)
+	assert.Empty(t, msg.ThinkingText)
+	require.Len(t, msg.ToolCalls, 1)
+	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
+}
