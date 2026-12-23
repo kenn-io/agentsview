@@ -24,6 +24,9 @@ const RawCaptureMaxEntries = 4096
 
 var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
 
+// ErrRawCaptureDeferred leaves a shared-file change to the periodic audit.
+var ErrRawCaptureDeferred = errors.New("raw capture deferred to audit")
+
 // RawCaptureShape describes the physical shape a provider exposes for raw
 // capture. The zero value is unsupported.
 type RawCaptureShape uint8

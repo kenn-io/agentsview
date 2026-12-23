@@ -64,7 +64,13 @@ PRICING_SNAPSHOT_FILE := internal/pricing/snapshot/litellm_snapshot.json.gz
 # they can still override.
 SQLITE_INCLUDE_DIR := .sqlite-include
 
-export CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR) $(CGO_CFLAGS)
+# Go's build cache keys on the exact flags, so leave flags that already have
+# this prefix alone: repeating it would recompile SQLite and its importers.
+SQLITE_CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR)
+ifeq ($(findstring $(SQLITE_CGO_CFLAGS),$(CGO_CFLAGS)),)
+CGO_CFLAGS := $(strip $(SQLITE_CGO_CFLAGS) $(CGO_CFLAGS))
+endif
+export CGO_CFLAGS
 
 GOPATH_FIRST := $(shell $(GO_SHELL_PATH) go env GOPATH | cut -d: -f1)
 AIR_BIN := $(shell $(GO_SHELL_PATH) if command -v air >/dev/null 2>&1; then command -v air; \
@@ -435,11 +441,14 @@ gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons tex
 	--jsonfile gotestsum/$(1).json --packages "$(2)" --
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
-# Only internal/server contains evalingest-gated code; every other package is
-# identical under the tag and already covered by the untagged run.
+# The tag only adds one route to internal/server, so run the tests that exist
+# under it. The untagged run covers every other test in the package.
 test-evalingest: pricing-snapshot ensure-embed-dir
+	files=$$(grep -l '^//go:build evalingest$$' internal/server/*_test.go) && \
+	tests=$$(grep -ohE '^func Test[A-Za-z0-9_]+' $$files | cut -c6- | paste -sd '|' -) && \
+	test -n "$$tests" && \
 	CGO_ENABLED=1 $(call gotestsum,evalingest,./internal/server) \
-		-tags "fts5,evalingest" -count=1
+		-tags "fts5,evalingest" -run "^($$tests)\$$" -count=1
 
 # Compare db.Store read-query performance across SQLite and PostgreSQL.
 # Requires Docker because the PostgreSQL backend is started with testcontainers.
@@ -689,15 +698,18 @@ lint-tools:
 tidy: pricing-snapshot
 	go mod tidy
 
-# Clean build artifacts
-clean:
+# Keep temporary snapshots until an explicit clean.
+clean: clean-worktree
+	rm -rf tmp/
+
+.PHONY: clean-worktree
+clean-worktree: ensure-embed-dir
 	rm -f agentsview agentsv
 	rm -f $(PRICING_SNAPSHOT_FILE)
-	rm -rf internal/web/dist dist/ tmp/ $(SQLITE_INCLUDE_DIR)
-	mkdir -p internal/web/dist
-	printf '%s\n' \
-		'keep embed dir for generated frontend assets' \
-		> internal/web/dist/.keep
+	rm -f custom-gcl
+	rm -rf dist $(SQLITE_INCLUDE_DIR) .golangci-cache frontend/dist desktop/src-tauri/target
+	rm -rf frontend/node_modules desktop/node_modules docs/screenshots/node_modules docs/.venv
+	find internal/web/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
 
 docs-install:
 	cd docs && uv sync --frozen --no-dev

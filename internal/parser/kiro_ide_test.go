@@ -14,6 +14,7 @@ import (
 // a Kiro IDE execution log produce ParsedToolCalls with FilePath set
 // natively from a.Input.File.
 func TestKiroIDEFilePathNativeSet(t *testing.T) {
+	t.Parallel()
 	execID := "exec-test-001"
 	editFile := "src/server.go"
 	writeFile := "src/new.go"

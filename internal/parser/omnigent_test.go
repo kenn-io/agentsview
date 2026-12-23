@@ -415,12 +415,14 @@ func assertOmnigentParse(t *testing.T, results []ParseResult) {
 }
 
 func TestParseOmnigentDB_SplitGen(t *testing.T) {
+	t.Parallel()
 	results, err := ParseOmnigentDB(t.Context(), writeOmnigentSplitGenDB(t), "testhost")
 	require.NoError(t, err)
 	assertOmnigentParse(t, results)
 }
 
 func TestOmnigentProviderMemberParseInfersContinuationRelationship(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	writer, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -452,6 +454,7 @@ func TestOmnigentProviderMemberParseInfersContinuationRelationship(t *testing.T)
 }
 
 func TestDecodeOmnigentFunctionOutputPreservesJSONString(t *testing.T) {
+	t.Parallel()
 	const output = "{\"ok\":true}\x00\x1b"
 	messages := []ParsedMessage{{Role: RoleAssistant}}
 	decodeOmnigentItem(
@@ -469,6 +472,7 @@ func TestDecodeOmnigentFunctionOutputPreservesJSONString(t *testing.T) {
 }
 
 func TestParseOmnigentDB_SplitWorkspaceIdentity(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), omnigentDBName)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -514,6 +518,7 @@ func TestParseOmnigentDB_SplitWorkspaceIdentity(t *testing.T) {
 }
 
 func TestParseOmnigentDB_UnsupportedSchema(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), omnigentDBName)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -540,6 +545,7 @@ func TestParseOmnigentDB_UnsupportedSchema(t *testing.T) {
 // omnigent_conversation_metadata table) takes the same unsupported path as
 // any other schema this parser cannot read: a clean, nonfatal skip.
 func TestDetectOmnigentSchemaSingleTableLegacyIsUnsupported(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), omnigentDBName)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -583,6 +589,7 @@ func TestDetectOmnigentSchemaSingleTableLegacyIsUnsupported(t *testing.T) {
 }
 
 func TestDetectOmnigentSchemaPropagatesDatabaseErrors(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -596,6 +603,7 @@ func TestDetectOmnigentSchemaPropagatesDatabaseErrors(t *testing.T) {
 }
 
 func TestOmnigentProviderUnsupportedSchemaIsNonDestructive(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), omnigentDBName)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -627,6 +635,7 @@ func TestOmnigentProviderUnsupportedSchemaIsNonDestructive(t *testing.T) {
 }
 
 func TestOmnigentProviderPartialItemIndexIsNonDestructive(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	writer, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
@@ -660,6 +669,7 @@ func TestOmnigentProviderPartialItemIndexIsNonDestructive(t *testing.T) {
 }
 
 func TestOmnigentFingerprintChangesWithContent(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -748,6 +758,7 @@ func TestOmnigentChangedPathParsingIsBounded(t *testing.T) {
 }
 
 func TestOmnigentWarmDiscoveryYieldsContainer(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 100)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -772,6 +783,7 @@ func TestOmnigentWarmDiscoveryYieldsContainer(t *testing.T) {
 }
 
 func TestOmnigentColdEmptyChangedPathReconcilesAuthoritatively(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 0)
 	factory, ok := ProviderFactoryByType(AgentOmnigent)
 	require.True(t, ok)
@@ -794,6 +806,7 @@ func TestOmnigentColdEmptyChangedPathReconcilesAuthoritatively(t *testing.T) {
 }
 
 func TestOmnigentChangedPathCancellationDoesNotAdvanceFloor(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -820,6 +833,7 @@ func TestOmnigentChangedPathCancellationDoesNotAdvanceFloor(t *testing.T) {
 }
 
 func TestOmnigentContainerParseHonorsCancellationAfterStart(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -860,6 +874,7 @@ func TestOmnigentContainerParseHonorsCancellationAfterStart(t *testing.T) {
 }
 
 func TestOmnigentWarmEventsDeferStoredHintDeletionReconciliation(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 65)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -898,6 +913,7 @@ func TestOmnigentWarmEventsDeferStoredHintDeletionReconciliation(t *testing.T) {
 }
 
 func TestOmnigentPresentStoredHintsDoNotFanOut(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 200)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -937,6 +953,7 @@ func TestOmnigentPresentStoredHintsDoNotFanOut(t *testing.T) {
 }
 
 func TestOmnigentSplitWorkspaceChangedPathClassification(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitWorkspaceCardinalityDB(t, 100)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -977,6 +994,7 @@ func TestOmnigentSplitWorkspaceChangedPathClassification(t *testing.T) {
 }
 
 func TestOmnigentSplitMetadataOnlyChangesDeferToContainerParse(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -1464,6 +1482,7 @@ func seedOmnigentBinaryIDRows(t *testing.T, db *sql.DB) {
 }
 
 func TestOmnigentBinaryIDGenerationParses(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentBinaryIDDB(t)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -1507,6 +1526,7 @@ func TestOmnigentBinaryIDGenerationParses(t *testing.T) {
 }
 
 func TestOmnigentMetaMessageIsHiddenButChangesFingerprint(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
 	before, err := ParseOmnigentDB(t.Context(), path, "host")
 	require.NoError(t, err)
@@ -1550,6 +1570,7 @@ func TestOmnigentMetaMessageIsHiddenButChangesFingerprint(t *testing.T) {
 }
 
 func TestOmnigentBinaryIDChangedPathScanAndTombstones(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentBinaryIDDB(t)
 	conn, err := openOmnigentDB(path)
 	require.NoError(t, err)
@@ -1643,6 +1664,7 @@ func TestOmnigentUsageEventsTrackCostPresence(t *testing.T) {
 }
 
 func TestOmnigentUsageEventsAllocateAggregateCostAcrossModels(t *testing.T) {
+	t.Parallel()
 	events := omnigentUsageEvents(
 		"omnigent:s1",
 		"fallback",
@@ -1668,6 +1690,7 @@ func TestOmnigentUsageEventsAllocateAggregateCostAcrossModels(t *testing.T) {
 }
 
 func TestOmnigentUsageEventsAllocateAggregateRemainder(t *testing.T) {
+	t.Parallel()
 	events := omnigentUsageEvents(
 		"omnigent:s1",
 		"fallback",
@@ -1694,6 +1717,7 @@ func TestOmnigentUsageEventsAllocateAggregateRemainder(t *testing.T) {
 }
 
 func TestOmnigentShmEventDoesNotResolveToContainer(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentBinaryIDDB(t)
 	root := filepath.Dir(path)
 
@@ -1717,6 +1741,7 @@ func omnigentMetaByID(metas []omnigentMeta, id string) omnigentMeta {
 }
 
 func TestDecodeOmnigentCompressed(t *testing.T) {
+	t.Parallel()
 	// Legacy unframed plaintext passes through.
 	got, err := decodeOmnigentCompressed([]byte(`{"a":1}`))
 	require.NoError(t, err)
@@ -1744,6 +1769,7 @@ func TestDecodeOmnigentCompressed(t *testing.T) {
 }
 
 func TestParseOmnigentDB_SourceGenerated(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("OMNIGENT_SOURCE_DB")
 	if path == "" {
 		t.Skip("set OMNIGENT_SOURCE_DB to an Omnigent benchmark-seeded chat.db")

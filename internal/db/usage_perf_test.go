@@ -349,6 +349,7 @@ func TestDumpSidebarJSONRejectsDBAndSidecars(t *testing.T) {
 }
 
 func TestDumpSidebarJSONDoesNotClobberExistingFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
 	outPath := filepath.Join(dir, "sidebar.json")
@@ -364,6 +365,7 @@ func TestDumpSidebarJSONDoesNotClobberExistingFile(t *testing.T) {
 }
 
 func TestDumpSidebarJSONCreatesNewFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
 	outPath := filepath.Join(dir, "sidebar.json")

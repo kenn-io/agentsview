@@ -37,7 +37,7 @@ type SessionsBackend interface {
 	Dialect() db.QueryDialect
 	SessionColumns(bool) string
 	// ScanSessions reports terminal rows.Err().
-	ScanSessions(*sql.Rows, bool) ([]db.Session, error)
+	ScanSessions(*sql.Rows, bool, bool) ([]db.Session, error)
 	EncodeCursor(db.SessionCursor) string
 	DecodeCursor(string) (db.SessionCursor, error)
 	SidebarSQL(db.SessionFilter, db.QueryDialect) (string, []any)
@@ -99,6 +99,7 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 		cursorWhere += " AND " + pageBuilder.CursorPredicate(rs, f, vals, cur.ID)
 	}
 	columns := s.backend.SessionColumns(f.IncludeSource)
+	columns, activity := dialect.SessionPageColumns(columns, rs)
 	query := "SELECT " + columns +
 		" FROM sessions WHERE " + cursorWhere + " " +
 		pageBuilder.OrderByClause(rs, f) + " " +
@@ -109,7 +110,7 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 		return db.SessionPage{}, fmt.Errorf("querying %s sessions: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	sessions, err := s.backend.ScanSessions(rows, f.IncludeSource)
+	sessions, err := s.backend.ScanSessions(rows, f.IncludeSource, activity)
 	if err != nil {
 		return db.SessionPage{}, err
 	}
@@ -192,7 +193,7 @@ func (s Sessions) ListTrashedSessions(ctx context.Context) ([]db.Session, error)
 		return nil, fmt.Errorf("listing %s trash: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	return s.backend.ScanSessions(rows, false)
+	return s.backend.ScanSessions(rows, false, false)
 }
 
 func (s Sessions) GetChildSessions(ctx context.Context, parentID string) ([]db.Session, error) {
@@ -202,7 +203,7 @@ func (s Sessions) GetChildSessions(ctx context.Context, parentID string) ([]db.S
 		return nil, fmt.Errorf("querying %s child sessions: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	return s.backend.ScanSessions(rows, false)
+	return s.backend.ScanSessions(rows, false, false)
 }
 
 type sessionVersionRow struct {

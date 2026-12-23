@@ -1221,3 +1221,28 @@ func TestGetToolCalls_ResumedCursorFitsLargerPages(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactToolInputRepositorySecretContext(t *testing.T) {
+	const repo = "octo-org-20261207/sample-service"
+	for _, text := range []string{`{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`, `{"password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, `{"password":"{\"remote\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}"}`} {
+		got, partial := redactToolInput(text, 1000)
+		assert.False(t, partial)
+		assert.NotContains(t, got, repo)
+	}
+	for _, text := range []string{`{"repository":"octo-org-20261207/sample-service"}`, `{"remote":"git@example.invalid:octo-org-20261207/sample-service.git"}`} {
+		got, partial := redactToolInput(text, 1000)
+		assert.False(t, partial)
+		assert.Contains(t, got, repo)
+	}
+}
+
+func TestGetToolCalls_MasksRepositoryInPassword(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "repo-secret", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg("repo-secret", 0, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: `{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`}))
+	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "repo-secret", MaxInputChars: 10000})
+	require.NoError(t, err)
+	require.Len(t, out.ToolCalls, 1)
+	require.NotNil(t, out.ToolCalls[0].Input)
+	assert.NotContains(t, *out.ToolCalls[0].Input, "octo-org-20261207/sample-service")
+}

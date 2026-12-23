@@ -356,6 +356,7 @@ func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageCodexFirstUserAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	path := filepath.Join(root, "rollout-"+id+".jsonl")

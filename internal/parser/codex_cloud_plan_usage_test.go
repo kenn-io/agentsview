@@ -48,6 +48,7 @@ func ccNewerUsage() ParsedPlanUsage {
 }
 
 func TestPlanUsageNewestRowWins(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowOlder),
@@ -60,6 +61,7 @@ func TestPlanUsageNewestRowWins(t *testing.T) {
 }
 
 func TestPlanUsageRowWithoutFiveHourLimit(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowOlder),
@@ -112,6 +114,7 @@ func TestStaleOutcomeAfterRow(t *testing.T) {
 // outcome below carries an earlier time than the row's data_as_of but was
 // written after it.
 func TestOutcomeOrderedByPositionNotTime(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowNewer),
@@ -124,6 +127,7 @@ func TestOutcomeOrderedByPositionNotTime(t *testing.T) {
 }
 
 func TestCountedUnderClearsValues(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowNewer),
@@ -138,6 +142,7 @@ func TestCountedUnderClearsValues(t *testing.T) {
 }
 
 func TestCountedUnderOlderThanRowIsDropped(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccOutcome(mirror.OutcomeCountedUnder, "2026-10-01T08:00:00Z", "thread-root"),

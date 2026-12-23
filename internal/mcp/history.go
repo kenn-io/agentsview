@@ -7,11 +7,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -418,41 +416,7 @@ func decodeToolResultCursor(raw string) (toolResultCursor, error) {
 // and when decoding fails partway it keeps only the checked prefix; both
 // report partial. Input that is not JSON at all is masked as plain text.
 func redactToolInput(raw string, maxChars int) (string, bool) {
-	bound := utf8.UTFMax*maxChars + redactSlackChars
-	dec := jsontext.NewDecoder(strings.NewReader(raw),
-		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	var out strings.Builder
-	copied, checked := 0, 0
-	for checked <= bound {
-		tok, err := dec.ReadToken()
-		if errors.Is(err, io.EOF) {
-			out.WriteString(raw[copied:])
-			return out.String(), false
-		}
-		if err != nil {
-			if checked == 0 {
-				// Scan all of it: a cut could split a key's markers.
-				return secrets.Redact(raw), false
-			}
-			break
-		}
-		end := int(dec.InputOffset())
-		if tok.Kind() == '"' {
-			value := tok.String()
-			if masked := secrets.RedactJSONString(value); masked != value {
-				// Delimiters and whitespace hold no quote, so the token's
-				// own opening quote is the first one after checked.
-				start := checked + strings.IndexByte(raw[checked:end], '"')
-				out.WriteString(raw[copied:start])
-				quoted, _ := jsontext.AppendQuote(nil, masked)
-				out.Write(quoted)
-				copied = end
-			}
-		}
-		checked = end
-	}
-	out.WriteString(raw[copied:checked])
-	return out.String(), true
+	return secrets.RedactJSONPrefix(raw, utf8.UTFMax*maxChars+redactSlackChars)
 }
 
 // --- get_recent_edits and get_recent_reads ---

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
+	t.Parallel()
 	seed := codexCursorState{
 		model:                      "gpt-5.6-luna",
 		serviceTierProviderID:      "openai-priority",
@@ -47,6 +48,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 }
 
 func TestCodexCursorStateCheckpointRejectsBadPayloads(t *testing.T) {
+	t.Parallel()
 	var state codexCursorState
 
 	// Wrong version.
@@ -68,6 +70,7 @@ func TestCodexCursorStateCheckpointRejectsBadPayloads(t *testing.T) {
 }
 
 func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c122a01"
 		callID = "call_checkpoint"
@@ -144,6 +147,7 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 // equal the hash of the trailing window, so checkpoint persistence never
 // needs a second source read.
 func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a02"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -214,6 +218,7 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 }
 
 func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c122d01"
 		callID = "reused-call"
@@ -333,6 +338,7 @@ func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
 }
 
 func TestCodexSeedlessAppendWithUnresolvedCallOverflow(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a10"
 	lines := []string{
 		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),

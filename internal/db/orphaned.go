@@ -1697,211 +1697,8 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 
-	// Copy pinned messages (table may not exist in older DBs).
-	// Auto-increment message IDs differ between DBs, so old
-	// message_id must be re-resolved against the fresh rows.
-	// Prefer the source_uuid natural key: a re-parse can insert or
-	// drop rows (e.g. the v88 IDE-envelope split), shifting ordinals
-	// so that the old (session_id, ordinal) key lands on an unrelated
-	// row. The uuid must be unique on BOTH sides: a duplicate in the
-	// old DB means the uuid does not identify which message the pin
-	// was on, so transferring it to a lone same-uuid survivor could
-	// misattach a pin whose real target was removed by the re-parse.
-	// Duplicated uuids fall back to the pin's occurrence rank inside
-	// its (uuid, role, content) group, requiring the group to keep its
-	// size on both sides: rank follows the pinned occurrence across
-	// ordinal shifts, while a changed group size means the rank no
-	// longer identifies an occurrence. Legacy pins whose source row
-	// has no source_uuid fall back the same way over the visible
-	// (role, content) group. A nonempty uuid with no safe
-	// match means the pinned message is gone: the pin is dropped rather
-	// than silently attached to whatever now occupies its ordinal.
-	if oldDBHasTable(ctx, tx, "pinned_messages") {
-		hasSourceUUID := oldDBHasColumn(
-			ctx, tx, "messages", "source_uuid",
-		)
-		if hasSourceUUID {
-			// Visit saved pins before their source messages. With populated
-			// archive statistics, SQLite can otherwise check UUID uniqueness
-			// for every unpinned message, even when there are no pins.
-			if _, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO main.pinned_messages
-					(session_id, message_id, ordinal, note, created_at)
-				SELECT
-					new_m.session_id, new_m.id, new_m.ordinal,
-					op.note, op.created_at
-				FROM old_db.pinned_messages op
-				CROSS JOIN old_db.messages old_m
-					ON old_m.id = op.message_id
-				LEFT JOIN _codex_page_metadata mapped
-					ON mapped.source_id = old_m.session_id
-				JOIN main.messages new_m
-					ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
-					AND new_m.source_uuid = old_m.source_uuid
-				WHERE old_m.source_uuid != ''
-				AND (
-					SELECT COUNT(*) FROM main.messages x
-					WHERE x.session_id = new_m.session_id
-					AND x.source_uuid = old_m.source_uuid
-				) = 1
-				AND (
-					SELECT COUNT(*) FROM old_db.messages y
-					WHERE y.session_id = old_m.session_id
-					AND y.source_uuid = old_m.source_uuid
-				) = 1`); err != nil {
-				return fmt.Errorf(
-					"copying pinned messages by source uuid: %w", err,
-				)
-			}
-		}
-		// Rank fallback for duplicated uuids: identical (uuid, role,
-		// content) rows are distinguishable only by position, so a pin
-		// transfers to the row holding the same occurrence rank inside
-		// its identity group, provided the group kept its size on both
-		// sides. Rank, unlike the old ordinal, follows the pinned
-		// occurrence across shifts caused by rows inserted before the
-		// group; a changed group size means the rank no longer
-		// identifies an occurrence and the pin is dropped. When the
-		// uuid was unique the source_uuid pass already restored the
-		// same row and INSERT OR IGNORE dedupes.
-		if hasSourceUUID {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO main.pinned_messages
-					(session_id, message_id, ordinal, note, created_at)
-				SELECT
-					new_m.session_id, new_m.id, new_m.ordinal,
-					op.note, op.created_at
-				FROM old_db.pinned_messages op
-				JOIN old_db.messages old_m
-					ON old_m.id = op.message_id
-				LEFT JOIN _codex_page_metadata mapped
-					ON mapped.source_id = old_m.session_id
-				JOIN main.messages new_m
-					ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
-					AND new_m.source_uuid = old_m.source_uuid
-					AND new_m.role = old_m.role
-					AND new_m.content = old_m.content
-				WHERE old_m.source_uuid != ''
-				AND (
-					SELECT COUNT(*) FROM old_db.messages y
-					WHERE y.session_id = old_m.session_id
-					AND y.source_uuid = old_m.source_uuid
-					AND y.role = old_m.role
-					AND y.content = old_m.content
-				) = (
-					SELECT COUNT(*) FROM main.messages x
-					WHERE x.session_id = new_m.session_id
-					AND x.source_uuid = old_m.source_uuid
-					AND x.role = old_m.role
-					AND x.content = old_m.content
-				)
-				AND (
-					SELECT COUNT(*) FROM old_db.messages y2
-					WHERE y2.session_id = old_m.session_id
-					AND y2.source_uuid = old_m.source_uuid
-					AND y2.role = old_m.role
-					AND y2.content = old_m.content
-					AND y2.ordinal <= old_m.ordinal
-				) = (
-					SELECT COUNT(*) FROM main.messages x2
-					WHERE x2.session_id = new_m.session_id
-					AND x2.source_uuid = old_m.source_uuid
-					AND x2.role = old_m.role
-					AND x2.content = old_m.content
-					AND x2.ordinal <= new_m.ordinal
-				)`); err != nil {
-				return fmt.Errorf(
-					"copying duplicated-uuid pinned messages: %w", err,
-				)
-			}
-		}
-		// Rank fallback for legacy pins without a uuid, mirroring
-		// restoreLegacyPinByRankTx: the pin transfers to the visible
-		// row holding its role, content, and occurrence rank within
-		// the visible (role, content) group, provided the group kept
-		// its size on both sides. Rank follows the pinned occurrence
-		// across shifts from rows the re-parse inserted (e.g. hidden
-		// IDE-envelope rows); a changed group size means the rank no
-		// longer identifies an occurrence and the pin is dropped. A
-		// legacy row may gain a provider uuid in the fresh DB while
-		// retaining this fallback identity. Old archives may predate
-		// the is_system column; without it every old row counts as
-		// visible.
-		legacyOnly := ""
-		if hasSourceUUID {
-			legacyOnly = `
-			AND (old_m.source_uuid IS NULL
-				OR old_m.source_uuid = '')`
-		}
-		oldMVisible, oldYVisible, oldY2Visible := "", "", ""
-		hasIsSystem := oldDBHasColumn(ctx, tx, "messages", "is_system")
-		if hasIsSystem {
-			oldMVisible = `
-			AND old_m.is_system = 0`
-			oldYVisible = `
-				AND y.is_system = 0`
-			oldY2Visible = `
-				AND y2.is_system = 0`
-		}
-		if hasSourceUUID && hasIsSystem {
-			if err := copyLegacyVSCodePinsTx(ctx, tx); err != nil {
-				return err
-			}
-			// These pins use the same conversion and fallback as local replacement.
-			legacyOnly += ` AND NOT EXISTS (
-                SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
-                WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
-                  AND new_s.agent = old_s.agent)`
-			if err := copyLegacyPromptImagePinsTx(ctx, tx); err != nil {
-				return err
-			}
-			legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasPromptImages + `)`
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO main.pinned_messages
-				(session_id, message_id, ordinal, note, created_at)
-			SELECT
-				new_m.session_id, new_m.id, new_m.ordinal,
-				op.note, op.created_at
-			FROM old_db.pinned_messages op
-			JOIN old_db.messages old_m
-				ON old_m.id = op.message_id
-			LEFT JOIN _codex_page_metadata mapped
-				ON mapped.source_id = old_m.session_id
-			JOIN main.messages new_m
-				ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
-				AND new_m.role = old_m.role
-				AND new_m.content = old_m.content
-				AND new_m.is_system = 0
-			WHERE 1=1`+legacyOnly+oldMVisible+`
-			AND (
-				SELECT COUNT(*) FROM old_db.messages y
-				WHERE y.session_id = old_m.session_id
-				AND y.role = old_m.role
-				AND y.content = old_m.content`+oldYVisible+`
-			) = (
-				SELECT COUNT(*) FROM main.messages x
-				WHERE x.session_id = new_m.session_id
-				AND x.role = old_m.role
-				AND x.content = old_m.content
-				AND x.is_system = 0
-			)
-			AND (
-				SELECT COUNT(*) FROM old_db.messages y2
-				WHERE y2.session_id = old_m.session_id
-				AND y2.role = old_m.role
-				AND y2.content = old_m.content
-				AND y2.ordinal <= old_m.ordinal`+oldY2Visible+`
-			) = (
-				SELECT COUNT(*) FROM main.messages x2
-				WHERE x2.session_id = new_m.session_id
-				AND x2.role = old_m.role
-				AND x2.content = old_m.content
-				AND x2.is_system = 0
-				AND x2.ordinal <= new_m.ordinal
-			)`); err != nil {
-			return fmt.Errorf("copying pinned messages: %w", err)
-		}
+	if err := d.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
+		return err
 	}
 
 	if oldDBHasTable(ctx, tx, "cursor_usage_events") {
@@ -3535,6 +3332,219 @@ func sanitizedCopiedNullableTextLength(
 	return int64(length)
 }
 
+// copyRebuiltPinsTx carries saved pins from old_db onto the rebuilt messages.
+//
+// Copy pinned messages (table may not exist in older DBs).
+// Auto-increment message IDs differ between DBs, so old
+// message_id must be re-resolved against the fresh rows.
+// Prefer the source_uuid natural key: a re-parse can insert or
+// drop rows (e.g. the v88 IDE-envelope split), shifting ordinals
+// so that the old (session_id, ordinal) key lands on an unrelated
+// row. The uuid must be unique on BOTH sides: a duplicate in the
+// old DB means the uuid does not identify which message the pin
+// was on, so transferring it to a lone same-uuid survivor could
+// misattach a pin whose real target was removed by the re-parse.
+// Duplicated uuids fall back to the pin's occurrence rank inside
+// its (uuid, role, content) group, requiring the group to keep its
+// size on both sides: rank follows the pinned occurrence across
+// ordinal shifts, while a changed group size means the rank no
+// longer identifies an occurrence. Legacy pins whose source row
+// has no source_uuid fall back the same way over the visible
+// (role, content) group. A nonempty uuid with no safe
+// match means the pinned message is gone: the pin is dropped rather
+// than silently attached to whatever now occupies its ordinal.
+func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
+	if !oldDBHasTable(ctx, tx, "pinned_messages") {
+		return nil
+	}
+	hasSourceUUID := oldDBHasColumn(
+		ctx, tx, "messages", "source_uuid",
+	)
+	if hasSourceUUID {
+		// Visit saved pins before their source messages. With populated
+		// archive statistics, SQLite can otherwise check UUID uniqueness
+		// for every unpinned message, even when there are no pins.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO main.pinned_messages
+				(session_id, message_id, ordinal, note, created_at)
+			SELECT
+				new_m.session_id, new_m.id, new_m.ordinal,
+				op.note, op.created_at
+			FROM old_db.pinned_messages op
+			CROSS JOIN old_db.messages old_m
+				ON old_m.id = op.message_id
+			LEFT JOIN _codex_page_metadata mapped
+				ON mapped.source_id = old_m.session_id
+			JOIN main.messages new_m
+				ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
+				AND new_m.source_uuid = old_m.source_uuid
+			WHERE old_m.source_uuid != ''
+			AND (
+				SELECT COUNT(*) FROM main.messages x
+				WHERE x.session_id = new_m.session_id
+				AND x.source_uuid = old_m.source_uuid
+			) = 1
+			AND (
+				SELECT COUNT(*) FROM old_db.messages y
+				WHERE y.session_id = old_m.session_id
+				AND y.source_uuid = old_m.source_uuid
+			) = 1`); err != nil {
+			return fmt.Errorf(
+				"copying pinned messages by source uuid: %w", err,
+			)
+		}
+	}
+	// Rank fallback for duplicated uuids: identical (uuid, role,
+	// content) rows are distinguishable only by position, so a pin
+	// transfers to the row holding the same occurrence rank inside
+	// its identity group, provided the group kept its size on both
+	// sides. Rank, unlike the old ordinal, follows the pinned
+	// occurrence across shifts caused by rows inserted before the
+	// group; a changed group size means the rank no longer
+	// identifies an occurrence and the pin is dropped. When the
+	// uuid was unique the source_uuid pass already restored the
+	// same row and INSERT OR IGNORE dedupes.
+	if hasSourceUUID {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO main.pinned_messages
+				(session_id, message_id, ordinal, note, created_at)
+			SELECT
+				new_m.session_id, new_m.id, new_m.ordinal,
+				op.note, op.created_at
+			FROM old_db.pinned_messages op
+			JOIN old_db.messages old_m
+				ON old_m.id = op.message_id
+			LEFT JOIN _codex_page_metadata mapped
+				ON mapped.source_id = old_m.session_id
+			JOIN main.messages new_m
+				ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
+				AND new_m.source_uuid = old_m.source_uuid
+				AND new_m.role = old_m.role
+				AND new_m.content = old_m.content
+			WHERE old_m.source_uuid != ''
+			AND (
+				SELECT COUNT(*) FROM old_db.messages y
+				WHERE y.session_id = old_m.session_id
+				AND y.source_uuid = old_m.source_uuid
+				AND y.role = old_m.role
+				AND y.content = old_m.content
+			) = (
+				SELECT COUNT(*) FROM main.messages x
+				WHERE x.session_id = new_m.session_id
+				AND x.source_uuid = old_m.source_uuid
+				AND x.role = old_m.role
+				AND x.content = old_m.content
+			)
+			AND (
+				SELECT COUNT(*) FROM old_db.messages y2
+				WHERE y2.session_id = old_m.session_id
+				AND y2.source_uuid = old_m.source_uuid
+				AND y2.role = old_m.role
+				AND y2.content = old_m.content
+				AND y2.ordinal <= old_m.ordinal
+			) = (
+				SELECT COUNT(*) FROM main.messages x2
+				WHERE x2.session_id = new_m.session_id
+				AND x2.source_uuid = old_m.source_uuid
+				AND x2.role = old_m.role
+				AND x2.content = old_m.content
+				AND x2.ordinal <= new_m.ordinal
+			)`); err != nil {
+			return fmt.Errorf(
+				"copying duplicated-uuid pinned messages: %w", err,
+			)
+		}
+	}
+	// Rank fallback for legacy pins without a uuid, mirroring
+	// restoreLegacyPinByRankTx: the pin transfers to the visible
+	// row holding its role, content, and occurrence rank within
+	// the visible (role, content) group, provided the group kept
+	// its size on both sides. Rank follows the pinned occurrence
+	// across shifts from rows the re-parse inserted (e.g. hidden
+	// IDE-envelope rows); a changed group size means the rank no
+	// longer identifies an occurrence and the pin is dropped. A
+	// legacy row may gain a provider uuid in the fresh DB while
+	// retaining this fallback identity. Old archives may predate
+	// the is_system column; without it every old row counts as
+	// visible.
+	legacyOnly := ""
+	if hasSourceUUID {
+		legacyOnly = `
+		AND (old_m.source_uuid IS NULL
+			OR old_m.source_uuid = '')`
+	}
+	oldMVisible, oldYVisible, oldY2Visible := "", "", ""
+	hasIsSystem := oldDBHasColumn(ctx, tx, "messages", "is_system")
+	if hasIsSystem {
+		oldMVisible = `
+		AND old_m.is_system = 0`
+		oldYVisible = `
+			AND y.is_system = 0`
+		oldY2Visible = `
+			AND y2.is_system = 0`
+	}
+	if hasSourceUUID && hasIsSystem {
+		if err := copyLegacyVSCodePinsTx(ctx, tx); err != nil {
+			return err
+		}
+		// These pins use the same conversion and fallback as local replacement.
+		legacyOnly += ` AND NOT EXISTS (
+                SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
+                WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
+                  AND new_s.agent = old_s.agent)`
+		if err := copyLegacyAttachmentPinsTx(ctx, tx); err != nil {
+			return err
+		}
+		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO main.pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT
+			new_m.session_id, new_m.id, new_m.ordinal,
+			op.note, op.created_at
+		FROM old_db.pinned_messages op
+		JOIN old_db.messages old_m
+			ON old_m.id = op.message_id
+		LEFT JOIN _codex_page_metadata mapped
+			ON mapped.source_id = old_m.session_id
+		JOIN main.messages new_m
+			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
+			AND new_m.role = old_m.role
+			AND new_m.content = old_m.content
+			AND new_m.is_system = 0
+		WHERE 1=1`+legacyOnly+oldMVisible+`
+		AND (
+			SELECT COUNT(*) FROM old_db.messages y
+			WHERE y.session_id = old_m.session_id
+			AND y.role = old_m.role
+			AND y.content = old_m.content`+oldYVisible+`
+		) = (
+			SELECT COUNT(*) FROM main.messages x
+			WHERE x.session_id = new_m.session_id
+			AND x.role = old_m.role
+			AND x.content = old_m.content
+			AND x.is_system = 0
+		)
+		AND (
+			SELECT COUNT(*) FROM old_db.messages y2
+			WHERE y2.session_id = old_m.session_id
+			AND y2.role = old_m.role
+			AND y2.content = old_m.content
+			AND y2.ordinal <= old_m.ordinal`+oldY2Visible+`
+		) = (
+			SELECT COUNT(*) FROM main.messages x2
+			WHERE x2.session_id = new_m.session_id
+			AND x2.role = old_m.role
+			AND x2.content = old_m.content
+			AND x2.is_system = 0
+			AND x2.ordinal <= new_m.ordinal
+		)`); err != nil {
+		return fmt.Errorf("copying pinned messages: %w", err)
+	}
+	return d.trashLostAiderPinsTx(ctx, tx, sourcePath)
+}
+
 func copyPinnedMessagesForIDs(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -3813,36 +3823,38 @@ func excludeLegacyCodexPagesByFileName(ctx context.Context, conn *sql.Conn) erro
 	return nil
 }
 
-const rebuiltSessionHasPromptImages = `EXISTS (
+const rebuiltSessionHasAttachments = `EXISTS (
 	SELECT 1 FROM main.messages prompt
 	WHERE prompt.session_id = COALESCE(mapped.target_id, old_m.session_id)
-		AND prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content)
+		AND ((prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content))
+			OR (prompt.role = 'tool' AND prompt.source_subtype = 'tool_result'
+				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = prompt.session_id AND s.agent IN ('gemini', 'qwen', 'codex'))))
 )`
 
 // Use the same exact-content and attachment-aware rank checks as a scoped
-// reparse when a rebuilt transcript contains prompt images.
-func copyLegacyPromptImagePinsTx(ctx context.Context, tx *sql.Tx) error {
+// reparse when a rebuilt transcript contains prompt images or files.
+func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT old_m.session_id, COALESCE(mapped.target_id, old_m.session_id)
 		FROM old_db.pinned_messages p
 		JOIN old_db.messages old_m ON old_m.id = p.message_id
 		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old_m.session_id
 		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user' AND old_m.is_system = 0
-			AND `+rebuiltSessionHasPromptImages)
+			AND `+rebuiltSessionHasAttachments)
 	if err != nil {
-		return fmt.Errorf("listing legacy image prompt pin sessions: %w", err)
+		return fmt.Errorf("listing legacy attachment pin sessions: %w", err)
 	}
 	defer rows.Close()
 	var sessions [][2]string
 	for rows.Next() {
 		var pair [2]string
 		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-			return fmt.Errorf("scanning legacy image prompt pin sessions: %w", err)
+			return fmt.Errorf("scanning legacy attachment pin sessions: %w", err)
 		}
 		sessions = append(sessions, pair)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterating legacy image prompt pin sessions: %w", err)
+		return fmt.Errorf("iterating legacy attachment pin sessions: %w", err)
 	}
 	for _, pair := range sessions {
 		pins, err := savePinsFromSchemaTx(tx, "old_db", pair[0], math.MinInt)

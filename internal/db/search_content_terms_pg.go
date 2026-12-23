@@ -23,7 +23,7 @@ func BuildTermsSearchSQLPG(f ContentSearchFilter, terms []string, dialect QueryD
 	// A top-level session can contribute to both passes. A child session
 	// only contributes to the subordinate pass, including its main branch.
 	sub := SubordinateSessionSQL("s")
-	member := "m.role IN ('user','assistant') AND NOT m.is_system AND " +
+	member := "(m.role IN ('user','assistant') OR (m.role = 'tool' AND m.source_subtype = 'tool_result')) AND NOT m.is_system AND " +
 		PostgresSystemPrefixSQL("m.content", "m.role")
 	query := `
 		WITH page AS MATERIALIZED (

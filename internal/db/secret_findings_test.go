@@ -11,6 +11,7 @@ import (
 )
 
 func TestReplaceSessionSecretFindings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	findings := []SecretFinding{
@@ -50,6 +51,7 @@ func TestReplaceSessionSecretFindings(t *testing.T) {
 // must be re-scanned by `secrets scan --backfill`, which skips sessions already
 // at the current rules version.
 func TestReplaceSessionMessagesResetsSecretState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj")
@@ -118,6 +120,7 @@ func TestReplaceSessionMessagesPreservesSecretStateWhenTranscriptIsUnchanged(
 }
 
 func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -181,6 +184,7 @@ func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
 }
 
 func TestListSecretFindings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "alpha", func(s *Session) { s.Agent = "claude" })
 	insertSession(t, d, "s2", "beta", func(s *Session) { s.Agent = "codex" })
@@ -224,6 +228,7 @@ func TestListSecretFindings(t *testing.T) {
 // every finding is seen exactly once (no OFFSET drop/duplicate at the page
 // boundary) and NextCursor advances then stops.
 func TestListSecretFindingsPagination(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })
 	var findings []SecretFinding
@@ -263,6 +268,7 @@ func TestListSecretFindingsPagination(t *testing.T) {
 // a session with an empty-string started_at must filter on created_at rather
 // than being silently dropped (date(”) is NULL).
 func TestListSecretFindingsDateFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "dated", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -302,6 +308,7 @@ func TestListSecretFindingsDateFilter(t *testing.T) {
 // reset secret_leak_count/secrets_rules_version or drop findings: the
 // secret columns are owned solely by the findings replacement path.
 func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj")
@@ -380,6 +387,7 @@ func TestSecretScanCandidates(t *testing.T) {
 }
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"never", "inline", "current", "other"} {
 		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
@@ -413,6 +421,7 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 }
 
 func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// A database created before this index must gain it on the next writable open.
@@ -454,6 +463,7 @@ func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
 }
 
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
 	insertSession(t, d, "bot", "proj", func(s *Session) {
@@ -557,6 +567,7 @@ func TestSecretFindingSource(t *testing.T) {
 // tool_call INSERT, SQLite may assign new ids in an arbitrary order, causing
 // call_index=1 to resolve to the wrong tool call.
 func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 

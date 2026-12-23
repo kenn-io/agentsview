@@ -72,10 +72,6 @@ func (p *gptmeProvider) parseSession(
 		}
 
 		switch role {
-		case "system":
-			// System messages are tool/context injections; skip them.
-			continue
-
 		case "user":
 			content := strings.TrimSpace(gjson.Get(line, "content").Str)
 			if content == "" {
@@ -120,12 +116,11 @@ func (p *gptmeProvider) parseSession(
 			messages = append(messages, pm)
 			ordinal++
 
-		case "tool":
-			// gptme emits tool output as standalone transcript lines, but
-			// the format does not expose a stable tool-call ID we can use
-			// for ToolResults pairing. Keep the output visible by storing
-			// it as assistant transcript content instead of hiding it as
-			// a synthetic system/user message.
+		case "system":
+			// gptme uses system messages for both injected context and tool output.
+			if gjson.Get(line, "pinned").Bool() || gjson.Get(line, "hide").Bool() || gjson.Get(line, "ui_only").Bool() {
+				continue
+			}
 			content := strings.TrimSpace(gjson.Get(line, "content").Str)
 			if content == "" {
 				continue
@@ -134,6 +129,7 @@ func (p *gptmeProvider) parseSession(
 				Ordinal:       ordinal,
 				Role:          RoleAssistant,
 				SourceSubtype: SourceSubtypeToolResult,
+				Model:         currentModel,
 				Content:       content,
 				Timestamp:     ts,
 				ContentLength: len(content),

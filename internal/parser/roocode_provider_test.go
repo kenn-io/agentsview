@@ -14,6 +14,7 @@ import (
 // the tasks-directory enumeration: an unreadable task directory must
 // propagate, not be silently skipped as if its session were deleted.
 func TestRooCodeDiscoveryUnreadableTaskDirFails(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory-permission read failures are not portable to Windows")
 	}
@@ -71,6 +72,7 @@ func rooCodeDiscoverPaths(t *testing.T, provider Provider) ([]string, error) {
 // empty and the engine tombstoned every baselined RooCode session under it.
 // Traversal failures must propagate so the failed scope stays incomplete.
 func TestRooCodeDiscoveryUnreadableTasksDirFails(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory-permission read failures are not portable to Windows")
 	}
@@ -111,6 +113,7 @@ func TestRooCodeDiscoveryUnreadableTasksDirFails(t *testing.T) {
 // A root without a tasks directory is a legitimately empty scope, not a
 // failure: discovery completes with no sources and no error.
 func TestRooCodeDiscoveryMissingTasksDirIsEmptyComplete(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentRooCode, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
@@ -124,6 +127,7 @@ func TestRooCodeDiscoveryMissingTasksDirIsEmptyComplete(t *testing.T) {
 // Discovery skips non-directory entries, underscore-prefixed metadata
 // directories, and task directories without a history_item.json.
 func TestRooCodeDiscoverySkipsNonSessionEntries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	historyPath := writeRooCodeDiscoveryTask(t, root, "task-1")
 	tasksDir := filepath.Join(root, "tasks")

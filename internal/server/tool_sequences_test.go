@@ -61,6 +61,7 @@ type sessionToolSequenceCall struct {
 }
 
 func TestHandleToolSequences_Example(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "tool-sequences-example"
 	dbtest.SeedToolSequencesExample(t, te.db, sessionID)
@@ -108,6 +109,7 @@ func TestHandleToolSequences_Example(t *testing.T) {
 }
 
 func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const id = "patch-presentation"
 	seedSequenceSession(t, te.db, id, new("clean"), nil)
@@ -126,6 +128,7 @@ func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
 }
 
 func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "repeated-sequence-start"
 	seedSequenceSession(t, te.db, sessionID, new("clean"), []db.ToolCall{
@@ -147,6 +150,7 @@ func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
 }
 
 func TestHandleToolSequences_NoSequences(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSession(t, te.db, "tool-sequences-none", "test")
 	got := fetchSessionToolSequences(t, te, "tool-sequences-none")
@@ -269,6 +273,7 @@ func TestHandleToolSequences_GeneratedClientValidation(t *testing.T) {
 }
 
 func TestHandleToolSequences_ScopeAndPresence(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "sequence-root")
 	const childID = "sequence-child"
@@ -382,6 +387,7 @@ func TestHandleToolSequences_RetainedEvidence(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "tool-sequences-read-only")
 	before, err := te.db.GetSession(t.Context(), "tool-sequences-read-only")

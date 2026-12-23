@@ -257,6 +257,9 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 		return embedlocal.Installation{}, nil
 	}
 	onBattery = func() bool { return false }
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -405,6 +408,9 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 	onBattery = func() bool { return false }
 	// An index built with another model is replaced, not reused.
 	buildTestVectorsDB(t, cfg)
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -1152,6 +1158,7 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 }
 
 func TestEmbeddingsSetupStatusReportsRecallAutoSetting(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		for _, pending := range []bool{false, true} {
 			cfg := config.Config{}

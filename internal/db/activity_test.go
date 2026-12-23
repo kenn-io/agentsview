@@ -8,6 +8,7 @@ import (
 )
 
 func TestGetSessionActivity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-activity"
 
@@ -61,6 +62,7 @@ func TestGetSessionActivity(t *testing.T) {
 }
 
 func TestGetSessionActivity_NoMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-empty"
 
@@ -72,6 +74,7 @@ func TestGetSessionActivity_NoMessages(t *testing.T) {
 }
 
 func TestGetSessionActivity_NullTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-null-ts"
 
@@ -90,6 +93,7 @@ func TestGetSessionActivity_NullTimestamps(t *testing.T) {
 }
 
 func TestGetSessionActivity_SingleMessage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-single"
 
@@ -107,6 +111,7 @@ func TestGetSessionActivity_SingleMessage(t *testing.T) {
 }
 
 func TestGetSessionActivity_MalformedTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-malformed-ts"
 
@@ -132,6 +137,7 @@ func TestGetSessionActivity_MalformedTimestamps(t *testing.T) {
 }
 
 func TestGetSessionActivity_FractionalTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sid := "test-frac-ts"
 

@@ -85,6 +85,12 @@ empty, the mirror uses `agentsview`.
 Add `compress=lz4` to compress native-protocol transfers. This setting is
 independent of the codecs ClickHouse uses to compress columns on disk.
 
+To save disk space, AgentsView sets `ZSTD(3)` on `messages.content`,
+`tool_calls.input_json`, and `tool_result_events.content`. On existing mirrors,
+the next push or writable serve keeps any explicit column codecs and sets
+`ZSTD(3)` where none was set. ClickHouse uses the new codec for new writes and
+as it merges older parts. The upgrade does not force a rewrite.
+
 The ClickHouse user needs grants on the mirror database and on three system
 tables. See [Required grants](#required-grants) before the first push.
 

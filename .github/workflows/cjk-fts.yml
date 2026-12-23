@@ -67,6 +67,12 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
+      # Match the flags of the Linux test job that saves this Go cache.
+      - name: Prepare SQLite header
+        run: |
+          make sqlite-vec-header
+          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include -DSQLITE_NO_SYNC" >> "$GITHUB_ENV"
+
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
@@ -77,10 +83,10 @@ jobs:
         env:
           AGENTSVIEW_SIMPLE_DIR: ${{ github.workspace }}/dist/agentsview-simple
           CGO_ENABLED: "1"
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --rerun-fails=2 --rerun-fails-report gotestsum/cjk-fts-reruns.txt --packages "./internal/db ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
 
       - name: Upload gotestsum cjk-fts results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/cjk-fts-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-cjk-fts-attempt-${{ github.run_attempt }}

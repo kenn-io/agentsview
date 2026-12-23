@@ -12,6 +12,7 @@ import (
 )
 
 func TestInstallationAdoptionMovesOwnedArchiveState(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const identity = "0123456789abcdef0123456789abcdef"
 	const owner = "oldhost.example"
@@ -86,6 +87,7 @@ func TestInstallationAdoptionMovesOwnedArchiveState(t *testing.T) {
 }
 
 func TestInstallationAdoptionLeavesUnownedHistoryInPlace(t *testing.T) {
+	t.Parallel()
 	const identity = "0123456789abcdef0123456789abcdef"
 	database := testDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -108,6 +110,7 @@ func TestInstallationAdoptionLeavesUnownedHistoryInPlace(t *testing.T) {
 }
 
 func TestInstallationAdoptionRollsBackConflictingRules(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const identity = "0123456789abcdef0123456789abcdef"
 	root := t.TempDir()
@@ -130,6 +133,7 @@ func TestInstallationAdoptionRollsBackConflictingRules(t *testing.T) {
 }
 
 func TestInstallationResetDoesNotClaimPreviousIdentity(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const first = "ffffffffffffffffffffffffffffffff"
 	const second = "00000000000000000000000000000001"

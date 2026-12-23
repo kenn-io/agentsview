@@ -68,7 +68,7 @@ func couldHold(lookup, column string) string {
 const candidateSessions = "(SELECT id FROM content_search_sessions)"
 
 // newestMatches returns the matches of f from f.Cursor up to one past f.Limit,
-// in the order of a full scan: rows holding every literal, then messages
+// in the order of a full scan: rows that pass exact, a textLookup, then messages
 // holding every one of words, then one fewer, and so on, each list newest
 // session first. search lists the matches of the filter it is given in the
 // sessions its context allows. lookup narrows the rows it reads (couldHold);
@@ -76,7 +76,7 @@ const candidateSessions = "(SELECT id FROM content_search_sessions)"
 // When the text indexes cannot answer, search runs once over every session.
 func newestMatches[T any](
 	ctx context.Context, s *Store, f db.ContentSearchFilter, scopeWhere string, scopeArgs []any,
-	literals []string, words db.ContentWords, search func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]T, error),
+	exact string, words db.ContentWords, search func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]T, error),
 ) ([]T, error) {
 	scanned := ""
 	if len(words.Terms) > 0 {
@@ -102,7 +102,7 @@ func newestMatches[T any](
 	}
 	var matches []T
 	for held := len(words.Terms) + 1; held > 0 && len(matches) < want; held-- {
-		lookup, matched := textLookup(literals, len(literals)), ""
+		lookup, matched := exact, ""
 		if held <= len(words.Terms) {
 			first.Sources = []string{"messages"}
 			lookup, matched = textLookup(words.CandidatePrefixes(), held), fmt.Sprintf("tier = 1 AND n = %d", held)

@@ -1478,12 +1478,13 @@ func antigravityCompanionCounts(path string, info os.FileInfo) bool {
 }
 
 func antigravityCompositeHash(path string, companions ...string) (string, error) {
-	return antigravityCompositeHashWithExtra(path, companions, nil)
+	return antigravityCompositeHashWithExtra(path, companions, nil, nil)
 }
 
 func antigravityCompositeHashWithExtra(
 	path string,
 	companions []string,
+	rewritePath func(string) string,
 	extra func(interface{ Write([]byte) (int, error) }) error,
 ) (string, error) {
 	info, err := os.Stat(path)
@@ -1495,7 +1496,7 @@ func antigravityCompositeHashWithExtra(
 	}
 
 	h := sha256.New()
-	if err := addAntigravityFingerprintPart(h, "source", path, info); err != nil {
+	if err := addAntigravityFingerprintPart(h, "source", path, info, rewritePath); err != nil {
 		return "", err
 	}
 
@@ -1516,6 +1517,7 @@ func antigravityCompositeHashWithExtra(
 			"companion",
 			companion,
 			info,
+			rewritePath,
 		); err != nil {
 			continue
 		}
@@ -1528,10 +1530,11 @@ func antigravityCompositeHashWithExtra(
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func antigravityCLICompositeHash(ctx context.Context, path, id, workspace string) (string, error) {
+func antigravityCLICompositeHash(ctx context.Context, path, id, workspace string, rewritePath func(string) string) (string, error) {
 	hash, err := antigravityCompositeHashWithExtra(
 		path,
 		antigravityCLIProviderCompanionPaths(path),
+		rewritePath,
 		func(h interface{ Write([]byte) (int, error) }) error {
 			if err := addAntigravityCLIHistoryFingerprintPart(
 				h,
@@ -1625,12 +1628,18 @@ func addAntigravityFingerprintPart(
 	label string,
 	path string,
 	info os.FileInfo,
+	rewritePath func(string) string,
 ) error {
+	// Hash the stored path, but read the file from the current mount.
+	storedPath := path
+	if rewritePath != nil {
+		storedPath = rewritePath(path)
+	}
 	if _, err := fmt.Fprintf(
 		h,
 		"%s\x00%s\x00%d\x00%d\x00",
 		label,
-		path,
+		storedPath,
 		info.Size(),
 		info.ModTime().UnixNano(),
 	); err != nil {

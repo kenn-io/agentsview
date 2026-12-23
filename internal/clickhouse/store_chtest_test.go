@@ -458,6 +458,34 @@ func TestStoreGetSessionHidesTrash(t *testing.T) {
 	assert.Equal(t, fixtureBetaID, trash[0].ID)
 }
 
+func TestStoreStarredSessionsHideTrashUntilRestorePush(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	for _, id := range []string{fixtureAlphaID, fixtureBetaID} {
+		ok, err := local.StarSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	checkAfterPush := func(want ...string) {
+		t.Helper()
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+		ids, err := store.ListStarredSessionIDs(ctx)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, ids)
+	}
+
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureBetaID))
+	checkAfterPush(fixtureAlphaID)
+	restored, err := local.RestoreSession(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+}
+
 func TestStoreGetSessionVersionChangesAfterPush(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -663,4 +691,28 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	require.Equal(t, "tie-b", page.Results[0].SessionID)
 	require.Equal(t, 31, page.Results[0].Ordinal)
+}
+
+func TestListSessions_RecentMessageCursor(t *testing.T) {
+	t.Parallel()
+	store, syncer, local := newPushedStore(t)
+	ctx := t.Context()
+	session := fixtureSession("ongoing", "alpha", "hello", "2026-01-01T11:00:00Z", 1)
+	session.EndedAt = nil
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: session, Messages: []db.Message{fixtureMessage(session.ID, 0, "user", "hello", "2026-02-01T12:30:00Z")},
+		DataVersion: 1, ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	f := db.SessionFilter{Limit: 1, IDs: []string{session.ID, fixtureBetaID}}
+	for _, id := range []string{session.ID, fixtureBetaID} {
+		page, err := store.ListSessions(ctx, f)
+		require.NoError(t, err)
+		require.Len(t, page.Sessions, 1)
+		require.Equal(t, id, page.Sessions[0].ID)
+		f.Cursor = page.NextCursor
+	}
+	require.Empty(t, f.Cursor)
 }

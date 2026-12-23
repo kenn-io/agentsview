@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -371,6 +372,10 @@ type EngineConfig struct {
 
 // Engine orchestrates session file discovery and sync.
 type Engine struct {
+	// reconcilePageSize overrides reconciliationPageSize when set, so tests can
+	// cross page boundaries with a few sources.
+	reconcilePageSize int
+
 	sourceSyncErr  error
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
@@ -398,6 +403,9 @@ type Engine struct {
 	deferredNativeTitles map[string]*string
 	// Providers have distinct title-store paths, checked only while enabled.
 	appliedNativeTitles map[string]appliedNativeTitleStore
+	// nativeTitleStoresStale names agents whose parsed title caches must be
+	// dropped before their next reconcile. Protected by syncMu.
+	nativeTitleStoresStale map[parser.AgentType]struct{}
 	// sourceSet holds the provider set and session roots this engine
 	// discovers from. ReconfigureSources replaces it as one snapshot.
 	sourceSet atomic.Pointer[engineSources]
@@ -425,6 +433,7 @@ type Engine struct {
 	warnedPermissionMu    gosync.Mutex
 	warnedPermissionRoots map[string]struct{}
 	subagentLinkPending   bool                 // protected by syncMu; retains failed global linking
+	discovery             discoveryGuard       // bounds provider Discover calls; see discovery_guard.go
 	trailerScanAttempts   map[string]time.Time // protected by syncMu; includes failed scans
 	syncMu                engineSyncLock       // serializes all sync operations
 	operationDiagnostics  syncOperationDiagnostics
@@ -1089,6 +1098,7 @@ func pathWithinRoot(path, root string) bool {
 // safe to call repeatedly.
 func (e *Engine) Close() {
 	e.signalSched.stop()
+	e.discovery.close()
 }
 
 // FlushSignals immediately recomputes signals for sessions with a
@@ -1804,31 +1814,19 @@ func (e *Engine) syncChangedPathsLocked(
 	return stats, tombstoned, err
 }
 
-// providerFingerprintCacheRootEligible reports whether at least one of a
-// provider's configured roots is eligible to receive the batch fingerprint
-// cache. A flat statExists works for most BatchFingerprintCache providers,
-// but Hermes and Augure Desktop can be configured with a "sessions"
-// directory that has no reason to exist on disk yet (no transcript has ever
-// been written) while its sibling state.db, the thing that actually makes
-// the cache useful, already does. Use the same resolution discovery does
-// for those two agents instead of asking whether the bare root path exists.
-func providerFingerprintCacheRootEligible(
-	agent parser.AgentType, roots []string,
-) bool {
-	if agent == parser.AgentHermes || agent == parser.AgentAugureDesktop {
-		return slices.ContainsFunc(roots, parser.HermesRootResolvesToStateDB)
-	}
-	return slices.ContainsFunc(roots, statExists)
-}
-
+// withProviderFingerprintCache attaches the batch fingerprint cache when any
+// configured provider supports it. Eligibility is capability-based and never
+// reads a source folder: this runs before discovery's shared timeout, so a
+// stalled volume must not be touched here. A cache that no member ends up
+// using costs one empty temporary index.
 func (e *Engine) withProviderFingerprintCache(
 	ctx context.Context, paths []string,
 ) (context.Context, func() error, error) {
 	sources := e.sources()
 	for agent, roots := range sources.agentDirs {
 		factory := sources.providerFactories[agent]
-		if factory == nil || !factory.Capabilities().Sync.BatchFingerprintCache ||
-			!providerFingerprintCacheRootEligible(agent, roots) {
+		if factory == nil || len(roots) == 0 ||
+			!factory.Capabilities().Sync.BatchFingerprintCache {
 			continue
 		}
 		if len(paths) == 0 {
@@ -5074,7 +5072,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = err
 			break
 		}
-		page, err := spool.Page(ctx, cursor, reconciliationPageSize)
+		page, err := spool.Page(ctx, cursor, cmp.Or(e.reconcilePageSize, reconciliationPageSize))
 		if err != nil {
 			stats.Aborted = true
 			retErr = err
@@ -7048,19 +7046,16 @@ func (e *Engine) syncAllLocked(
 		Detail: "Discovering sessions",
 	})
 
-	// Container states must be captured BEFORE discovery lists any session
-	// rows, so a promoted state can never be newer than the discovered
-	// session set (see captureSQLiteContainerStates).
-	preContainerStates := e.captureSQLiteContainerStates(nil)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
-		return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
-	}
-
+	// Each provider captures its own containers before listing rows.
+	preContainerStates := make(map[string]parser.SQLiteContainerState)
 	var all []parser.DiscoveredFile
 	counts := make(map[parser.AgentType]int)
-	providerFound, providerFailureList, providerPermDenials := e.discoverProviderSources(
+	providerFound, providerFailureList, providerPermDenials, discoveryErr := e.discoverProviderSources(
 		ctx, scope, preContainerStates,
 	)
+	if discoveryErr != nil {
+		return SyncStats{Aborted: true, Warnings: []string{discoveryErr.Error()}}
+	}
 	for _, file := range providerFound {
 		counts[file.Agent]++
 	}
@@ -11789,24 +11784,16 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
+	path, ok := parser.ReasonixCheckpoint(path)
+	if !ok {
+		return parser.DiscoveredFile{}, false
+	}
 	sep := string(filepath.Separator)
 	for _, reasonixDir := range e.sources().agentDirs[parser.AgentReasonix] {
 		if reasonixDir == "" {
 			continue
 		}
 		if rel, ok := isUnder(reasonixDir, path); ok {
-			// Map .jsonl.meta sidecar events to sibling .jsonl
-			if strings.HasSuffix(path, ".jsonl.meta") {
-				jsonlPath := strings.TrimSuffix(path, ".meta")
-				if _, err := os.Stat(jsonlPath); err != nil {
-					continue
-				}
-				path = jsonlPath
-				rel = strings.TrimSuffix(rel, ".meta")
-			}
-			if !strings.HasSuffix(path, ".jsonl") {
-				continue
-			}
 			parts := strings.Split(rel, sep)
 
 			// Project sessions: projects/{project}/sessions/{id}.jsonl
@@ -12709,7 +12696,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || revisesEarlierMessages(pw.sess.Agent) {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -13892,6 +13879,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14123,6 +14111,17 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
 		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
+}
+
+// revisesEarlierMessages reports whether an agent's later records change
+// messages it already wrote: Gemini completes a reply by repeating its ID,
+// and the others attach tool results to earlier calls.
+func revisesEarlierMessages(agent parser.AgentType) bool {
+	return slices.Contains([]parser.AgentType{
+		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
+		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+	}, agent)
 }
 
 func shouldReplaceFullParseMessages(

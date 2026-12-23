@@ -140,7 +140,7 @@ func (s *Store) fetchHybridKeywordBatch(
 	scopeWhere, scopeArgs := db.BuildSessionBaseFilterSQL(db.SemanticContentSessionFilter(f), db.ClickHouseQueryDialect())
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
 	f.Mode, f.Sources, f.Cursor, f.Limit = "fts", []string{"messages"}, offset, k-1
-	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLiterals(f), words,
+	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLookup(f), words,
 		func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]hybridDisplay, error) {
 			return s.queryHybridKeywords(ctx, f, scopeWhere, scopeArgs, words, lookup, matched)
 		})

@@ -251,7 +251,7 @@ func runServeMaintenanceOnWithHooks(
 		if !ok {
 			continue
 		}
-		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
+		if err := upgradeColumns(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
 		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
@@ -268,7 +268,7 @@ func runServeMaintenanceOnWithHooks(
 	}
 	if spec, err := usageSessionSnapshotSpec(); err != nil {
 		return err
-	} else if err := convertToLowCardinality(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
+	} else if err := upgradeColumns(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
 		return err
 	}
 	if base.materializePreparesUsage {

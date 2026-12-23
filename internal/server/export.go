@@ -661,6 +661,9 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
+		if m.Role == "tool" {
+			roleClass, role = "tool", "Tool output"
+		}
 		var contentHTML string
 		content := exportMessageContent(m)
 		if label != "" {
@@ -879,7 +882,8 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if m.IsSystem || db.IsGoalContextPrefixed(m.Content, m.Role) ||
+		if m.IsSystem || m.Role == "tool" ||
+			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
 		}
@@ -912,7 +916,7 @@ func isExportToolOnly(m db.Message) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m) {
+	for _, segment := range parseMarkdownSegments(m, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue

@@ -11,6 +11,7 @@ import (
 )
 
 func TestGptmeProviderParsesFixture(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{
@@ -39,7 +40,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 	assert.Contains(t, sess.FirstMessage, "hello world")
 
 	// Expect: user, assistant, visible tool output, user, assistant, visible tool output
-	// System message is skipped.
+	// The pinned prompt is skipped.
 	require.Len(t, msgs, 6)
 
 	user0 := msgs[0]
@@ -57,6 +58,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 
 	tool0 := msgs[2]
 	assert.Equal(t, RoleAssistant, tool0.Role)
+	assert.Equal(t, asst0.Model, tool0.Model)
 	assert.False(t, tool0.IsSystem)
 	assert.Contains(t, tool0.Content, "Saved file")
 	assert.Equal(t, SourceSubtypeToolResult, tool0.SourceSubtype,
@@ -74,6 +76,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 }
 
 func TestGptmeProviderDiscoversFixture(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
@@ -86,6 +89,7 @@ func TestGptmeProviderDiscoversFixture(t *testing.T) {
 }
 
 func TestGptmeProviderFindsFixtureSource(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
@@ -142,6 +146,7 @@ func TestGptmeModelID(t *testing.T) {
 }
 
 func TestGptmeProviderStripsProviderRouting(t *testing.T) {
+	t.Parallel()
 	logsDir := t.TempDir()
 	sessionDir := filepath.Join(logsDir, "2026-10-19-routed-model")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -176,6 +181,7 @@ func TestGptmeProviderStripsProviderRouting(t *testing.T) {
 }
 
 func TestGptmeExactCostEvent(t *testing.T) {
+	t.Parallel()
 	logsDir := t.TempDir()
 	sessionDir := filepath.Join(logsDir, "2026-10-20-provider-cost")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -245,4 +251,32 @@ func TestGptmeExactCostEvent(t *testing.T) {
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.Equal(t, 150, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
+}
+
+func TestGptmeSystemOutput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, log string
+		want      []string
+	}{
+		{"consecutive", `{"role":"user","content":"run jobs"}
+{"role":"system","content":"first"}
+{"role":"system","content":"second"}`, []string{"run jobs", "first", "second"}},
+		{"injected", `{"role":"system","content":"prompt","pinned":true}
+{"role":"user","content":"hi"}
+{"role":"system","content":"context","hide":true}
+{"role":"system","content":"status","ui_only":true}`, []string{"hi"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "conversation.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(tc.log), 0o600))
+			_, msgs, _, err := new(gptmeProvider).parseSession(t.Context(), path, "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, len(tc.want))
+			for i, content := range tc.want {
+				assert.Equal(t, content, msgs[i].Content)
+			}
+		})
+	}
 }

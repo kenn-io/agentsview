@@ -202,7 +202,11 @@ func containedInLongerCandidate(m Match, raw []Match) bool {
 // token) are merged so no full secret survives; a merged interval is
 // masked generically, a lone span uses its rule's mask.
 func Redact(text string) string {
-	return redactSpans(text, maskableSpans(text))
+	return redactWithContext(text, false)
+}
+
+func redactWithContext(text string, secretKey bool) string {
+	return redactSpans(text, maskableSpans(text, secretKey))
 }
 
 // maskableSpans returns scanRaw(text) without spans that are only the hash
@@ -218,27 +222,43 @@ func Redact(text string) string {
 // block's "\n" escapes fail the PEM body check. maskableSpans also scans a
 // copy of text where each "\n", "\r", and "\t" escape is whitespace, so the
 // mask covers those secrets too. Scan does not, so findings are unchanged.
-func maskableSpans(text string) []Match {
-	raw := scanRaw(text)
-	if shadow, ok := unescapeWhitespace(text); ok {
-		for _, m := range scanRaw(shadow) {
-			// Mask the original bytes, so a mask that keeps a span's ends
-			// never writes the copy's real newline into escaped text.
-			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
-			raw = append(raw, m)
-		}
-		sort.Slice(raw, func(i, j int) bool {
-			if raw[i].Start != raw[j].Start {
-				return raw[i].Start < raw[j].Start
-			}
-			return raw[i].End > raw[j].End
-		})
+//
+// Both scans also run maskOnlyRules, the shapes Redact masks and Scan does not
+// report, and a candidate the context shows to be a public reference is dropped
+// (benignReference): an asset path, a repository, a hash named by its key.
+func maskableSpans(text string, secretKey bool) []Match {
+	raw := scanMaskable(text)
+	shadow, escaped := unescapeWhitespace(text)
+	var shadowMatches []Match
+	if escaped {
+		shadowMatches = scanMaskable(shadow)
+	}
+	type span struct{ start, end int }
+	rawSpans := make(map[span]bool, len(raw))
+	for _, m := range raw {
+		rawSpans[span{m.Start, m.End}] = true
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		if !isAssetReferencePath(text, m) {
+		benign := benignReference(text, m, secretKey)
+		for _, sm := range shadowMatches {
+			if m.Start == sm.Start && m.End == sm.End {
+				benign = benign && benignReference(shadow, sm, secretKey)
+				break
+			}
+		}
+		if !benign {
 			kept = append(kept, m)
 		}
+	}
+	for _, m := range shadowMatches {
+		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
+			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
+			kept = append(kept, m)
+		}
+	}
+	if escaped {
+		sortMatches(kept)
 	}
 	return kept
 }
@@ -246,9 +266,11 @@ func maskableSpans(text string) []Match {
 // ruleMask masks span with the mask of the rule named name. Rule names are
 // unique.
 func ruleMask(name, span string) string {
-	for i := range rules {
-		if rules[i].name == name {
-			return rules[i].mask(span)
+	for _, rs := range [][]rule{rules, maskOnlyRules} {
+		for i := range rs {
+			if rs[i].name == name {
+				return rs[i].mask(span)
+			}
 		}
 	}
 	return maskKeepEnds(span, 0, 4)
@@ -361,7 +383,7 @@ func RedactWindow(full string, lo, hi int) string {
 	if lo >= hi {
 		return ""
 	}
-	raw := maskableSpans(full)
+	raw := maskableSpans(full, false)
 	lo, hi = expandToCoverSecrets(raw, lo, hi)
 	// expandToCoverSecrets guarantees every span overlapping the window is now
 	// fully inside it; translate those spans to slice-relative offsets and mask

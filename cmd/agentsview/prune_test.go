@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,7 @@ func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
 }
 
 func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	hermes := filepath.Join(t.TempDir(), "state.db")
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
@@ -101,10 +103,11 @@ func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Equal(t, "claude", session.Agent)
 	assert.Equal(t, new(claude), session.FilePath)
-	assert.Contains(t, out.String(), "Deleted 1 sessions, removed 0 files (0 B reclaimed), left 1 source file in place")
+	assert.Contains(t, out.String(), "Deleted 1 session, removed 0 files (0 B reclaimed), left 1 source file in place")
 }
 
 func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
 	hermes := filepath.Join(t.TempDir(), "state.db")
@@ -128,7 +131,7 @@ func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
 		assert.Nil(t, session)
 	}
 	assert.Contains(t, out.String(), "Found 2 sessions (11 B on disk), will leave 1 source file in place")
-	assert.Contains(t, out.String(), "Deleted 2 sessions, removed 1 files (11 B reclaimed), left 1 source file in place")
+	assert.Contains(t, out.String(), "Deleted 2 sessions, removed 1 file (11 B reclaimed), left 1 source file in place")
 }
 
 func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
@@ -168,6 +171,7 @@ func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
 }
 
 func TestDeleteFilesCountsExistingContainers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "profile#one", "state.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("app state"), 0o600))
@@ -178,7 +182,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 		{Agent: "hermes", FilePath: new(filepath.Join(t.TempDir(), "state.db") + "#three")},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
@@ -186,13 +190,14 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 }
 
 func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
+	t.Parallel()
 	prefix := filepath.Join(t.TempDir(), "profile")
 	require.NoError(t, os.WriteFile(prefix, []byte("unrelated file"), 0o600))
 	sessions := []db.Session{
 		{Agent: "hermes", FilePath: new(filepath.Join(prefix+"#one", "state.db"))},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Zero(t, kept)
@@ -214,6 +219,7 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 }
 
 func TestPrunerPrunesChainsInOnePass(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	rows := []struct{ id, parent string }{
@@ -268,6 +274,7 @@ func TestConfirm(t *testing.T) {
 }
 
 func TestWriteSummary(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", Project: "projA", FileSize: new(int64(1024))},
 		{ID: "s2", Project: "projA", FileSize: new(int64(2048))},
@@ -310,6 +317,7 @@ func TestFormatBytes(t *testing.T) {
 }
 
 func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	// Session with 1 user message + 49 assistant messages.
@@ -352,7 +360,7 @@ func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
 	require.NoError(t, pruner.Prune(t.Context(), cfg), "Prune")
 
 	out := buf.String()
-	assert.Contains(t, out, "Found 1 sessions",
+	assert.Contains(t, out, "Found 1 session (",
 		"expected 1 match (oneshot only)")
 }
 
@@ -367,7 +375,7 @@ func TestPruner_PruneScenarios(t *testing.T) {
 		{
 			name:       "dry run",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: true},
-			wantOutput: []string{"Dry run", "Found 1 sessions"},
+			wantOutput: []string{"Dry run", "Found 1 session ("},
 			wantKept:   true,
 		},
 		{
@@ -380,20 +388,20 @@ func TestPruner_PruneScenarios(t *testing.T) {
 			name:       "abort",
 			input:      "n\n",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}},
-			wantOutput: []string{"Aborted"},
+			wantOutput: []string{"Delete 1 session from the archive and 0 original transcript files from disk?", "Aborted"},
 			wantKept:   true,
 		},
 		{
 			name:       "confirm delete",
 			input:      "y\n",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}},
-			wantOutput: []string{"Deleted 1 sessions"},
+			wantOutput: []string{"Deleted 1 session,"},
 			wantKept:   false,
 		},
 		{
 			name:       "yes flag skips prompt",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true},
-			wantOutput: []string{"Deleted 1 sessions"},
+			wantOutput: []string{"Deleted 1 session,"},
 			wantKept:   false,
 		},
 	}
@@ -449,6 +457,7 @@ func TestPrunerIDs(t *testing.T) {
 }
 
 func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "parent", "test")
 	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
@@ -467,6 +476,7 @@ func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
 }
 
 func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
@@ -480,6 +490,7 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 }
 
 func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared-\xff.jsonl")
 	err := os.WriteFile(path, []byte("transcript"), 0o600)
@@ -493,6 +504,20 @@ func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
 	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"selected"}}, Yes: true}))
 	assert.FileExists(t, path)
 	assert.Contains(t, out.String(), "left 1 source file in place")
+}
+
+func TestPrunerDatabaseEntry(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	require.NoError(t, os.WriteFile(path, []byte("app data"), 0o600))
+	dbtest.SeedSession(t, d, "entry", "test", func(s *db.Session) {
+		s.Agent = "opencode"
+		s.FilePath = new(path + "#entry")
+	})
+	pruner, out := newTestPruner(t, d, "y\n")
+	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"entry"}}}))
+	assert.Contains(t, out.String(), "and 0 original transcript files from disk?")
+	assert.FileExists(t, path)
 }
 
 func TestPrunerFilterSharedPaths(t *testing.T) {
@@ -516,18 +541,24 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 			dbtest.SeedSession(t, d, "trashed", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(kept) })
 			require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 			pruner, out := newTestPruner(t, d, "")
-			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: "codex"}, Yes: true}))
+			filter := db.PruneFilter{Agent: "codex"}
+			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, DryRun: true}))
+			assert.Contains(t, out.String(), "Pruning would delete 1 original transcript file from disk.")
+			assert.FileExists(t, removed)
+			out.Reset()
+			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: filter, Yes: true}))
 			assert.NoFileExists(t, removed)
 			assert.FileExists(t, kept)
 			assert.Contains(t, out.String(), fmt.Sprintf("Found %d sessions (20 B on disk)", pathCount+1))
 			assert.Contains(t, out.String(), "will leave 1 source file in place")
-			assert.Contains(t, out.String(), "removed 1 files")
+			assert.Contains(t, out.String(), "removed 1 file (")
 			assert.Contains(t, out.String(), "left 1 source file in place")
 		})
 	}
 }
 
 func TestDeleteFilesRemovesFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")
 	require.NoError(t, os.MkdirAll(subdir, 0o755))
@@ -539,7 +570,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 		{ID: "s1", FilePath: new(f)},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 1, removed)
 	assert.Equal(t, int64(9), reclaimed)
 
@@ -553,21 +584,23 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 }
 
 func TestDeleteFilesMissingFile(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: new("/nonexistent/path/file.jsonl")},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
 func TestDeleteFilesNilPath(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: nil},
 	}
 
-	removed, reclaimed := deleteFiles(sessions)
+	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
@@ -581,4 +614,41 @@ func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer
 		In:  strings.NewReader(input),
 	}
 	return p, &buf
+}
+
+func TestPruneHelpWarnsAboutFiles(t *testing.T) {
+	for _, args := range [][]string{{"prune", "--help"}, {"session", "prune", "--help"}} {
+		out, err := executeCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		assert.Contains(t, out, "deletes the agents' original transcript files from disk")
+	}
+}
+
+func TestPruneSkipsInaccessibleDatabaseEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.Stat(path); !os.IsPermission(err) {
+		t.Skip("directory permissions don't prevent stat")
+	}
+	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "opencode", FilePath: new(path + "#one")}, {Agent: "opencode", FilePath: new(path + "#two")}}, nil))
+}
+
+func TestPruneWarnsOnInaccessibleTranscript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.Stat(path); !os.IsPermission(err) {
+		t.Skip("directory permissions don't prevent stat")
+	}
+
+	var warnings bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&warnings)
+	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "claude", FilePath: &path}}, nil))
+	assert.Contains(t, warnings.String(), "warning: inspecting "+path)
 }
