@@ -56,8 +56,7 @@ func parseQwenSession(
 		userCount    int
 		messages     []ParsedMessage
 		pending      qwenAssistantBuffer
-		branch       []string
-		after        = make(map[string]qwenCut)
+		cuts         = qwenCuts{after: make(map[string]qwenCut)}
 		lastID       string
 	)
 
@@ -80,8 +79,7 @@ func parseQwenSession(
 		root := gjson.Parse(line)
 		// Record the previous entry after processing it, including entries that emitted no row.
 		if lastID != "" {
-			branch = append(branch, lastID)
-			after[lastID] = qwenCutAt(len(messages), &pending)
+			cuts.record(lastID, qwenCutAt(len(messages), &pending))
 		}
 		lastID = strings.Clone(root.Get("uuid").Str)
 		if sessionID == "" {
@@ -104,14 +102,9 @@ func parseQwenSession(
 		switch root.Get("type").Str {
 		case "system":
 			if root.Get("subtype").Str == "rewind" {
-				parent := root.Get("parentUuid")
-				cut, known := after[parent.Str]
-				if !known && (!parent.Exists() || parent.Type != gjson.Null) {
+				cut, known := cuts.rewind(root.Get("parentUuid"))
+				if !known {
 					continue
-				}
-				for len(branch) > 0 && branch[len(branch)-1] != parent.Str {
-					delete(after, branch[len(branch)-1])
-					branch = branch[:len(branch)-1]
 				}
 				flushPending()
 				for i := cut.start(messages); i < len(messages); i++ {
@@ -370,6 +363,32 @@ func qwenExtractToolResults(parts gjson.Result) []ParsedToolResult {
 		return true
 	})
 	return results
+}
+
+// qwenCuts holds the cut after each record on the current branch.
+type qwenCuts struct {
+	after  map[string]qwenCut
+	branch []string
+}
+
+func (c *qwenCuts) record(id string, cut qwenCut) {
+	c.branch = append(c.branch, id)
+	c.after[id] = cut
+}
+
+// rewind returns the cut after parent, or the start for a null parent, and
+// forgets the records the rewind abandons. It reports false for any other
+// parent that is not on the current branch.
+func (c *qwenCuts) rewind(parent gjson.Result) (qwenCut, bool) {
+	cut, known := c.after[parent.Str]
+	if !known && (!parent.Exists() || parent.Type != gjson.Null) {
+		return qwenCut{}, false
+	}
+	for len(c.branch) > 0 && c.branch[len(c.branch)-1] != parent.Str {
+		delete(c.after, c.branch[len(c.branch)-1])
+		c.branch = c.branch[:len(c.branch)-1]
+	}
+	return cut, true
 }
 
 // qwenCut records where one record ended: the rows built by then and, while an

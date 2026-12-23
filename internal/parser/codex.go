@@ -614,8 +614,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	textBlocks := extractCodexTextBlocks(payload)
 	// A filtered prompt still starts a turn when Codex reports it.
 	if msgRole == RoleUser {
-		b.userItemCounted = false
-		b.userItemOrdinal, b.userItemPending = b.sink.NextOrdinal(), true
+		b.userItemOrdinal, b.userItemPending, b.userItemCounted = b.sink.NextOrdinal(), true, false
 		if b.userEventPending {
 			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
 			b.userEventPending = false
@@ -672,13 +671,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 				// not the truncated first-message preview.
 				return
 			}
-			b.observeFirstMessage(content)
-			// A rollout can lose the companion event. Count a visible prompt
-			// here and let a later event confirm it without counting it twice.
-			if b.userItemPending && shellRecord == "" && !strings.HasPrefix(content, "<hook_prompt") && !isHarnessMessage(content) {
-				b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
-				b.userItemCounted = true
-			}
+			b.observeVisiblePrompt(content, shellRecord)
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
@@ -830,6 +823,24 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	}
 }
 
+// observeVisiblePrompt records a prompt the transcript shows. A rollout can
+// lose the companion event, so the turn is counted here and a later event
+// confirms it without counting it twice.
+func (b *codexSessionBuilder) observeVisiblePrompt(content, shellRecord string) {
+	b.observeFirstMessage(content)
+	if b.userItemPending && shellRecord == "" && !strings.HasPrefix(content, "<hook_prompt") && !isHarnessMessage(content) {
+		b.countUserTurn()
+	}
+}
+
+// countUserTurn records the current user item as a turn start once.
+func (b *codexSessionBuilder) countUserTurn() {
+	if !b.userItemCounted {
+		b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+		b.userItemCounted = true
+	}
+}
+
 // handleReasoning keeps a reasoning item's readable text as a thinking row.
 // Codex writes the summary under summary[].text and, for models that expose
 // it, raw reasoning under content[].text; the summary wins, as in Codex Cloud.
@@ -890,9 +901,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		// Imported rollouts can write the event before the response item.
 		if b.userItemPending && !b.importedTurn {
 			b.userItemPending = false
-			if !b.userItemCounted {
-				b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
-			}
+			b.countUserTurn()
 		} else {
 			b.userEventPending = true
 		}
