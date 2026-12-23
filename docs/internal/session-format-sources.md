@@ -894,7 +894,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
-- **Rollbacks:** A `thread_rolled_back` event removes the last `num_turns` turns. [Codex history](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs) counts user messages except injected context, shell commands, and hook prompts. AgentsView follows `user_message` events, `item_completed` events for `UserMessage`, and `agent_message` items.
+- **Rollbacks:** When someone rewinds a session, Codex leaves the old turns in the file and adds a `thread_rolled_back` event. Its `num_turns` field says how many of the latest turns to drop. To find where each turn starts, [Codex](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs) counts user messages and messages from other agents. It skips text stored as a user message that isn't a prompt: context Codex injected, shell commands the user ran, and hook prompts. AgentsView instead starts a turn at each prompt Codex reports, either as a `user_message` event or as an `item_completed` event for a `UserMessage`, and at each `agent_message` item, which holds a message from another agent.
 
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
 
@@ -2385,7 +2385,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
-- **Rewinds:** [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) removes the record named by `$rewindTo` and all later records. The target can be an informational record.
+- **Rewinds:** When someone rewinds a session, [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds one with a `$rewindTo` field. That field holds the ID of the first record to drop, and every record after it is dropped too. The ID can belong to an informational record instead of a prompt or a reply, so the parser tracks the IDs of those records as well.
 
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
@@ -4605,7 +4605,7 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
-- **Rewinds:** [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) writes a `system` record with subtype `rewind`. Its `parentUuid` names the last kept record, or is null to start over.
+- **Rewinds:** When someone rewinds a session, [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds a `system` record with the subtype `rewind`. Its `parentUuid` holds the ID of the last record to keep, and everything between that record and the rewind is dropped. A null `parentUuid` drops everything before the rewind.
 
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.
