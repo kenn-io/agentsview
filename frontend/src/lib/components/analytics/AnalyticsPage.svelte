@@ -264,7 +264,7 @@
       (!outcomeTotals.includePullRequests || outcomeTotals.pullRequestLookupFailed)
       ? outcomeTotals.load(outcomeWindow)
       : undefined;
-    if (!router.isRootPath && !suppressSessionDateRefresh) {
+    if (!router.isRootPath && !suppressSessionDateRefresh && (!hasSessionDateParams(router.params) || parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) !== null)) {
       const state = currentAnalyticsPanelDate();
       if (state && !analyticsDateYokeIsClear()) {
         yokedDates.updateFromPanel(state);
@@ -625,7 +625,7 @@
       if (dateChanged) {
         sessionDateIntentEstablished = true;
         changed = applyAnalyticsPanelDate(state);
-        sessionChanged = syncSessionFiltersForDateState(state);
+        sessionChanged = windowDays !== null && syncSessionFiltersForDateState(state);
         yokedDates.updateFromPanel(state);
       }
       if (changed || initialHydration) {

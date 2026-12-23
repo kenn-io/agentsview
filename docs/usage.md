@@ -1200,6 +1200,8 @@ To move a session to the trash:
 - Or right-click the session and select **Delete** to move it to the trash
   directly.
 
+In the local app and plain `pg serve`, moving a session to Trash also moves its subagents that have already synced. Restoring or permanently deleting it includes only subagents still linked to it that went to Trash at the same time.
+
 An undo toast appears briefly so you can recover the session right away. Trashed
 sessions are hidden from all listings and analytics.
 

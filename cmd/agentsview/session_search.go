@@ -29,6 +29,7 @@ func newSessionSearchCommand() *cobra.Command {
 		in, scope                                string
 		excludeSystem, reveal, failed            bool
 		project, excludeProject, agent, tool     string
+		operation                                string
 		machine, branch                          string
 		date, dateFrom, dateTo                   string
 		projectKey                               string
@@ -92,6 +93,7 @@ func newSessionSearchCommand() *cobra.Command {
 				ExcludeSystem:     excludeSystem,
 				FailedOnly:        failed,
 				Tool:              tool,
+				Operation:         operation,
 				Reveal:            reveal,
 				Project:           project,
 				ProjectKey:        projectKey,
@@ -157,6 +159,7 @@ func newSessionSearchCommand() *cobra.Command {
 		"Exclude system messages (included by default)")
 	flags.BoolVar(&failed, "failed", false,
 		"Search only tool results recorded as failed (substring or regex; implies --in tool_result)")
+	flags.StringVar(&operation, "operation", "", "Search only calls that read or wrote files: read or write (searches tool input)")
 	flags.StringVar(&tool, "tool", "",
 		"Search only tool inputs and results of calls with this exact tool name (substring or regex)")
 	flags.BoolVar(&reveal, "reveal", false, "Show full secret values (unredacted)")

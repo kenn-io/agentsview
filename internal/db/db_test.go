@@ -7665,6 +7665,39 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 		"pin follows the reply to its shifted ordinal")
 }
 
+func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
+	ctx := t.Context()
+	const id = "aider:demo"
+	src, dst := testDB(t), testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSessionWithSourcePath(t, d, id, "aider", "/demo/.aider.chat.history.md#0")
+	}
+	insertMessages(t, src,
+		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
+		Message{SessionID: id, Ordinal: 1, Role: "user", Content: "Details"},
+		Message{SessionID: id, Ordinal: 2, Role: "assistant", Content: "Explanation"},
+	)
+	msgs, err := src.GetMessages(ctx, id, 0, 3, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	note := "Check this explanation"
+	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
+	require.NoError(t, err)
+	_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 240; UPDATE sessions SET data_version = 240")
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro\n#### Details\nExplanation"})
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
+
+	var content, savedNote string
+	require.NoError(t, dst.getReader().QueryRow(ctx, `
+		SELECT m.content, p.note FROM sessions s
+		JOIN pinned_messages p ON p.session_id = s.id
+		JOIN messages m ON m.id = p.message_id AND m.session_id = s.id
+		WHERE s.deleted_at IS NOT NULL AND s.id != ?`, id).Scan(&content, &savedNote))
+	assert.Equal(t, "Explanation", content)
+	assert.Equal(t, note, savedNote)
+}
+
 func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
@@ -10427,6 +10460,94 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, tc.pending, info.PendingUsageOrdinal)
 			assert.Equal(t, tc.reasoning, info.NewestReasoningUsageOrdinal)
+		})
+	}
+}
+
+func TestTrashSubagentTree(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "proj")
+	for _, edge := range []struct{ id, parent, relation string }{
+		{"child", "root", "subagent"},
+		{"leaf", "child", "subagent"},
+		{"prior", "root", "subagent"},
+		{"fork", "root", "fork"},
+	} {
+		insertSession(t, d, edge.id, "proj", func(s *Session) {
+			s.ParentSessionID = &edge.parent
+			s.RelationshipType = edge.relation
+		})
+	}
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
+	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionTrashed(ctx, id), id)
+	}
+	assert.False(t, d.IsSessionTrashed(ctx, "fork"))
+
+	n, err := d.RestoreSession(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.False(t, d.IsSessionTrashed(ctx, id), id)
+	}
+
+	count, err := d.SoftDeleteSessions(ctx, []string{"child", "root"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	n, err = d.DeleteSessionIfTrashed(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionExcluded(ctx, id), id)
+	}
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
+}
+
+func TestTrashListsParentBeforeSubagents(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
+		INSERT INTO sessions (id, project, machine, agent, message_count, parent_session_id, relationship_type)
+		SELECT 'a-' || i, 'proj', 'local', 'claude', 1, 'root', 'subagent' FROM n`)
+	require.NoError(t, err)
+	insertSession(t, d, "root", "proj")
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	trashed, err := d.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 500)
+	assert.Equal(t, "root", trashed[0].ID)
+}
+
+func TestSyncSubagentAfterParentDeletion(t *testing.T) {
+	for _, state := range []string{"trashed", "purged"} {
+		t.Run(state, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			parent := "root"
+			insertSession(t, d, parent, "proj")
+			require.NoError(t, d.SoftDeleteSession(ctx, parent))
+			if state == "purged" {
+				_, err := d.DeleteSessionIfTrashed(ctx, parent)
+				require.NoError(t, err)
+			}
+
+			// A rebuild also inserts surviving subagents into an empty archive.
+			insertSession(t, d, "child", "proj", func(s *Session) {
+				s.ParentSessionID = &parent
+				s.RelationshipType = "subagent"
+			})
+			if state == "trashed" {
+				_, err := d.RestoreSession(ctx, parent)
+				require.NoError(t, err)
+			}
+			child, err := d.GetSession(ctx, "child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
 		})
 	}
 }

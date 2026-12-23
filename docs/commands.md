@@ -3533,3 +3533,40 @@ retained copy of an image deletes its extracted text, and disabling image text
 and restarting clears extracted text and removes replica matches on the next
 push. Session and artifact exports carry image references or placeholders
 instead of extracted text.
+
+### Search file operations
+
+`--operation write` searches the input of calls that edited or wrote files, and
+`--operation read` searches calls that read them:
+
+```bash
+agentsview session search config.toml --operation write --json
+```
+
+With `--json`, each match includes the call's `tool_name`, plus `file_path` and `outcome` when
+they were recorded. HTTP search takes `operation=read` or `operation=write`,
+and MCP `search_content` takes `operation`.
+
+The filter works in substring and regex modes and can't be combined with
+`--failed`, which searches tool results instead.
+For tool inputs other than file patches, it searches each text value separately,
+so a match can't span fields.
+
+- `write` covers edit and write tools across agents, including patches and file
+  deletions. Shell commands that change files, such as `sed -i` or a heredoc,
+  don't count, and Claude `MultiEdit` calls aren't covered.
+- Operation searches may miss text when a stored input spells an ASCII letter,
+  digit, or `_` as a JSON `\uXXXX` escape, such as `m\u006fdel`. Go,
+  JavaScript, and Python's standard JSON encoders don't escape these characters.
+  To find that example, search for `m\u006fdel` without `--operation`.
+- A Codex code-mode `exec` call that applies a patch counts as a write only
+  when Codex also recorded the patch as a file change. The match is that file
+  change, not the `exec` call. Some older Codex logs have no file change, so
+  `--operation write` misses the patch, but a search without `--operation`
+  still finds the script text.
+- `read` covers tools that read files or list directories. A call
+  that reads several files may have no `file_path`.
+
+When a Codex patch changes several files, each match covers only its own file's
+part of the patch, in archived sessions too. Tool-call history and exports keep
+the whole patch.
