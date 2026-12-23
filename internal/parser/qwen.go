@@ -521,6 +521,13 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 	// when the transcript shows one reply with the peak prompt size.
 	prompt := int(inputField.Int())
 	output := int(outputField.Int())
+	// Qwen's OpenAI converter includes reasoning in candidates. Add
+	// thoughts only when the request total counts them separately.
+	thoughts := int(e.usage.Get("thoughtsTokenCount").Int())
+	if thoughts > 0 && inputField.Exists() && outputField.Exists() &&
+		int(e.usage.Get("totalTokenCount").Int()) == prompt+output+thoughts {
+		output += thoughts
+	}
 	cacheRead := int(cacheReadField.Int())
 
 	event := ParsedUsageEvent{

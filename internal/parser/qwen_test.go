@@ -52,6 +52,19 @@ func findQwenTestSourceFile(tb testing.TB, root, rawID string) string {
 	return source.DisplayPath
 }
 
+func TestParseQwenSessionSeparateThinkingTokens(t *testing.T) {
+	path := "testdata/data-version-corpus/qwen/project/chats/session-thinking.jsonl"
+	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "qwen:thinking", sess.ID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, 5100, msgs[1].OutputTokens)
+	assert.Equal(t, 5100, sess.TotalOutputTokens)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 5100, sess.UsageEvents[0].OutputTokens)
+}
+
 func TestParseQwenSession(t *testing.T) {
 	t.Parallel()
 

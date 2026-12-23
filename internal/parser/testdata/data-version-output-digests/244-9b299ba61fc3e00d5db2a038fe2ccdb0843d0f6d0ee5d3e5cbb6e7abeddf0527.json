@@ -1,0 +1,9 @@
+{
+  "version": 244,
+  "digest": "9b299ba61fc3e00d5db2a038fe2ccdb0843d0f6d0ee5d3e5cbb6e7abeddf0527",
+  "providers": {
+    "qwen": {
+      "project/chats/session-thinking.jsonl": "3111fbc962dcddfdb45abf9e78a119944cd9a36a79e7d6b15220419f35a6d1cb"
+    }
+  }
+}
