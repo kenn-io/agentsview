@@ -33,6 +33,8 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 		WithStoredPathFallbackRoot(qwenStoredPathRoot),
 		WithParseFile(qwenParseFile),
 		WithLookupIDValid(isQwenLookupID),
+		WithCompanionFiles(qwenCompanions),
+		WithCompanionTranscript(qwenCompanionTranscript),
 		// Qwen persisted a full-file content hash (file_hash) in the legacy
 		// processQwen path. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
@@ -78,11 +80,11 @@ func qwenParseFile(
 		return nil, nil, err
 	}
 	src, _ := req.Source.Opaque.(JSONLSource)
-	if isQwenChild(src.Root, path) {
+	if files := qwenCompanions(path); len(files) > 0 && isQwenChild(src.Root, path) {
 		sess.ID = "qwen:" + qwenChildID(path)
 		sess.ParentSessionID = "qwen:" + filepath.Base(filepath.Dir(path))
 		sess.RelationshipType = RelSubagent
-		data, err := os.ReadFile(strings.TrimSuffix(path, ".jsonl") + ".meta.json")
+		data, err := os.ReadFile(files[0])
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
@@ -94,6 +96,12 @@ func qwenParseFile(
 			if msgs[i].Role == RoleAssistant && msgs[i].Model == "" {
 				msgs[i].Model = model
 			}
+		}
+		if req.Fingerprint.Size > 0 {
+			sess.File.Size = req.Fingerprint.Size
+		}
+		if req.Fingerprint.MTimeNS > 0 {
+			sess.File.Mtime = req.Fingerprint.MTimeNS
 		}
 	}
 	if req.Fingerprint.Hash != "" {
@@ -161,7 +169,20 @@ func isQwenAgentID(stem string) bool {
 
 func isQwenChild(root, path string) bool {
 	dir := filepath.Dir(filepath.Dir(path))
-	return filepath.Dir(filepath.Dir(dir)) == filepath.Clean(root) && filepath.Base(dir) == "subagents" && isQwenAgentFile(filepath.Base(path))
+	return (root == "" || filepath.Dir(filepath.Dir(dir)) == filepath.Clean(root)) && filepath.Base(dir) == "subagents" && isQwenAgentFile(filepath.Base(path))
+}
+
+func qwenCompanions(path string) []string {
+	if !isQwenChild("", path) {
+		return nil
+	}
+	return []string{strings.TrimSuffix(path, ".jsonl") + ".meta.json"}
+}
+
+func qwenCompanionTranscript(path string) (string, bool) {
+	stem, ok := strings.CutSuffix(path, ".meta.json")
+	path = stem + ".jsonl"
+	return path, ok && isQwenChild("", path)
 }
 
 func qwenProviderCapabilities() Capabilities {
