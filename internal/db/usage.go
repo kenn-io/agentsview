@@ -90,6 +90,32 @@ func AICreditsFromCost(agent string, cost money.Money) float64 {
 	return float64(cost.Microdollars) / microdollarsPerAICredit
 }
 
+// CopilotUnpricedModels tracks missing rates only for agents billed in credits.
+type CopilotUnpricedModels map[string]struct{}
+
+func (m *CopilotUnpricedModels) Add(agent, model string) {
+	if !parser.AgentNameUsesAICredits(agent) {
+		return
+	}
+	if *m == nil {
+		*m = make(CopilotUnpricedModels)
+	}
+	(*m)[model] = struct{}{}
+}
+
+// Merge includes a session only when no reported total covered its usage.
+func (m *CopilotUnpricedModels) Merge(session CopilotUnpricedModels) {
+	if len(session) == 0 {
+		return
+	}
+	if *m == nil {
+		*m = make(CopilotUnpricedModels)
+	}
+	maps.Copy(*m, session)
+}
+
+func (m CopilotUnpricedModels) Models() []string { return slices.Sorted(maps.Keys(m)) }
+
 // microdollarsPerDollar converts Money.Microdollars to float64 dollars
 // for the deprecated CostUSD compatibility field.
 const microdollarsPerDollar = 1_000_000.0
@@ -1675,6 +1701,7 @@ func dailyUsageAmounts(
 ) (
 	inputTok, outputTok, cacheCrTok, cacheRdTok int,
 	cost, savings money.Money,
+	unpriced bool,
 	err error,
 ) {
 	fact, _ := dailyUsageFact(r)
@@ -1690,7 +1717,7 @@ func dailyUsageAmounts(
 		ProviderID: r.providerID,
 	}, pricing)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{}, err
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false, err
 	}
 	// Record the exact lookup behind the charge, including provider billing
 	// adjustments, rather than resolving the row again for provenance.
@@ -1707,6 +1734,7 @@ func dailyUsageAmounts(
 			inputTok, cacheCrTok, cacheRdTok,
 		)
 	}
+	unpriced = !priced.RateOK && priced.Reported == 0
 	cost = priced.Cost
 	savings = priced.Savings
 	return
@@ -1962,12 +1990,13 @@ func SortBranchBreakdowns(bbd []BranchBreakdown) {
 
 // UsageTotals holds aggregate token and cost totals.
 type UsageTotals struct {
-	InputTokens         int         `json:"inputTokens"`
-	OutputTokens        int         `json:"outputTokens"`
-	CacheCreationTokens int         `json:"cacheCreationTokens"`
-	CacheReadTokens     int         `json:"cacheReadTokens"`
-	TotalCost           money.Money `json:"totalCost"`
-	CopilotAICredits    float64     `json:"copilotAICredits,omitzero"`
+	InputTokens           int         `json:"inputTokens"`
+	OutputTokens          int         `json:"outputTokens"`
+	CacheCreationTokens   int         `json:"cacheCreationTokens"`
+	CacheReadTokens       int         `json:"cacheReadTokens"`
+	TotalCost             money.Money `json:"totalCost"`
+	CopilotAICredits      float64     `json:"copilotAICredits,omitzero"`
+	CopilotUnpricedModels []string    `json:"copilotUnpricedModels,omitempty"`
 	// CacheSavings is the net dollar delta vs an uncached run:
 	// cache reads save (input_rate - cache_read_rate) per token,
 	// cache creations cost (input_rate - cache_creation_rate)
@@ -2439,6 +2468,7 @@ func (db *DB) getDailyUsageLegacy(
 	type sessionCost struct {
 		estimated     map[usageCostAllocationKey]money.Money
 		authoritative *money.Money
+		unpriced      CopilotUnpricedModels
 	}
 
 	accum := make(map[usageCostAllocationKey]*UsageBucket)
@@ -2494,7 +2524,7 @@ func (db *DB) getDailyUsageLegacy(
 			projectLabels[r.project] = struct{}{}
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, priceErr := dailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, unpriced, priceErr := dailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return DailyUsageResult{}, priceErr
 		}
@@ -2529,6 +2559,9 @@ func (db *DB) getDailyUsageLegacy(
 		b.CacheRd += cacheRdTok
 
 		sc := sessionCosts[r.sessionID]
+		if unpriced {
+			sc.unpriced.Add(key.agent, key.model)
+		}
 		if sc.estimated == nil {
 			sc.estimated = make(map[usageCostAllocationKey]money.Money)
 		}
@@ -2549,6 +2582,7 @@ func (db *DB) getDailyUsageLegacy(
 		return DailyUsageResult{},
 			fmt.Errorf("iterating daily usage rows: %w", err)
 	}
+	var missing CopilotUnpricedModels
 	sessionIDs := make([]string, 0, len(sessionCosts))
 	for sessionID := range sessionCosts {
 		sessionIDs = append(sessionIDs, sessionID)
@@ -2571,6 +2605,7 @@ func (db *DB) getDailyUsageLegacy(
 				}
 			}
 		} else {
+			missing.Merge(sc.unpriced)
 			for key, cost := range sc.estimated {
 				b := accum[key]
 				if b == nil {
@@ -2716,6 +2751,7 @@ func (db *DB) getDailyUsageLegacy(
 		if daily == nil {
 			daily = []DailyUsageEntry{}
 		}
+		totals.CopilotUnpricedModels = missing.Models()
 		totals.CacheSavings = totalSavings
 
 		var aiCredits float64
@@ -2959,6 +2995,7 @@ func (db *DB) getDailyUsageLegacy(
 		daily = []DailyUsageEntry{}
 	}
 
+	totals.CopilotUnpricedModels = missing.Models()
 	totals.CacheSavings = totalSavings
 
 	var aiCredits float64
@@ -3218,7 +3255,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, priceErr := dailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, _, priceErr := dailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}

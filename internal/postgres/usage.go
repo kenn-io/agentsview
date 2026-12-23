@@ -1007,6 +1007,7 @@ func pgDailyUsageAmounts(
 ) (
 	inputTok, outputTok, cacheCrTok, cacheRdTok int,
 	cost, savings money.Money,
+	unpriced bool,
 	err error,
 ) {
 	fact := pgDailyUsageRowFact(r)
@@ -1033,7 +1034,7 @@ func pgDailyUsageAmounts(
 			r.providerID, r.model, pgUsageLookupModel(r.model, r.pricingTS),
 			pgUsagePricingTimestamp(r.pricingTS))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{}, err
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false, err
 		}
 		rates = lookup.Rates
 		cost, err = rates.CostForTokensScoped(
@@ -1041,7 +1042,7 @@ func pgDailyUsageAmounts(
 			inputTok, outputTok, reasoningTok, cacheCrTok, cacheCr1hTok,
 			cacheRdTok)
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
 		// Anthropic bills server-side web search per request on top of
@@ -1049,7 +1050,7 @@ func pgDailyUsageAmounts(
 		cost, err = export.AddWebSearchFee(
 			cost, int(fact.WebSearchRequests))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
 		if r.cost.Valid && r.costSource != db.CopilotReportedCostSource &&
@@ -1075,7 +1076,7 @@ func pgDailyUsageAmounts(
 			r.providerID, r.model, pgUsageLookupModel(r.model, r.pricingTS),
 			pgUsagePricingTimestamp(r.pricingTS))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg reported usage cache savings for model %q: %w", r.model, err)
 		}
 		savingsRates = savingsLookup.Rates
@@ -1086,19 +1087,19 @@ func pgDailyUsageAmounts(
 	readRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.CacheReadPerMTok)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg cache read rate for model %q: %w", r.model, err)
 	}
 	creationRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.CacheWritePerMTok)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg cache creation rate for model %q: %w", r.model, err)
 	}
 	creation1hRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.EffectiveCacheWrite1hPerMTok())
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg 1h cache creation rate for model %q: %w", r.model, err)
 	}
 	savings, err = money.SignedCostPerMillion([]money.RatedTokens{
@@ -1107,10 +1108,10 @@ func pgDailyUsageAmounts(
 		{Tokens: int64(cacheCr1hTok), Rate: creation1hRate},
 	})
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing pg cache savings for model %q: %w", r.model, err)
 	}
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, nil
+	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !lookup.OK && !reported.Valid, nil
 }
 
 func pgDailyUsageRowFact(r pgDailyUsageScanRow) usagefacts.Fact {
@@ -1655,6 +1656,7 @@ type pgDailyUsageBucket struct {
 type pgDailyUsageSessionCost struct {
 	estimated     map[pgDailyUsageKey]money.Money
 	authoritative *money.Money
+	unpriced      db.CopilotUnpricedModels
 }
 
 func (s *Store) readDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
@@ -1772,7 +1774,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			projectLabels[r.project] = struct{}{}
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, priceErr := pgDailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, unpriced, priceErr := pgDailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return db.DailyUsageResult{}, priceErr
 		}
@@ -1802,6 +1804,9 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		b.cacheRd += cacheRdTok
 
 		sc := sessionCosts[r.sessionID]
+		if unpriced {
+			sc.unpriced.Add(key.agent, key.model)
+		}
 		if sc.estimated == nil {
 			sc.estimated = make(map[pgDailyUsageKey]money.Money)
 		}
@@ -1822,6 +1827,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		return db.DailyUsageResult{},
 			fmt.Errorf("iterating daily usage rows: %w", err)
 	}
+	var missing db.CopilotUnpricedModels
 	sessionIDs := make([]string, 0, len(sessionCosts))
 	for sessionID := range sessionCosts {
 		sessionIDs = append(sessionIDs, sessionID)
@@ -1880,6 +1886,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 				}
 			}
 		} else {
+			missing.Merge(sc.unpriced)
 			for key, cost := range sc.estimated {
 				b := accum[key]
 				if b == nil {
@@ -2009,6 +2016,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		if daily == nil {
 			daily = []db.DailyUsageEntry{}
 		}
+		totals.CopilotUnpricedModels = missing.Models()
 		totals.CacheSavings = totalSavings
 
 		var aiCredits float64
@@ -2244,6 +2252,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	if daily == nil {
 		daily = []db.DailyUsageEntry{}
 	}
+	totals.CopilotUnpricedModels = missing.Models()
 	totals.CacheSavings = totalSavings
 
 	var aiCredits float64
@@ -2487,7 +2496,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, priceErr := pgDailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, _, priceErr := pgDailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}

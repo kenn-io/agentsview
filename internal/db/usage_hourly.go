@@ -74,6 +74,7 @@ type hourlyUsageKey struct {
 type hourlyWindowMeta struct{ start, end, date string }
 
 type hourlySessionCost struct {
+	unpriced        CopilotUnpricedModels
 	hourlyEstimated map[usageCostAllocationKey]map[hourlyUsageKey]money.Money
 	authoritative   *money.Money
 }
@@ -82,6 +83,7 @@ type hourlySessionCost struct {
 // hourly buckets with two-stage authoritative session cost allocation.
 // SQLite, PostgreSQL, and ClickHouse share it for identical semantics.
 type HourlyUsageBuilder struct {
+	unpriced         CopilotUnpricedModels
 	loc              *time.Location
 	useAuthoritative bool
 	hours            map[int64]hourlyWindowMeta
@@ -124,7 +126,7 @@ func (b *HourlyUsageBuilder) addBucketCost(key hourlyUsageKey, cost money.Money)
 func (b *HourlyUsageBuilder) Add(
 	sessionID, project, agent, machine, model, providerID string, ts time.Time,
 	inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int,
-	cost, savings money.Money, authoritative *money.Money,
+	cost, savings money.Money, authoritative *money.Money, unpriced bool,
 ) error {
 	start, end := localHourBounds(ts, b.loc)
 	hourKey := start.Unix()
@@ -146,6 +148,9 @@ func (b *HourlyUsageBuilder) Add(
 
 	var err error
 	if !b.useAuthoritative || sessionID == "" {
+		if unpriced {
+			b.unpriced.Add(agent, model)
+		}
 		if bucket.cost, err = money.Add(bucket.cost, cost); err != nil {
 			return fmt.Errorf("summing hourly usage cost: %w", err)
 		}
@@ -153,6 +158,9 @@ func (b *HourlyUsageBuilder) Add(
 		key := hourlyUsageKey{hourKey, agent}
 		dk := usageCostAllocationKey{date: meta.date, project: project, agent: agent, machine: machine, model: model, providerID: providerID}
 		sc := b.sessionCosts[sessionID]
+		if unpriced {
+			sc.unpriced.Add(agent, model)
+		}
 		if sc.hourlyEstimated == nil {
 			sc.hourlyEstimated = make(map[usageCostAllocationKey]map[hourlyUsageKey]money.Money)
 		}
@@ -178,6 +186,7 @@ func (b *HourlyUsageBuilder) Add(
 
 func (b *HourlyUsageBuilder) allocateSession(ctx context.Context, sc hourlySessionCost, resolver *export.PricingResolver) error {
 	if sc.authoritative == nil {
+		b.unpriced.Merge(sc.unpriced)
 		for _, hourMap := range sc.hourlyEstimated {
 			for key, cost := range hourMap {
 				if err := b.addBucketCost(key, cost); err != nil {
@@ -244,7 +253,7 @@ func (b *HourlyUsageBuilder) Build(ctx context.Context, resolver *export.Pricing
 	}
 	hourKeys := slices.Sorted(maps.Keys(b.byHour))
 	hourly := make([]HourlyUsageEntry, 0, len(hourKeys))
-	totals := UsageTotals{CacheSavings: b.totalSavings}
+	totals := UsageTotals{CacheSavings: b.totalSavings, CopilotUnpricedModels: b.unpriced.Models()}
 	for _, hourKey := range hourKeys {
 		meta := b.hours[hourKey]
 		entry := HourlyUsageEntry{Start: meta.start, End: meta.end, Date: meta.date, AgentBreakdowns: usageDailyAgentBreakdowns(b.byHour[hourKey])}
@@ -657,7 +666,7 @@ func aggregateHourlyUsageFacts(
 			trackSessionID, project, fact.Agent, machine, fact.Model, fact.Fact.ProviderID, ts,
 			int(fact.Fact.InputTokens), int(fact.Fact.OutputTokens),
 			int(fact.Fact.CacheCreationTokens), int(fact.Fact.CacheReadTokens),
-			priced.Cost, priced.Savings, auth,
+			priced.Cost, priced.Savings, auth, !priced.RateOK && priced.Reported == 0,
 		); err != nil {
 			return HourlyUsageResult{}, err
 		}

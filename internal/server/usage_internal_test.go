@@ -167,7 +167,7 @@ func (s *usageSummaryCountsSpy) GetDailyUsage(
 	defer s.mu.Unlock()
 	s.dailyCalls++
 	s.filters = append(s.filters, f)
-	if len(s.result.Daily) == 0 && s.result.Totals == (db.UsageTotals{}) &&
+	if len(s.result.Daily) == 0 && db.NoTokenData(s.result.Totals) &&
 		s.result.SessionCounts.Total == 0 && s.result.SessionCounts.ByProject == nil &&
 		s.result.SessionCounts.ByAgent == nil {
 		return db.DailyUsageResult{

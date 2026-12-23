@@ -19,6 +19,7 @@ type usageDailyFactsBucket struct {
 }
 
 type usageDailyFactsSessionCost struct {
+	unpriced      CopilotUnpricedModels
 	estimated     map[usageCostAllocationKey]money.Money
 	authoritative *money.Money
 }
@@ -107,6 +108,9 @@ func (db *DB) assembleDailyUsageFacts(
 
 		groupCost := money.Money{Microdollars: group.CostMicrodollars}
 		session := sessionCosts[group.SessionID]
+		if err := recordUsageFactsPricing(resolver, &session.unpriced, group); err != nil {
+			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
+		}
 		if session.estimated == nil {
 			session.estimated = make(map[usageCostAllocationKey]money.Money)
 		}
@@ -131,9 +135,6 @@ func (db *DB) assembleDailyUsageFacts(
 		if group.Project != "" {
 			projectLabels[group.Project] = struct{}{}
 		}
-		if err := recordUsageFactsPricing(resolver, group); err != nil {
-			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
-		}
 	}
 
 	sessionIDs := make([]string, 0, len(sessionCosts))
@@ -141,12 +142,15 @@ func (db *DB) assembleDailyUsageFacts(
 		sessionIDs = append(sessionIDs, sessionID)
 	}
 	sort.Strings(sessionIDs)
+	var missing CopilotUnpricedModels
 	for _, sessionID := range sessionIDs {
 		session := sessionCosts[sessionID]
 		costs := session.estimated
 		if session.authoritative != nil {
 			costs = allocateUsageCostByKey(*session.authoritative, session.estimated)
 			resolver.RecordUnattributedReported()
+		} else {
+			missing.Merge(session.unpriced)
 		}
 		for key, cost := range costs {
 			bucket := accum[key]
@@ -167,6 +171,7 @@ func (db *DB) assembleDailyUsageFacts(
 	if err != nil {
 		return DailyUsageResult{}, err
 	}
+	totals.CopilotUnpricedModels = missing.Models()
 	totals.CacheSavings = totalSavings
 	for key, bucket := range accum {
 		totals.CopilotAICredits += AICreditsFromCost(key.agent, bucket.cost)
@@ -225,7 +230,7 @@ func (db *DB) assembleDailyUsageFacts(
 }
 
 func recordUsageFactsPricing(
-	resolver *export.PricingResolver, group usageFactsGroup,
+	resolver *export.PricingResolver, missing *CopilotUnpricedModels, group usageFactsGroup,
 ) error {
 	timestamp := usagePricingTimestamp(group.PricingTimestamp)
 	_, baseLookup := resolver.ResolveAt(
@@ -244,6 +249,11 @@ func recordUsageFactsPricing(
 		group.ProviderID, group.Model, group.PricedModel, timestamp)
 	if err != nil {
 		return fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
+	}
+	// Day totals retain the rate hash but not RateOK. Use the same lookup
+	// that records this group's pricing, before the model is merged across agents.
+	if !computedLookup.OK {
+		missing.Add(group.Agent, group.Model)
 	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
 	return nil
