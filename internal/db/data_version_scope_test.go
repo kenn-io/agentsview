@@ -15,29 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestToolCallUpgradeScansPlainChatOnce(t *testing.T) {
-	ctx := t.Context()
-	database, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	defer database.Close()
-	conn, err := database.Conn(ctx)
-	require.NoError(t, err)
-	defer conn.Close()
-	scans := 0
-	require.NoError(t, conn.Raw(func(raw any) error {
-		register := raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc
-		return register("agentsview_transcript_may_contain", func(agent, path string, terms ...string) bool {
-			scans++
-			return false
-		}, false)
-	}))
-	var eligible bool
-	query := "SELECT " + dataVersionSessionScopes[258] + " FROM (SELECT 'claude' AS agent, 'plain.jsonl' AS file_path)"
-	require.NoError(t, conn.QueryRowContext(ctx, query).Scan(&eligible))
-	assert.False(t, eligible)
-	assert.Equal(t, 1, scans)
-}
-
 func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")

@@ -670,7 +670,7 @@ func ToolUseRenderingCandidates(
 			Redacted: geminiRedactedToolUseRendering(name, inputJSON),
 		},
 		{
-			Full:     formatToolHeader(category, agyToolDetail(name, inputJSON)),
+			Full:     formatToolHeader(category, agyToolDetail(antigravityToolCall("", name, inputJSON))),
 			Redacted: formatToolHeader(category, name),
 		},
 		{

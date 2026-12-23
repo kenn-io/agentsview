@@ -521,7 +521,7 @@ func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 		headersOnly := p.msg.Content == antigravityToolHeaders(p.msg.ToolCalls)
 		if headersOnly {
 			call.Rendering = formatToolHeader(
-				call.Category, agyToolDetail(call.ToolName, call.InputJSON),
+				call.Category, agyToolDetail(call),
 			)
 		}
 		p.msg.ToolCalls = append(p.msg.ToolCalls, call)
@@ -1541,7 +1541,7 @@ func decodeAntigravityPlannerResponse(
 		for i := range calls {
 			calls[i].Rendering = formatToolHeader(
 				calls[i].Category,
-				agyToolDetail(calls[i].ToolName, calls[i].InputJSON),
+				agyToolDetail(calls[i]),
 			)
 		}
 		content = antigravityToolHeaders(calls)

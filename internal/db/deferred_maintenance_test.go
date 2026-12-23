@@ -73,6 +73,9 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 	assert.False(t, needed)
 }
 
+const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
+	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
+
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,
@@ -83,8 +86,10 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		"missing session activity index",
 		"missing pending signals index",
 		"narrow message count index",
+		"narrow tool category index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
+		"missing recent files index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -101,12 +106,16 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_reporting_hour`)
 			case "missing tool reporting hour index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_result_events_reporting_hour`)
+			case "missing recent files index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_calls_category_file_path`)
 			case "missing cursor cache index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
 			case "missing session activity index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_activity`)
+			case "narrow tool category index":
+				_, err = d.getWriter().ExecContext(ctx, narrowToolCategoryIndexSQL)
 			case "missing pending signals index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_signals_pending`)
 			case "narrow message count index":
@@ -117,7 +126,10 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, daemon.DeferredMaintenancePending())
-			if signal == "narrow message count index" {
+			if signal == "narrow tool category index" {
+				requireIndexColumns(t, daemon, "idx_tool_calls_session_category", []string{"session_id", "category"})
+			}
+			if signal == "narrow message count index" || signal == "narrow tool category index" {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
 				require.NoError(t, err)

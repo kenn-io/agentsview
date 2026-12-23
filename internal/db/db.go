@@ -843,10 +843,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
-// (258: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
+// (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 258
+	dataVersion                         = 259
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1156,7 +1157,7 @@ type DB struct {
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
-	importedSignals       func(Session, []Message) SessionSignalUpdate
+	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -5293,15 +5294,12 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE read_path_repairs AS
 		WITH paths AS MATERIALIZED (
-			SELECT id, session_id, agentsview_read_path(input_json) AS path
+			SELECT id, session_id, agentsview_read_path((SELECT agent FROM sessions WHERE id = tool_calls.session_id), input_json) AS path
 			FROM tool_calls
 			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
 			  AND input_json IS NOT NULL`+scope+`
 		)
-		SELECT id, session_id, CASE
-			WHEN substr(path,1,1) = '"' AND json_valid(path)
-				AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
-			THEN json_extract(path, '$') ELSE path END AS path
+		SELECT id, session_id, path
 		FROM paths WHERE path <> '';
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
 		WHERE tool_calls.id = r.id`); err != nil {
@@ -5614,6 +5612,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
@@ -5627,6 +5626,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		return !wide, err
 	}
 	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
@@ -6514,6 +6517,17 @@ func (db *DB) checkFTSModuleLoads(
 			" so SQLite is compiled with SQLITE_ENABLE_FTS5",
 		db.path, err,
 	)
+}
+
+// CanSuspendFTSForImport reports whether a first import can build search in bulk.
+// A pending scoped upgrade prevents RebuildFTS from recreating tool indexes.
+func (db *DB) CanSuspendFTSForImport(ctx context.Context) bool {
+	var empty bool
+	if err := db.getReader().QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM sessions)").Scan(&empty); err != nil || !empty {
+		return false
+	}
+	pending, err := db.ScopedUpgradePending(ctx)
+	return err == nil && !pending && db.HasFTS(ctx)
 }
 
 // HasFTS checks if Full Text Search is available.

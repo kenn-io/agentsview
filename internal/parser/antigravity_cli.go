@@ -1937,9 +1937,17 @@ func parseTrajectoryTime(ts string) time.Time {
 
 // Antigravity can encode a path as a JSON string inside a string.
 func agyUnquotePath(path string) string {
-	var decoded string
-	if strings.HasPrefix(path, `"`) && json.Unmarshal([]byte(path), &decoded) == nil {
+	if decoded, ok := decodeJSONString(path); ok {
 		return decoded
+	}
+	return path
+}
+
+// ResolveReadPath applies Antigravity's extra JSON string encoding only to its own reads.
+func ResolveReadPath(agent, input string) string {
+	path := ResolveFilePathFromJSON(input)
+	if AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI {
+		return agyUnquotePath(path)
 	}
 	return path
 }
@@ -1947,12 +1955,16 @@ func agyUnquotePath(path string) string {
 func antigravityToolCall(id, name, input string) ParsedToolCall {
 	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
 	if call.Category == "Read" {
-		call.FilePath = agyUnquotePath(ResolveFilePathFromJSON(input))
+		call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
 	}
 	return call
 }
 
-func agyToolDetail(name, inputJSON string) string {
+func agyToolDetail(call ParsedToolCall) string {
+	name, inputJSON := call.ToolName, call.InputJSON
+	if (name == "view_file" || name == "read_file") && call.FilePath != "" {
+		return persistedPathBase(call.FilePath)
+	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name
 	}
@@ -1976,10 +1988,6 @@ func agyToolDetail(name, inputJSON string) string {
 		return ""
 	}
 	switch name {
-	case "view_file", "read_file":
-		if p := agyUnquotePath(ResolveFilePathFromJSON(inputJSON)); p != "" {
-			return filepath.Base(strings.ReplaceAll(p, `\`, "/"))
-		}
 	case "write_to_file", "replace_file_content", "multi_replace_file_content":
 		if p := getString("TargetFile", "file_path", "path"); p != "" {
 			return filepath.Base(p)
@@ -2163,7 +2171,7 @@ func parseAntigravityCLITrajectory(
 			for _, tc := range pr.ToolCalls {
 				call := antigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
 				toolCalls = append(toolCalls, call)
-				toolHeaders = append(toolHeaders, formatToolHeader(call.Category, agyToolDetail(tc.Name, tc.ArgumentsJSON)))
+				toolHeaders = append(toolHeaders, formatToolHeader(call.Category, agyToolDetail(call)))
 			}
 
 			content := pr.Response

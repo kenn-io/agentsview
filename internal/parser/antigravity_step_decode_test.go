@@ -14,7 +14,7 @@ import (
 func TestAntigravityCLIReadPaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "read.trajectory.json")
 	mustWrite(t, path, []byte(`{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","plannerResponse":{"toolCalls":[
-        {"id":"read","name":"read_file","argumentsJson":"{\"Path\":\"\\\"/w/a.go\\\"\"}"},
+        {"id":"read","name":"read_file","argumentsJson":"{\"Path\":\"\\\"/w/a.go\\\"\",\"offset\":1,\"offset\":2}"},
         {"id":"view","name":"view_file","argumentsJson":"{\"AbsolutePathURI\":\"file:///w/a%20b.go\"}"}
     ]}}]}`))
 	result, err := parseAntigravityCLITrajectory(path, nil)

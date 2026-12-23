@@ -1506,67 +1506,109 @@ func (db *DB) computeOutcomeStats(
 	contributed := false
 	seen := make(map[string]struct{})
 	type logKey struct{ dir, email string }
-	walked := make(map[logKey]bool)
-	for _, checkouts := range repos {
-		counted := false
+	type checkout struct {
+		repo    string
+		group   int
+		key     logKey
+		commits map[string]git.LogResult
+		err     error
+	}
+	var entries []checkout
+	for group, checkouts := range repos {
 		for _, repo := range checkouts {
-			email := git.AuthorEmail(ctx, repo)
-			if email == "" {
+			entries = append(entries, checkout{repo: repo, group: group})
+		}
+	}
+	git.ForEachCheckout(len(entries), func(i int) {
+		e := &entries[i]
+		e.key.email = git.AuthorEmail(ctx, e.repo)
+		if e.key.email != "" {
+			e.key.dir = git.CommonDir(ctx, e.repo)
+		}
+	})
+
+	// Linked worktrees share a log. Try the next checkout only on failure.
+	jobs := make([][]*checkout, 0, len(entries))
+	pending := make(map[logKey]int)
+	for i := range entries {
+		e := &entries[i]
+		if e.key.email == "" {
+			continue
+		}
+		if j, ok := pending[e.key]; ok {
+			jobs[j] = append(jobs[j], e)
+			continue
+		}
+		if e.key.dir != "" {
+			pending[e.key] = len(jobs)
+		}
+		jobs = append(jobs, []*checkout{e})
+	}
+	git.ForEachCheckout(len(jobs), func(i int) {
+		for _, e := range jobs[i] {
+			e.commits, e.err = git.LogCommitsCached(ctx, cache, e.repo, e.key.email, since, until, time.Hour)
+			if e.err == nil {
+				break
+			}
+		}
+	})
+
+	walked := make(map[logKey]bool)
+	countedGroup := -1
+	for i := range entries {
+		e := &entries[i]
+		repo, key := e.repo, e.key
+		if key.email == "" {
+			out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{Repo: repo, Op: "author", Reason: "no author email configured"})
+			continue
+		}
+		if !walked[key] {
+			if err := e.err; err != nil {
+				// Per-repo failures are logged but don't abort
+				// aggregation across other repos. Report the skipped checkout
+				// so callers know its commits are missing from the totals.
+				log.Printf(
+					"computeOutcomeStats: repo=%s op=log err=%v",
+					repo, err,
+				)
 				out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
-					Repo: repo, Op: "author", Reason: "no author email configured",
+					Repo: repo, Op: "log", Reason: err.Error(),
 				})
 				continue
 			}
-			key := logKey{git.CommonDir(ctx, repo), email}
-			if !walked[key] {
-				logRes, err := git.AggregateLogCached(
-					ctx, cache, repo, email, since, until, time.Hour, seen,
-				)
-				if err != nil {
-					// Per-repo failures are logged but don't abort
-					// aggregation across other repos. Report the skipped checkout
-					// so callers know its commits are missing from the totals.
-					log.Printf(
-						"computeOutcomeStats: repo=%s op=log err=%v",
-						repo, err,
-					)
-					out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
-						Repo: repo, Op: "log", Reason: err.Error(),
-					})
-					continue
-				}
-				contributed = true
-				out.Commits += logRes.Commits
-				out.LOCAdded += logRes.LOCAdded
-				out.LOCRemoved += logRes.LOCRemoved
-				out.FilesChanged += logRes.FilesChanged
-				if key.dir != "" {
-					walked[key] = true
-				}
+			logRes := git.AggregateCommits(e.commits, seen)
+			e.commits = nil
+			contributed = true
+			out.Commits += logRes.Commits
+			out.LOCAdded += logRes.LOCAdded
+			out.LOCRemoved += logRes.LOCRemoved
+			out.FilesChanged += logRes.FilesChanged
+			if key.dir != "" {
+				walked[key] = true
 			}
+		}
 
-			if counted {
-				continue
-			}
-			counted = true
-			out.ReposActive++
-			if f.GHToken != "" {
-				prRes, err := git.AggregatePRsCached(
-					ctx, cache, repo, since, until,
-					f.GHToken, time.Hour,
+		if countedGroup == e.group {
+			continue
+		}
+		countedGroup = e.group
+		out.ReposActive++
+		if f.GHToken != "" {
+			prRes, err := git.AggregatePRsCached(
+				ctx, cache, repo, since, until,
+				f.GHToken, time.Hour,
+			)
+			if err != nil {
+				log.Printf(
+					"computeOutcomeStats: repo=%s op=pr err=%v",
+					repo, err,
 				)
-				if err != nil {
-					log.Printf(
-						"computeOutcomeStats: repo=%s op=pr err=%v",
-						repo, err,
-					)
-					out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
-						Repo: repo, Op: "pr", Reason: err.Error(),
-					})
-				} else if prRes != nil {
-					addPtr(&out.PRsOpened, prRes.Opened)
-					addPtr(&out.PRsMerged, prRes.Merged)
-				}
+				out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
+					Repo: repo, Op: "pr", Reason: err.Error(),
+				})
+			} else if prRes != nil {
+				addPtr(&out.PRsOpened, prRes.Opened)
+				addPtr(&out.PRsMerged, prRes.Merged)
 			}
 		}
 	}

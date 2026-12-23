@@ -1,7 +1,7 @@
 {
   "version": 258,
   "bump": true,
-  "digest": "406ad0e464dfa081feae398793cfd3c676c5cca6e49d1559c3c9fa63f13d709a",
+  "digest": "615a8a1c929be09248617ef4e169a09a59a0f5e114fa651113e510db9e91a275",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -11,19 +11,19 @@
       "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "492cf3f0b17e0c77be48f45903d445512a6eb1f2f278ab29cb58676122e056f1"
     },
     "antigravity": {
-      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "43ba2cc393c720a99cf585a985ed3845b89bcbc67211ec961f22f16025005553",
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "1db5c3b0b6385f2d27aaf8d9d164dfce7e1ddf0176f35ecc6067ac4f1b2dbe1a",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "4a5643a7cef15c7aaaeefbbaad28bee68797cb78fe16cecd7d73b8dc03d698bf",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "3d70a6deeea74c7e1e12229b0cf2858fe5424ace79d77c0bd923f69b3b77b8f7",
       "conversations/dddd1111-2222-3333-4444-555555555555.db": "d323e01ddaad6a4a2c91a9ec03239045c43fb664146b3e18a28879b8b492c029",
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "caebad29ee0f14fc4840edae254328037bbcde86c9fc46d91ac078345d65cb06"
     },
     "antigravity-cli": {
-      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "78193c6b3e9c3b530edd1fd44109ae1b84e1c8e20345160d631aca29758287c7",
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "65fec2302e3a98c7ab93573e83bd6d911989827829ab3d2b887233b152329545",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "f65279b131e9a2f31a1de88418978c51e6da053f83853838283beacc568b853e",
       "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "dd5af9611e3a4e602c94f3f7dd4af238e6524513345af8adb6ad339b562d405c",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "bb09a7d11da500a66f07dbfa3f22251fc504762e90efdb381af021abb2e16b20",
       "conversations/dddd1111-2222-3333-4444-555555555555.db": "751cc50c23f5462b4526422b73a4afa374a3f85f6f68364b38d587a064d79746",
-      "conversations/dddddddd-eeee-ffff-0000-111111111111.db": "73f6b20f6220b7886dbabb0e116d987a795cd0d7ddb8ff2dc5c4201f1aab0eea",
+      "conversations/dddddddd-eeee-ffff-0000-111111111111.db": "c9bffb4163a46dabc30be72a6447f135862ccd23da1fb97f22fa442952f3213a",
       "conversations/eeeeeeee-ffff-0000-1111-222222222222.db": "e8435f23c3461aacef01b7026612e92cc1fd53c3749c08f5e100d3ecbfdeba8c",
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "4744a38000d6eb2a53c3eb962483b552e0c5ebd0517a7c13e25672f2f20adb69",
       "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "7f6d331122aaf30389116a1ca3690224c1a236ec6e6f59fa58c9de008105238e"
@@ -40,6 +40,8 @@
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
+      "project/divergent_fork_a.jsonl": "b2489d13d4fbd0a54c2fdd29d46b76b89c5193f9893680d8ab73b2b6cb45bc2e",
+      "project/divergent_fork_b.jsonl": "0f7699b0fa98e4f9d215fc4139263c974bde4a8e6a8e3f6299205643ae49bbc1",
       "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/edit_paths.jsonl": "5537ff7f640b5fc64389aef87a2e479b7e16b99a137d03d9779396cfc68d799b",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
@@ -181,7 +183,7 @@
       "icodemate.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "fda3883d40db372bf669c216635a1789dfd16c0e39d7c417f2924f91876dcf14"
     },
     "iflow": {
-      "project/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl": "bbc88476ca04e8116eed014df023921cc413b7c18baee5c8ed6760e8669a4586"
+      "project/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl": "63bf4a9e725a38d0d4e80b687b6786c740a69f7aa5defc4cf0c952cd477b9e15"
     },
     "junie": {
       "session-260101-120000-abcd/events.jsonl": "d0badb759b99dc53707772b3b21f44fcdb4447e4c21e8840130353431d86d21d"
@@ -227,7 +229,7 @@
       "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/sessions/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl": "dd48e14f8be45cb4a4148524f3386b54c119422953ee4bb4f85a4040152365cf"
     },
     "omnigent": {
-      "chat.db": "2d463e16ef766302d98c1eb725dbf191651e2fe0939bd920c345d2048ff61aea"
+      "chat.db": "0aefd83443a881af0b7804f55f73a3892ffeaba3c6de39bbfb0ba1550a010970"
     },
     "omo": {
       "encoded-cwd/session-123.jsonl": "251c03990ec05c57153cb497ad22f7744db1ce72b54a2c13e389e1cf437bb81c"

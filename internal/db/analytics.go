@@ -3031,22 +3031,20 @@ func analyticsToolsQuery(
 	placeholders string,
 	modelPred string,
 	windowPred string,
-	includeMessageMeta bool,
+	useMetadataIndex bool,
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id")
-	if includeMessageMeta {
-		query += `, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
+			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id") +
+		`, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
+	query += `
+		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+		LEFT JOIN messages m`
+	if useMetadataIndex {
+		query += " INDEXED BY idx_messages_analytics_metadata"
 	}
 	query += `
-		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id`
-	if includeMessageMeta {
-		query += `
-		LEFT JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id`
-	}
-	query += `
+			ON m.session_id = tc.session_id AND m.id = tc.message_id
 		WHERE tc.session_id IN ` + placeholders
 	if modelPred != "" {
 		query += `
@@ -3057,10 +3055,7 @@ func analyticsToolsQuery(
 	}
 	query += `
 		GROUP BY tc.session_id, tc.category,
-			TRIM(tc.tool_name)`
-	if includeMessageMeta {
-		query += `, ` + groupExpr
-	}
+			TRIM(tc.tool_name), ` + groupExpr
 	return query
 }
 
@@ -3247,10 +3242,15 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 		return nil, nil
 	}
 
-	// Query tool_calls for filtered sessions (chunked).
-	var toolRows []ToolAnalyticsRow
+	// On large archives SQLite can choose rowid lookups that read message bodies.
+	// Older read-only archives and daemons awaiting maintenance may lack the index.
+	useMetadataIndex, err := indexHasColumns(ctx, db.getReader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
+	if err != nil {
+		return nil, err
+	}
 
-	err := queryChunked(sessionIDs,
+	var toolRows []ToolAnalyticsRow
+	err = queryChunked(sessionIDs,
 		func(chunk []string) error {
 			ph, chunkArgs := InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
@@ -3271,7 +3271,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 				groupExpr = sqliteToolsDateKey(f)
 				chunkArgs = append(chunkArgs, f.Timezone)
 			}
-			q := analyticsToolsQuery(ph, modelPred, windowPred, true, groupExpr)
+			q := analyticsToolsQuery(ph, modelPred, windowPred, useMetadataIndex, groupExpr)
 			observeAnalyticsQuery(q)
 			rows, qErr := db.getReader().QueryContext(
 				ctx, q, chunkArgs...,

@@ -190,7 +190,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
-	return conn.RegisterFunc("agentsview_read_path", parser.ResolveFilePathFromJSON, true)
+	return conn.RegisterFunc("agentsview_read_path", parser.ResolveReadPath, true)
 }
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {

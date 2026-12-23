@@ -380,9 +380,7 @@ func renderAntigravityBrainTranscriptSteps(
 			for i := range toolCalls {
 				header := formatToolHeader(
 					toolCalls[i].Category,
-					agyToolDetail(
-						toolCalls[i].ToolName, toolCalls[i].InputJSON,
-					),
+					agyToolDetail(toolCalls[i]),
 				)
 				toolCalls[i].Rendering = header
 				headers = append(headers, header)
