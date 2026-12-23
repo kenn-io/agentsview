@@ -590,3 +590,22 @@ func TestUsageTopSessionsModelGroup(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"pairwise-alpha-sonnet", "pairwise-beta-gpt"}, ids)
 }
+
+func TestUsageTopSessionsDefaultRange(t *testing.T) {
+	te := setup(t)
+	for _, day := range []string{"2026-05-31", "2026-06-01"} {
+		ts := day + "T12:00:00Z"
+		te.seedSession(t, day, "demo", 1, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &ts; s.EndedAt = &ts })
+		te.seedMessages(t, day, 1, func(_ int, m *db.Message) {
+			m.Role = "assistant"
+			m.Timestamp = ts
+			m.Model = "gpt-5.4"
+			m.TokenUsage = jsontext.Value(`{"input_tokens":100}`)
+		})
+	}
+	w := te.get(t, "/api/v1/usage/top-sessions?to=2026-06-30&timezone=UTC&include_one_shot=true")
+	assertStatus(t, w, http.StatusOK)
+	entries := decode[[]db.TopSessionEntry](t, w)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "2026-06-01", entries[0].SessionID)
+}

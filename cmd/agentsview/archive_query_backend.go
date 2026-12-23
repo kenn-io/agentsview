@@ -364,7 +364,7 @@ func localDailyUsageFilter(query dailyUsageQuery) db.UsageFilter {
 	if query.NoDefaultRange {
 		return filter
 	}
-	filter.From, filter.To = defaultUsageDateRange(
+	filter.From, filter.To = service.DefaultDateRange(
 		filter.From, filter.To, time.Now(),
 	)
 	return filter

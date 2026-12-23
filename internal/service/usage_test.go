@@ -1461,3 +1461,48 @@ func TestUsageModelGroups(t *testing.T) {
 		assert.Equal(t, "group", summary.ModelTotals[0].Model)
 	})
 }
+
+func TestDefaultUsageDateRange(t *testing.T) {
+	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name  string
+		from  string
+		to    string
+		wantF string
+		wantT string
+	}{
+		{
+			name:  "no flags returns 30-day window",
+			wantF: "2024-05-17",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit from fills to",
+			from:  "2024-01-01",
+			wantF: "2024-01-01",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit to fills from",
+			to:    "2024-01-31",
+			wantF: "2024-01-02",
+			wantT: "2024-01-31",
+		},
+		{
+			name:  "explicit range preserved",
+			from:  "2024-01-01",
+			to:    "2024-01-31",
+			wantF: "2024-01-01",
+			wantT: "2024-01-31",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotF, gotT := service.DefaultDateRange(tc.from, tc.to, now)
+			assert.Equal(t, tc.wantF, gotF)
+			assert.Equal(t, tc.wantT, gotT)
+		})
+	}
+}
