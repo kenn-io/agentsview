@@ -227,11 +227,15 @@ func antigravityBrainToolCalls(calls gjson.Result) []ParsedToolCall {
 		if name == "" {
 			continue
 		}
-		out = append(out, ParsedToolCall{
+		tc := ParsedToolCall{
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
 			InputJSON: call.Get("args").Raw,
-		})
+		}
+		if path := resolveFilePath(call.Get("args")); strings.HasPrefix(path, `"`) {
+			tc.FilePath = agyUnquotePath(path)
+		}
+		out = append(out, tc)
 	}
 	return out
 }

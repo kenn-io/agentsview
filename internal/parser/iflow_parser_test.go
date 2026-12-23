@@ -101,6 +101,17 @@ func TestIflowSystemMessageFiltering(t *testing.T) {
 	}
 }
 
+func TestIflowReadPath(t *testing.T) {
+	results, err := parseIflowSessionForTest(t, "testdata/iflow/session-small.jsonl", "app", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Greater(t, len(results[0].Messages), 1)
+	msg := results[0].Messages[1]
+	assert.Contains(t, msg.Content, "[Read: /home/user/code/app/src/about.tsx]")
+	require.NotEmpty(t, msg.ToolCalls)
+	assert.Equal(t, "/home/user/code/app/src/about.tsx", ResolveFilePathFromJSON(msg.ToolCalls[0].InputJSON))
+}
+
 func TestIflowToolCallParsing(t *testing.T) {
 	t.Parallel()
 	results, err := parseIflowSessionForTest(

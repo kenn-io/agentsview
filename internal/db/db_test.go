@@ -10381,6 +10381,22 @@ func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 	require.NoError(t, err, "clear tool_call backfill sentinel")
 }
 
+func TestReadPathRepairPreservesLiteralQuotes(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSessionWithMessage(t, d, "literal")
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tool_calls (message_id,session_id,tool_name,category,input_json)
+            SELECT id,session_id,'Read','Read','{"Path":"\"a.go\""}' FROM messages WHERE session_id='literal'`); err != nil {
+			return err
+		}
+		return repairReadPathsTx(ctx, tx, "")
+	}))
+	var path string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT file_path FROM tool_calls WHERE session_id='literal'").Scan(&path))
+	assert.Equal(t, `"a.go"`, path)
+}
+
 func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -10388,11 +10404,17 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
+	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
+	require.NoError(t, updateErr)
 	cases := []struct {
 		category             string
 		input, initial, want any
 	}{
 		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"notebook_path":"n","Path":"p"}`, nil, "n"},
+		{"Read", `{"absolute_path":"a","AbsolutePath":"b"}`, nil, "a"},
+		{"Read", `{"AbsolutePath":"b","Path":"p"}`, nil, "b"},
+		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},

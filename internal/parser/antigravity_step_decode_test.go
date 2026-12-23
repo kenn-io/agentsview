@@ -60,10 +60,10 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			kind:    15,
 			payload: agTestPlannerStep(1779000000, "", "", read),
 			want: ParsedMessage{
-				Role: RoleAssistant, Content: "[Read: read_file]", DialogueText: new(""), HasToolUse: true,
+				Role: RoleAssistant, Content: "[Read: a.go]", DialogueText: new(""), HasToolUse: true,
 				ToolCalls: []ParsedToolCall{{
 					ToolUseID: "call_read", ToolName: "read_file", Category: "Read",
-					InputJSON: `{"Path":"/w/a.go"}`, Rendering: "[Read: read_file]",
+					InputJSON: `{"Path":"/w/a.go"}`, Rendering: "[Read: a.go]",
 				}},
 			},
 		},

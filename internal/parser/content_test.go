@@ -17,6 +17,9 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 		{"filePath key", `{"filePath":"app.ts"}`, "app.ts"},
 		{"file key", `{"file":"new.go"}`, "new.go"},
 		{"notebook", `{"notebook_path":"notes.ipynb"}`, "notes.ipynb"},
+		{"iFlow", `{"absolute_path":"a","dir_path":"src"}`, "a"},
+		{"Antigravity view", `{"AbsolutePath":"a","dir_path":"src"}`, "a"},
+		{"Antigravity read", `{"Path":"a","dir_path":"src"}`, "a"},
 		{"directory", `{"dir_path":"src"}`, "src"},
 		{"file_path beats directory", `{"file_path":"a","dir_path":"src"}`, "a"},
 		{"path beats directory", `{"path":"b","dir_path":"src"}`, "b"},
@@ -174,6 +177,8 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 func TestReduceToolInputToPathsStable(t *testing.T) {
 	t.Parallel()
 	const input = `{"path":"src/main.go","file_path":"src/other.go","dir_path":"src","notebook_path":"notes.ipynb","content":"discard"}`
+	const aliases = `{"AbsolutePath":"a","Path":"b","absolute_path":"c"}`
+	assert.Equal(t, aliases, reduceToolInputToPaths(aliases))
 	for range 20 {
 		assert.Equal(t, `{"dir_path":"src","file_path":"src/other.go","notebook_path":"notes.ipynb","path":"src/main.go"}`, reduceToolInputToPaths(input))
 	}

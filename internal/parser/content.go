@@ -566,11 +566,16 @@ func resolveFilePath(input gjson.Result) string {
 	if p := input.Get("notebook_path").Str; p != "" {
 		return p
 	}
+	for _, key := range []string{"absolute_path", "AbsolutePath", "Path"} {
+		if p := input.Get(key).Str; p != "" {
+			return p
+		}
+	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, notebook_path, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, absolute_path, AbsolutePath, Path, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""
@@ -803,7 +808,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 	kept := map[string]string{}
 	input.ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
-		case "file_path", "path", "notebook_path", "dir_path":
+		case "file_path", "path", "notebook_path", "absolute_path", "AbsolutePath", "Path", "dir_path":
 			// Get used the first occurrence, including an empty value.
 			if _, seen := kept[key.Str]; !seen {
 				kept[key.Str] = value.Str

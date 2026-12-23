@@ -843,9 +843,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
+// (258: resolve iFlow and Antigravity read paths.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 257
+	dataVersion                         = 258
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -5295,9 +5296,10 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 			SELECT id, session_id, (
 				SELECT value FROM json_each(input_json)
 				WHERE type = 'text' AND value <> ''
-				  AND key IN ('file_path','path','filePath','file','dir_path')
+				  AND key IN ('file_path','path','filePath','file','notebook_path','absolute_path','AbsolutePath','Path','dir_path')
 				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
-					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 ELSE 5 END
+					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 WHEN 'notebook_path' THEN 5
+					WHEN 'absolute_path' THEN 6 WHEN 'AbsolutePath' THEN 7 WHEN 'Path' THEN 8 ELSE 9 END
 				LIMIT 1
 			) AS path
 			FROM tool_calls
@@ -5305,7 +5307,11 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 			  AND input_json IS NOT NULL
 			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END`+scope+`
 		)
-		SELECT id, session_id, path FROM paths WHERE path IS NOT NULL;
+		SELECT id, session_id, CASE
+			WHEN substr(path,1,1) = '"' AND json_valid(path)
+				AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
+			THEN json_extract(path, '$') ELSE path END AS path
+		FROM paths WHERE path IS NOT NULL;
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
 		WHERE tool_calls.id = r.id`); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
