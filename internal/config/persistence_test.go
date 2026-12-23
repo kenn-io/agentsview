@@ -141,6 +141,23 @@ func TestCursorSecret_GeneratedAndPersisted(t *testing.T) {
 	assert.Equal(t, cfg1.CursorSecret, cfg2.CursorSecret)
 }
 
+func TestFirstStartPreservesConfigComments(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const original = "# Local settings\nport  =  8080 # custom port\n\n[vector]\nenabled = false"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
+
+	require.NoError(t, cfg.ensureCursorSecret())
+	require.NoError(t, cfg.EnsureAuthToken())
+
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(data), original)
+	saved := readConfigFile(t, cfg.DataDir)
+	assert.NotEmpty(t, saved.CursorSecret)
+	assert.NotEmpty(t, saved.AuthToken)
+}
+
 func TestCursorSecret_RegeneratedIfMissing(t *testing.T) {
 	dir := setupTestEnv(t)
 
