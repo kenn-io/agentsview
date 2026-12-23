@@ -55,6 +55,7 @@ func TestFindPruneCandidatesRejectsInvalidBefore(t *testing.T) {
 		{"combined with project", PruneFilter{Before: "30d", Project: "proj"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := d.FindPruneCandidates(t.Context(), tc.filter)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.filter.Before)
