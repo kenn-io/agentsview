@@ -216,7 +216,7 @@ type sessionHit struct {
 }
 
 type searchSessionsOut struct {
-	Timezone       string                      `json:"timezone"`
+	Timezone       string                      `json:"timezone,omitempty"`
 	Results        []sessionHit                `json:"results"`
 	NextCursor     *int                        `json:"next_cursor,omitempty"`
 	ExcludedActive int                         `json:"excluded_active,omitempty"`
@@ -226,10 +226,6 @@ type searchSessionsOut struct {
 func (t *toolset) searchSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in searchSessionsIn,
 ) (*mcp.CallToolResult, searchSessionsOut, error) {
-	zone, err := toolTimezone(in.Timezone)
-	if err != nil {
-		return nil, searchSessionsOut{}, err
-	}
 	if in.SessionID != "" {
 		detail, err := t.resolveSession(ctx, in.SessionID)
 		if err != nil {
@@ -240,7 +236,7 @@ func (t *toolset) searchSessions(
 		if ended == "" {
 			ended = row.StartedAt
 		}
-		return nil, searchSessionsOut{Timezone: zone, Results: []sessionHit{{
+		return nil, searchSessionsOut{Results: []sessionHit{{
 			SessionID: row.SessionID,
 			WebURL:    row.WebURL,
 			Project:   row.Project,
@@ -248,6 +244,10 @@ func (t *toolset) searchSessions(
 			Name:      row.Name,
 			EndedAt:   ended,
 		}}}, nil
+	}
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, searchSessionsOut{}, err
 	}
 	res, err := t.svc.Search(ctx, service.SearchRequest{
 		Timezone:   zone,

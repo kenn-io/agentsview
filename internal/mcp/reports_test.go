@@ -235,17 +235,7 @@ func TestServer_LocalDateFilters(t *testing.T) {
 	t.Setenv("TZ", "Pacific/Kiritimati")
 	// June 1 at 10:00 UTC is midnight on June 2 locally.
 	const day = "2024-06-02"
-	d := dbtest.OpenTestDB(t)
-	reply := toolCallMsg("s0", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
-	reply.Model = "claude-sonnet-4-20250514"
-	reply.TokenUsage = []byte(`{"input_tokens":42}`)
-	user := dbtest.UserMsg("s0", 0, "needle")
-	user.Timestamp = reply.Timestamp
-	dbtest.SeedSessionWithMessages(t, d, "s0", "proj", []db.Message{user, reply}, dbtest.WithMessageCounts(2, 2), func(s *db.Session) {
-		s.StartedAt = &user.Timestamp
-		s.EndedAt = &reply.Timestamp
-	})
-	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s0", db.SessionSignalUpdate{ToolFailureSignalCount: 2}))
+	d := localDateDB(t)
 	ct := newReportClientForDB(t, d)
 
 	window := map[string]any{"from": day, "to": day}
@@ -301,4 +291,56 @@ func TestServer_LocalDateFilters(t *testing.T) {
 	out := decodeStructured[listSessionsOut](t, res)
 	assert.Equal(t, "UTC", out.Timezone)
 	assert.Empty(t, out.Sessions)
+}
+
+func TestExactLookupIgnoresTimezone(t *testing.T) {
+	ct := newReportClient(t, 1)
+	res, err := ct.CallTool(t.Context(), callParams(ToolSearchSessions, map[string]any{"session_id": "s0", "timezone": "Bad/Zone"}))
+	require.NoError(t, err)
+	require.NotContains(t, decodeStructured[map[string]any](t, res), "timezone")
+	require.Equal(t, "s0", decodeStructured[searchSessionsOut](t, res).Results[0].SessionID)
+}
+
+func localDateDB(t *testing.T) *db.DB {
+	t.Helper()
+	d := dbtest.OpenTestDB(t)
+	reply := toolCallMsg("s0", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
+	reply.Model = "claude-sonnet-4-20250514"
+	reply.TokenUsage = []byte(`{"input_tokens":42}`)
+	user := dbtest.UserMsg("s0", 0, "needle")
+	user.Timestamp = reply.Timestamp
+	dbtest.SeedSessionWithMessages(t, d, "s0", "proj", []db.Message{user, reply}, dbtest.WithMessageCounts(2, 2), func(s *db.Session) {
+		s.StartedAt = &user.Timestamp
+		s.EndedAt = &reply.Timestamp
+	})
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s0", db.SessionSignalUpdate{ToolFailureSignalCount: 2}))
+	return d
+}
+
+func TestReportDefaultLocalEnd(t *testing.T) {
+	// At 10:00 UTC the session falls on June 2 in Kiritimati.
+	const zone = "Pacific/Kiritimati"
+	ts := &toolset{svc: service.NewDirectBackend(localDateDB(t), nil)}
+	for _, tc := range []struct {
+		hour          int
+		end           string
+		tokens, calls int
+	}{
+		{9, "2024-06-01", 0, 0},
+		{12, "2024-06-02", 42, 1},
+	} {
+		ts.now = func() time.Time { return time.Date(2024, 6, 1, tc.hour, 0, 0, 0, time.UTC) }
+		_, summary, err := ts.usageSummary(t.Context(), nil, usageSummaryIn{From: "2024-06-01", Timezone: zone})
+		require.NoError(t, err)
+		assert.Equal(t, tc.end, summary.To)
+		assert.Equal(t, tc.tokens, summary.Totals.InputTokens)
+
+		_, comparison, err := ts.compareUsage(t.Context(), nil, compareUsageIn{From: "2024-06-01", Timezone: zone, Dimension: "project", Left: "proj", Right: "other"})
+		require.NoError(t, err)
+		assert.Equal(t, tc.tokens, comparison.Left.InputTokens)
+
+		_, usage, err := ts.toolUsage(t.Context(), nil, analyticsIn{From: "2024-06-01", Timezone: zone})
+		require.NoError(t, err)
+		assert.Equal(t, tc.calls, usage.TotalCalls)
+	}
 }
