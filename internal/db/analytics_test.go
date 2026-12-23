@@ -5805,6 +5805,7 @@ func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
 	require.Len(t, resp.Sessions, 1)
 	assert.Equal(t, new(1), resp.Sessions[0].MessageOrdinal)
 	assert.Equal(t, "[Bash] $ pytest", resp.Sessions[0].Excerpt)
+}
 
 func TestTopSessionsSelectedModelTime(t *testing.T) {
 	ctx := t.Context()
