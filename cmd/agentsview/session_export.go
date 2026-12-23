@@ -133,8 +133,16 @@ func newSessionExportCommand() *cobra.Command {
 				unmasked = new(bytes.Buffer)
 				out = unmasked
 			}
-			if err := writeSessionSource(cmd.Context(), out, cfg.AgentDirs, session, id, storedPath); err != nil || unmasked == nil {
+			if err := writeSessionSource(cmd.Context(), out, cfg.AgentDirs, session, id, storedPath, reveal); err != nil || unmasked == nil {
 				return err
+			}
+			// Masking edits text. Inside a database or other binary file it
+			// would damage the file and could still miss a value.
+			if bytes.IndexByte(unmasked.Bytes(), 0) >= 0 {
+				return fmt.Errorf(
+					"the source of session %s is a binary file, so secrets in it cannot be masked; "+
+						"pass --reveal to write it unchanged", id,
+				)
 			}
 			_, err = io.WriteString(cmd.OutOrStdout(), secrets.RedactJSONLines(unmasked.String()))
 			return err
@@ -144,10 +152,11 @@ func newSessionExportCommand() *cobra.Command {
 	return command
 }
 
-// writeSessionSource writes the provider source content for one session.
+// writeSessionSource writes the provider source content for one session. With
+// raw set, a compressed source is written as stored; otherwise it is decoded.
 func writeSessionSource(
 	ctx context.Context, out io.Writer, agentDirs map[parser.AgentType][]string,
-	session *db.Session, id, storedPath string,
+	session *db.Session, id, storedPath string, raw bool,
 ) error {
 	// Aider stores many repo runs in one Markdown history file,
 	// with sessions keyed by a <history>#<idx> virtual path.
@@ -262,6 +271,13 @@ func writeSessionSource(
 		return err
 	}
 	path := parser.ResolveSourceFilePath(storedPath)
+	if path != storedPath {
+		// The path names one session inside a file that holds others.
+		return fmt.Errorf(
+			"session %s shares its source file with other sessions, so it cannot be exported alone; "+
+				"use `agentsview session messages %s` to read it", id, id,
+		)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -272,8 +288,19 @@ func writeSessionSource(
 		return err
 	}
 	defer f.Close()
-	_, err = io.Copy(out, f)
-	return err
+	if raw {
+		_, err = io.Copy(out, f)
+		return err
+	}
+	text, err := parser.DecodeSource(path, f)
+	if err != nil {
+		return fmt.Errorf("decode %s: %w", path, err)
+	}
+	defer text.Close()
+	if _, err := io.Copy(out, text); err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	return nil
 }
 
 func rawAiderSessionID(sessionID string) (string, bool) {

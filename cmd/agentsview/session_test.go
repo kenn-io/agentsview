@@ -21,6 +21,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1117,6 +1118,71 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 	out, err = executeCommand(newRootCommand(), "session", "export", "s-secret", "--reveal")
 	require.NoError(t, err)
 	assert.Equal(t, body, out)
+}
+
+func TestSessionExportDecodesCompressedSources(t *testing.T) {
+	const body = "{\"type\":\"user\",\"content\":\"use " + exportFakeAWSKey + " now\"}\n"
+	encoder, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	compressed := encoder.EncodeAll([]byte(body), nil)
+	require.NoError(t, encoder.Close())
+
+	for agent, name := range map[parser.AgentType]string{
+		parser.AgentCodex:           "rollout-2026-01-02T03-04-05-test.jsonl.zst",
+		parser.AgentDeepSeekHarness: "session.v1.jsonl.zstd",
+	} {
+		t.Run(string(agent), func(t *testing.T) {
+			dataDir := newAgentDataDir(t)
+			src := filepath.Join(t.TempDir(), name)
+			require.NoError(t, os.WriteFile(src, compressed, 0o600))
+			seedSessionWithOpts(t, dataDir, "s-zstd", "proj", func(s *db.Session) {
+				s.Agent = string(agent)
+				s.FilePath = &src
+			})
+
+			out, err := executeCommand(newRootCommand(), "session", "export", "s-zstd")
+			require.NoError(t, err)
+			assert.Equal(t, "{\"type\":\"user\",\"content\":\"use AKIA…PLJM now\"}\n", out)
+
+			out, err = executeCommand(newRootCommand(), "session", "export", "s-zstd", "--reveal")
+			require.NoError(t, err)
+			assert.Equal(t, string(compressed), out)
+		})
+	}
+}
+
+func TestSessionExportRefusesToMaskBinarySource(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	src := filepath.Join(t.TempDir(), "conversation.db")
+	body := "SQLite format 3\x00 use " + exportFakeAWSKey
+	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
+	seedSessionWithOpts(t, dataDir, "s-binary", "proj", func(s *db.Session) { s.FilePath = &src })
+
+	out, err := executeCommand(newRootCommand(), "session", "export", "s-binary")
+	require.ErrorContains(t, err, "pass --reveal to write it unchanged")
+	assert.NotContains(t, out, "SQLite format 3")
+
+	out, err = executeCommand(newRootCommand(), "session", "export", "s-binary", "--reveal")
+	require.NoError(t, err)
+	assert.Equal(t, body, out)
+}
+
+func TestSessionExportRefusesSharedDatabase(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	dbPath := filepath.Join(t.TempDir(), "globalStorage", "state.vscdb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	require.NoError(t, os.WriteFile(dbPath, []byte("a chat from another session"), 0o600))
+	virtualPath := dbPath + "#composer-1"
+	seedSessionWithOpts(t, dataDir, "cursor-ide:composer-1", "proj", func(s *db.Session) {
+		s.Agent = string(parser.AgentCursorIDE)
+		s.FilePath = &virtualPath
+	})
+
+	for _, args := range [][]string{nil, {"--reveal"}} {
+		out, err := executeCommand(newRootCommand(), append([]string{"session", "export", "cursor-ide:composer-1"}, args...)...)
+		require.ErrorContains(t, err, "agentsview session messages cursor-ide:composer-1")
+		assert.NotContains(t, out, "a chat from another session")
+	}
 }
 
 func TestSessionExportArchiveContent(t *testing.T) {
