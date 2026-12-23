@@ -1547,6 +1547,14 @@ body pages. The next writable open builds or upgrades this index and logs that
 startup is waiting for the message scan. Existing rows are preserved; no parser
 resync is required.
 
+Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
+columns cover the query, so SQLite doesn't read stored tool output. Add any new
+`tool_calls` column the query reads to that index. Tools forces
+`idx_messages_analytics_metadata` because, on large archives, SQLite can choose
+rowid lookups that read message bodies. Check the index's columns before forcing
+it: daemons build or widen both indexes after they start serving, and read-only
+archives may lack them.
+
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
@@ -687,6 +688,9 @@ func (b *directBackend) Sync(
 	if err := ValidateUsageRefresh(in); err != nil {
 		return nil, err
 	}
+	if in.ID != "" && b.local.IsSessionTrashed(ctx, in.ID) {
+		return nil, syncTrashedError(in.ID)
+	}
 	if in.UsageRefresh {
 		if err := b.engine.TrySyncSessionWithSubagentsContext(ctx, in.ID); err != nil {
 			return nil, err
@@ -746,7 +750,15 @@ func (b *directBackend) Sync(
 		path = parser.ResolveSourceFilePath(storedPath)
 	}
 
-	_ = b.engine.SyncPathsContext(ctx, []string{path})
+	sourcePath := path
+	if in.ID == "" {
+		var err error
+		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 
 	id := in.ID
 	if id == "" {
@@ -754,8 +766,11 @@ func (b *directBackend) Sync(
 		if err != nil {
 			return nil, err
 		}
-		id = resolved
-		return b.Get(ctx, id)
+		detail, err := b.Get(ctx, resolved)
+		if err == nil && detail == nil {
+			return nil, syncTrashedError(resolved)
+		}
+		return detail, err
 	}
 
 	detail, err := b.Get(ctx, id)
@@ -788,6 +803,25 @@ func (b *directBackend) Sync(
 	return detail, nil
 }
 
+func (b *directBackend) resolveSyncPaths(ctx context.Context, path string) (sessionPath, sourcePath string, err error) {
+	if !filepath.IsAbs(path) {
+		return "", "", fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
+	}
+	path, err = pathutil.AbsoluteInputPath(path)
+	if err != nil {
+		return "", "", fmt.Errorf("sync: resolving path: %w", err)
+	}
+	sourcePath = parser.ResolveSourceFilePath(path)
+	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{sourcePath})
+	if err != nil {
+		return "", "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+	}
+	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+		return "", "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+	}
+	return path, sourcePath, nil
+}
+
 // syncUnindexed indexes a session the archive has never seen, such as one
 // started minutes ago, from the first candidate ID whose transcript is on disk.
 func (b *directBackend) syncUnindexed(
@@ -817,7 +851,7 @@ func (b *directBackend) syncUnindexed(
 				}
 			}
 		}
-		return nil, syncSessionNotFoundError(candidate)
+		return nil, b.syncMissingError(ctx, candidate)
 	}
 	return nil, noFilePathError(id)
 }
@@ -826,8 +860,20 @@ func noFilePathError(id string) error {
 	return fmt.Errorf("sync: no file_path recorded for session %q: %w", id, ErrSessionNotFound)
 }
 
+func syncTrashedError(id string) error {
+	return fmt.Errorf("sync: %w: restore %q from Trash, then sync again", db.ErrSessionTrashed, id)
+}
+
 func syncSessionNotFoundError(id string) error {
 	return fmt.Errorf("sync: session %q was not found after sync: %w", id, ErrSessionNotFound)
+}
+
+// syncMissingError explains why a session is absent after its sync.
+func (b *directBackend) syncMissingError(ctx context.Context, id string) error {
+	if b.local.IsSessionTrashed(ctx, id) {
+		return syncTrashedError(id)
+	}
+	return syncSessionNotFoundError(id)
 }
 
 func isVibeSessionID(id string) bool {
@@ -912,7 +958,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
 	noSession := func() (string, error) {
-		return "", fmt.Errorf("sync: no session found for path %q", path)
+		return "", fmt.Errorf("sync: %w for path %q", ErrSessionNotFound, path)
 	}
 	uuid := parser.CodexSessionUUIDFromPath(path)
 	if uuid == "" {
@@ -935,7 +981,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 		return noSession()
 	}
 	id := parser.CodexSourceKey(parser.AgentCodex, uuid)
-	session, err := b.db.GetSession(ctx, id)
+	session, err := b.db.GetSessionFull(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("sync: resolving Codex session for path %q: %w", path, err)
 	}
@@ -1069,7 +1115,7 @@ func (b *directBackend) Search(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, ErrSearchUnavailable
+		return nil, b.local.FTSUnavailableError(ErrSearchUnavailable)
 	}
 	// Match the HTTP handler's clampLimit semantics: <=0 -> default,
 	// over-max -> max. (db.Search would otherwise snap an over-max

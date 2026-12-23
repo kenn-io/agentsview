@@ -3306,3 +3306,10 @@ func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
 	require.Contains(t, w.Body.String(), "error")
 	assert.Positive(t, calls.Load())
 }
+
+func TestHumaSyncSessionUnknownPath(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "configured agent folder")
+}
