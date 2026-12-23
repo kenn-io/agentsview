@@ -232,7 +232,10 @@ class SessionsStore {
   get selectedProjects(): string[] {
     const project = this.filters.project;
     if (this.projects.some((p) => p.name === project)) return [project];
-    return project.split(",").map((name) => name.trim()).filter(Boolean);
+    return project
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
   }
 
   private get apiParams(): SidebarIndexParams {
