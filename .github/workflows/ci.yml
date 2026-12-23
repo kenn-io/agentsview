@@ -928,12 +928,11 @@ jobs:
 
   integration:
     env:
+      TEST_CLICKHOUSE_NO_EXCHANGE_URL: clickhouse://localhost:19001/default
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
     if: *go-lane-outside-queue
     name: Integration (${{ matrix.name }})
-    env:
-      TEST_CLICKHOUSE_NO_EXCHANGE_URL: clickhouse://localhost:19001/default
     runs-on: ubuntu-latest
     timeout-minutes: 32
     strategy:
