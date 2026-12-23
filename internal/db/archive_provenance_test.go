@@ -241,6 +241,7 @@ func TestArchiveRebuildReservesAttachedSessionOwnership(t *testing.T) {
 }
 
 func TestParserExclusionPreservesAttachedArchiveAtomically(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := archiveProvenanceWrite(t, database)
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write, {
@@ -301,6 +302,7 @@ func TestArchiveRebuildRetainsOwnerAuthority(t *testing.T) {
 }
 
 func TestArchiveSessionOwnersAcceptsEquivalentMemberships(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := archiveProvenanceWrite(t, database)
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
@@ -323,6 +325,7 @@ func TestArchiveSessionOwnersAcceptsEquivalentMemberships(t *testing.T) {
 }
 
 func TestArchiveSessionOwnersRejectsMissingMembership(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := archiveProvenanceWrite(t, database)
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})

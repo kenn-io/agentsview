@@ -13,6 +13,7 @@ import (
 )
 
 func TestArchiveReaderReusesSessionSQL(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, session := range []Session{
 		{ID: "reader-a", Project: "project-a", Machine: "local", Agent: "codex"},
@@ -63,6 +64,7 @@ func TestArchiveReaderReusesSessionSQL(t *testing.T) {
 }
 
 func TestArchiveReaderCacheSeesWritesAndReleasesSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	session := Session{ID: "reader", Project: "before", Machine: "local", Agent: "codex"}
 	require.NoError(t, d.UpsertSession(t.Context(), session))
@@ -83,6 +85,7 @@ func TestArchiveReaderCacheSeesWritesAndReleasesSnapshot(t *testing.T) {
 }
 
 func TestArchiveReaderFirstStepAllowsReopen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "reader", "project")
 	entered := make(chan struct{})

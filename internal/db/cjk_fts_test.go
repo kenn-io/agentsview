@@ -26,6 +26,7 @@ func TestContainsCJK(t *testing.T) {
 }
 
 func TestDiscoverSimpleFTSRuntimeFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dir, "libsimple.so"), []byte("library"), 0o600,
@@ -64,6 +65,7 @@ func TestDiscoverSimpleFTSRuntimeFrom(t *testing.T) {
 }
 
 func TestDiscoverSimpleFTSRuntimeUnsupportedPlatformIsOptional(t *testing.T) {
+	t.Parallel()
 	got, err := discoverSimpleFTSRuntimeFrom(
 		filepath.Join(t.TempDir(), "agentsview"), "", "freebsd",
 	)
@@ -77,6 +79,7 @@ func TestDiscoverSimpleFTSRuntimeUnsupportedPlatformIsOptional(t *testing.T) {
 }
 
 func TestDiscoverSimpleFTSRuntimeExplicitDirIsValidated(t *testing.T) {
+	t.Parallel()
 	_, err := discoverSimpleFTSRuntimeFrom(
 		filepath.Join(t.TempDir(), "agentsview"), t.TempDir(), "linux",
 	)
@@ -85,6 +88,7 @@ func TestDiscoverSimpleFTSRuntimeExplicitDirIsValidated(t *testing.T) {
 }
 
 func TestCJKFTSChineseSearch(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -331,6 +335,7 @@ func TestCJKFTSContentSnippetCentersOnMatch(t *testing.T) {
 }
 
 func TestCJKFTSTableCanBeDroppedWithoutExtension(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -495,6 +500,7 @@ func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
 }
 
 func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -549,6 +555,7 @@ func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
 
 // Session upserts and no-op recall inserts must leave a healthy index usable.
 func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -593,6 +600,7 @@ func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
 // tokenizer sidecar, and then swaps that candidate in, so the index surviving
 // the round trip is worth holding still.
 func TestCJKFTSSurvivesCompaction(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}

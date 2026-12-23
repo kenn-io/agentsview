@@ -24,6 +24,7 @@ func sessionPushFixture(id string) (SessionPushReceipt, SessionBatchWrite) {
 }
 
 func TestSessionPushRejectsArchiveOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.EnableArchiveOnly(ctx))
@@ -40,6 +41,7 @@ func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 }
 
 func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), "PRAGMA user_version = 175")
 	require.NoError(t, err)
@@ -108,6 +110,7 @@ func requireSessionPushReceipt(t *testing.T, d *DB, id string) {
 }
 
 func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	receipt, write := sessionPushFixture("snapshot")
@@ -307,6 +310,7 @@ func TestSessionPushParentWithExistingLinks(t *testing.T) {
 }
 
 func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -333,6 +337,7 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 }
 
 func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	for _, id := range []string{"live", "trashed", "purged"} {
@@ -387,6 +392,7 @@ func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
 }
 
 func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"parent", "trashed"} {
@@ -562,6 +568,7 @@ func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T
 // A push carries the links the parser recorded, as an export does. The
 // receiver derives prompt links from the pushed messages itself.
 func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	recorded, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)

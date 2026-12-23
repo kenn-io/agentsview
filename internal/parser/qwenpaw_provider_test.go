@@ -10,6 +10,7 @@ import (
 )
 
 func TestQwenPawProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rootPath := qwenPawProviderWriteSession(
 		t, root, "default", "", "root_1", "root question",
@@ -118,6 +119,7 @@ func TestQwenPawProviderSourceMethods(t *testing.T) {
 }
 
 func TestQwenPawProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := qwenPawProviderWriteSession(
 		t, root, "default", "console", "console_1", "provider question",
@@ -154,6 +156,7 @@ func TestQwenPawProviderParse(t *testing.T) {
 // ProjectHint, so a reparse keeps the canonical qwenpaw:<workspace>:<stem> ID
 // instead of orphaning it under an empty workspace.
 func TestQwenPawProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
+	t.Parallel()
 	storedRoot := t.TempDir()
 	storedPath := qwenPawProviderWriteSession(
 		t, storedRoot, "my_ws", "", "default_1", "outside question",
@@ -193,6 +196,7 @@ func TestQwenPawProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 }
 
 func TestQwenPawProviderDiscoversSymlinkedWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	qwenPawProviderWriteSession(
@@ -219,6 +223,7 @@ func TestQwenPawProviderDiscoversSymlinkedWorkspace(t *testing.T) {
 }
 
 func TestQwenPawProviderPrunesSymlinkedSessionNamespaces(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := qwenPawProviderWriteSession(
 		t, root, "default", "", "root_1", "root question",

@@ -834,10 +834,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (248: index notebook, patch, and legacy editor calls.)
 // (249: separate shell output, injected messages, and attachments from prompts.)
 // (250: correct WorkBuddy prompt cache reads and writes.)
-// (251: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
+// (251: replay Reasonix event logs and import message times.)
+// (252: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 251
+	dataVersion                         = 252
 )
 
 const archiveOnlyVersionBase = 1 << 20

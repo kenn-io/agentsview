@@ -51,6 +51,7 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 }
 
 func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	archive, err := Open(ctx, path)
@@ -97,6 +98,7 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 }
 
 func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	archive := testDB(t)
 	insertSession(t, archive, "s1", "project")

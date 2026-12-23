@@ -132,6 +132,7 @@ func TestSyncCodeBuddyEmptyReplacement(t *testing.T) {
 }
 
 func TestSyncCodeBuddyCBCSubagentsAndSidecarRefresh(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projects := filepath.Join(root, "projects")
 	mainPath := filepath.Join(projects, "-workspace-demo", "run-1.jsonl")
@@ -218,6 +219,7 @@ func TestSyncCodeBuddyCBCSubagentsAndSidecarRefresh(t *testing.T) {
 }
 
 func TestSyncCodeBuddyCBCTruncatedFirstLineAndEmptyRewind(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "projects", "-workspace-demo", "run-2.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
@@ -271,6 +273,7 @@ func TestSyncCodeBuddyCBCTruncatedFirstLineAndEmptyRewind(t *testing.T) {
 }
 
 func TestSyncCodeBuddyCBC5xWinsOver4xAfterDelete(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	cbcPath := filepath.Join(home, "projects", "-workspace-demo", "conv_shared.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cbcPath), 0o755))

@@ -18,6 +18,7 @@ import (
 )
 
 func TestCollectLiveActivityTargetsUsesOnlyConfiguredHintProviders(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	custom := filepath.Join(t.TempDir(), "custom")
 	cfg := config.Config{
@@ -48,6 +49,7 @@ func TestCollectLiveActivityTargetsUsesOnlyConfiguredHintProviders(t *testing.T)
 // TRAE CLI writes history.jsonl at the same position relative to its sessions
 // root as Codex, so it reaches the poller with its own traex: ID prefix.
 func TestCollectLiveActivityTargetsIncludesTraeX(t *testing.T) {
+	t.Parallel()
 	base := filepath.Join(t.TempDir(), ".trae", "cli")
 	cfg := config.Config{
 		InstallationID: "local",
@@ -68,6 +70,7 @@ func TestCollectLiveActivityTargetsIncludesTraeX(t *testing.T) {
 }
 
 func TestCollectLiveActivityTargetsDoesNotRequireExistingRoots(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	missing := filepath.Join(base, "missing", "sessions")
 	cfg := config.Config{
@@ -88,6 +91,7 @@ func TestCollectLiveActivityTargetsDoesNotRequireExistingRoots(t *testing.T) {
 }
 
 func TestStartLiveActivityRunTracksSyncAndWaitsForStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

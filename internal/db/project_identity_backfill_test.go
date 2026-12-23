@@ -48,6 +48,7 @@ func TestProjectIdentityBackfillFailureRecording(t *testing.T) {
 }
 
 func TestWritableOpenPreservesFailedProjectIdentityBackfill(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "complete", Project: "app", Machine: "local", Agent: "codex"}))
@@ -67,6 +68,7 @@ func TestWritableOpenPreservesFailedProjectIdentityBackfill(t *testing.T) {
 }
 
 func TestPendingProjectIdentityStatusAndProgress(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "missing", Project: "app", Machine: "local", Agent: "codex"}))
@@ -152,6 +154,7 @@ func TestEnsureProjectIdentityBackfillVerifiesCompleteSnapshotSetOnce(
 }
 
 func TestSessionInsertCreatesUnknownProjectIdentitySnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -239,6 +242,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 }
 
 func TestVersion76ResyncRejectsLegacyProjectIdentitySnapshots(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	sourcePath := filepath.Join(dir, "source.db")

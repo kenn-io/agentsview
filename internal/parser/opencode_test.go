@@ -357,6 +357,7 @@ func BenchmarkOpenCodeStorageSessionFingerprint(b *testing.B) {
 }
 
 func TestParseOpenCodeDB_StandardSession(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
@@ -389,6 +390,7 @@ func TestParseOpenCodeDB_StandardSession(t *testing.T) {
 }
 
 func TestOpenOpenCodeDBDoesNotForceWALMode(t *testing.T) {
+	t.Parallel()
 	dbPath, _, writer := newTestDB(t)
 	require.NoError(t, writer.Close())
 
@@ -406,6 +408,7 @@ func TestOpenOpenCodeDBDoesNotForceWALMode(t *testing.T) {
 }
 
 func TestParseOpenCodeFile_StorageSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
@@ -533,6 +536,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 }
 
 func TestOpenCodeStorageEmptySessionKeepsSkipAndFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "global", "ses_empty.json")
 	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
@@ -582,6 +586,7 @@ func TestOpenCodeStorageEmptySessionKeepsSkipAndFingerprint(t *testing.T) {
 }
 
 func TestOpenCodeStorageFingerprintSerializationIsStable(t *testing.T) {
+	t.Parallel()
 	got := buildOpenCodeSessionFingerprint(
 		openCodeSessionRow{
 			id: "ses_fixed", timeCreated: 100, timeUpdated: 200,
@@ -630,6 +635,7 @@ func BenchmarkOpenCodeStorageFingerprintVsParse(b *testing.B) {
 }
 
 func TestParseOpenCodeFile_LegacySessionUsesProjectWorktree(t *testing.T) {
+	t.Parallel()
 	const projectID = "legacy-project"
 	const sessionID = "ses_legacy"
 	root := t.TempDir()
@@ -813,6 +819,7 @@ func TestResolveOpenCodeWorktreeUsesSharedPrecedence(t *testing.T) {
 }
 
 func TestResolveOpenCodeStorageWorktreeTreatsSpacedRootAsPlaceholder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "legacy-project", "ses_legacy.json",
@@ -829,6 +836,7 @@ func TestResolveOpenCodeStorageWorktreeTreatsSpacedRootAsPlaceholder(t *testing.
 }
 
 func TestParseOpenCodeFile_LegacySessionMissingProjectFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "legacy-project", "ses_legacy.json")
 	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
@@ -927,6 +935,7 @@ func TestParseOpenCodeFile_LegacySessionUnreadableProjectReturnsScopedError(
 }
 
 func TestOpenCodeStorageMtimeUsesProjectOnlyForFallback(t *testing.T) {
+	t.Parallel()
 	concreteRoot := t.TempDir()
 	concretePath := writeOpenCodeProviderStorageSession(
 		t, concreteRoot, "session", "ses_directory_mtime", "directory-app", "Directory",
@@ -1073,6 +1082,7 @@ func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 }
 
 func TestParseOpenCodeFile_MissingPartDirAllowed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
@@ -1107,6 +1117,7 @@ func TestParseOpenCodeFile_MissingPartDirAllowed(t *testing.T) {
 }
 
 func TestParseOpenCodeFile_StorageMessageMissingIDFails(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
@@ -1142,6 +1153,7 @@ func TestParseOpenCodeFile_StorageMessageMissingIDFails(t *testing.T) {
 }
 
 func TestParseOpenCodeFile_StoragePartMissingIDFails(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
@@ -1304,6 +1316,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 }
 
 func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
@@ -1383,6 +1396,7 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_TitleFallback(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1428,6 +1442,7 @@ func TestParseOpenCodeDB_TitleFallback(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_ToolParts(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1637,6 +1652,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 // inference heuristics. Before this fix extractOpenCodeToolCall
 // never set SkillName at all (#1040).
 func TestParseOpenCodeDB_SkillTool(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1666,6 +1682,7 @@ func TestParseOpenCodeDB_SkillTool(t *testing.T) {
 // tool call (tool:"invalid") populates ResultEvents with
 // Status:"errored" so the signal engine detects it as a failure.
 func TestParseOpenCodeDB_InvalidToolCall(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1783,6 +1800,7 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 // infers the skill name from the file's frontmatter, matching the
 // Cursor/Codex read-file heuristic shared via inferOpenCodeSkillName.
 func TestParseOpenCodeDB_SkillNameFromReadTool(t *testing.T) {
+	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 
 	dbPath, seeder, db := newTestDB(t)
@@ -1816,6 +1834,7 @@ func TestParseOpenCodeDB_SkillNameFromReadTool(t *testing.T) {
 // the session worktree and reads frontmatter instead of falling
 // back to the parent directory name.
 func TestParseOpenCodeDB_SkillNameFromReadToolRelativePath(t *testing.T) {
+	t.Parallel()
 	// Frontmatter name intentionally differs from the folder name
 	// ("renamed") to prove we read frontmatter, not the directory.
 	path := writeTestSkill(t, "renamed", "actual-skill")
@@ -1855,6 +1874,7 @@ func TestParseOpenCodeDB_SkillNameFromReadToolRelativePath(t *testing.T) {
 // worktree (threaded through buildOpenCodeMessage), matching the
 // Codex shell-command heuristic.
 func TestParseOpenCodeDB_SkillNameFromShellCommandRelativePath(t *testing.T) {
+	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 	worktree := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 
@@ -1884,6 +1904,7 @@ func TestParseOpenCodeDB_SkillNameFromShellCommandRelativePath(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_EmptySession(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1897,6 +1918,7 @@ func TestParseOpenCodeDB_EmptySession(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_NonexistentDB(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "nonexistent.db")
 
 	sessions, err := parseOpenCodeAll(dbPath, "m")
@@ -1905,6 +1927,7 @@ func TestParseOpenCodeDB_NonexistentDB(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_ProjectFromWorktree(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1974,6 +1997,7 @@ func TestResolveOpenCodeWorktree(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_PrefersSessionDirectoryOverGlobalProject(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2002,6 +2026,7 @@ func TestParseOpenCodeDB_PrefersSessionDirectoryOverGlobalProject(t *testing.T) 
 }
 
 func TestParseOpenCodeDB_ProjectFromUnavailableProjectWorktree(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2035,6 +2060,7 @@ func TestParseOpenCodeDB_ProjectFromUnavailableProjectWorktree(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_EmptySessionDirectoryUsesProjectWorktree(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2061,6 +2087,7 @@ func TestParseOpenCodeDB_EmptySessionDirectoryUsesProjectWorktree(t *testing.T) 
 }
 
 func TestParseOpenCodeDB_EmptySessionDirectoryPreservesSQLiteRootWorktree(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2159,6 +2186,7 @@ func newLegacyOpenCodeTestDB(t *testing.T) (string, *OpenCodeSeeder, *sql.DB) {
 }
 
 func TestParseOpenCodeDB_LegacySchemaWithoutDirectoryUsesProjectWorktree(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newLegacyOpenCodeTestDB(t)
 	defer db.Close()
 
@@ -2191,6 +2219,7 @@ func TestParseOpenCodeDB_LegacySchemaWithoutDirectoryUsesProjectWorktree(t *test
 }
 
 func TestParseOpenCodeDB_ModernSchemaDirectoryColumnDetected(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
@@ -2206,6 +2235,7 @@ func TestParseOpenCodeDB_ModernSchemaDirectoryColumnDetected(t *testing.T) {
 }
 
 func TestParseOpenCodeSession_SingleSession(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
@@ -2219,6 +2249,7 @@ func TestParseOpenCodeSession_SingleSession(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_OrdinalContinuity(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2262,6 +2293,7 @@ func TestParseOpenCodeDB_OrdinalContinuity(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_ParentSession(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2290,6 +2322,7 @@ func TestParseOpenCodeDB_ParentSession(t *testing.T) {
 }
 
 func TestListOpenCodeSessionMeta(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
@@ -2309,6 +2342,7 @@ func TestListOpenCodeSessionMeta(t *testing.T) {
 }
 
 func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "nope.db")
 	metas, err := ListOpenCodeSessionMeta(t.Context(), dbPath)
 	require.NoError(t, err, "unexpected error")
@@ -2320,6 +2354,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 // (session and project time_updated, never child times) with no digest, so
 // listing every session touches no message or part rows.
 func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2361,6 +2396,7 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 // digest embeds must come back out as the metadata watermark, and every
 // other hash shape must be rejected so callers fall back to the composite.
 func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
+	t.Parallel()
 	agg := openCodeChildAggregate{
 		watermark:    1700000099000,
 		sessionTime:  1700000060000,
@@ -2395,6 +2431,7 @@ func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
 // mtime, no composite, and no watermark-only marker, so the engine never
 // watermark-skips a session whose only change signal is the container size.
 func TestListOpenCodeSessionWatermarkMeta_LegacySchema(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newLegacyOpenCodeTestDB(t)
 	defer db.Close()
 
@@ -2423,6 +2460,7 @@ func TestListOpenCodeSessionWatermarkMeta_LegacySchema(t *testing.T) {
 // session totals roll up. Without this fix the usage dashboard
 // reports $0 for every OpenCode session.
 func TestParseOpenCodeDB_TokenUsage(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2589,6 +2627,7 @@ func TestParseOpenCodeDB_UnknownTokensShape(t *testing.T) {
 // coverage flags are set, so downstream rollups can
 // distinguish an errored request from a missing usage blob.
 func TestParseOpenCodeDB_ZeroTokens(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2747,6 +2786,7 @@ func TestParseOpenCodeDB_ReasoningTokens(t *testing.T) {
 // messages with no tokens block (e.g. errored requests) leave
 // TokenUsage empty so they are filtered out by the usage query.
 func TestParseOpenCodeDB_NoTokenUsage(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -2873,6 +2913,7 @@ func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
 }
 
 func TestParseOpenCodeDBPreservesDistinctSessionDirectories(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 

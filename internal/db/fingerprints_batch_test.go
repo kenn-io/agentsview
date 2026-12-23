@@ -117,6 +117,7 @@ func fingerprintBatchFixture(t *testing.T) (*DB, []string) {
 // fingerprints hash these values and compare them against fingerprints
 // stored by earlier pushes, so any divergence re-pushes every session.
 func TestBatchedFingerprintsMatchPerSession(t *testing.T) {
+	t.Parallel()
 	d, ids := fingerprintBatchFixture(t)
 	normalize := func(ts string) string {
 		if ts == "" {
@@ -209,6 +210,7 @@ func TestBatchedFingerprintsMatchPerSession(t *testing.T) {
 // a session without findings must stay [] and a session without pins must
 // stay null, exactly as the per-session methods return them.
 func TestBatchedFindingsAndPinsMatchPerSession(t *testing.T) {
+	t.Parallel()
 	d, ids := fingerprintBatchFixture(t)
 	ctx := t.Context()
 
@@ -239,6 +241,7 @@ func TestBatchedFindingsAndPinsMatchPerSession(t *testing.T) {
 }
 
 func TestMessageDialogueFingerprints(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "classified", "proj")
 	insertSession(t, d, "legacy", "proj")

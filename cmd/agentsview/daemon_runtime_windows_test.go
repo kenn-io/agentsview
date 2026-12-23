@@ -47,6 +47,7 @@ func TestDaemonRuntimeMakesNewDataDirPrivate(t *testing.T) {
 }
 
 func TestDaemonRuntimePreservesArchiveChangeTime(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Earlier versions already made the data dir private.
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))

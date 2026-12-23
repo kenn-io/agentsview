@@ -64,6 +64,7 @@ func TestWriteSessionBatchContextStopsDuringMessagePreparation(t *testing.T) {
 }
 
 func TestWriteSessionBatchContextStopsDuringUsagePreparation(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	events := make([]UsageEvent, 100)
 	for i := range events {

@@ -15391,6 +15391,7 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),

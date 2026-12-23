@@ -25,6 +25,7 @@ func aliasSessionConfig(c *config.Config) {
 // it over --server, and the Resume command passes it to --model, so a group
 // name there would differ from local reads and could name no real model.
 func TestSessionTranscriptKeepsReportedModels(t *testing.T) {
+	t.Parallel()
 	te := setup(t, aliasSessionConfig)
 	te.seedSession(t, "alias-transcript", "alpha", 2,
 		func(s *db.Session) { s.Agent = "claude" })
@@ -51,6 +52,7 @@ func TestSessionTranscriptKeepsReportedModels(t *testing.T) {
 // Session usage keeps reported model names and sends the alias map, so the
 // web UI can show group names while API callers still see what was recorded.
 func TestSessionUsageSendsModelAliases(t *testing.T) {
+	t.Parallel()
 	te := setup(t, aliasSessionConfig)
 	te.seedSession(t, "alias-usage", "alpha", 2,
 		func(s *db.Session) { s.Agent = "claude" })

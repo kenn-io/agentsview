@@ -11,6 +11,7 @@ import (
 )
 
 func TestSkippedFiles_RoundTrip(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	// Initially empty.
@@ -34,6 +35,7 @@ func TestSkippedFiles_RoundTrip(t *testing.T) {
 }
 
 func TestSkippedFiles_ReplaceOverwrites(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	first := map[string]int64{
@@ -55,6 +57,7 @@ func TestSkippedFiles_ReplaceOverwrites(t *testing.T) {
 }
 
 func TestSkippedFiles_DeleteSingle(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	entries := map[string]int64{
@@ -74,6 +77,7 @@ func TestSkippedFiles_DeleteSingle(t *testing.T) {
 }
 
 func TestSkippedFiles_EmptyReplace(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	entries := map[string]int64{"/a.jsonl": 100}

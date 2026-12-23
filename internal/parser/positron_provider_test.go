@@ -10,6 +10,7 @@ import (
 )
 
 func TestPositronProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "positron-provider"
 	hashDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
@@ -80,6 +81,7 @@ func TestPositronProviderSourceMethods(t *testing.T) {
 }
 
 func TestPositronProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	hashDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	chatDir := filepath.Join(hashDir, "chatSessions")

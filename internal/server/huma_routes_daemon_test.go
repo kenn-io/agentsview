@@ -19,6 +19,7 @@ import (
 )
 
 func TestDaemonPersistenceDisablesShutdownAndPreservesSyncIdle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		stopped, suspended, published := false, false, false
 		tracker := NewIdleTracker(2*time.Second, func() { stopped = true })
@@ -42,6 +43,7 @@ func TestDaemonPersistenceDisablesShutdownAndPreservesSyncIdle(t *testing.T) {
 }
 
 func TestDaemonPersistencePublicationFailureKeepsIdleExit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		stopped := false
 		tracker := NewIdleTracker(time.Second, func() { stopped = true })
@@ -62,6 +64,7 @@ func TestDaemonPersistencePublicationFailureKeepsIdleExit(t *testing.T) {
 }
 
 func TestDaemonPersistenceUnavailableWithoutPublisher(t *testing.T) {
+	t.Parallel()
 	s := New(config.Config{PublicURL: "http://localhost", PublicOrigins: []string{"http://localhost"}}, nil, nil)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost/api/v1/daemon/persist", nil)
 	req.Header.Set("Origin", "http://localhost")
@@ -72,6 +75,7 @@ func TestDaemonPersistenceUnavailableWithoutPublisher(t *testing.T) {
 }
 
 func TestDaemonPersistenceDuringArchiveRebuild(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, withStaleDB())
 	published := false
 	f.srv.persistDaemon = func() error { published = true; return nil }
@@ -82,6 +86,7 @@ func TestDaemonPersistenceDuringArchiveRebuild(t *testing.T) {
 }
 
 func TestDaemonRestart(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, withStaleDB())
 	settings := func() bool {
 		t.Helper()
@@ -121,6 +126,7 @@ func TestDaemonRestart(t *testing.T) {
 }
 
 func TestDaemonPersistencePublishedWriteFailureKeepsDaemonRunning(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		stopped := false
 		tracker := NewIdleTracker(time.Second, func() { stopped = true })

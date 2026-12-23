@@ -165,6 +165,7 @@ func TestFrictionUsageFromSessionUsage(t *testing.T) {
 }
 
 func TestFrictionUsageForSessionsSQLite(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "priced", "", "2026-09-15T01:00:00Z", nil)
 	seedFrictionSession(t, d, "silent", "", "2026-09-15T02:00:00Z", nil)

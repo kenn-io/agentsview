@@ -27,6 +27,7 @@ func hermesRawPlanForHome(t *testing.T, home string) (RawCapturePlan, error) {
 }
 
 func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
+	t.Parallel()
 	home := canonicalRawCaptureTestPath(t, t.TempDir())
 	createHermesStateDB(t, home)
 	writeHermesRawTranscripts(t, home, 0, RawCaptureMaxEntries-1)

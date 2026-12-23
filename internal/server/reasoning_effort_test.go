@@ -8,6 +8,7 @@ import (
 )
 
 func TestReasoningEffortUploadConversion(t *testing.T) {
+	t.Parallel()
 	result := sessionBatchWriteFromParsed(
 		parser.ParsedSession{ID: "upload-session"},
 		[]parser.ParsedMessage{{

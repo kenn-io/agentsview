@@ -59,6 +59,7 @@ func trashedSessionIDs(t *testing.T, d *DB) []string {
 }
 
 func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	before := seedReplaceSession(t, d)
@@ -192,6 +193,7 @@ func TestReplaceSessionKeepingTrashedCopyRollsBack(t *testing.T) {
 }
 
 func TestReplaceSessionKeepingTrashedCopyOnlyOnPinLoss(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	before := seedReplaceSession(t, d)
 	write := replaceWrite(before[0].Content, before[1].Content, "Changed unpinned turn")
@@ -232,6 +234,7 @@ func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
 }
 
 func TestReplaceSessionKeepingTrashedCopyPinIdentities(t *testing.T) {
+	t.Parallel()
 	msg := func(uuid, content string) Message {
 		return Message{SourceUUID: uuid, Role: "user", Content: content, ContentLength: len(content)}
 	}
@@ -279,6 +282,7 @@ func TestReplaceSessionKeepingTrashedCopyPinIdentities(t *testing.T) {
 
 // A usage-only replace that only drops the trailing user turn leaves every retained row unchanged. The live pin survives because its row is untouched, and the trashed copy must carry it too.
 func TestReplaceSessionKeepingTrashedCopyKeepsPinsWhenRetainedRowsUnchanged(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
@@ -316,6 +320,7 @@ func TestReplaceSessionKeepingTrashedCopyKeepsPinsWhenRetainedRowsUnchanged(t *t
 // A replacement whose rows only gain source IDs keeps the live rows and their
 // pins, and the trashed copy of the old transcript still gets the pins.
 func TestReplaceSessionKeepingTrashedCopyWhenRowsGainSourceUUIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	before := seedReplaceSession(t, d)
