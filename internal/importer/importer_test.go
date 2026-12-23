@@ -271,6 +271,25 @@ func rejectSessionUpdates(t *testing.T, d *db.DB) {
 	}))
 }
 
+func TestImportClaudeAIReimportFailedBumpKeepsTitle(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TRIGGER reject_bump BEFORE UPDATE OF local_modified_at ON sessions BEGIN SELECT RAISE(ABORT, 'bump failed'); END`)
+		return err
+	}))
+
+	renamed := strings.Replace(testConversationsJSON, "First Chat", "New title", 1)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Errors)
+	session, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
+	require.NoError(t, err)
+	require.Equal(t, "First Chat", *session.SessionName)
+}
+
 func TestImportClaudeAI_ReimportSkipsUnchanged(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
