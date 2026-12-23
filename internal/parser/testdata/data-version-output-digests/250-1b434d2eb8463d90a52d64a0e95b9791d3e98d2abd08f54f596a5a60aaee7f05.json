@@ -1,7 +1,7 @@
 {
   "version": 250,
   "bump": true,
-  "digest": "38f8c842199ddf513e778d645c0c8fc560e9491dabf4e80cc6018458cf457bf7",
+  "digest": "1b434d2eb8463d90a52d64a0e95b9791d3e98d2abd08f54f596a5a60aaee7f05",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -102,8 +102,7 @@
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
-      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83"
+      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
     },
     "cortex": {
       "11111111-2222-3333-4444-555555555555.json": "511fb67333293e651619a8a3a496c74fc6e58add833328d8481d1ad24bfb6e20"
@@ -334,8 +333,7 @@
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155"
+      "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
     "warp": {
       "warp.sqlite#conv-001": "229b983ded2cb49f139a78808d1bd5a7a5cbf4a3602a33132fcffa7466e34f90"
@@ -344,7 +342,8 @@
       "workspaceStorage/workspace-hash/state.vscdb#session-1": "c41a7a7a052d06c18677d08458cac9ef18b7d050f6b0cd292cbbe36d599e575c"
     },
     "workbuddy": {
-      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6"
+      "proj/11111111-1111-4111-8111-111111111111.jsonl": "3380b1709085528923018993f66f3e4840a138f06a0193095106dad53ce02db6",
+      "proj/22222222-2222-4222-8222-222222222222.jsonl": "875e8b3b05913b0d233a778fb5a6ba81e07f393602b1fb81ecf70c95ad152499"
     },
     "zcode": {
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
