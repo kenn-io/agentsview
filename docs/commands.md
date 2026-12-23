@@ -2728,7 +2728,9 @@ quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
-`'"fix" OR "missing"'`, keeps its FTS5 meaning. Pass repeatable
+`'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
+search containing Chinese, Japanese, or Korean text and no quotation marks lists
+exact text first, then only messages containing every word. Pass repeatable
 `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
