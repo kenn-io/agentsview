@@ -1018,7 +1018,7 @@ func coordinateLocalSync(
 		return didResync, stats, errUnifiedRebuildAborted
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, errors.New("local sync processing incomplete")
+		return didResync, stats, stats.ProcessingError()
 	}
 	archiveStats, err := attached.Drain(ctx, progress)
 	stats.Merge(archiveStats)
@@ -1293,13 +1293,18 @@ func consumeDaemonSyncEvents(stream *runtime.Stream[[]byte], progressFns ...sync
 	}
 	if lastNonDoneData != "" {
 		var payload struct {
-			Code string `json:"code"`
+			Code  string `json:"code"`
+			Error string `json:"error"`
 		}
-		if json.Unmarshal([]byte(lastNonDoneData), &payload) == nil &&
-			payload.Code == "archive_busy" {
-			return sync.SyncStats{}, fmt.Errorf(
-				"daemon sync error: %s: %w", lastNonDoneData, db.ErrWALCheckpointBusy,
-			)
+		if json.Unmarshal([]byte(lastNonDoneData), &payload) == nil {
+			switch payload.Code {
+			case "rebuild_file_error":
+				return sync.SyncStats{}, sync.RebuildFileError(payload.Error)
+			case "archive_busy":
+				return sync.SyncStats{}, fmt.Errorf(
+					"daemon sync error: %s: %w", lastNonDoneData, db.ErrWALCheckpointBusy,
+				)
+			}
 		}
 		return sync.SyncStats{}, fmt.Errorf("daemon sync error: %s", lastNonDoneData)
 	}

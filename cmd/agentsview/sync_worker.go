@@ -55,6 +55,7 @@ type workerLine struct {
 // "ok" only when the pass completed and discovery was authoritative; the parent
 // treats anything else, or a missing/duplicate result, as a failed run.
 type workerResult struct {
+	FileFailure         string          `json:"fileFailure,omitempty"`
 	Status              string          `json:"status"` // "ok" | "aborted" | "failed"
 	Synced              int             `json:"synced"`
 	Skipped             int             `json:"skipped"`
@@ -425,6 +426,7 @@ func resyncBuildResultFromStats(
 		Tombstoned:          stats.Tombstoned,
 		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
 		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		FileFailure:         stats.FileFailure,
 		Stats:               &statsCopy,
 		Deferred:            stats.Deferred,
 		DeferredRetry:       stats.DeferredRetryBatch(),

@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -70,10 +71,11 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions     int `json:"total_sessions"`
-	Synced            int `json:"synced"`
-	Skipped           int `json:"skipped"`
-	Failed            int `json:"failed"`
+	TotalSessions     int    `json:"total_sessions"`
+	Synced            int    `json:"synced"`
+	Skipped           int    `json:"skipped"`
+	Failed            int    `json:"failed"`
+	FileFailure       string `json:"-"` // First local file error, carried separately by the rebuild worker.
 	fileFailures      int
 	fileRetryPaths    []string
 	fileRetryOverflow bool
@@ -510,6 +512,19 @@ func (s *SyncStats) RecordFailed() {
 	s.Failed++
 }
 
+// RebuildFileError identifies a partial rebuild after the archive swap.
+type RebuildFileError string
+
+func (e RebuildFileError) Error() string { return string(e) }
+
+// ProcessingError describes a pass whose processing check failed.
+func (s *SyncStats) ProcessingError() error {
+	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
+		return RebuildFileError("rebuilt archive installed, but local sync processing incomplete: " + s.FileFailure)
+	}
+	return errors.New("local sync processing incomplete")
+}
+
 // OnlyFileFailures reports whether every failure can be retried as a file.
 func (s *SyncStats) OnlyFileFailures() bool {
 	return s.Failed > 0 && s.Failed == s.fileFailures
@@ -574,6 +589,9 @@ func (s *SyncStats) recordRetryCause(c retryCause) {
 // mergeCauses keeps the first abort cause and the bounded retry causes of a
 // merged pass.
 func (s *SyncStats) mergeCauses(src SyncStats) {
+	if s.FileFailure == "" {
+		s.FileFailure = src.FileFailure
+	}
 	if s.abortCause == "" {
 		s.abortCause = src.abortCause
 	}

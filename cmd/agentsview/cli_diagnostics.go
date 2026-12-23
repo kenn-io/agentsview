@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // cliDiagnosticError adds presentation without changing Error or the cause.
@@ -299,6 +300,10 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
 		d.hint = configRecoveryHint
+		return
+	}
+	if _, ok := errors.AsType[agentsync.RebuildFileError](err); ok {
+		d.hint = "check the session file and retry `agentsview source sync --full`"
 		return
 	}
 	if errors.Is(err, db.ErrWALCheckpointBusy) {

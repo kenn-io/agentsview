@@ -2766,6 +2766,50 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 		"configured DataDir must route HTTP sync through the manifest/mirror path")
 }
 
+func TestFullResyncNamesUnreadableFile(t *testing.T) {
+	t.Parallel()
+	cfg, database := newDirectSyncFixture(t)
+	root := t.TempDir()
+	cfg.AgentDirs[parser.AgentGemini] = []string{root}
+	path := reloadGeminiSessionPath(root, "cut")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
+	_, stats, err := runLocalSyncResult(t.Context(), cfg, database, true)
+	require.ErrorContains(t, err, "rebuilt archive installed")
+	assert.ErrorContains(t, err, path)
+	assert.ErrorContains(t, err, "invalid Gemini session")
+	require.True(t, stats.ArchiveRebuilt)
+	session, lookupErr := database.GetSession(t.Context(), "session")
+	require.NoError(t, lookupErr)
+	require.NotNil(t, session)
+}
+
+func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
+	t.Parallel()
+	cfg, database := newDirectSyncFixture(t)
+	cfg.Host = "127.0.0.1"
+	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	const detail = "session-cut.json: unexpected end of JSON input"
+	result := resyncBuildResultFromStats(t.Context(), agentsync.SyncStats{Synced: 1, Failed: 1, FileFailure: detail}, nil)
+	data, err := json.Marshal(result)
+	require.NoError(t, err)
+	var received workerResult
+	require.NoError(t, json.Unmarshal(data, &received))
+	stats := statsFromWorkerResult(received)
+	assert.NotContains(t, stats.ProcessingError().Error(), "installed")
+	stats.ArchiveRebuilt = true
+	ts := serveIngestionArchive(t, cfg, database, engine, nil, server.WithLocalResyncRunner(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+		return stats, nil
+	}))
+	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
+	require.ErrorContains(t, err, detail)
+	assert.ErrorContains(t, err, "rebuilt archive installed")
+	var diagnostic cliDiagnosticError
+	applyCLIRecovery(nil, err, &diagnostic)
+	assert.Contains(t, diagnostic.hint, "session file")
+}
+
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {
 	cfg, database := newDirectSyncFixture(t)
 	restore := db.SetCloseDrainTimeoutForTest(100 * time.Millisecond)

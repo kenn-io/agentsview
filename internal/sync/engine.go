@@ -9568,6 +9568,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			if !isS3SourcePath(r.path) {
 				stats.fileFailures++
+				if stats.FileFailure == "" {
+					stats.FileFailure = r.err.Error()
+					if !strings.Contains(stats.FileFailure, r.path) {
+						stats.FileFailure = r.path + ": " + stats.FileFailure
+					}
+				}
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
