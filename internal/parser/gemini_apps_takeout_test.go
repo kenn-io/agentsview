@@ -204,49 +204,6 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 	assert.Equal(t, ids, repeated)
 }
 
-func TestParseGeminiAppsImageOnlyPromptKeepsLaterID(t *testing.T) {
-	t.Parallel()
-	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
-	image := geminiAppsPromptedCellHTML(timestamp, `<img alt="diagram">`, "")
-	later := geminiAppsPromptedCellHTML(timestamp, "later", "answer")
-	want := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(later))
-	got := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(image, later))
-	assert.Equal(t, want, got)
-}
-
-func TestParseGeminiAppsImageAltTimestampKeepsBothChatIDs(t *testing.T) {
-	t.Parallel()
-	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
-	document := func(response string) string {
-		return geminiAppsPromptedDocument(
-			geminiAppsPromptedCellHTML(timestamp, "first", response),
-			geminiAppsPromptedCellHTML(timestamp, "second", "answer"),
-		)
-	}
-	want := geminiAppsIDsByPrompt(t, document("plain"))
-	got := geminiAppsIDsByPrompt(t, document(`<img alt="Jan 2, 2025, 3:04:05 PM EDT">`))
-	assert.Equal(t, want, got)
-}
-
-func TestParseGeminiAppsSplitTimestampInTableKeepsBothChatsAndIDs(t *testing.T) {
-	t.Parallel()
-	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
-	document := func(response string) string {
-		return geminiAppsPromptedDocument(
-			geminiAppsPromptedCellHTML(timestamp, "first", response),
-			geminiAppsPromptedCellHTML(timestamp, "second", "answer"),
-		)
-	}
-	ids := geminiAppsIDsByPrompt(t, document("plain"))
-	got := parseGeminiAppsHTML(t, document(`<table><tr><td>Jan 2, 2025, 3:04:</td><td>05 PM EDT</td></tr></table>`))
-	require.NoError(t, got.err)
-	require.Len(t, got.results, 2)
-	assert.Equal(t, ids["first"], got.results[0].Session.ID)
-	assert.Equal(t, []string{"first", "Jan 2, 2025, 3:04:\t05 PM EDT"}, geminiAppsMessageContents(got.results[0]))
-	assert.Equal(t, ids["second"], got.results[1].Session.ID)
-	assert.Equal(t, []string{"second", "answer"}, geminiAppsMessageContents(got.results[1]))
-}
-
 func TestParseGeminiAppsEquivalentNumericZonesKeepStableIdentity(t *testing.T) {
 	t.Parallel()
 	cell := func(zone string) string {

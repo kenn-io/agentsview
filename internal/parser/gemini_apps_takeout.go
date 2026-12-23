@@ -363,10 +363,6 @@ func geminiAppsPromptText(nodes []*html.Node) (string, error) {
 		}
 		first := &html.Node{Type: html.TextNode, Data: text[len(geminiAppsPromptedLabel):]}
 		body := append([]*html.Node{first}, nodes[i+1:]...)
-		// Counting image alt text as a prompt would shift later same-second IDs.
-		if strings.TrimSpace(geminiAppsRender(body)) == "" {
-			return "", nil
-		}
 		return geminiAppsContent(body)
 	}
 	return "", nil
