@@ -1264,10 +1264,7 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 // ProjectPredicate prefers an existing project name to a comma-separated list.
 func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
 	values := CSVFilterValues(raw)
-	if raw != "" && len(values) == 0 {
-		return b.ValuesPredicate(col, []string{raw}, include)
-	}
-	if !strings.Contains(raw, ",") {
+	if len(values) == 0 || !strings.Contains(raw, ",") {
 		return b.ValuesPredicate(col, values, include)
 	}
 	exact := col + " = " + b.Add(raw)

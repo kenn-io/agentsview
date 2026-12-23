@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { projectExclusions } from "../../stores/sessionFilters.js";
   import { untrack, type Snippet } from "svelte";
   import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
@@ -198,8 +197,6 @@
     ));
   }
 
-  const branchExclusions = $derived(projectExclusions(sessions.excludedProjects, sessions.filters.hideUnknownProject && sessions.filters.project !== "unknown"));
-
   function searchSessionBranches(params: {
     projects?: string[];
     search: string;
@@ -207,7 +204,6 @@
   }) {
     return searchBranches({
       ...params,
-      excludeProjects: showLabelFilters ? branchExclusions : undefined,
       includeOneShot: sessions.filters.includeOneShot,
       includeAutomated: sessions.filters.includeAutomated,
       scope: "roots",
@@ -349,7 +345,7 @@
         <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
       </button>
       {#if showLabelFilters}
-        {#each sessions.excludedProjects as project (project)}
+        {#each sessions.filters.excludeProjects as project (project)}
           <button
             class="filter-toggle active"
             title={m.sidebar_filters_hide_project({ project })}

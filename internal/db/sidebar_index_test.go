@@ -521,7 +521,7 @@ func TestSidebarActivityInstants(t *testing.T) {
 
 func TestProjectListFilters(t *testing.T) {
 	d := testDB(t)
-	for _, name := range []string{",", "alpha", "beta", "team,core", "team", "core", "unknown"} {
+	for _, name := range []string{"alpha", "beta", "team,core", "team", "core", "unknown"} {
 		insertSession(t, d, name, name, func(s *Session) { s.StartedAt = new("2026-06-01T12:00:00Z") })
 	}
 	for _, tc := range []struct {
@@ -529,10 +529,9 @@ func TestProjectListFilters(t *testing.T) {
 		want             []string
 	}{
 		{"alpha,beta", "", []string{"alpha", "beta"}},
-		{"", "alpha,beta", []string{",", "team,core", "team", "core", "unknown"}},
-		{"", "team,core", []string{",", "alpha", "beta", "team", "core", "unknown"}},
-		{"", "team,core,unknown", []string{",", "alpha", "beta", "team,core"}},
-		{",", "", []string{","}},
+		{"", "alpha,beta", []string{"team,core", "team", "core", "unknown"}},
+		{"", "team,core", []string{"alpha", "beta", "team", "core", "unknown"}},
+		{"", "team,core,unknown", []string{"alpha", "beta", "team,core"}},
 		{"team,core", "", []string{"team,core"}},
 	} {
 		filter := SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}

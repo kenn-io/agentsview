@@ -2543,9 +2543,6 @@ describe("SessionsStore", () => {
       expectSidebarIndexCalledWith(params);
       sessions.removeExcludedProject("gamma");
       expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
-
-      sessions.initFromParams({ exclude_project: "team, core" });
-      expect(filtersToParams(sessions.filters).exclude_project).toBe("team, core");
     });
 
     it("should send exclude_project=unknown when enabled", async () => {
