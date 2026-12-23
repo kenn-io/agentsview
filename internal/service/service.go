@@ -197,7 +197,7 @@ type ContentSearchRequest struct {
 	// Concepts runs one semantic search per concept and keeps only sessions
 	// with evidence for every one. See NormalizeContentSearchRequest.
 	Concepts        []string `json:"concepts,omitempty"`
-	Mode            string   `json:"mode,omitempty"` // substring|regex|fts|terms|semantic|hybrid
+	Mode            string   `json:"mode,omitempty"` // substring|regex|literal|fts|terms|semantic|hybrid
 	KeywordFallback bool     `json:"allow_keyword_fallback,omitempty"`
 	Sources         []string `json:"sources,omitempty"`
 	ExcludeSystem   bool     `json:"exclude_system,omitempty"`

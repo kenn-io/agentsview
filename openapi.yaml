@@ -21963,6 +21963,7 @@ paths:
             enum:
               - substring
               - regex
+              - literal
               - fts
               - terms
               - semantic
