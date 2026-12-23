@@ -258,7 +258,7 @@ func storedConversation(store db.Store, session db.Session) db.Session {
 }
 
 // Count and end time were checked before comparing messages.
-func sameConversationMetadata(old *db.Session, next db.Session, usageOnly bool) bool {
+func sameMetadataExceptName(old *db.Session, next db.Session, usageOnly bool) bool {
 	return old.SourceMissingAt == nil &&
 		(old.ProjectAssigned || old.Project == next.Project) &&
 		old.Machine == next.Machine && old.Agent == next.Agent &&
@@ -267,8 +267,7 @@ func sameConversationMetadata(old *db.Session, next db.Session, usageOnly bool) 
 		(!usageOnly || old.IsAutomated == next.IsAutomated) &&
 		old.UserMessageCount == next.UserMessageCount &&
 		ptrEqual(old.StartedAt, next.StartedAt) &&
-		ptrEqual(old.FirstMessage, next.FirstMessage) &&
-		ptrEqual(old.SessionName, next.SessionName)
+		ptrEqual(old.FirstMessage, next.FirstMessage)
 }
 
 // upsertConversation writes a conversation whose stored rows messages
@@ -289,7 +288,6 @@ func upsertConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("checking session: %w", err)
 	}
-	isNew := existing == nil
 	// A shorter export (for example an older archive or one with deleted
 	// turns) would make the replacement below drop stored messages.
 	// Refuse it before touching the session row.
@@ -302,10 +300,6 @@ func upsertConversation(
 
 	sess := importedSession(s)
 
-	// Skip expensive message replacement when the conversation
-	// has not changed since the last import. Compare both
-	// message count and ended_at (source updated_at) to detect
-	// content/metadata changes even when count is unchanged.
 	metadataOnly := false
 	if existing != nil {
 		stored := storedConversation(store, sess)
@@ -320,8 +314,13 @@ func upsertConversation(
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
 			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
-				if sameConversationMetadata(existing, stored, storeArchiveContent(store).UsageOnly()) {
-					return importSkipped, nil
+				if sameMetadataExceptName(existing, stored, storeArchiveContent(store).UsageOnly()) {
+					if ptrEqual(existing.SessionName, stored.SessionName) {
+						return importSkipped, nil
+					}
+					if localDB, ok := store.(*db.DB); ok {
+						return importSkipped, localDB.RefreshSessionName(ctx, s.ID, stored.SessionName)
+					}
 				}
 				metadataOnly = true
 			} else if s.Agent == parser.AgentClaudeAI {
@@ -349,7 +348,7 @@ func upsertConversation(
 	fts.suspend(ctx)
 	bumpImportedSession(ctx, store, s.ID)
 
-	if isNew {
+	if existing == nil {
 		return importNew, nil
 	}
 	return importUpdated, nil
