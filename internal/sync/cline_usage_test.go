@@ -13,8 +13,10 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-const clineCostID = "cline:cost"
-const clineCostModel = "cline-test-model"
+const (
+	clineCostID    = "cline:cost"
+	clineCostModel = "cline-test-model"
+)
 
 func clineCostFixture(t *testing.T) sync.EngineConfig {
 	t.Helper()
