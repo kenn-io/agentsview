@@ -273,16 +273,6 @@ export function watchEvents(
   return source;
 }
 
-/** Get the export URL for a session.
- *
- * For authenticated remote connections, triggers a fetch-based
- * download with the Authorization header instead of leaking the
- * token in the URL query string.
- */
-export function getExportUrl(sessionId: string): string {
-  return `${getGeneratedBase()}${SessionsService.getGetApiV1SessionsByIdExportUrl({ id: sessionId })}`;
-}
-
 /** Get markdown export URL for a session, with optional child depth and hidden block types (pass them in View menu order). */
 export function getMarkdownExportUrl(
   sessionId: string,

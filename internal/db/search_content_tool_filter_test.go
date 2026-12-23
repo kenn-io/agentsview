@@ -45,3 +45,20 @@ func TestSearchContentToolFilterImageText(t *testing.T) {
 		assert.Zero(t, count(ContentSearchFilter{FailedOnly: true}), mode+": image text has no status")
 	}
 }
+
+func TestOperationFilterValidation(t *testing.T) {
+	for _, tc := range []struct {
+		filter  ContentSearchFilter
+		message string
+	}{
+		{ContentSearchFilter{Operation: "delete"}, `invalid operation "delete"`},
+		{ContentSearchFilter{Operation: "write", FailedOnly: true}, "operation searches tool input"},
+		{ContentSearchFilter{Operation: "read", Mode: "fts"}, "need substring, regex, or literal mode"},
+		{ContentSearchFilter{Operation: "write", Sources: []string{"messages"}}, `cannot search source "messages"`},
+	} {
+		err := ApplyToolFilters(&tc.filter)
+		var input *SearchInputError
+		require.ErrorAs(t, err, &input)
+		require.ErrorContains(t, err, tc.message)
+	}
+}
