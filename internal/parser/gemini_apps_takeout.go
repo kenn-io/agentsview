@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -238,7 +239,7 @@ func planGeminiAppsCell(cell *html.Node, host *time.Location) (bool, ParseResult
 		if i == 0 {
 			continue
 		}
-		if m := geminiAppsTimestampLineRE.FindStringSubmatch(texts[i]); len(m) >= 2 {
+		if m := geminiAppsTimestampLineRE.FindStringSubmatch(texts[i]); len(m) >= 2 && !geminiAppsHasCodeBlock(children[line[0]:line[1]]) {
 			if stampLine >= 0 {
 				return false, ParseResult{}, errors.New("prompted activity record has more than one timestamp line")
 			}
@@ -336,6 +337,22 @@ func geminiAppsRender(nodes []*html.Node) string {
 		b.WriteString(geminiAppsVisibleTextInContext(n, false))
 	}
 	return b.String()
+}
+
+// geminiAppsHasCodeBlock reports whether a line holds preformatted text, which
+// can quote a time but is never the line Takeout writes the timestamp on.
+func geminiAppsHasCodeBlock(nodes []*html.Node) bool {
+	return slices.ContainsFunc(nodes, func(n *html.Node) bool {
+		if n.DataAtom == atom.Pre {
+			return true
+		}
+		for descendant := range n.Descendants() {
+			if descendant.DataAtom == atom.Pre {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 const geminiAppsPromptedLabel = "prompted"

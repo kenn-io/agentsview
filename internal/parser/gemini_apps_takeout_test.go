@@ -199,6 +199,17 @@ func TestParseGeminiAppsImageOnlyPromptKeepsLaterID(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+func TestParseGeminiAppsTimestampOnlyCodeReplyKeepsLaterID(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	first := geminiAppsPromptedCellHTML(timestamp, "first", "answer")
+	later := geminiAppsPromptedCellHTML(timestamp, "later", "answer")
+	want := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(first, later))
+	code := geminiAppsPromptedCellHTML(timestamp, "first", "<pre><code>Jan 1, 2025, 1:02:03 PM EDT</code></pre>")
+	got := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(code, later))
+	assert.Equal(t, want, got)
+}
+
 func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 	t.Parallel()
 	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
