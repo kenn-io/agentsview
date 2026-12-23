@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -45,6 +46,17 @@ var (
 	s3EndpointRegion = regexp.MustCompile(`^s3(?:-fips)?(?:\.dualstack)?[.-]([a-z]+(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 )
 
+// s3HTTPClient ends a request that receives nothing for s3ReadTimeout. It stays
+// on HTTP/1.1, because the timeout counts any bytes on the connection and an
+// HTTP/2 server can keep a stalled download alive with pings.
+func s3HTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.Protocols = new(http.Protocols)
+			tr.Protocols.SetHTTP1(true)
+		})
+}
+
 // s3Client builds an S3-compatible client from standard env vars:
 //
 //	AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION
@@ -81,7 +93,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
 		Region: region, Credentials: s3Credentials(),
-		HTTPClient: awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout),
+		HTTPClient: s3HTTPClient(),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.
