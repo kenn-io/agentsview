@@ -2094,7 +2094,8 @@ func (db *DB) searchContentWords(
 // punctuation or split a word in unspaced text.
 func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, sessions *contentSessions, offset, need int) ([]ContentMatch, error) {
 	var out []ContentMatch
-	predicate, args := db.literalWordPredicate(ctx, tx, f, q)
+	fts := messageFTSQuery{literals: q.terms}
+	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
 	const query = `SELECT m.session_id, s.project, s.agent, s.transcript_revision,
 		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
 		COALESCE(m.dialogue_text, m.content), '', ?
@@ -2114,16 +2115,6 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		return len(out) >= offset+need, err
 	})
 	return out[min(offset, len(out)):], err
-}
-
-func (db *DB) literalWordPredicate(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords) (string, []any) {
-	fts := messageFTSQuery{literals: q.terms}
-	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
-	if match := fts.trigramQuery(); f.SessionID == "" && match != "" && db.hasSubstringIndex(ctx, tx) {
-		predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
-		args = append(args, match)
-	}
-	return predicate, args
 }
 
 // substringMaterializeLimit bounds the candidate IDs cached per branch.
