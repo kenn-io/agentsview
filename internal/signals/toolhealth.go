@@ -215,6 +215,8 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // ProviderCalls drops Codex patch presentation rows, which sit between calls
 // without being model tool calls and must not break failure streaks, retry
 // runs, or tool sequences. Edit churn still reads every row.
+// Full and incremental parses attach results to the first and last paths,
+// respectively. Cloud can report a result on every numbered path.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	provider := make([]ToolCallRow, 0, len(calls))
 	var previousPatch string
@@ -222,14 +224,14 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			continue
 		}
-		// Cloud numbers each path. Local ingestion attaches the result
-		// to the last path, so keep that row for the whole invocation.
 		id := ""
 		if call.ToolName == "apply_patch" {
 			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
 		}
 		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
-			provider[len(provider)-1] = call
+			if kept := &provider[len(provider)-1]; (kept.EventStatus == "" && kept.ResultContent == "") || IsFailure(call) {
+				*kept = call
+			}
 			continue
 		}
 		provider = append(provider, call)

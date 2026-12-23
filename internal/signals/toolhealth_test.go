@@ -12,11 +12,14 @@ func TestProviderCallsKeepsPatchResult(t *testing.T) {
 	calls := []ToolCallRow{
 		{ToolName: "apply_patch", ToolUseID: "local"},
 		{ToolName: "apply_patch", ToolUseID: "local", ResultContent: "failed"},
-		{ToolName: "apply_patch", ToolUseID: "cloud#1"},
-		{ToolName: "apply_patch", ToolUseID: "cloud#12"},
+		{ToolName: "apply_patch", ToolUseID: "full", ResultContent: "FAILED"},
+		{ToolName: "apply_patch", ToolUseID: "full"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", EventStatus: "completed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#2", EventStatus: "error"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#12", EventStatus: "completed"},
 		{ToolName: "apply_patch", ToolUseID: "cloud#1", MessageOrdinal: 1},
 	}
-	assert.Equal(t, []ToolCallRow{calls[1], calls[3], calls[4]}, ProviderCalls(calls))
+	assert.Equal(t, []ToolCallRow{calls[1], calls[2], calls[5], calls[7]}, ProviderCalls(calls))
 }
 
 func TestComputeToolHealth_NoCalls(t *testing.T) {
