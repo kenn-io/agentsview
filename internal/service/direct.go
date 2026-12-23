@@ -725,9 +725,6 @@ func (b *directBackend) Sync(
 			}
 			return b.syncUnindexed(ctx, in.ID)
 		}
-		if err := sync.ValidateLocalSessionSync(in.ID, storedPath); err != nil {
-			return nil, err
-		}
 		// Visual Studio Copilot stores file_path as a
 		// <traceFile>#<conversationID> virtual key. Stripping it to the
 		// physical trace and syncing the path would reparse every conversation
@@ -738,7 +735,7 @@ func (b *directBackend) Sync(
 		// S3 objects also need the single-session reader: local path discovery skips them.
 		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
 		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
-		if vsCopilot || windsurf || strings.HasPrefix(storedPath, "s3://") {
+		if host != "" || strings.HasPrefix(storedPath, "archive://") || strings.HasPrefix(storedPath, "s3://") || vsCopilot || windsurf {
 			if err := b.engine.SyncSingleSessionContext(
 				ctx, in.ID,
 			); err != nil {

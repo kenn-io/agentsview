@@ -14956,20 +14956,6 @@ func applyProviderFingerprintFileInfo(
 	}
 }
 
-// ValidateLocalSessionSync checks whether a session can be refreshed locally.
-func ValidateLocalSessionSync(sessionID, storedPath string) error {
-	if strings.HasPrefix(storedPath, "archive://") {
-		return errors.New("reparse attached archive sessions with agentsview source sync --full")
-	}
-	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
-		if storedPath == "" {
-			return fmt.Errorf("cannot sync remote session %s locally", sessionID)
-		}
-		return fmt.Errorf("cannot sync remote session %s locally; run agentsview source sync --host %s", sessionID, host)
-	}
-	return nil
-}
-
 // SyncSingleSession re-syncs a single session by its ID and
 // uses the existing DB project as fallback where applicable.
 func (e *Engine) SyncSingleSession(sessionID string) (err error) {
@@ -14983,6 +14969,9 @@ func (e *Engine) SyncSingleSessionContext(
 ) (err error) {
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
+
+// ErrRemoteSessionSync indicates that a remote session cannot be refreshed locally.
+var ErrRemoteSessionSync = errors.New("cannot sync remote session")
 
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
@@ -15025,8 +15014,15 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	e.resetSourceClaims()
 	e.refreshSourceIdentities(ctx)
 
-	if err := ValidateLocalSessionSync(sessionID, e.db.GetSessionFilePath(ctx, sessionID)); err != nil {
-		return err
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if strings.HasPrefix(storedPath, "archive://") {
+		return errors.New("reparse attached archive sessions with agentsview source sync --full")
+	}
+	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("%w %s locally", ErrRemoteSessionSync, sessionID)
+		}
+		return fmt.Errorf("%w %s locally; run agentsview source sync --host %s", ErrRemoteSessionSync, sessionID, host)
 	}
 
 	def, ok := parser.AgentByPrefix(sessionID)

@@ -1084,7 +1084,12 @@ func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
 		require.ErrorIs(t, err, service.ErrSessionNotFound)
 	})
 	t.Run("folder import", func(t *testing.T) {
-		require.EqualError(t, sync.ValidateLocalSessionSync(id, ""), "cannot sync remote session "+id+" locally")
+		d := dbtest.OpenTestDB(t)
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived"}))
+		engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id, Subagents: true})
+		require.EqualError(t, err, "cannot sync remote session "+id+" locally")
 	})
 	t.Run("SSH", func(t *testing.T) {
 		detail, err := setup(t, "remote:/archive/session.jsonl").Sync(t.Context(), service.SyncInput{ID: id})
