@@ -4343,6 +4343,13 @@ func TestOpenCodeTaskReferencesIndependentSession(t *testing.T) {
 	_, err = source.ExecContext(ctx, "UPDATE session SET parent_id = NULL WHERE id = 'ses_child'")
 	require.NoError(t, err)
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "launcher", Agent: "claude", Project: "notes"}))
+	link, err := database.SetSessionExternalParent(ctx, "opencode:ses_child", "launcher")
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+	_, err = source.ExecContext(ctx, "UPDATE session SET time_updated=time_updated+20000 WHERE id='ses_child'")
+	require.NoError(t, err)
+	require.Positive(t, engine.SyncAll(ctx, nil).Synced)
 	msgs, err := database.GetAllMessages(ctx, "opencode:ses_parent")
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
@@ -4356,6 +4363,10 @@ func TestOpenCodeTaskReferencesIndependentSession(t *testing.T) {
 	updated, err := database.LinkSubagentSessionsContext(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, updated)
+	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	assert.Equal(t, new("launcher"), child.ParentSessionID)
 }
 
 func TestOpenCodeForkKeepsLinkWithoutSubagentCost(t *testing.T) {

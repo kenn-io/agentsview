@@ -2502,8 +2502,15 @@ func UniqueNonEmptyStrings(values []string) []string {
 	return out
 }
 
-const openCodeSessionSQL = `(s.agent IN ('opencode', 'kilo', 'mimocode')
-	OR (s.agent = 'icodemate' AND (s.file_path LIKE '%.db#%' OR s.file_path LIKE '%.json')))`
+func openCodeSessionSQL(alias string) string {
+	return fmt.Sprintf(`(%[1]s.agent IN ('opencode', 'kilo', 'mimocode')
+	OR (%[1]s.agent = 'icodemate' AND %[1]s.file_path IS NOT NULL AND (%[1]s.file_path LIKE '%%.db#%%' OR %[1]s.file_path LIKE '%%.json')))`, alias)
+}
+
+// An OpenCode task can resume an independent session without spawning it.
+func independentOpenCodeSessionSQL(alias string) string {
+	return "(" + openCodeSessionSQL(alias) + " AND COALESCE(" + alias + ".parser_parent_session_id, '') = '')"
+}
 
 // OpenCode forks keep copied calls even if the original call is undone.
 // Use the child's recorded parent for cost attribution in that case.
@@ -2576,8 +2583,8 @@ const activeSubagentSpawnerSQL = `NOT EXISTS (
 	SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = tc.session_id
 )`
 
-const subagentSpawnerExpr = `
-		SELECT CASE WHEN ` + openCodeSessionSQL + `
+var subagentSpawnerExpr = `
+		SELECT CASE WHEN ` + openCodeSessionSQL("s") + `
 			THEN s.parser_parent_session_id ELSE tc.session_id END
 		FROM tool_calls tc
 		LEFT JOIN sessions ps ON ps.id = tc.session_id
@@ -2604,7 +2611,7 @@ const subagentSpawnerExpr = `
 // The IS NOT NULL filter keeps the candidate list free of NULLs, so the IN
 // comparison cannot go three-valued (the partial index carries exactly those
 // rows, so the filter is free).
-const linkSubagentSessionsQuery = `
+var linkSubagentSessionsQuery = `
 	UPDATE sessions AS s
 	SET parent_session_id = (` + subagentSpawnerExpr + `
 	),
@@ -2638,8 +2645,7 @@ const linkSubagentSessionsQuery = `
 	)
 	` + subagentLinkConditions
 
-// An OpenCode task can resume an independent session without spawning it.
-const subagentLinkConditions = `AND NOT (` + openCodeSessionSQL + ` AND COALESCE(s.parser_parent_session_id, '') = '')
+var subagentLinkConditions = `AND NOT ` + independentOpenCodeSessionSQL("s") + `
 	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
 	AND (
 		relationship_type != 'subagent'
@@ -2760,14 +2766,14 @@ func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, err
 // Reparse cannot reach archived children whose source has disappeared.
 // Only ICodeMate's SQLite and legacy JSON stores use OpenCode parent IDs;
 // its CLI writes Claude-format JSONL transcripts.
-const repairOpenCodeSubagentsSQL = `
+var repairOpenCodeSubagentsSQL = `
 	UPDATE sessions AS s
 	SET relationship_type = 'subagent',
 	    parser_relationship_type = 'subagent',
 	    friction_rules_version = '',
 	    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
-	  AND ` + openCodeSessionSQL
+	  AND ` + openCodeSessionSQL("s")
 
 func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key string, repair func() (int, error)) (int, error) {
 	var repaired int

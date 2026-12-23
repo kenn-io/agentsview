@@ -300,6 +300,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 		return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + independentOpenCodeSessionSQL(alias) + `
 			AND NOT ` + alias + `.received_by_push
 			AND tc.session_id IS DISTINCT FROM tc.subagent_session_id
 			AND NOT EXISTS (SELECT 1 FROM sessions spr WHERE spr.id = tc.session_id AND spr.received_by_push)
@@ -308,6 +309,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 	return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + independentOpenCodeSessionSQL(alias) + `
 			AND NOT EXISTS (SELECT 1 FROM session_push_receipts own WHERE own.session_id = ` + alias + `.id)
 			AND tc.session_id IS NOT tc.subagent_session_id
 			AND ` + activeSubagentSpawnerSQL + `
