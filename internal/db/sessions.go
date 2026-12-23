@@ -252,7 +252,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 10 stops session commands and ticket lookups from counting as short
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
-const CurrentQualitySignalVersion = 11
+// Version 12 counts a failed agent in a mixed Codex wait reply.
+const CurrentQualitySignalVersion = 12
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
