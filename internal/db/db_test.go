@@ -10555,6 +10555,39 @@ func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
 	}
 }
 
+func TestLegacyQwenPromptPinMatchesStoredAttachment(t *testing.T) {
+	for _, tc := range []struct {
+		name, timestamp, prompt, attached string
+		kept                              bool
+	}{
+		{"unrelated prompt at old timestamp", "2026-01-01T10:00:00Z", "other @todo", "todo contents", false},
+		{"no timestamp", "", "review @notes", "file contents", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "qwen" })
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: "review @notes\nfile contents", Timestamp: tc.timestamp})
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+				{SessionID: "s", Role: "user", Content: tc.prompt, Timestamp: tc.timestamp},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.attached},
+			}))
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			if !tc.kept {
+				assert.Empty(t, pins)
+				return
+			}
+			require.Len(t, pins, 1)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
 func TestTrashSubagentTree(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

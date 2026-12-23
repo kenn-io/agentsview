@@ -3352,34 +3352,34 @@ func restorePinBySourceUUIDTx(
 // longer be identified and the pin is dropped. For a prompt without an
 // attachment, match by text and rank if the prompt group retains its size.
 // Splitting out an attachment can change both the path and the text.
-// Fall back to a unique attached prompt at the original timestamp.
+// Qwen stored typed and attached text joined; else use the timestamp.
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
 		_, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT id, ordinal, timestamp, agentsview_prompt_pin_text(content) AS text
+				SELECT id, ordinal, timestamp, content, agentsview_prompt_pin_text(content) AS text
 				FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
 			), matching AS (
 				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
 			), attached AS (
-				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size
+				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
 				JOIN sessions s ON s.id = a.session_id
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND p.timestamp != '' AND p.timestamp = ?
+					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
-			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = 1`,
-			sessionID, promptPinText(sp.content), sessionID, sp.timestamp,
+			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
+			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
 			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-			sessionID, sp.note, sp.createdAt,
+			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.legacyIdentityRank,
 		)
 		if err != nil {
 			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
