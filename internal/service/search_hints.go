@@ -103,8 +103,7 @@ func (p hintProbe) decide(rows map[string]db.Session, id string, tree, exemptChi
 	}
 	parents := hintParentIDs(s)
 	if !tree || hintTreeRoot(s) {
-		if p.oneShot || s.UserMessageCount > 1 || p.automated && s.IsAutomated ||
-			exemptChildren && db.IsSidebarChildRelationship(s.RelationshipType) && len(parents) > 0 {
+		if p.oneShot || !hiddenOneShot(s, exemptChildren) {
 			return hintShown
 		}
 		return hintHidden
@@ -123,6 +122,12 @@ func (p hintProbe) decide(rows map[string]db.Session, id string, tree, exemptChi
 		}
 	}
 	return result
+}
+
+// Automated sessions use their own inclusion flag regardless of message count.
+func hiddenOneShot(s db.Session, exemptChildren bool) bool {
+	return !s.IsAutomated && s.UserMessageCount <= 1 &&
+		!(exemptChildren && db.IsSidebarChildRelationship(s.RelationshipType) && len(hintParentIDs(s)) > 0)
 }
 
 // hintParentIDs returns every parent a session lists. Hosted reads fill
@@ -425,19 +430,39 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 			}), true
 		})
 	}
+	// A named session already explained by a class hint has visible
+	// non-system matches. Including system rows would count those twice.
+	if req.SessionID != "" && len(hints) > 0 {
+		return hints
+	}
 	return append(hints, systemHints(ctx, svc, req, vector, keepMatch)...)
 }
 
 // systemHints measures matches that exclude_system hid from an empty first
-// page: it reruns the search with system messages included and every other
-// argument unchanged. Terms mode and the semantic and hybrid searches always
-// drop system rows, so the flag cannot hide anything there.
+// page. For a named session, also lift its class filter when needed.
+// Terms, semantic, and hybrid searches always drop system rows.
 func systemHints(ctx context.Context, svc SessionService, req ContentSearchRequest, vector bool, keepMatch func(db.ContentMatch) bool) []ContentSearchHint {
 	if !req.ExcludeSystem || vector || req.Mode == "terms" {
 		return nil
 	}
 	retry := req
 	retry.ExcludeSystem, retry.Context = false, 0
+	args := map[string]any{"exclude_system": false}
+	code, location := "excluded_system", "in system messages such as hook output"
+	if req.SessionID != "" && (!req.IncludeOneShot || !req.IncludeAutomated) {
+		if s, err := svc.Get(ctx, req.SessionID); err == nil && s != nil {
+			switch {
+			case s.IsAutomated && !req.IncludeAutomated:
+				code, location = "excluded_combined", "in system messages in an automated session"
+				retry.IncludeAutomated = true
+				args["include_automated"] = true
+			case !req.IncludeOneShot && hiddenOneShot(s.Session, req.Scope != "" && db.ContentSearchModeSupportsScope(req.Mode)):
+				code, location = "excluded_combined", "in system messages in a one-shot session"
+				retry.IncludeOneShot = true
+				args["include_one_shot"] = true
+			}
+		}
+	}
 	page, err := svc.SearchContent(ctx, retry)
 	if err != nil {
 		return nil
@@ -469,8 +494,8 @@ func systemHints(ctx context.Context, svc SessionService, req ContentSearchReque
 		n, wording = "more than "+n, "matches are"
 	}
 	return []ContentSearchHint{{
-		Code:      "excluded_system",
-		Message:   fmt.Sprintf("%s %s in system messages such as hook output, hidden by default", n, wording),
-		RetryWith: map[string]any{"exclude_system": false},
+		Code:      code,
+		Message:   fmt.Sprintf("%s %s %s, hidden by default", n, wording, location),
+		RetryWith: args,
 	}}
 }
