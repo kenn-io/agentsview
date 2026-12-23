@@ -19,6 +19,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -8480,7 +8481,13 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		if cached != nil {
-			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			path := e.effectiveSourcePath(providerDiscoveredPath(source))
+			_, version, active, found := cached.after.State(string(agent), path)
+			if !utf8.ValidString(path) {
+				// The snapshot leaves such a path out.
+				_, version, _, _, found = e.db.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
+				active = found
+			}
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
 			}

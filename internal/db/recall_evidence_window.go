@@ -12,6 +12,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type recallEvidenceValidationError struct {
@@ -500,10 +501,21 @@ func recallEvidenceAuthorizationDigest(
 	})
 }
 
+// exactStrings writes a string that is not UTF-8 as its bytes. Tool names and IDs
+// come from transcripts and can hold broken characters, and a replacement
+// character would give different names the same digest.
+var exactStrings = json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, s string) error {
+	if utf8.ValidString(s) {
+		return errors.ErrUnsupported
+	}
+	return json.MarshalEncode(enc, struct {
+		Bytes []byte `json:"invalid_utf8"`
+	}{[]byte(s)})
+}))
+
 func digestRecallEvidenceCanonical(value any) (string, error) {
 	digest := sha256.New()
-	// Tool names and IDs come from transcripts and can hold broken characters.
-	if err := json.MarshalWrite(digest, value, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := json.MarshalWrite(digest, value, exactStrings); err != nil {
 		return "", fmt.Errorf("encoding canonical recall evidence: %w", err)
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
