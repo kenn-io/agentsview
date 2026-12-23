@@ -3344,12 +3344,13 @@ func restorePinBySourceUUIDTx(
 
 // restoreLegacyPinByRankTx re-attaches a UUID-less pin to the
 // row holding the pin's role, content, and occurrence rank within the
-// (role, content) group including withdrawn rows, provided the group kept its size.
+// (role, content) group, provided the group kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
 // the saved ordinal instead could attach the pin to an earlier equal
-// message that shifted into its place. Rewinds retain withdrawn rows
-// in order, so identical retries can grow the group without changing
-// an earlier row's rank. Match prompts without attachments by text.
+// message that shifted into its place. A changed group size — or an
+// edit to the pinned message itself — means the pinned message can no
+// longer be identified and the pin is dropped. For a prompt without an
+// attachment, match by text and rank if the prompt group retains its size.
 // Splitting out an attachment can change both the path and the text.
 // Qwen stored typed and attached text joined; else use the timestamp.
 func restoreLegacyPinByRankTx(
@@ -3358,10 +3359,10 @@ func restoreLegacyPinByRankTx(
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
 		_, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT id, ordinal, timestamp, content, source_subtype, agentsview_prompt_pin_text(content) AS text
+				SELECT id, ordinal, timestamp, content, agentsview_prompt_pin_text(content) AS text
 				FROM messages WHERE session_id = ? AND role = 'user' AND (is_system = 0 OR source_subtype = 'withdrawn')
 			), matching AS (
-				SELECT id, ordinal, source_subtype, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
+				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
 			), attached AS (
 				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
@@ -3369,18 +3370,15 @@ func restoreLegacyPinByRankTx(
 				JOIN sessions s ON s.id = a.session_id
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
-					AND a.role = 'tool' AND (a.source_subtype = 'tool_result'
-						OR (exact AND p.source_subtype = 'withdrawn' AND a.source_subtype = 'withdrawn'))
+					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
 					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
-			SELECT ?, id, ordinal, ?, ? FROM matching
-			WHERE rank = ? AND (size = ? OR (size > ?
-				AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = ? AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')))
+			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
 			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
-			sessionID, sp.note, sp.createdAt, sp.promptIdentityRank, sp.promptIdentityCount, sp.promptIdentityCount, sessionID,
+			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
 			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.legacyIdentityRank,
 		)
 		if err != nil {
@@ -3389,17 +3387,33 @@ func restoreLegacyPinByRankTx(
 		return nil
 	}
 	_, err := tx.Exec(`
-		WITH matching AS (
-			SELECT id, ordinal, source_subtype, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
-			FROM messages WHERE session_id = ? AND role = ? AND content = ?
-				AND (is_system = 0 OR source_subtype = 'withdrawn')
-		)
-		INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
-		SELECT ?, id, ordinal, ?, ? FROM matching
-		WHERE rank = ? AND (size = ? OR (size > ?
-			AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = ? AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')))`,
-		sessionID, sp.role, sp.content, sessionID, sp.note, sp.createdAt,
-		sp.legacyIdentityRank, sp.legacyIdentityCount, sp.legacyIdentityCount, sessionID,
+		INSERT OR IGNORE INTO pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT ?, m.id, m.ordinal, ?, ?
+		FROM messages m
+		WHERE m.session_id = ?
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
+			AND m.role = ? AND m.content = ?
+			AND (
+				SELECT COUNT(*)
+				FROM messages legacy_identity
+				WHERE legacy_identity.session_id = m.session_id
+					AND legacy_identity.role = m.role
+					AND legacy_identity.content = m.content
+					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn')
+			) = ?
+			AND (
+				SELECT COUNT(*)
+				FROM messages legacy_rank
+				WHERE legacy_rank.session_id = m.session_id
+					AND legacy_rank.role = m.role
+					AND legacy_rank.content = m.content
+					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn')
+					AND legacy_rank.ordinal <= m.ordinal
+			) = ?`,
+		sessionID, sp.note, sp.createdAt, sessionID,
+		sp.role, sp.content,
+		sp.legacyIdentityCount, sp.legacyIdentityRank,
 	)
 	if err != nil {
 		return fmt.Errorf(

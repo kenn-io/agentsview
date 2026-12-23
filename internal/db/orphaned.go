@@ -3519,14 +3519,16 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn')
 		WHERE 1=1`+legacyOnly+oldMVisible+`
 		AND (
-			SELECT old_count = new_count OR (old_count < new_count AND EXISTS (
-				SELECT 1 FROM main.messages w WHERE w.session_id = new_m.session_id AND w.source_subtype = 'withdrawn'
-			))
-			FROM (SELECT COUNT(*) AS old_count FROM old_db.messages y
-				WHERE y.session_id = old_m.session_id AND y.role = old_m.role AND y.content = old_m.content`+oldYVisible+`)
-			CROSS JOIN (SELECT COUNT(*) AS new_count FROM main.messages x
-				WHERE x.session_id = new_m.session_id AND x.role = old_m.role AND x.content = old_m.content
-				AND (x.is_system = 0 OR x.source_subtype = 'withdrawn'))
+			SELECT COUNT(*) FROM old_db.messages y
+			WHERE y.session_id = old_m.session_id
+			AND y.role = old_m.role
+			AND y.content = old_m.content`+oldYVisible+`
+		) = (
+			SELECT COUNT(*) FROM main.messages x
+			WHERE x.session_id = new_m.session_id
+			AND x.role = old_m.role
+			AND x.content = old_m.content
+			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn')
 		)
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y2

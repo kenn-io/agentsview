@@ -7707,7 +7707,6 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	dstDB := testDBAtPath(t, dstPath, "dst")
 	defer dstDB.Close()
 	insertRewind(dstDB)
-	insertMessages(t, dstDB, userMsg(rewind, 2, "same"))
 	insertSession(t, dstDB, "dup-keep", "proj")
 	insertMessages(t, dstDB, identical("dup-keep", 0, 1)...)
 	insertSession(t, dstDB, "dup-changed", "proj")
@@ -10886,23 +10885,16 @@ func TestRewoundPromptPin(t *testing.T) {
 			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
 			first := old
 			first.IsSystem, first.SourceSubtype = true, "withdrawn"
-			next := old
-			next.Ordinal = 1
-			next.Timestamp = "2026-01-01T10:01:00Z"
-			if tc.agent == "qwen" {
-				old.Content += "\nfile contents"
-				next = Message{SessionID: "s", Ordinal: 1, Role: "tool", IsSystem: true, SourceSubtype: "withdrawn", Content: "file contents"}
-			}
 			insertMessages(t, d, old)
 			msgs, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
 			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
 			require.NoError(t, err)
-			first.Ordinal, next.Ordinal = 1, 2
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first, next}))
+			first.Ordinal = 1
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first}))
 			stored, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
-			require.Len(t, stored, 3)
+			require.Len(t, stored, 2)
 			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
 			pins, err := d.ListPinnedMessages(ctx, "s", "")
 			require.NoError(t, err)

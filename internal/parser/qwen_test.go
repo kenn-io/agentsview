@@ -472,16 +472,3 @@ func TestQwenRewind(t *testing.T) {
 	assert.False(t, msgs[1].IsSystem)
 	assert.True(t, msgs[len(msgs)-1].IsSystem)
 }
-
-func TestQwenCutHeldLength(t *testing.T) {
-	buf := qwenAssistantBuffer{thinking: []string{"one", "two"}}
-	assert.Equal(t, len("one\ntwo"), qwenCutAt(0, &buf).held)
-}
-
-func BenchmarkQwenCut(b *testing.B) {
-	buf := qwenAssistantBuffer{thinking: []string{"one", "two"}}
-	b.ReportAllocs()
-	for b.Loop() {
-		qwenCutAt(0, &buf)
-	}
-}

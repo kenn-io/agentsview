@@ -4107,24 +4107,37 @@ func resolvePinnedMessageTarget(
 		return target, sourceUUID, ok, nil
 	}
 
-	// Match UUID-less pins by occurrence rank across ordinal shifts.
-	// Rewinds retain withdrawn messages in order, so a retry can grow the
-	// group without changing the original message's rank.
+	// A UUID-less pin re-attaches to the row holding its role,
+	// content, and occurrence rank within the (role, content)
+	// group, provided the group kept its size. Rank follows the pinned
+	// occurrence across ordinal shifts; matching the saved ordinal
+	// instead could attach the pin to an earlier equal message that
+	// shifted into its place.
 	target, sourceUUID, ok, err := scanPinnedMessageTarget(
 		tx.QueryRowContext(ctx, `
-			WITH matches AS (
-				SELECT ordinal, source_uuid, source_subtype,
-					COUNT(*) OVER () AS total,
-					ROW_NUMBER() OVER (ORDER BY ordinal) AS occurrence
-				FROM messages
-				WHERE session_id = $1 AND role = $2 AND content = $3
-					AND (NOT is_system OR source_subtype = 'withdrawn')
-			)
-			SELECT ordinal, source_uuid FROM matches
-			WHERE occurrence = $5 AND (total = $4 OR (
-				total > $4
-				AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = $1 AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')
-			))`,
+			SELECT m.ordinal, m.source_uuid
+			FROM messages m
+			WHERE m.session_id = $1
+				AND m.role = $2
+				AND m.content = $3
+				AND (NOT m.is_system OR m.source_subtype = 'withdrawn')
+				AND (
+					SELECT COUNT(*)
+					FROM messages legacy_identity
+					WHERE legacy_identity.session_id = m.session_id
+						AND legacy_identity.role = m.role
+						AND legacy_identity.content = m.content
+						AND (NOT legacy_identity.is_system OR legacy_identity.source_subtype = 'withdrawn')
+				) = $4
+				AND (
+					SELECT COUNT(*)
+					FROM messages legacy_rank
+					WHERE legacy_rank.session_id = m.session_id
+						AND legacy_rank.role = m.role
+						AND legacy_rank.content = m.content
+						AND (NOT legacy_rank.is_system OR legacy_rank.source_subtype = 'withdrawn')
+						AND legacy_rank.ordinal <= m.ordinal
+				) = $5`,
 			sessionID, pin.role, pin.content,
 			pin.legacyIdentityCount, pin.legacyIdentityRank,
 		),
