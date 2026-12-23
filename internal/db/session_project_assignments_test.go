@@ -446,7 +446,10 @@ func TestResetSubagentAutomaticProjects(t *testing.T) {
 		Machine: "local", PathPrefix: "/work/docs", Project: "manuals", Enabled: true,
 	})
 	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(ctx, "docs"))
 	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	_, err = d.RestoreSession(ctx, "docs")
 	require.NoError(t, err)
 	assertSessionProject(t, d, "lib", "lib")
 	assertSessionProject(t, d, "docs", "manuals")

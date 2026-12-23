@@ -32,7 +32,7 @@ const worktreeMappingSessionScopeQuery = `
 			)
 	) scope
 	CROSS JOIN sessions INDEXED BY sqlite_autoindex_sessions_1 ON sessions.id = scope.id
-	WHERE machine = ? AND deleted_at IS NULL
+	WHERE machine = ?
 	ORDER BY sessions.id`
 
 var ErrWorktreeMappingSetChanged = errors.New(
