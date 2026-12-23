@@ -2728,7 +2728,7 @@ func TestSearchSessions_DateRange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{"message", "name"} {
-				args := map[string]any{"query": query, "project": "project-a", "limit": 1}
+				args := map[string]any{"query": query, "project": "project-a", "limit": 1, "timezone": "UTC"}
 				if tc.from != "" {
 					args["date_from"] = tc.from
 				}

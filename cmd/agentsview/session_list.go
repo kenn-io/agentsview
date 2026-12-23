@@ -119,6 +119,7 @@ func newSessionListCommand() *cobra.Command {
 				GitBranch:          gitBranch,
 				Agent:              agent,
 				Date:               date,
+				Timezone:           localTimezone(),
 				DateFrom:           dateFrom,
 				DateTo:             dateTo,
 				ActiveSince:        activeSince,
@@ -238,15 +239,15 @@ func newSessionListCommand() *cobra.Command {
 	flags.StringVar(&agent, "agent", "",
 		"Filter by agent (claude, codex, cursor, ...)")
 	flags.StringVar(&date, "date", "",
-		"Filter sessions active on YYYY-MM-DD")
+		"Filter sessions active on YYYY-MM-DD (local time)")
 	flags.StringVar(&dateFrom, "date-from", "",
-		"Filter sessions active on or after YYYY-MM-DD")
+		"Filter sessions active on or after YYYY-MM-DD (local time)")
 	flags.StringVar(&dateTo, "date-to", "",
-		"Filter sessions active on or before YYYY-MM-DD")
+		"Filter sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "",
 		"Filter sessions active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.IntVar(&minMessages, "min-messages", 0,
 		"Minimum total message count")
 	flags.IntVar(&maxMessages, "max-messages", 0,

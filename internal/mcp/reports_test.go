@@ -62,7 +62,7 @@ func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
 
 func TestServer_ActivityReportPagesSessions(t *testing.T) {
 	ct := newReportClient(t, 5)
-	args := map[string]any{"preset": "day", "date": "2024-06-01", "sessions_limit": 2}
+	args := map[string]any{"preset": "day", "date": "2024-06-01", "timezone": "UTC", "sessions_limit": 2}
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
 	require.NoError(t, err)
 	first := decodeStructured[activityReportOut](t, res)
@@ -128,7 +128,7 @@ func TestActivityReport_ForwardsSelectionAndSortsByCost(t *testing.T) {
 
 func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	ct := newReportClient(t, 3)
-	window := map[string]any{"from": "2024-06-01", "to": "2024-06-01"}
+	window := map[string]any{"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC"}
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetToolUsage, window))
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	assert.Nil(t, plain.Examples)
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetQualitySignals, map[string]any{
-		"from": "2024-06-01", "to": "2024-06-01", "signal": "tool_failure_signals", "examples": 3,
+		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "signal": "tool_failure_signals", "examples": 3,
 	}))
 	require.NoError(t, err)
 	withExamples := decodeStructured[qualitySignalsOut](t, res)
@@ -162,7 +162,7 @@ func TestServer_SkillUsage(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, d, "session", "app", []db.Message{msg}, func(s *db.Session) { s.StartedAt = new(msg.Timestamp) })
 	ct := newReportClientForDB(t, d)
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, map[string]any{
-		"from": "2024-06-01", "to": "2024-06-01", "project": "app", "include_one_shot": true, "granularity": "day",
+		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "project": "app", "include_one_shot": true, "granularity": "day",
 	}))
 	require.NoError(t, err)
 	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
@@ -229,4 +229,23 @@ func TestServer_TermTrends(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
+}
+
+func TestServer_LocalDateFilters(t *testing.T) {
+	t.Setenv("TZ", "Pacific/Kiritimati")
+	ct := newReportClient(t, 1)
+	// June 1 at 10:00 UTC is midnight on June 2 locally.
+	args := map[string]any{"date_from": "2024-06-02", "date_to": "2024-06-02"}
+	res, err := ct.CallTool(t.Context(), callParams(ToolListSessions, args))
+	require.NoError(t, err)
+	out := decodeStructured[map[string]any](t, res)
+	assert.Equal(t, "Pacific/Kiritimati", out["timezone"])
+	assert.Len(t, out["sessions"], 1)
+
+	args["timezone"] = "UTC"
+	res, err = ct.CallTool(t.Context(), callParams(ToolListSessions, args))
+	require.NoError(t, err)
+	out = decodeStructured[map[string]any](t, res)
+	assert.Equal(t, "UTC", out["timezone"])
+	assert.Empty(t, out["sessions"])
 }
