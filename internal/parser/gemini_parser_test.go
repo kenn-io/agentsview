@@ -720,3 +720,21 @@ func TestParseGeminiSession_ToolErrors(t *testing.T) {
 		assert.Equal(t, len(want.text), results[i].ContentLength)
 	}
 }
+
+func TestGeminiImagePrompt(t *testing.T) {
+	s, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-12-21T12-00-images.json", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+}
+
+func TestGeminiImageWithFileReference(t *testing.T) {
+	_, msgs := runGeminiParserTest(t, `{"sessionId":"mixed","messages":[{"type":"user","displayContent":"review @notes.txt","content":[{"text":"review"},{"text":"--- Content from referenced files ---"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}]}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "--- Content from referenced files ---\n\nfile contents\n\n[image]", msgs[1].Content)
+}
