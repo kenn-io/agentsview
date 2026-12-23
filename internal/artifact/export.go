@@ -188,7 +188,6 @@ func exportToStoreWithLimits(
 				Item: claim, Rejection: err.Error(),
 			})
 			result.RejectedSessions++
-			result.addOmission(sessionID, err.Error())
 			continue
 		}
 		if created && claimed {
@@ -478,7 +477,6 @@ const maxArtifactExportBatchSize = 1024
 func mergeArtifactExportResult(total *ExportResult, page ExportResult) {
 	total.ExportedSessions += page.ExportedSessions
 	total.RejectedSessions += page.RejectedSessions
-	total.Omitted = append(total.Omitted, page.Omitted...)
 	if page.CheckpointCreated {
 		total.CheckpointCreated = true
 	}

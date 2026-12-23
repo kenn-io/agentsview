@@ -233,7 +233,6 @@ func drainArtifactSyncExports(
 	if err != nil {
 		return result, more, err
 	}
-	result.Omitted = nil
 	err = database.StreamArtifactExportRejections(ctx, result.addOmission)
 	return result, more, err
 }
