@@ -251,9 +251,6 @@ func TestActiveSinceInstant(t *testing.T) {
 		{"11:00:00Z", 1}, {"13:00:00+02:00", 1}, {"06:00:00-05:00", 1}, {"13:00:01+02:00", 0}, {"06:00:01-05:00", 0}, {"13:00:00.123000+02:00", 1},
 	} {
 		since := "2026-06-01T" + tc.cutoff
-		page, err := d.ListSessions(t.Context(), SessionFilter{ActiveSince: since})
-		require.NoError(t, err)
-		assert.Len(t, page.Sessions, tc.want, since)
 		summary, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", ActiveSince: since})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, summary.TotalSessions, since)

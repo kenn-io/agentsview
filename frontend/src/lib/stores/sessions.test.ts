@@ -2543,9 +2543,7 @@ describe("SessionsStore", () => {
       expectSidebarIndexCalledWith(params);
       sessions.removeExcludedProject("gamma");
       expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
-    });
 
-    it("preserves comma spacing for exact project exclusions", () => {
       sessions.initFromParams({ exclude_project: "team, core" });
       expect(filtersToParams(sessions.filters).exclude_project).toBe("team, core");
     });

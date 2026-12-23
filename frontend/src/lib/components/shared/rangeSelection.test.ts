@@ -92,7 +92,7 @@ describe("selectionFromWindow", () => {
         windowDays: 0,
         from: "2024-02-03",
         to: "2026-04-25",
-        earliestSession: "2024-02-03T00:00:00Z",
+        earliestSession: "2024-02-03T12:00:00Z",
       }),
     ).toEqual({ mode: "relative", days: 0 });
   });
@@ -104,7 +104,7 @@ describe("selectionFromWindow", () => {
         windowDays: 0,
         from: "2026-06-15",
         to: "2026-06-21",
-        earliestSession: "2024-02-03T00:00:00Z",
+        earliestSession: "2024-02-03T12:00:00Z",
       }),
     ).toEqual({ mode: "calendar", unit: "week", anchor: "2026-06-15" });
   });
@@ -117,7 +117,7 @@ describe("selectionFromWindow", () => {
         windowDays: 0,
         from: "2026-01-02",
         to: "2026-01-31",
-        earliestSession: "2024-02-03T00:00:00Z",
+        earliestSession: "2024-02-03T12:00:00Z",
       }),
     ).toEqual({ mode: "custom", from: "2026-01-02", to: "2026-01-31" });
   });

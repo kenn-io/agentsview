@@ -28,6 +28,9 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 		{"tool output", 243, `{"role":"user","content":"/shell ls"}
 {"role":"system","content":"hello.py"}
 `},
+		{"timestamp", 247, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
+{"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01"}
+`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -59,7 +62,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			require.NoError(t, err)
 			if tc.version == 139 {
 				_, err = conn.ExecContext(t.Context(), "UPDATE messages SET model = ? WHERE session_id = ? AND role = 'assistant'", "openrouter/z-ai/glm-5.3-flash@z-ai", sessionID)
-			} else {
+			} else if tc.version == 243 {
 				_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND source_subtype = ?", sessionID, parser.SourceSubtypeToolResult)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET message_count = 1 WHERE id = ?", sessionID)
@@ -94,7 +97,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			require.Len(t, messages, 2)
 			if tc.version == 139 {
 				assert.Equal(t, "openrouter/z-ai/glm-5.3-flash", messages[1].Model)
-			} else {
+			} else if tc.version == 243 {
 				assert.Equal(t, "hello.py", messages[1].Content)
 			}
 

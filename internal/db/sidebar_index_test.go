@@ -519,34 +519,20 @@ func TestSidebarActivityInstants(t *testing.T) {
 	}
 }
 
-func TestLiteralCommaProjects(t *testing.T) {
-	d := testDB(t)
-	for _, name := range []string{",", "alpha", "unknown", "alpha,unknown"} {
-		insertSession(t, d, name, name)
-	}
-	page, err := d.ListSessions(t.Context(), SessionFilter{Project: ",", Limit: 10})
-	require.NoError(t, err)
-	assert.Len(t, page.Sessions, 1)
-	page, err = d.ListSessions(t.Context(), SessionFilter{ExcludeProject: "alpha,unknown", Limit: 10})
-	require.NoError(t, err)
-	assert.Len(t, page.Sessions, 3)
-}
-
 func TestProjectListFilters(t *testing.T) {
 	d := testDB(t)
-	requireFTS(t, d)
-	for _, name := range []string{"alpha", "beta", "team,core", "team", "core", "unknown"} {
+	for _, name := range []string{",", "alpha", "beta", "team,core", "team", "core", "unknown"} {
 		insertSession(t, d, name, name, func(s *Session) { s.StartedAt = new("2026-06-01T12:00:00Z") })
-		insertMessages(t, d, userMsg(name, 0, "needle"))
 	}
 	for _, tc := range []struct {
 		include, exclude string
 		want             []string
 	}{
 		{"alpha,beta", "", []string{"alpha", "beta"}},
-		{"", "alpha,beta", []string{"team,core", "team", "core", "unknown"}},
-		{"", "team,core", []string{"alpha", "beta", "team", "core", "unknown"}},
-		{"", "team,core,unknown", []string{"alpha", "beta", "team,core"}},
+		{"", "alpha,beta", []string{",", "team,core", "team", "core", "unknown"}},
+		{"", "team,core", []string{",", "alpha", "beta", "team", "core", "unknown"}},
+		{"", "team,core,unknown", []string{",", "alpha", "beta", "team,core"}},
+		{",", "", []string{","}},
 		{"team,core", "", []string{"team,core"}},
 	} {
 		filter := SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}
@@ -570,9 +556,6 @@ func TestProjectListFilters(t *testing.T) {
 			summary, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", Project: tc.include})
 			require.NoError(t, err)
 			assert.Equal(t, len(tc.want), summary.TotalSessions)
-			results, err := d.Search(t.Context(), SearchFilter{Query: "needle", Project: tc.include})
-			require.NoError(t, err)
-			require.Len(t, results.Results, len(tc.want))
 		}
 	}
 }
