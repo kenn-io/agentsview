@@ -4257,7 +4257,9 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	var session string
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path=?", source).Scan(&session))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='', category='Other'; UPDATE sessions SET data_version=257; PRAGMA user_version=257`)
+		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='' WHERE tool_name='Read';
+			UPDATE tool_calls SET category='Other' WHERE tool_name='PowerShell';
+			UPDATE sessions SET data_version=257; PRAGMA user_version=257`)
 		return err
 	}))
 	path := database.Path()

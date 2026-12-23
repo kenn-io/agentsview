@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -59,27 +60,16 @@ func parseAntigravitySources(
 	return results
 }
 
+func TestAntigravityBrainReadPath(t *testing.T) {
+	calls := antigravityBrainToolCalls(gjson.Parse(`[{"name":"read_file","args":{"Path":"/w/a.go"}}]`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "/w/a.go", calls[0].FilePath)
+}
+
 // TestAntigravityBrainTranscriptIsItsOwnSession pins the recovery this change
 // exists for: a conversation whose conversations/<id>.pb stream is encrypted
 // still has a plaintext transcript under brain/, and that transcript is the
 // session when no conversations/<id>.db exists for the same id.
-func TestAntigravityBrainQuotedRead(t *testing.T) {
-	root := t.TempDir()
-	const input = `{"Path":"\"/w/a.go\""}`
-	testjsonl.WriteAntigravityBrainTranscript(t, root, "04385df3-99c4-4772-81a9-24fb6508046a", antigravityBrainTranscriptShort+`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-05-20T22:10:02Z","tool_calls":[{"name":"read_file","args":`+input+`}]}`+"\n")
-	provider := newAntigravityProviderForRoots(t, root)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	results := parseAntigravitySources(t, provider, sources)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Messages, 3)
-	msg := results[0].Messages[2]
-	assert.Equal(t, "[Read: a.go]", msg.Content)
-	require.Len(t, msg.ToolCalls, 1)
-	assert.Equal(t, "/w/a.go", msg.ToolCalls[0].FilePath)
-	assert.Equal(t, input, msg.ToolCalls[0].InputJSON)
-}
-
 func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

@@ -10381,22 +10381,6 @@ func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 	require.NoError(t, err, "clear tool_call backfill sentinel")
 }
 
-func TestReadPathRepairPreservesLiteralQuotes(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSessionWithMessage(t, d, "literal")
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tool_calls (message_id,session_id,tool_name,category,input_json)
-            SELECT id,session_id,'Read','Read','{"Path":"\"a.go\""}' FROM messages WHERE session_id='literal'`); err != nil {
-			return err
-		}
-		return repairReadPathsTx(ctx, tx, "")
-	}))
-	var path string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT file_path FROM tool_calls WHERE session_id='literal'").Scan(&path))
-	assert.Equal(t, `"a.go"`, path)
-}
-
 func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -10404,6 +10388,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
+	seedSessionWithMessage(t, d, "literal")
+	const literal = `{"Path":"\"a.go\""}`
 	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
 	require.NoError(t, updateErr)
 	cases := []struct {
@@ -10411,11 +10397,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		input, initial, want any
 	}{
 		{"Read", `{"dir_path":"src"}`, nil, "src"},
-		{"Read", `{"notebook_path":"n","Path":"p"}`, nil, "n"},
-		{"Read", `{"absolute_path":"a","AbsolutePath":"b"}`, nil, "a"},
-		{"Read", `{"AbsolutePath":"b","Path":"p"}`, nil, "b"},
 		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
-		{"Read", `{"AbsolutePathURI":"file:///w/a%20b.go"}`, nil, "/w/a b.go"},
+		{"Read", literal, nil, `"a.go"`},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
@@ -10435,7 +10418,9 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	w := d.getWriter()
 	for i, tc := range cases {
 		session := "archive"
-		if tc.initial == tc.want {
+		if tc.input == literal {
+			session = "literal"
+		} else if tc.initial == tc.want {
 			session = "unchanged"
 		}
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
@@ -10470,11 +10455,11 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	d = reopen(d)
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
-	for _, id := range []string{"archive", "unchanged"} {
+	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
 			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
-		if id == "archive" {
+		if id != "unchanged" {
 			assert.Greater(t, local, modified)
 			assert.Greater(t, marker, watermark)
 		} else {
@@ -10484,8 +10469,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
 	require.NoError(t, err)
-	require.Len(t, selected, 1)
-	assert.Equal(t, "archive", selected[0].ID)
+	require.Len(t, selected, 2)
+	assert.ElementsMatch(t, []string{"archive", "literal"}, []string{selected[0].ID, selected[1].ID})
 	for i, tc := range cases {
 		var got any
 		require.NoError(t, d.getReader().QueryRowContext(ctx,

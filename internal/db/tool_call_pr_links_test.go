@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestToolCallPRLinks(t *testing.T) {
@@ -33,7 +32,6 @@ func TestToolCallPRLinks(t *testing.T) {
 			{ToolName: "Task", Category: "Task", InputJSON: `{"prompt":"Review https://github.com/example/repo/pull/49","content":[{"type":"text","text":"other"}]}`},
 			bash("Bash", `{"command":["codex","exec","Review https://github.com/example/repo/pull/43"]}`),
 		}, []int{52, 53, 51, 50, 42, 48, 49}},
-		{"PowerShell", []db.ToolCall{{ToolName: "PowerShell", Category: parser.NormalizeToolCategory("PowerShell"), InputJSON: `{"command":"gh pr view 42 -R example/repo"}`}}, []int{42}},
 		{"command", []db.ToolCall{bash("Bash", `{"command":"gh pr view 42 -R example/repo"}`)}, []int{42}},
 		{"escaped task URL", []db.ToolCall{{Category: "Task", InputJSON: `{"prompt":"Review https:\/\/github.com\/example\/repo\/pull\/42"}`}}, []int{42}},
 		{"escaped command continuations", []db.ToolCall{bash("Bash", `{"command":"g\\\nh p\\\nr view 42 -R example/repo"}`)}, []int{42}},

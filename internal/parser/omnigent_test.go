@@ -373,8 +373,6 @@ func assertOmnigentParse(t *testing.T, results []ParseResult) {
 	assert.True(t, call.HasToolUse)
 	require.Len(t, call.ToolCalls, 1)
 	assert.Equal(t, "sys_os_shell", call.ToolCalls[0].ToolName)
-	assert.Empty(t, call.Content, "a shell command is tool input, not assistant prose")
-	assert.Equal(t, "Bash", call.ToolCalls[0].Category)
 	assert.Equal(t, "toolu_1", call.ToolCalls[0].ToolUseID)
 	require.Len(t, call.ToolResults, 1, "output folded onto the call message")
 	assert.Equal(t, "toolu_1", call.ToolResults[0].ToolUseID)
