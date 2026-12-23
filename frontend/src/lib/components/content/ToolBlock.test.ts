@@ -728,6 +728,19 @@ describe("ToolBlock input source and copy", () => {
     await click(".show-more-btn");
     expect(text(".tool-content")).not.toContain("hidden-line-29");
   });
+  it("previews 200 lines of a long diff and shows the rest on request", async () => {
+    const content = Array.from({ length: 250 }, (_, i) => `line-${i}`).join("\n");
+    await render({
+      toolCall: call("Write", { file_path: "notes.txt", content }, { category: "Write" }),
+    });
+    await click(".tool-header");
+    expect(text(".diff-view")).toContain("+line-199");
+    expect(text(".diff-view")).not.toContain("line-200");
+    await click(".show-more-btn");
+    expect(text(".diff-view")).toContain("+line-249");
+    expect(text(".diff-view")).not.toContain("lines total");
+  });
+
   it("does not offer Show all for short input", async () => {
     await render({ content: "one\ntwo" });
     await click(".tool-header");

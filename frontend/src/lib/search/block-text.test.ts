@@ -222,9 +222,22 @@ describe("collectSearchBlocks", () => {
       ],
     };
     const blocks = collectSearchBlocks(message("", { has_tool_use: true, tool_calls: [tool] }));
-    expect(blocks.filter((block) => block.text.includes("needle")).map((block) => block.key)).toEqual(
-      ["7:tool-output:0"],
+    expect(
+      blocks.filter((block) => block.text.includes("needle")).map((block) => block.key),
+    ).toEqual(["7:tool-output:0"]);
+  });
+
+  it("indexes every line of a long structured input and no preview notice", () => {
+    const command =
+      Array.from({ length: 249 }, (_, line) => `# comment ${line}`).join("\n") +
+      "\n# rosewoodverdict";
+    const blocks = collectSearchBlocks(
+      message("", {
+        has_tool_use: true,
+        tool_calls: [{ ...call("Bash", { command }), category: "Bash" }],
+      }),
     );
+    expect(blocks.map((block) => block.text)).toEqual([command]);
   });
 
   it("gives parallel calls and each history event distinct keys", () => {
