@@ -158,6 +158,39 @@ func TestFirstStartPreservesConfigComments(t *testing.T) {
 	assert.NotEmpty(t, saved.AuthToken)
 }
 
+func TestFirstStartPreservesByteOrderMark(t *testing.T) {
+	t.Parallel()
+	for name, mark := range map[string]string{"UTF8": "\uFEFF", "UTF16LE": "\xff\xfe", "UTF16BE": "\xfe\xff"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{DataDir: t.TempDir()}
+			const original = "# Local settings\n[vector]\nenabled = false"
+			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(mark+original), 0o600))
+			require.NoError(t, cfg.ensureCursorSecret())
+
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, mark+"cursor_secret = \""+cfg.CursorSecret+"\"\n"+original, string(data))
+			assert.Equal(t, cfg.CursorSecret, readConfigFile(t, cfg.DataDir).CursorSecret)
+		})
+	}
+}
+
+func TestFirstStartPreservesCommentsAroundEmptySecrets(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const before = "# Keep this example\nexample = '''\ncursor_secret = \"\"\n'''\n  cursor_secret  = "
+	const between = " # cursor\r\n'auth_token'=\t"
+	const after = " # token\n[other]\nauth_token = ''"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(before+"\"\""+between+"''"+after), 0o600))
+	require.NoError(t, cfg.ensureCursorSecret())
+	require.NoError(t, cfg.EnsureAuthToken())
+
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Equal(t, before+"\""+cfg.CursorSecret+"\""+between+"\""+cfg.AuthToken+"\""+after, string(data))
+}
+
 func TestCursorSecret_RegeneratedIfMissing(t *testing.T) {
 	dir := setupTestEnv(t)
 

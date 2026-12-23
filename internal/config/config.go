@@ -3009,18 +3009,33 @@ func (c *Config) readConfigMapWithSource() (map[string]any, []byte, error) {
 }
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, data []byte, key, value string) error {
+	var buf bytes.Buffer
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
+	}
+
 	if _, present := existing[key]; present {
-		// Replace an explicitly empty key rather than defining it twice.
+		empty := regexp.MustCompile(`(?m)^[ \t]*["']?` + key + `["']?[ \t]*=[ \t]*(""|'')[ \t]*(?:#.*|\r?$)`)
+		for _, match := range empty.FindAllSubmatchIndex(data, -1) {
+			// A line inside a multiline string can look like a setting.
+			var prefix map[string]any
+			if err := toml.Unmarshal(data[:match[3]], &prefix); err != nil || prefix[key] != "" {
+				continue
+			}
+			buf.Write(data[:match[2]])
+			fmt.Fprintf(&buf, "%q", value)
+			buf.Write(data[match[3]:])
+			return writeConfigFileAtomically(c.configPath(), buf.Bytes())
+		}
 		existing[key] = value
 		return c.writeConfigMap(existing)
 	}
 
 	// Insert before any table, keeping the original TOML and its comments intact.
-	var buf bytes.Buffer
-	if rest, ok := bytes.CutPrefix(data, []byte("\uFEFF")); ok {
-		buf.WriteRune('\uFEFF')
-		data = rest
-	}
 	fmt.Fprintf(&buf, "%s = %q\n", key, value)
 	buf.Write(data)
 	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
