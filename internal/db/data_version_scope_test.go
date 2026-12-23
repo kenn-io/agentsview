@@ -283,8 +283,9 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
-	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
+	// Isolate the dialogue upgrade. Version 249 reparses Vibe for images.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")
 	for _, agent := range []string{"codex", "pi", "vibe"} {
