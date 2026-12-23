@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
@@ -127,35 +129,9 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
 	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
 
-func toolsIndexFixture(t *testing.T) (*DB, func() string) {
-	t.Helper()
-	d := testDB(t)
-	insertSession(t, d, "a", "project", func(s *Session) {
-		s.StartedAt = new("2024-06-01T09:00:00Z")
-		s.MessageCount = 1
-	})
-	msg := asstMsgAt("a", 0, "read", "2024-06-01T09:00:00Z")
-	msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
-	insertMessages(t, d, msg)
-	var query string
-	previous := analyticsQueryObserver
-	analyticsQueryObserver = func(q string) {
-		if strings.Contains(q, "FROM tool_calls tc") {
-			query = q
-		}
-	}
-	t.Cleanup(func() { analyticsQueryObserver = previous })
-	return d, func() string {
-		t.Helper()
-		require.NotEmpty(t, query)
-		q := query
-		query = ""
-		return q
-	}
-}
-
 func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
-	d, observed := toolsIndexFixture(t)
+	d := analyticsReadToolDB(t)
+	observed := observeToolsQuery(t)
 	// Model the planner estimates on a large archive without storing its transcripts.
 	_, err := d.getWriter().Exec(t.Context(), `
 		DELETE FROM sqlite_stat1 WHERE tbl IN ('messages', 'tool_calls');
@@ -178,7 +154,8 @@ func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
 }
 
 func TestAnalyticsToolsIndexChanges(t *testing.T) {
-	d, observed := toolsIndexFixture(t)
+	d := analyticsReadToolDB(t)
+	observed := observeToolsQuery(t)
 	read := func() ToolsAnalyticsResponse {
 		t.Helper()
 		rows, err := d.analyticsToolRows(t.Context(), baseFilter())
@@ -193,7 +170,7 @@ func TestAnalyticsToolsIndexChanges(t *testing.T) {
 
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(t.Context(), path)
+	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	requireIndexColumns(t, d, "idx_tool_calls_session_category", toolCategoryIndexColumns)
