@@ -187,7 +187,7 @@ main() {
     if install_from_release "$os" "$arch" "$install_dir"; then
         info "Installed from GitHub release"
     else
-        error "Installation failed. If an error appears above, fix it and run the installer again. Available builds: https://github.com/${REPO}/releases"
+        error "Installation failed. Please check https://github.com/${REPO}/releases for available builds."
     fi
 
     echo

@@ -940,16 +940,16 @@ func (b *directBackend) resolveSessionIDByPath(
 func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
-	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
-	if err != nil {
-		return "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
-	}
 	noSession := func() (string, error) {
 		return "", fmt.Errorf("sync: %w for path %q", ErrSessionNotFound, path)
 	}
 	uuid := parser.CodexSessionUUIDFromPath(path)
 	if uuid == "" {
 		return noSession()
+	}
+	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
+	if err != nil {
+		return "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
 	}
 	codexSource := false
 	for _, file := range plan.Files {
