@@ -3625,7 +3625,7 @@ schemas keep their existing ordering behavior.
   `copilot-reported` cost source, which Copilot CLI also uses for whole-session
   totals. Model filters, and date ranges that end before the session does, show
   the estimates; a range holding only the session's end shows the whole total.
-  Data version 248 reparses stored Cline sessions to apply this.
+  Data version 249 reparses stored Cline sessions to apply this.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
