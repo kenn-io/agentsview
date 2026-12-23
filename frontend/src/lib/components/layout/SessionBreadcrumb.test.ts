@@ -680,6 +680,33 @@ describe("SessionBreadcrumb", () => {
     unmount(component);
   });
 
+  it("offers a Claude subagent the Open menu without resume entries", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [
+        { id: "kitty", name: "kitty", kind: "terminal", bin: "kitty" },
+        { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
+        { id: "vscode", name: "VS Code", kind: "editor", bin: "code" },
+      ],
+    });
+
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude", { id: "agent-a1b2c3" }), onBack: () => {} },
+    });
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+
+    expect(document.querySelector(".resume-btn")?.textContent?.trim()).toBe("Open");
+    expect(
+      Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
+    ).toEqual(["Copy directory path", "VS Code"]);
+    expect(sessionsService.postApiV1SessionsByIdResume).not.toHaveBeenCalled();
+
+    unmount(component);
+  });
+
   it("keeps whole-session resume request bodies unchanged", async () => {
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
       launched: false,

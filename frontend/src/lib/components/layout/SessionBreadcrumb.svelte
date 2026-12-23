@@ -204,7 +204,7 @@
       }
       return;
     }
-    if (openers.menuOpen && openers.isLocal) {
+    if (openers.menuOpen && openers.canLaunch) {
       // Number key shortcuts (1-9) for quick selection.
       const num = parseInt(e.key);
       if (num >= 1 && num <= 9) {
