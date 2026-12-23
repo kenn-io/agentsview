@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { getMarkdownExportUrl } from "./client.js";
+import { fetchMarkdownExport, getMarkdownExportUrl } from "./client.js";
+
+import { ApiError } from "./runtime.js";
+import { SessionsService } from "./generated/index.js";
 
 const storage = {
   getItem: vi.fn().mockReturnValue(""),
@@ -18,12 +21,47 @@ describe("markdown export URLs", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
+
+  it.each([{ hidden: [] }, { hidden: ["thinking", "tool"] }] as const)(
+    "fetches visible Markdown with hidden blocks $hidden",
+    async ({ hidden }) => {
+      const request = vi
+        .spyOn(SessionsService, "getApiV1SessionsByIdMd")
+        .mockResolvedValueOnce(new Response("visible prose"))
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+      expect(await fetchMarkdownExport("sess-123", hidden)).toBe("visible prose");
+      expect(request).toHaveBeenCalledWith(
+        { id: "sess-123" },
+        { hide: hidden.length ? hidden : undefined, visible: true },
+      );
+      await expect(fetchMarkdownExport("sess-123", hidden)).rejects.toBeInstanceOf(ApiError);
+    },
+  );
 
   it("builds markdown export URL with optional depth", () => {
     expect(getMarkdownExportUrl("sess-123")).toBe("/api/v1/sessions/sess-123/md");
     expect(getMarkdownExportUrl("sess-123", "all")).toBe("/api/v1/sessions/sess-123/md?depth=all");
     expect(getMarkdownExportUrl("sess-123", 1)).toBe("/api/v1/sessions/sess-123/md?depth=1");
+  });
+
+  it("adds hidden block types to the markdown export URL in the supplied order", () => {
+    expect(getMarkdownExportUrl("sess-123", undefined, ["thinking", "tool"])).toBe(
+      "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
+    );
+    expect(getMarkdownExportUrl("sess-123", "all", [])).toBe(
+      "/api/v1/sessions/sess-123/md?depth=all",
+    );
+  });
+
+  it("adds the visible flag to the markdown export URL", () => {
+    expect(getMarkdownExportUrl("sess-123", undefined, [], true)).toBe(
+      "/api/v1/sessions/sess-123/md?visible=true",
+    );
+    expect(getMarkdownExportUrl("sess-123", undefined, ["tool"], true)).toBe(
+      "/api/v1/sessions/sess-123/md?hide=tool&visible=true",
+    );
   });
 
   it("keeps the configured remote origin in markdown export URLs", () => {

@@ -19,13 +19,14 @@ import "fmt"
 // ordinal moving backwards within a session, is a query bug and is returned as
 // an error (never a panic), since this runs in request handling.
 type ScopeReducer struct {
-	filter  ScopeFilter
-	emit    func(ScopedMessage)
-	session string
-	lastOrd int
-	started bool
-	pending []ScopedMessage
-	seen    map[string]struct{}
+	filter      ScopeFilter
+	emit        func(ScopedMessage)
+	session     string
+	lastOrd     int
+	timingGroup int
+	started     bool
+	pending     []ScopedMessage
+	seen        map[string]struct{}
 }
 
 // NewScopeReducer returns a ScopeReducer that calls emit for each matched row.
@@ -56,11 +57,15 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 		}
 		r.seen[r.session] = struct{}{}
 		r.session = row.SessionID
+		r.timingGroup = 0
 		r.pending = r.pending[:0]
 	}
 	r.lastOrd = row.Ordinal
 
 	scoped := scopedFrom(row)
+	// Mark gaps in ordinal order, before a buffered prompt can be
+	// overtaken by a selected tool row.
+	scoped.timingGroup = r.timingGroup
 	if row.Role == "user" && !row.IsSystem && row.Model == "" {
 		r.pending = append(r.pending, scoped)
 		return nil
@@ -72,6 +77,9 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 			r.flush()
 			r.appendMatched(scoped)
 			return nil
+		}
+		if row.Model != "" {
+			r.timingGroup++
 		}
 		r.pending = r.pending[:0]
 	default:
@@ -102,6 +110,7 @@ func scopedFrom(row MessageInput) ScopedMessage {
 		Ordinal:         row.Ordinal,
 		Role:            row.Role,
 		SourceSubtype:   row.SourceSubtype,
+		Model:           row.Model,
 		Content:         row.Content,
 		IsSystem:        row.IsSystem,
 		HasThinking:     row.HasThinking,

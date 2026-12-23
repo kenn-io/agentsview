@@ -2322,7 +2322,7 @@ fixtures retain this field; missing identities remain source-local.
   ([#4383](https://github.com/kenn-io/agentsview/issues/4383)). Agentsview
   decodes the file as YAML and turns line breaks in the name into spaces. If
   the YAML is unreadable or the name is blank, the session has no name. Data
-  version 247 reparses available Copilot CLI sources in place.
+  version 248 reparses available Copilot CLI sources in place.
 
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
@@ -4043,7 +4043,7 @@ schemas keep their existing ordering behavior.
   and normalizes line endings. It stores one result event per call that has
   output or an exit code: `completed` for exit code 0, `errored` for any
   other code, and no status when the code is missing. Positron and Windsurf
-  share this decoding. Data version 247 reparses all three in place.
+  share this decoding. Data version 248 reparses all three in place.
 - **Shared tool call IDs (2026-10-26):** One tool call can persist as two
   `toolInvocationSerialized` items with the same `toolCallId`. A web fetch
   stores a `presentation: "hidden"` `copilot_fetchWebPage` placeholder and the
@@ -5365,6 +5365,11 @@ schemas keep their existing ordering behavior.
   [ChatGPT data export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)
   were checked 2026-07-19. The help page does not publish a versioned JSON
   schema.
+- **Python programs:** [The export report](https://github.com/kenn-io/agentsview/issues/4348)
+  describes an assistant message with `recipient: "python"` and
+  `content.content_type: "code"`, followed by a tool message with
+  `content.content_type: "execution_output"`. The parser also accepts
+  `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data.

@@ -1,7 +1,7 @@
 {
   "version": 247,
   "bump": true,
-  "digest": "7703536052fa04f6c584a8146d2734d3dc7964aaae36f019151ded7b4cc43e33",
+  "digest": "e29ae2b3bd4d099c71813bd7a26aa11ae64bffd753ecbd065bb8b8e7813d3da5",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -95,7 +95,6 @@
     },
     "copilot": {
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
       "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
@@ -156,7 +155,7 @@
       "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9"
     },
     "gptme": {
-      "2026-06-13-shell-output/conversation.jsonl": "07d91c1103875507aa12b3c3fd25c256fd182f5213ae16f5e8ee448202107dae"
+      "2026-06-13-shell-output/conversation.jsonl": "14ee44c42e047dd1dffe00de5a0c0c830fa944120cb30c7dcf2be4f71ed03316"
     },
     "grok": {
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"
@@ -322,8 +321,7 @@
     },
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
-      "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155"
+      "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52"
     },
     "warp": {
       "warp.sqlite#conv-001": "229b983ded2cb49f139a78808d1bd5a7a5cbf4a3602a33132fcffa7466e34f90"
