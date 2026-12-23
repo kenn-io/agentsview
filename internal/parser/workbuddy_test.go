@@ -53,6 +53,7 @@ func findWorkBuddyTestSourceFile(tb testing.TB, root, rawID string) string {
 }
 
 func TestDiscoverWorkBuddySessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mainPath := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	subPath := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
@@ -73,6 +74,7 @@ func TestDiscoverWorkBuddySessions(t *testing.T) {
 }
 
 func TestParseWorkBuddySession(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cwd := filepath.Join(tmp, "cwd", "proj")
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
@@ -299,6 +301,7 @@ not-json
 }
 
 func TestParseWorkBuddySessionAITitleReparse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "11111111-1111-4111-8111-111111111111"
 	path := filepath.Join(root, "proj", sessionID+".jsonl")
@@ -344,6 +347,7 @@ func TestParseWorkBuddySessionAITitleReparse(t *testing.T) {
 }
 
 func TestParseWorkBuddySessionDoesNotDoubleCountOpenAICachedTokens(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"id":"a1","timestamp":1778749187168,"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}],"sessionId":"11111111-1111-4111-8111-111111111111","providerData":{"model":"gpt-5.5","rawUsage":{"prompt_tokens":20,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":5}}}}
@@ -363,6 +367,7 @@ func TestParseWorkBuddySessionDoesNotDoubleCountOpenAICachedTokens(t *testing.T)
 }
 
 func TestParseWorkBuddySessionUsesCwdProjectAndFileSessionID(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "stored-project", "22222222-2222-4222-8222-222222222222.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -382,6 +387,7 @@ func TestParseWorkBuddySessionUsesCwdProjectAndFileSessionID(t *testing.T) {
 }
 
 func TestParseWorkBuddySessionNormalizesWindowsCwdProject(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stored", "33333333-3333-4333-8333-333333333333.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"timestamp":1778749186168,"type":"message","role":"user","content":[{"text":"hi"}],"sessionId":"33333333-3333-4333-8333-333333333333","cwd":"C:\\Users\\alice\\projects\\report-builder"}
@@ -394,6 +400,7 @@ func TestParseWorkBuddySessionNormalizesWindowsCwdProject(t *testing.T) {
 }
 
 func TestParseWorkBuddySessionFallsBackToDiscoveredProjectWhenCwdHasNoProject(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "discovered-proj", "44444444-4444-4444-8444-444444444444.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"timestamp":1778749186168,"type":"message","role":"user","content":[{"text":"hi"}],"sessionId":"44444444-4444-4444-8444-444444444444","cwd":"/"}
@@ -447,6 +454,7 @@ func TestWorkBuddyProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing
 }
 
 func TestParseWorkBuddySessionOmitsAbsentTokenUsageKeys(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"id":"a1","timestamp":1778749187168,"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}],"sessionId":"11111111-1111-4111-8111-111111111111","providerData":{"model":"gpt-5.5","usage":{"inputTokens":20}}}
@@ -469,6 +477,7 @@ func TestParseWorkBuddySessionOmitsAbsentTokenUsageKeys(t *testing.T) {
 }
 
 func TestParseWorkBuddySubagentSession(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"timestamp":1778749186168,"type":"message","role":"user","content":[{"text":"sub task"}],"cwd":"/tmp/cwd-project"}
@@ -485,6 +494,7 @@ func TestParseWorkBuddySubagentSession(t *testing.T) {
 }
 
 func TestFindWorkBuddySourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -494,6 +504,7 @@ func TestFindWorkBuddySourceFile(t *testing.T) {
 }
 
 func TestFindWorkBuddySourceFileRejectsInvalidSubagentID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -504,6 +515,7 @@ func TestFindWorkBuddySourceFileRejectsInvalidSubagentID(t *testing.T) {
 }
 
 func TestParseWorkBuddyProjectNamedSubagentsIsNotSubagent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "subagents", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"timestamp":1778749186168,"type":"message","role":"user","content":[{"text":"hello"}]}
@@ -518,6 +530,7 @@ func TestParseWorkBuddyProjectNamedSubagentsIsNotSubagent(t *testing.T) {
 }
 
 func TestParseWorkBuddySessionDecodesObjectToolResultText(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"id":"fr1","timestamp":1778749189168,"type":"function_call_result","name":"Bash","callId":"call_1","output":{"type":"text","text":"/tmp/proj"}}
@@ -530,4 +543,35 @@ func TestParseWorkBuddySessionDecodesObjectToolResultText(t *testing.T) {
 	require.Len(t, msgs[0].ToolResults, 1)
 	assert.Equal(t, "/tmp/proj", DecodeContent(msgs[0].ToolResults[0].ContentRaw),
 		"ContentRaw=%s", msgs[0].ToolResults[0].ContentRaw)
+}
+
+func TestWorkBuddyPromptCacheUsage(t *testing.T) {
+	path := "testdata/data-version-corpus/workbuddy/proj/22222222-2222-4222-8222-222222222222.jsonl"
+	sess, msgs, err := parseWorkBuddyTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "workbuddy:22222222-2222-4222-8222-222222222222", sess.ID)
+	require.Len(t, msgs, 3)
+	for i, want := range []string{
+		`{"input_tokens":10000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":50000}`,
+		`{"input_tokens":20000,"cache_read_input_tokens":80000}`,
+		`{"input_tokens":70000,"cache_read_input_tokens":30000}`,
+	} {
+		assert.JSONEq(t, want, string(msgs[i].TokenUsage), "message %d", i)
+		assert.Equal(t, 100000, msgs[i].ContextTokens, "message %d", i)
+	}
+}
+
+func TestWorkBuddyPromptCacheAliases(t *testing.T) {
+	for _, tc := range []struct{ name, usage, want string }{
+		{"prompt total and largest mirror first", `{"prompt_tokens":100,"input_tokens":90,"cacheReadInputTokens":60,"prompt_cache_hit_tokens":20,"cache_creation_input_tokens":10}`, `{"input_tokens":30,"cache_read_input_tokens":60,"cache_creation_input_tokens":10}`},
+		{"negative cache counts", `{"prompt_tokens":100,"cache_read_input_tokens":-5,"cache_creation_input_tokens":-10}`, `{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var msg ParsedMessage
+			applyWorkBuddyUsage(&msg, gjson.Parse(`{"providerData":{"rawUsage":`+tc.usage+`}}`))
+			assert.JSONEq(t, tc.want, string(msg.TokenUsage))
+			assert.Equal(t, 100, msg.ContextTokens)
+		})
+	}
 }

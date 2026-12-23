@@ -161,6 +161,7 @@ func (fixture *gooseTestFixture) insertUsage(
 }
 
 func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "child", "Auth review", "sub_agent", "parent")
 	fixture.insertMessage(t, "child", "user", `[
@@ -180,7 +181,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 		{"type":"image","data":"do-not-index"},
 		{"type":"systemNotification","message":"Finished review."},
 		{"type":"futureContent","secret":"ignored"}
-	]`, 1_700_000_002)
+	]`, 1_700_000_011)
 	_, err := fixture.database.ExecContext(t.Context(), `
 		INSERT INTO messages (
 			message_id, session_id, role, content_json,
@@ -238,14 +239,16 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	assert.Equal(t, "goose:parent", session.ParentSessionID)
 	assert.Equal(t, RelSubagent, session.RelationshipType)
 	assert.Equal(t, "goose-sqlite-v15", session.SourceVersion)
-	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, 5, session.MessageCount)
 	assert.Equal(t, 1, session.UserMessageCount)
 	assert.Equal(t, fixture.dbPath+"#child", session.File.Path)
 	assert.Equal(t, fingerprint.Hash, session.File.Hash)
 	assert.Equal(t, 25, session.TotalOutputTokens)
 	assert.Equal(t, 140, session.PeakContextTokens)
 
-	require.Len(t, result.Messages, 4)
+	require.Len(t, result.Messages, 5)
+	assert.True(t, result.Messages[3].IsCompactBoundary)
+	assert.Equal(t, 3, result.Messages[3].Ordinal)
 	assistant := result.Messages[1]
 	assert.Equal(t, RoleAssistant, assistant.Role)
 	assert.Equal(t, "claude-sonnet-4-6", assistant.Model)
@@ -260,11 +263,11 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 	require.Len(t, result.Messages[2].ToolResults, 1)
 	assert.Equal(t, "package auth", DecodeContent(result.Messages[2].ToolResults[0].ContentRaw))
 	assert.Contains(t, result.Messages[2].Content, "Approve the proposed edit.")
-	assert.True(t, result.Messages[3].HasThinking)
-	assert.Equal(t, "[Image]\nFinished review.", result.Messages[3].Content)
-	assert.NotContains(t, result.Messages[3].Content, "do-not-display")
-	assert.NotContains(t, result.Messages[3].Content, "ignored")
-	assert.NotContains(t, result.Messages[3].Content, "internal context")
+	assert.True(t, result.Messages[4].HasThinking)
+	assert.Equal(t, "[Image]\nFinished review.", result.Messages[4].Content)
+	assert.NotContains(t, result.Messages[4].Content, "do-not-display")
+	assert.NotContains(t, result.Messages[4].Content, "ignored")
+	assert.NotContains(t, result.Messages[4].Content, "internal context")
 
 	require.Len(t, result.UsageEvents, 2)
 	firstUsage := result.UsageEvents[0]
@@ -285,6 +288,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 }
 
 func TestGooseUsesAccumulatedUsageWhenLedgerIsUnavailable(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	_, err := fixture.database.ExecContext(t.Context(), `DROP TABLE usage_ledger`)
 	require.NoError(t, err)
@@ -426,6 +430,7 @@ func TestGooseTailDeletionWatcherWorkStaysBounded(t *testing.T) {
 }
 
 func TestGooseTailDeleteKeepsInsertsFromOtherTablesInSameWindow(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-keep", "keep", "user", "")
 	fixture.insertMessage(t, "session-keep", "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
@@ -456,6 +461,7 @@ func TestGooseTailDeleteKeepsInsertsFromOtherTablesInSameWindow(t *testing.T) {
 }
 
 func TestGooseColdWatcherEventCommitsCursorAfterFullEnumeration(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-a", "a", "user", "")
 	fixture.insertSession(t, "session-b", "b", "user", "")
@@ -489,6 +495,7 @@ func TestGooseColdWatcherEventCommitsCursorAfterFullEnumeration(t *testing.T) {
 }
 
 func TestGooseDiscoveryWatermarkDoesNotRetreatWatcherCursor(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Race", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
@@ -530,6 +537,7 @@ func TestGooseDiscoveryWatermarkDoesNotRetreatWatcherCursor(t *testing.T) {
 }
 
 func TestGooseDiscoveryLeavesConcurrentRowsForWatcherProcessing(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Race", "user", "")
 	fixture.insertMessage(t, "session", "user", `[
@@ -563,6 +571,7 @@ func TestGooseDiscoveryLeavesConcurrentRowsForWatcherProcessing(t *testing.T) {
 }
 
 func TestGooseFailedDiscoveryDoesNotPublishWatermark(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-a", "a", "user", "")
 	fixture.insertSession(t, "session-b", "b", "user", "")
@@ -618,6 +627,7 @@ func TestGooseChangedSchemaReenumeratesOnce(t *testing.T) {
 }
 
 func TestGooseDiscoveryRejectsUnsupportedMessagesSchema(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Old", "user", "")
 	_, err := fixture.database.ExecContext(t.Context(), `ALTER TABLE messages DROP COLUMN metadata_json`)
@@ -633,6 +643,7 @@ func TestGooseDiscoveryRejectsUnsupportedMessagesSchema(t *testing.T) {
 }
 
 func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
+	t.Parallel()
 	pathRoot := t.TempDir()
 	sessionDir := filepath.Join(pathRoot, "data", "sessions")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -689,6 +700,7 @@ func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
 }
 
 func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Pending", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"Run the tool."}]`, 1_700_000_000)
@@ -707,6 +719,7 @@ func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {
 }
 
 func TestGooseLedgerModelFallsBackToSessionModel(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Carried", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"hi"}]`, 1_700_000_000)
@@ -740,12 +753,14 @@ func nullableGooseTestString(value string) any {
 }
 
 func TestGooseTimestampAcceptsSecondsMillisecondsAndSQLiteText(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), gooseUnixTimestamp(1_700_000_000))
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 123_000_000, time.UTC), gooseUnixTimestamp(1_700_000_000_123))
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), gooseParseTime("2023-11-14 22:13:20"))
 }
 
 func TestGooseObservedSessionsDatabase(t *testing.T) {
+	t.Parallel()
 	sourceDB := os.Getenv("GOOSE_SOURCE_DB")
 	if sourceDB == "" {
 		t.Skip("set GOOSE_SOURCE_DB to an isolated Goose sessions.db copy")

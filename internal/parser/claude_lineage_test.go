@@ -935,7 +935,6 @@ func TestClaudeLineageSniffCacheInvalidatedBySameSizeRewrite(t *testing.T) {
 // Model a prior observation whose filesystem metadata collides with a newer
 // same-size head. The full parser must validate bytes before using that memo.
 func TestClaudeLineageSniffCacheRejectsStaleHeadWithMatchingMetadata(t *testing.T) {
-	t.Parallel()
 	original := lineageOriginalContent()
 	origPath, forkPath := writeLineageFixture(t, "orig-1111.jsonl", original, "fork-2222.jsonl", lineageForkContent())
 	warm, _, err := claudeParseFile(t.Context(), forkPath, "my_app", "local", claudeParseOptions{siblingLineage: true})

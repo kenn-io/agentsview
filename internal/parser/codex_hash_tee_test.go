@@ -18,6 +18,7 @@ import (
 // whole payload's hash while the anchor digest equals the trailing
 // window's hash — including the ring wrap boundary.
 func TestCodexHashAnchorTeeWrapAndDigest(t *testing.T) {
+	t.Parallel()
 	payload := make([]byte, 300<<10)
 	_, err := rand.Read(payload)
 	require.NoError(t, err)
@@ -45,6 +46,7 @@ func TestCodexHashAnchorTeeWrapAndDigest(t *testing.T) {
 // TestCodexHashAnchorTeeSmallPayload pins the sub-window behavior: a
 // payload shorter than the anchor window digests the whole prefix.
 func TestCodexHashAnchorTeeSmallPayload(t *testing.T) {
+	t.Parallel()
 	payload := []byte("short codex snapshot")
 	tee := newCodexHashAnchorTee(bytes.NewReader(payload))
 	_, err := io.Copy(io.Discard, tee)

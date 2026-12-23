@@ -67,6 +67,7 @@ func hoursAgo(n int) string {
 }
 
 func Test_loadSessionsInWindow_isAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{
 		id: "auto", userMsgs: 5, startedAt: hoursAgo(1),
@@ -324,6 +325,7 @@ func seedModelMessages(
 }
 
 func TestSessionShapeLabel(t *testing.T) {
+	t.Parallel()
 	// Automation is decided upstream via sessions.is_automated; this
 	// helper classifies only non-automated sessions, so the lower band
 	// starts at 0 and includes userMsgs=1.
@@ -350,6 +352,7 @@ func TestSessionShapeLabel(t *testing.T) {
 }
 
 func TestPickMaxLabel_TiesBreakByPriority(t *testing.T) {
+	t.Parallel()
 	// automation (2) vs deep (2) — priority says automation wins.
 	counts := map[string]int{"automation": 2, "deep": 2, "quick": 1}
 	priority := []string{
@@ -373,6 +376,7 @@ func TestPickMaxLabel_TiesBreakByPriority(t *testing.T) {
 }
 
 func TestGetSessionStats_TotalsAndArchetypes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -460,6 +464,7 @@ func TestGetSessionStats_TotalsAndArchetypes(t *testing.T) {
 // signal-less shape does not skew those. The subagent here is one-shot
 // (userMsgs 1) and short, like a real workflow subagent.
 func TestGetSessionStats_SubagentTotals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -550,6 +555,7 @@ func TestGetSessionStats_SubagentTotals(t *testing.T) {
 }
 
 func Test_computeTotalsAndArchetypes_flagAuthority(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// Short non-automated session — must count as human, bucket as "quick".
 	insertSessionFixture(t, d, sessionFixture{
@@ -576,6 +582,7 @@ func Test_computeTotalsAndArchetypes_flagAuthority(t *testing.T) {
 }
 
 func TestGetSessionStats_FilterByAgent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -611,6 +618,7 @@ func TestGetSessionStats_FilterByAgent(t *testing.T) {
 }
 
 func TestGetSessionStats_FilterByProject(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -762,6 +770,7 @@ func TestParseWindowPoint(t *testing.T) {
 }
 
 func TestGetSessionStats_WindowOffsets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, fixture := range []sessionFixture{
 		{id: "before", startedAt: "2026-03-08T04:59:59Z", userMsgs: 1},
@@ -788,6 +797,7 @@ func TestGetSessionStats_WindowOffsets(t *testing.T) {
 }
 
 func TestGetSessionStats_Distributions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -927,6 +937,7 @@ func TestGetSessionStats_Distributions(t *testing.T) {
 }
 
 func TestGetSessionStats_Distributions_NullPeakContext(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -972,6 +983,7 @@ func TestGetSessionStats_Distributions_NullPeakContext(t *testing.T) {
 }
 
 func TestGetSessionStats_Distributions_PeakContextNonClaude(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1061,6 +1073,7 @@ func seedVelocityMessages(
 }
 
 func TestGetSessionStats_Velocity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1127,6 +1140,7 @@ func TestGetSessionStats_Velocity(t *testing.T) {
 // Empty case: no sessions at all. The velocity accumulator stays zeroed
 // and every output field must read as 0 rather than NaN / unset.
 func TestGetSessionStats_Velocity_Empty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1149,6 +1163,7 @@ func TestGetSessionStats_Velocity_Empty(t *testing.T) {
 // both the turn-cycle and first-response series, so P50 / P90 / Mean
 // must all collapse to the same value.
 func TestGetSessionStats_Velocity_SingleTurn(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1188,6 +1203,7 @@ func TestGetSessionStats_Velocity_SingleTurn(t *testing.T) {
 // stays 0, totalMsgs is never bumped, and MessagesPerActiveHour must
 // remain 0 even though the session survived the len(msgs) >= 2 filter.
 func TestGetSessionStats_Velocity_ZeroActive(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1207,6 +1223,7 @@ func TestGetSessionStats_Velocity_ZeroActive(t *testing.T) {
 }
 
 func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1286,6 +1303,7 @@ func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
 // messages attached to sessions outside the window or not matching
 // the agent filter must not appear in ToolMix or ModelMix.
 func TestGetSessionStats_ToolMixAndModelMix_Filters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1361,6 +1379,7 @@ func TestGetSessionStats_ToolMixAndModelMix_Filters(t *testing.T) {
 // Empty-window case: no sessions → both mixes must serialize as empty
 // maps (not nil) so the JSON output keeps stable keys.
 func TestGetSessionStats_ToolMixAndModelMix_Empty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1378,6 +1397,7 @@ func TestGetSessionStats_ToolMixAndModelMix_Empty(t *testing.T) {
 // per agent across the window. Primary names the agent with the most
 // sessions, with alphabetical tie-breaking for determinism.
 func TestGetSessionStats_AgentPortfolio(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1455,6 +1475,7 @@ func TestGetSessionStats_AgentPortfolio(t *testing.T) {
 // lexicographically smallest agent name. claude vs codex both at 2 →
 // claude wins because "claude" < "codex".
 func TestGetSessionStats_AgentPortfolio_TieBreak(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1493,6 +1514,7 @@ func TestGetSessionStats_AgentPortfolio_TieBreak(t *testing.T) {
 // Empty-window case: AgentPortfolio maps must be non-nil (JSON encodes
 // {} not null) and Primary must be empty without crashing.
 func TestGetSessionStats_AgentPortfolio_Empty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1528,6 +1550,7 @@ func TestGetSessionStats_AgentPortfolio_Empty(t *testing.T) {
 }
 
 func Test_computeAgentPortfolio_humanScoped(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{
 		id: "claude-human", agent: "claude", userMsgs: 3,
@@ -1614,6 +1637,7 @@ func seedCacheEconomicsMessage(
 // weighted-mean overall rule, the bucket assignment, and the two
 // dollar calculations against hand-computed values.
 func TestGetSessionStats_CacheEconomics(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1743,6 +1767,7 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 }
 
 func TestGetSessionStats_CacheEconomicsOneHour(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{id: "session", agent: "claude", startedAt: "2026-06-16T10:00:00Z", userMsgs: 2})
 	require.NoError(t, d.InsertMessages(t.Context(), statsFactMessages("session", 30)))
@@ -1761,6 +1786,7 @@ func TestGetSessionStats_CacheEconomicsOneHour(t *testing.T) {
 }
 
 func TestGetSessionStats_CacheEconomicsUsesHistoricalRates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern:         "gpt-5.6-luna",
@@ -1804,6 +1830,7 @@ func TestGetSessionStats_CacheEconomicsUsesHistoricalRates(t *testing.T) {
 }
 
 func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const maxTokens = MaxPlausibleTokens
@@ -1864,6 +1891,7 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 // reasoning tokens with zero output tokens; both change the bill, so a
 // stats figure that ignored them would disagree with `usage daily`.
 func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetEffectivePricing(map[string]export.ModelRates{
@@ -1929,12 +1957,122 @@ func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
 		"saving matches usage daily")
 }
 
+func TestGetSessionStats_BillableResponses(t *testing.T) {
+	const ts = "2026-08-10T09:00:00Z"
+	const model = "claude-sonnet-4-5"
+	for _, tc := range []struct {
+		name, agent string
+		cost        string
+		output      int64
+	}{
+		{"mixed", "gptme", "0.0132", 400},
+		{"event only", "gptme", "0.0066", 200},
+		{"claude", "claude", "0.056", 200},
+		{"copilot", "copilot", "0.40", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			d.SetEffectivePricing(map[string]export.ModelRates{model: {
+				InputPerMTok: money.MustParseDollars("3"), OutputPerMTok: money.MustParseDollars("15"), CacheReadPerMTok: money.MustParseDollars("0.30"), Source: export.PricingRowSourceFetched,
+			}})
+			insertSessionFixture(t, d, sessionFixture{id: "s", agent: tc.agent, userMsgs: 3, startedAt: ts})
+			msg := Message{SessionID: "s", Role: "assistant", Timestamp: ts, Model: model, OutputTokens: 200, TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":2000}`)}
+			var events []UsageEvent
+			switch tc.agent {
+			case "gptme":
+				events = []UsageEvent{{
+					SessionID: "s", MessageOrdinal: Ptr(0), Source: "provider_event", OccurredAt: ts, Model: model, DedupKey: "0",
+					InputTokens: 1000, OutputTokens: 200, CacheReadInputTokens: 2000, Cost: Ptr(money.MustParseDollars("0.0066")),
+				}}
+				eventMsg := msg
+				eventMsg.TokenUsage = nil
+				insertMessages(t, d, eventMsg)
+				if tc.name == "mixed" {
+					msg.Ordinal = 1
+					insertMessages(t, d, msg)
+				}
+			case "claude":
+				msg.ClaudeMessageID = "response"
+				msg.ClaudeRequestID = "request"
+				msg.TokenUsage = jsontext.Value(`{"input_tokens":1000,"output_tokens":200,"server_tool_use":{"web_search_requests":5}}`)
+				second := msg
+				second.Ordinal = 1
+				insertMessages(t, d, msg, second)
+			case "copilot":
+				insertMessages(t, d, msg)
+				events = []UsageEvent{{SessionID: "s", Source: "copilot_usage", OccurredAt: ts, Model: model, CostSource: CopilotReportedCostSource, Cost: Ptr(money.MustParseDollars("0.40"))}}
+			}
+			require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s", events))
+			stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC"})
+			require.NoError(t, err)
+			require.NotNil(t, stats.CacheEconomics)
+			daily, err := d.GetDailyUsage(ctx, UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"})
+			require.NoError(t, err)
+			assert.Equal(t, money.MustParseDollars(tc.cost), stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.TotalCost, stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.CacheSavings, stats.CacheEconomics.DollarsSavedVsUncached)
+			assert.Equal(t, tc.output, stats.ModelMix.ByTokens[model])
+			if tc.agent == "gptme" {
+				assert.InDelta(t, 2.0/3, stats.CacheEconomics.CacheHitRatio.Overall, 1e-9)
+			}
+		})
+	}
+}
+
+func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
+	for _, tc := range []struct {
+		agent      string
+		ids, since []string
+	}{
+		{"pi", []string{"original", "fork"}, []string{"2026-08-10"}},
+		{"claude", []string{"first", "child", "resume"}, []string{"2026-08-10", "2026-08-11", "2026-08-12", "2026-08-10"}},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			d.SetEffectivePricing(map[string]export.ModelRates{"test-model": {OutputPerMTok: money.MustParseDollars("15"), Source: export.PricingRowSourceFetched}})
+			for i, id := range tc.ids {
+				ts := fmt.Sprintf("2026-08-%02dT09:00:00Z", 10+i)
+				f := sessionFixture{id: id, agent: tc.agent, userMsgs: 3, startedAt: ts}
+				if id == "child" {
+					f.relationshipType = "subagent"
+				}
+				insertSessionFixture(t, d, f)
+				msg := Message{SessionID: id, Role: "assistant", Timestamp: ts, Model: "test-model", OutputTokens: 200, TokenUsage: jsontext.Value(`{"output_tokens":200}`)}
+				if tc.agent == "pi" {
+					msg.SourceUUID = "reply"
+					if id == "fork" {
+						msg.OutputTokens = 300
+						msg.TokenUsage = jsontext.Value(`{"output_tokens":300}`)
+					}
+				} else {
+					msg.TokenUsage = jsontext.Value(`{"input_tokens":10,"output_tokens":200}`)
+					msg.ClaudeMessageID = "response"
+					msg.ClaudeRequestID = "request"
+				}
+				insertMessages(t, d, msg)
+			}
+			for _, since := range tc.since {
+				stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: since, Until: "2026-08-13", Timezone: "UTC"})
+				require.NoError(t, err)
+				require.NotNil(t, stats.CacheEconomics)
+				assert.Equal(t, money.MustParseDollars("0.003"), stats.CacheEconomics.DollarsSpent)
+				assert.Equal(t, int64(200), stats.ModelMix.ByTokens["test-model"])
+				if tc.agent == "claude" {
+					assert.Equal(t, 1, stats.CacheEconomics.CacheHitRatio.Buckets[0].Count)
+				}
+			}
+		})
+	}
+}
+
 // TestGetSessionStats_CacheEconomics_NoTokenUsage verifies that the
 // pointer remains nil when no session in the window records per-message
 // token usage. A zero-valued *StatsCacheEconomics would emit
 // "overall":0, "saved_vs_uncached":0, etc. — false negatives the profile
 // page would render as a legitimate empty cache-economics section.
 func TestGetSessionStats_CacheEconomics_NoTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1967,6 +2105,7 @@ func TestGetSessionStats_CacheEconomics_NoTokenUsage(t *testing.T) {
 // skipped from both the histogram and the overall weighted mean,
 // without tripping the nil-vs-populated rule.
 func TestGetSessionStats_CacheEconomics_ZeroDenominatorSkipped(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2092,6 +2231,7 @@ func findHourlyUTC(
 }
 
 func TestGetSessionStats_Temporal_HourlyGrouping(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2153,6 +2293,7 @@ func TestGetSessionStats_Temporal_HourlyGrouping(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_MidnightBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2195,6 +2336,7 @@ func TestGetSessionStats_Temporal_MidnightBoundary(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_OutOfWindowExcluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2229,6 +2371,7 @@ func TestGetSessionStats_Temporal_OutOfWindowExcluded(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_SessionsDistinctPerHour(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2264,6 +2407,7 @@ func TestGetSessionStats_Temporal_SessionsDistinctPerHour(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_EmptyWindowEmptySlice(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2286,6 +2430,7 @@ func TestGetSessionStats_Temporal_EmptyWindowEmptySlice(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_ReporterTimezone_FilterWins(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2305,12 +2450,14 @@ func TestReporterTimezone_Precedence(t *testing.T) {
 }
 
 func TestGetSessionStatsReportsLocalTimezone(t *testing.T) {
+	t.Parallel()
 	stats, err := testDB(t).GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
 	require.NoError(t, err)
 	assert.Equal(t, timeutil.BestEffortLocalTimezone(), stats.Temporal.ReporterTimezone)
 }
 
 func TestGetSessionStats_Temporal_FilterByAgentFlowsThrough(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2344,6 +2491,7 @@ func TestGetSessionStats_Temporal_FilterByAgentFlowsThrough(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_IgnoresAssistantMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2367,6 +2515,7 @@ func TestGetSessionStats_Temporal_IgnoresAssistantMessages(t *testing.T) {
 // Hooks don't create an hour of their own.
 // Ordinary queued prompts still count as user activity.
 func TestGetSessionStats_Temporal_HookRowsExcluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2405,6 +2554,7 @@ func TestGetSessionStats_Temporal_HookRowsExcluded(t *testing.T) {
 }
 
 func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -2437,6 +2587,7 @@ func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
 // regression in the loader or aggregator would be caught. Every agent
 // counts, so dropping the non-Claude rows would change every figure.
 func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2545,6 +2696,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 // zero-valued *StatsOutcomes would misrepresent an empty window as
 // having an outcome signal of all-zeroes.
 func TestGetSessionStats_Outcomes_EmptyWindow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2568,6 +2720,7 @@ func TestGetSessionStats_Outcomes_EmptyWindow(t *testing.T) {
 // pointer, with a non-nil empty GradeDistribution map (not nil) and
 // zeroed rates when no tools were recorded.
 func TestGetSessionStats_Outcomes_NoGrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2646,6 +2799,7 @@ type toolCallSeed struct {
 //   - DistinctSkills: {"brainstorm", "writing-plans", "brainstorm"}
 //     -> 2 distinct names
 func TestGetSessionStats_Adoption_Happy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2725,6 +2879,7 @@ func TestGetSessionStats_Adoption_Happy(t *testing.T) {
 // *StatsAdoption with ClaudeOnly=false would misrepresent a pure codex
 // workload as having legitimate all-zero adoption signal.
 func TestGetSessionStats_Adoption_NoClaude(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3051,6 +3206,7 @@ func TestOutcomeStatsClosedWriterUsesReadOnlyCache(t *testing.T) {
 // omitempty + nil pointer so the section is absent entirely rather than
 // serialising as {"repos_active":0,...}.
 func TestGetSessionStats_OutcomeStats_NoCwd(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3071,6 +3227,7 @@ func TestGetSessionStats_OutcomeStats_NoCwd(t *testing.T) {
 // OutcomeStats stays nil. Guards against silently reporting zeros for
 // non-git workflows that happen to record a cwd.
 func TestGetSessionStats_OutcomeStats_CwdOutsideRepo(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3223,14 +3380,23 @@ func TestOutcomeStatsNamesRepoWithoutAuthorEmail(t *testing.T) {
 
 func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 	skipIfNoGit(t)
-	for _, linked := range []bool{false, true} {
-		t.Run(fmt.Sprintf("linked=%t", linked), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		linked, noOrigin bool
+		active           int
+	}{
+		{name: "clones", active: 1},
+		{name: "distinct origins", noOrigin: true, active: 2},
+		{name: "linked", linked: true, active: 1},
+		{name: "linked without origin", linked: true, noOrigin: true, active: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			main := filepath.Join(t.TempDir(), "main")
 			statsInitRepoAt(t, main)
 			statsCommitFile(t, main, "base.txt", "base\n", "base")
 			other := filepath.Join(t.TempDir(), "feature")
-			if linked {
+			if tc.linked {
 				statsRunGit(t, main, nil, "worktree", "add", "-b", "feature", other)
 			} else {
 				statsRunGit(t, main, nil, "clone", "--quiet", main, other)
@@ -3240,7 +3406,9 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 			statsCommitFile(t, main, "main.txt", "one\ntwo\n", "main work")
 			statsCommitFile(t, other, "feature.txt", "feature\n", "feature work")
 			for i, repo := range []string{main, other} {
-				statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				if !tc.noOrigin {
+					statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				}
 				insertSessionFixture(t, d, sessionFixture{
 					id: fmt.Sprintf("checkout-%d", i), agent: "claude", userMsgs: 1,
 					startedAt: hoursAgo(1), cwd: repo,
@@ -3255,8 +3423,15 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				stats, err := d.GetSessionStats(t.Context(), filter)
 				require.NoError(t, err)
 				require.NotNil(t, stats.OutcomeStats)
-				assert.Equal(t, &StatsOutcomeStats{ReposActive: 1, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
+				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
+			var entries int
+			require.NoError(t, d.rawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
+			wantLogs := 2
+			if tc.linked {
+				wantLogs = 1
+			}
+			assert.Equal(t, wantLogs, entries, "one branch log per clone")
 		})
 	}
 }
@@ -3278,4 +3453,42 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Nil(t, archived.OutcomeStats)
+}
+
+func TestStatsUsageCrossSessionKeys(t *testing.T) {
+	d := testDB(t)
+	const ts = "2026-08-10T09:00:00Z"
+	insertSessionFixture(t, d, sessionFixture{id: "s", agent: "claude", userMsgs: 3, startedAt: ts})
+	for i := range 2 {
+		insertMessages(t, d, Message{SessionID: "s", Ordinal: i, Role: "assistant", Timestamp: ts, Model: "test", ClaudeMessageID: "reply", ClaudeRequestID: "request", TokenUsage: jsontext.Value(`{"output_tokens":200}`), OutputTokens: 200})
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "s", []UsageEvent{{SessionID: "s", Source: "provider_event", OccurredAt: ts, Model: "test", DedupKey: "local", OutputTokens: 100}}))
+	from, err := time.Parse(time.RFC3339, ts)
+	require.NoError(t, err)
+	_, _, facts, err := d.readSessionStatsFacts(t.Context(), StatsFilter{Timezone: "UTC"}, from.Add(-time.Hour), from.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, facts.session("s").usageKeys, 1)
+}
+
+func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
+	d := testDB(t)
+	const model = "claude-test-subagent"
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"),
+		CacheReadPerMTok: money.MustParseDollars("1"),
+	}}))
+	insertSessionFixture(t, d, sessionFixture{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)})
+	insertSessionFixture(t, d, sessionFixture{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"})
+	seedCacheEconomicsMessage(t, d, "parent", 1, model, cacheTokenBreakdown{input: 10})
+	seedCacheEconomicsMessage(t, d, "child", 1, model, cacheTokenBreakdown{input: 990, cacheRead: 9000})
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce)
+	assert.Equal(t, int64(19000), ce.DollarsSpent.Microdollars)
+	assert.Equal(t, int64(81000), ce.DollarsSavedVsUncached.Microdollars)
+	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
+	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
+	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -392,9 +393,17 @@ func buildGooseParseResult(
 		session.ParentSessionID = "goose:" + parentID
 		session.RelationshipType = RelSubagent
 	}
-	usageEvents, err := listGooseUsageEvents(ctx, db, row, hasUsage, startedAt, endedAt)
+	usageEvents, boundaries, err := listGooseUsageEvents(ctx, db, row, hasUsage, startedAt, endedAt)
 	if err != nil {
 		return ParseResult{}, err
+	}
+	if len(boundaries) > 0 {
+		messages = append(boundaries, messages...)
+		slices.SortStableFunc(messages, func(a, b ParsedMessage) int { return a.Timestamp.Compare(b.Timestamp) })
+		for i := range messages {
+			messages[i].Ordinal = i
+		}
+		session.MessageCount = len(messages)
 	}
 	for _, event := range usageEvents {
 		if eventTime := gooseParseTime(event.OccurredAt); eventTime.After(session.EndedAt) {
@@ -547,6 +556,9 @@ func gooseParseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall
 		Category:  NormalizeToolCategory(name),
 		InputJSON: inputJSON,
 	}
+	if name == "developer__text_editor" && arguments.Get("command").Str == "view" {
+		call.Category = "Read"
+	}
 	if strings.EqualFold(name, "skill") {
 		call.SkillName = arguments.Get("skill").Str
 		if call.SkillName == "" {
@@ -639,9 +651,9 @@ func listGooseUsageEvents(
 	row gooseSessionRow,
 	hasLedger bool,
 	startedAt, endedAt time.Time,
-) ([]ParsedUsageEvent, error) {
+) ([]ParsedUsageEvent, []ParsedMessage, error) {
 	if !hasLedger {
-		return gooseAggregateUsageFallback(row, startedAt, endedAt), nil
+		return gooseAggregateUsageFallback(row, startedAt, endedAt), nil, nil
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT id,
@@ -661,9 +673,10 @@ func listGooseUsageEvents(
 		 ORDER BY created_timestamp, id
 	`, row.id)
 	if err != nil {
-		return nil, fmt.Errorf("listing goose usage ledger for %s: %w", row.id, err)
+		return nil, nil, fmt.Errorf("listing goose usage ledger for %s: %w", row.id, err)
 	}
 	defer rows.Close()
+	var boundaries []ParsedMessage
 	events := make([]ParsedUsageEvent, 0)
 	for rows.Next() {
 		var usage gooseUsageRow
@@ -674,17 +687,20 @@ func listGooseUsageEvents(
 			&usage.cacheWriteTokens, &usage.cost, &usage.costSource,
 			&usage.isCompaction,
 		); err != nil {
-			return nil, fmt.Errorf("scanning goose usage row: %w", err)
+			return nil, nil, fmt.Errorf("scanning goose usage row: %w", err)
+		}
+		if usage.isCompaction {
+			boundaries = append(boundaries, compactBoundary("", gooseUnixTimestamp(usage.createdTimestamp)))
 		}
 		events = append(events, gooseUsageEvent(usage, gooseSessionModel(row), startedAt, endedAt))
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(events) == 0 {
-		return gooseAggregateUsageFallback(row, startedAt, endedAt), nil
+		return gooseAggregateUsageFallback(row, startedAt, endedAt), nil, nil
 	}
-	return events, nil
+	return events, boundaries, nil
 }
 
 func gooseUsageEvent(

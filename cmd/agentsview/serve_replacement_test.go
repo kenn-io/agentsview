@@ -278,6 +278,7 @@ func TestRestartStartsReplacementFromSettingsAtHandoff(t *testing.T) {
 }
 
 func TestRestartReleasesLaunchLockWhenCallerStops(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	release, err := acquireForegroundServeLaunchLock(config.Config{DataDir: dir})
 	require.NoError(t, err)

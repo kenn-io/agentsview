@@ -23,7 +23,10 @@
 
   /* ponytail: DateRangePicker fixes its shell at 360px; keep its current
    * scale until kit-ui sizes and positions that shell for zoom. */
-  &:not(.kit-date-range-picker__panel) > * {
+  /* kit-ui sizes its overlay scrollbar tracks in the shell's units, so they
+   * stay out of the content zoom or they double in height and add blank
+   * scroll room below the last item. */
+  &:not(.kit-date-range-picker__panel) > *:not(.kit-scrollbar) {
     zoom: calc(1 / var(--agentsview-zoom-compensation, 1));
   }
 }

@@ -132,7 +132,14 @@ func AnalyticsMessageWindowPred(col, from, to, timestampParam string) (string, [
 	return "(" + col + " IS NULL OR (" + strings.Join(preds, " AND ") + "))", args
 }
 
-func analyticsCandidateMessagesSQL(ph string, includeContent bool) string {
+// ClickHouse lengthUTF8 returns UInt64; match the signed content_length column.
+const ClickHouseVelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - toInt64(length(content) - lengthUTF8(content)) -
+	if(content_length = toInt64(length(content) + length(thinking_text)),
+		toInt64(length(thinking_text) - lengthUTF8(thinking_text)), 0)
+	ELSE content_length END`
+
+func analyticsCandidateMessagesSQL(ph string, includeContent bool, lengthExpr string) string {
 	contentExpr := "''"
 	if includeContent {
 		contentExpr = "content"
@@ -140,7 +147,7 @@ func analyticsCandidateMessagesSQL(ph string, includeContent bool) string {
 	return `
 			SELECT session_id, ordinal, role, source_subtype, is_system, model,
 				has_thinking, has_tool_use, timestamp,
-				output_tokens, has_output_tokens, content_length, ` + contentExpr + `
+				output_tokens, has_output_tokens, ` + lengthExpr + `, ` + contentExpr + `
 			FROM messages
 			WHERE session_id IN ` + ph + `
 			ORDER BY session_id, ordinal`

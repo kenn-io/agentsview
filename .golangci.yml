@@ -166,6 +166,10 @@ linters:
           - forbidigo
         path: ^(cmd/|main\.go)
         text: use of `exec\.Command`
+      # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
+      - linters:
+          - errcheck
+        source: '(^|[\s;])<-[\w.]+(:|;|\s*$|\s\})'
       - linters:
           - modernize
         text: "omitzero:"

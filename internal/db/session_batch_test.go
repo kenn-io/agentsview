@@ -83,6 +83,7 @@ func TestWriteSessionBatchMessageCountCondition(t *testing.T) {
 }
 
 func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := messageCountWrite("root", 96)
 	child := messageCountWrite("child", 30)
@@ -113,6 +114,7 @@ func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
 }
 
 func TestWriteSessionBatchMessageCountDecisionIsSerialized(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{
 		messageCountWrite("session", 96),
@@ -159,6 +161,7 @@ func TestWriteSessionBatchMessageCountDecisionIsSerialized(t *testing.T) {
 }
 
 func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().Exec(t.Context(), `
 		CREATE TABLE modified_touch_log(session_id TEXT);
@@ -228,6 +231,7 @@ func fillTestSnapshot(t *testing.T, d *DB, query string, args ...any) [][]any {
 }
 
 func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const id = "fill"
@@ -349,7 +353,7 @@ func extendTestRevision(t *testing.T, d *DB, id string) string {
 
 func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 	const messagesQuery = `SELECT * FROM messages WHERE session_id = ? ORDER BY ordinal`
-	const untouchedQuery = `SELECT * FROM messages WHERE session_id = ? AND ordinal != 0 ORDER BY ordinal`
+	const untouchedQuery = `SELECT * FROM messages WHERE session_id = ? AND ordinal IN (1, 3) ORDER BY ordinal`
 	stored := []string{"cut short", "kept text", "", "same text"}
 	candidates := []string{"cut short and finished with quillword", "other text", "filled in", "same text"}
 	seed := func(t *testing.T, d *DB, id string) {
@@ -378,7 +382,7 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		}
 	}
 
-	t.Run("extends only strict prefixes", func(t *testing.T) {
+	t.Run("extends strict prefixes and fills blanks", func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
 		const id = "extend"
@@ -402,8 +406,9 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		require.Equal(t, candidates[0], after[0].Content)
 		require.Equal(t, len(candidates[0]), after[0].ContentLength)
 		require.Equal(t, "appended reply", after[4].Content)
-		require.Equal(t, untouched, fillTestSnapshot(t, d, untouchedQuery, id)[:3],
-			"non-prefix, empty and equal rows must stay byte-identical")
+		require.Equal(t, candidates[2], after[2].Content)
+		require.Equal(t, untouched, fillTestSnapshot(t, d, untouchedQuery, id),
+			"non-prefix and equal rows must stay byte-identical")
 		require.NotEqual(t, revBefore, extendTestRevision(t, d, id))
 
 		pins, err := d.ListPinnedMessages(ctx, id, "")
@@ -716,4 +721,80 @@ func TestUsageOnlyBatchWritesClearExistingFriction(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestCompleteLateReply(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "late"
+	m := asstMsg(id, 0, "")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	m.IsSystem = true
+	write()
+	m = asstMsg(id, 0, "")
+	m.Content, m.ContentLength = "answer", 6
+	m.HasToolUse = true
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a", ResultEvents: []ToolResultEvent{{Content: "done"}}}}
+	write()
+	write()
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "answer", rows[0].Content)
+	assert.True(t, rows[0].HasToolUse)
+	assert.False(t, rows[0].IsSystem)
+	require.Len(t, rows[0].ToolCalls, 1)
+	require.Len(t, rows[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)
+}
+
+func TestCompleteStoredMetadata(t *testing.T) {
+	d := testDB(t)
+	const id = "late"
+	m := asstMsg(id, 0, "answer")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "original"}}
+	write()
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "other", ResultContent: "other output", ResultEvents: []ToolResultEvent{{Content: "other output"}}}}
+	write()
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	got := rows[0]
+	require.Len(t, got.ToolCalls, 1)
+	assert.Empty(t, got.ToolCalls[0].ResultContent)
+	assert.Empty(t, got.ToolCalls[0].ResultEvents)
+}
+
+func TestCompleteStoredRowsRejectsEditedReply(t *testing.T) {
+	d := testDB(t)
+	const id = "amp-edited"
+	original := asstMsg(id, 0, "I will delete nothing.")
+	edited := asstMsg(id, 0, "Removing the build directory.")
+	edited.HasToolUse = true
+	edited.ToolCalls = []ToolCall{{ToolName: "Bash", ToolUseID: "delete", ResultEvents: []ToolResultEvent{{Content: "done"}}}}
+	for _, m := range []Message{original, edited} {
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, original.Content, rows[0].Content)
+	assert.False(t, rows[0].HasToolUse)
+	assert.Empty(t, rows[0].ToolCalls)
 }

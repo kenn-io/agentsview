@@ -7,11 +7,15 @@ import { ignoreShortcut } from "../search/find-input.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
-import { getExportUrl } from "../api/client.js";
+import { exportActiveSession } from "./session-export.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
-import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
+import {
+  canResumeSession,
+  buildResumeCommand,
+  formatResumeResponseCommand,
+  reportTranscriptGone,
+} from "./resume.js";
 import { copyToClipboard } from "./clipboard.js";
-import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
 import {
   getSessionListElement,
@@ -209,12 +213,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       o: () => ui.toggleSort(),
       l: () => ui.cycleLayout(),
       r: () => sync.triggerSync(),
-      e: () => {
-        if (sessions.activeSessionId) {
-          window.open(getExportUrl(sessions.activeSessionId), "_blank");
-          reportTelemetry("export_run", { format: "html" });
-        }
-      },
+      e: exportActiveSession,
       p: () => {
         const id = sessions.activeSessionId;
         if (id) {
@@ -244,7 +243,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                 });
               if (cmd) void copyToClipboard(cmd);
             })
-            .catch(() => {
+            .catch((error) => {
+              if (reportTranscriptGone(error)) return;
               const cmd = buildResumeCommand(session.agent, session.id, {
                 model: activeResumeModel(session.id),
               });

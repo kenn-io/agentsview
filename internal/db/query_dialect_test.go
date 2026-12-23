@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionDateRangePredicatesSkippedMidnight(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	b.SessionDateRangePredicates("2018-11-04", "2018-11-04", "America/Sao_Paulo", func(col string) string { return col })
 	assert.Equal(t, []any{"2018-11-04T03:00:00Z", "2018-11-05T02:00:00Z"}, b.Args())
@@ -70,11 +71,11 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 				"project != ?",
 				"machine IN (?,?)",
 				"agent IN (?,?)",
-				"julianday(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY julianday(m.timestamp) DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at)) >= julianday(?)",
+				"rtrim(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY rtrim(m.timestamp, 'Z0.') DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at), 'Z0.') >= rtrim(?, 'Z0.')",
 				"julianday(COALESCE(NULLIF(started_at, ''), created_at)) < julianday(?)",
-				"julianday(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY julianday(m.timestamp) DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at)) >= julianday(?)",
+				"rtrim(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY rtrim(m.timestamp, 'Z0.') DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at), 'Z0.') >= rtrim(?, 'Z0.')",
 				"julianday(COALESCE(NULLIF(started_at, ''), created_at)) < julianday(?)",
-				"julianday(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY julianday(m.timestamp) DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at)) >= julianday(?)",
+				"rtrim(COALESCE(NULLIF(ended_at, ''), (SELECT m.timestamp FROM messages m WHERE m.session_id = sessions.id AND m.timestamp != '' ORDER BY rtrim(m.timestamp, 'Z0.') DESC, m.timestamp DESC LIMIT 1), NULLIF(started_at, ''), created_at), 'Z0.') >= rtrim(?, 'Z0.')",
 				"message_count >= ?",
 				"message_count <= ?",
 				"user_message_count >= ?",
@@ -206,6 +207,7 @@ func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLHandlesEmptyCSVFilters(t *testing.T) {
+	t.Parallel()
 	got, args := BuildSessionFilterSQL(SessionFilter{
 		Machine: ",,",
 		Agent:   "  ",
@@ -278,6 +280,7 @@ func branchPairClauseArgsForTest(
 }
 
 func TestBranchPairClauseArgsAcceptsBranchNamesAndLegacyPairs(t *testing.T) {
+	t.Parallel()
 	tokens := "main" + branchListSep +
 		EncodeBranchFilterToken("alpha", "legacy") + branchListSep +
 		NoBranchFilterToken
@@ -291,6 +294,7 @@ func TestBranchPairClauseArgsAcceptsBranchNamesAndLegacyPairs(t *testing.T) {
 }
 
 func TestBranchPairClauseArgsTreatsLegacyPrintableSentinelsAsBranchNames(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch",
 		"__agentsview_no_branch__"+branchListSep+
@@ -305,6 +309,7 @@ func TestBranchPairClauseArgsTreatsLegacyPrintableSentinelsAsBranchNames(t *test
 }
 
 func TestBranchPairClauseArgsMalformedTokenFailsClosed(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch", NoBranchMatchToken, nil,
 	)
@@ -314,6 +319,7 @@ func TestBranchPairClauseArgsMalformedTokenFailsClosed(t *testing.T) {
 }
 
 func TestBranchPairClauseArgsNoMatchDiscardsEarlierBindings(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch", "main"+branchListSep+NoBranchMatchToken,
 		[]any{"existing"},
@@ -409,6 +415,7 @@ func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
 }
 
 func TestQueryDialectQualifyIdentifier(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, `"catalog"."schema"."sessions"`,
 		PostgresQueryDialect().Qualify("catalog", "schema", "sessions"))
 	assert.Equal(t, `"safe_name"`,
@@ -447,6 +454,7 @@ func TestBuildSessionFilterSQLPRHost(t *testing.T) {
 }
 
 func TestQueryDialectPosition(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "position('needle' in content)", PostgresQueryDialect().Position("content", "'needle'"))
 	assert.Equal(t, "position(content, 'needle')", ClickHouseQueryDialect().Position("content", "'needle'"))
 	assert.PanicsWithValue(t, "SQL position is unsupported for dialect missing", func() {

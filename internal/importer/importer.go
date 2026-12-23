@@ -287,9 +287,9 @@ func upsertConversation(
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
-	if !isNew && existing != nil && existing.MessageCount == s.MessageCount {
-		newEnd := timeStr(s.EndedAt)
-		if ptrEqual(existing.EndedAt, newEnd) {
+	if !isNew && existing != nil {
+		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
+		if unchanged || s.Agent == parser.AgentClaudeAI {
 			existingMsgs, err := store.GetAllMessages(ctx, s.ID)
 			if err != nil {
 				return importNew,
@@ -298,7 +298,7 @@ func upsertConversation(
 			// Compare in stored form: the write path sanitizes and
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
-			if same(existingMsgs, storedFormMessages(store, msgs)) {
+			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
 				if err := store.UpsertSession(ctx, sess); err != nil {
 					if errors.Is(err, db.ErrSessionExcluded) {
 						return importSkipped, nil
@@ -307,6 +307,9 @@ func upsertConversation(
 				}
 				bumpImportedSession(ctx, store, s.ID)
 				return importSkipped, nil
+			}
+			if s.Agent == parser.AgentClaudeAI {
+				matchClaudeAIMessages(existingMsgs, msgs, result.Messages)
 			}
 		}
 	}
@@ -471,6 +474,11 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
+	if result.ChatGPTUnvoiced != nil {
+		// Recovering voice replies replaces the stored rows, so carry over
+		// images this export no longer includes.
+		keepChatGPTResultImages(result, archived)
+	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
 	msgs := identityMessages(s.ID, aligned.Messages)
@@ -478,6 +486,12 @@ func upsertChatGPTConversation(
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
+	// Sync replaces rows that diverge itself.
+	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
+		restored := identityMessages(s.ID, result.Messages)
+		keepArchivedChatGPTModels(restored, archived)
+		return replaceSyncedConversation(ctx, store, result, restored, true)
+	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(
 			"export has %d messages, archive has %d",
@@ -537,6 +551,27 @@ func upsertChatGPTConversation(
 	return importUpdated, nil
 }
 
+// restoresChatGPTVoice reports whether the archive holds what imports saved
+// before voice transcripts were read, and the transcripts change those rows.
+func restoresChatGPTVoice(store db.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
+	if result.ChatGPTUnvoiced == nil || startsWithArchived(archived, incoming) {
+		return false
+	}
+	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
+	msgs := identityMessages(old.Session.ID, old.Messages)
+	return startsWithArchived(archived, canonicalChatGPTMessages(
+		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+	))
+}
+
+func startsWithArchived(archived, incoming []db.Message) bool {
+	if len(incoming) < len(archived) {
+		return false
+	}
+	_, ok := compareSyncedPrefix(archived, incoming[:len(archived)], true) //nolint:nilaway // A nil incoming only passes the length check when archived is empty.
+	return ok
+}
+
 // alignChatGPTLegacyReplies restores omitted rows that match the archive.
 // The normal prefix comparison still verifies the resulting history before
 // it can be appended. Usage-only archives have sparse ordinals and only
@@ -549,10 +584,8 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// In usage-only storage, an empty answer can otherwise be mistaken for an
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
-	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
-			return result
-		}
+	if startsWithArchived(archived, filtered) {
+		return result
 	}
 	usageOnly := storeArchiveContent(store).UsageOnly()
 	aligned := make([]parser.ParsedMessage, 0, len(result.Messages))
@@ -723,8 +756,8 @@ func missingModelRows(archived, incoming []db.Message) []db.Message {
 }
 
 // syncedFillRows copies rows with filled results, extended text, or missing
-// models, keeping only the tool results being filled. Without sync the rows
-// carry no models or source identities, so stored ones stay as they are.
+// models, keeping only the tool results being filled. Only browser sync
+// fills missing source identities.
 func syncedFillRows(
 	archived, incoming []db.Message, filled []int, sync bool,
 ) []db.Message {
@@ -732,7 +765,11 @@ func syncedFillRows(
 	for _, i := range filled {
 		row := incoming[i]
 		if !sync {
-			row.Model, row.SourceUUID, row.SourceParentUUID = "", "", ""
+			row.SourceUUID, row.SourceParentUUID = "", ""
+		}
+		if missingCodeCall(archived[i], row) {
+			rows = append(rows, row)
+			continue
 		}
 		row.ToolCalls = slices.Clone(row.ToolCalls[:len(archived[i].ToolCalls)])
 		for j := range row.ToolCalls {
@@ -796,7 +833,9 @@ func storedFormMessages(store db.Store, msgs []db.Message) []db.Message {
 
 // sameTurn reports whether two stored rows hold the same turn of the conversation.
 func sameTurn(a, b db.Message) bool {
-	return a.Ordinal == b.Ordinal && a.Role == b.Role && a.IsSystem == b.IsSystem && a.Timestamp == b.Timestamp
+	// Older ChatGPT imports stored hidden instructions as empty user turns.
+	legacy := !a.IsSystem && b.IsSystem && a.Role == "user" && a.Content == "" && b.Content == "" && strings.HasPrefix(a.SessionID, "chatgpt:") && a.SessionID == b.SessionID
+	return a.Ordinal == b.Ordinal && a.Role == b.Role && (a.IsSystem == b.IsSystem || legacy) && a.Timestamp == b.Timestamp
 }
 
 func sameMessages(existing, incoming []db.Message) bool {
@@ -868,7 +907,7 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 // archived messages and which archived rows the export completes: a result
 // that was empty when archived and is filled now, archived text the export
 // completes or that is an earlier rendering of the same message
-// (db.CompletesStoredText), and with sync a missing model or missing
+// (db.CompletesStoredText), a missing model, or (with sync) missing
 // source identities. It compares turn fields, conflicting source IDs (with
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
@@ -891,21 +930,33 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := false
+		fill := missingCodeCall(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
+			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.InputJSON != "" {
+					return nil, false
+				}
+				fill = true
+			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
 			}
 		}
-		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
+		if fill || replaceText || b.Model != "" && a.Model == "" || sync && missingSourceIdentity(a, b) {
 			completed = append(completed, i)
 		}
 	}
 	return completed, true
+}
+
+// Older ChatGPT imports kept assistant code as fenced text without a call.
+func missingCodeCall(a, b db.Message) bool {
+	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
+		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

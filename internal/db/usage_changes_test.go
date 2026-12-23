@@ -13,6 +13,7 @@ import (
 )
 
 func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -359,6 +360,7 @@ func TestUsageChangeJournal(t *testing.T) {
 }
 
 func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"owner", "child-a", "child-b"} {
@@ -432,6 +434,7 @@ func TestUsageChangeJournalUsageEventUpdates(t *testing.T) {
 }
 
 func TestUsageChangeJournalPersistsForOtherWriters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "external", "project-a")
@@ -467,6 +470,7 @@ func TestUsageChangeJournalPersistsForOtherWriters(t *testing.T) {
 // An archive written before the journal existed journals its sessions when it
 // opens, so a change stream replay can find sessions without messages.
 func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "existing", "project-a")
@@ -507,6 +511,7 @@ func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
 }
 
 func TestUsageChangeJournalSurvivesCanceledMigration(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "external", "project-a")

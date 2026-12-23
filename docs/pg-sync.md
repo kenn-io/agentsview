@@ -933,3 +933,9 @@ ______________________________________________________________________
   `fastupdate = off` and alters existing indexes automatically, stopping further
   growth, though space already consumed is reclaimed only by a one-time
   `REINDEX INDEX idx_messages_content_trgm;`.
+
+### Checking a session's replica revision
+
+Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. Check that all four fields match: `transcript_revision`, `source_archive_id`, `source_database_generation`, and `created_at`. Deleting and reimporting a session can restart its revision at 1. The creation time distinguishes the new import from the old replica copy. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Revision zero is unavailable; older replica rows can have that default without having received a revision. Hosted PostgreSQL and other replica backends do not support this query.
+
+Copies of the same archive can diverge and reach the same revision number with different transcripts, including when a backup is restored and then modified. In that case these fields cannot distinguish the copies.

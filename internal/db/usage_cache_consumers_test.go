@@ -38,6 +38,7 @@ func (s *delayedInitialUsageSource) CaptureUsage(ctx context.Context, request Us
 }
 
 func TestUsageCacheInitialProbeDoesNotOverwriteNewIdentity(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	source := &delayedInitialUsageSource{rollupAccountSource: &rollupAccountSource{database: database, databaseID: "old"}, started: make(chan struct{}), release: make(chan struct{})}
 	reader, err := NewUsageCacheReader(t.TempDir(), source)
@@ -83,6 +84,7 @@ func (s *changingUsageSource) StreamUsage(ctx context.Context, ids []string, emi
 }
 
 func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "rollup-race", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 	id, err := database.GetDatabaseID(t.Context())
@@ -119,6 +121,7 @@ func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
 }
 
 func TestUsageCacheRewindAfterInterruptedDeletion(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "rollup-race", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 	id, err := database.GetDatabaseID(t.Context())
@@ -149,6 +152,7 @@ func TestUsageCacheRewindAfterInterruptedDeletion(t *testing.T) {
 }
 
 func TestTopSessionsRollupMatchesLegacy(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 	for _, filter := range []UsageFilter{
@@ -172,6 +176,7 @@ func TestTopSessionsRollupMatchesLegacy(t *testing.T) {
 }
 
 func TestUsageSessionCountsRollupMatchesLegacy(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 	for _, filter := range []UsageFilter{
@@ -190,6 +195,7 @@ func TestUsageSessionCountsRollupMatchesLegacy(t *testing.T) {
 }
 
 func TestUsageMatchingSessionCountRollupMatchesLegacy(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "relaxed", "project", func(session *Session) {
 		session.Agent = "copilot"
@@ -210,6 +216,7 @@ func TestUsageMatchingSessionCountRollupMatchesLegacy(t *testing.T) {
 }
 
 func TestUsageMatchingSessionCountRollupPreservesUndatedActivity(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "undated", "project")
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{
@@ -237,6 +244,7 @@ func TestUsageMatchingSessionCountRollupPreservesUndatedActivity(t *testing.T) {
 }
 
 func TestUsageMatchingSessionCountRollupCountsDuplicateActivityOwners(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"first", "second"} {
 		insertSession(t, database, id, "project", func(session *Session) {
@@ -261,6 +269,7 @@ func TestUsageMatchingSessionCountRollupCountsDuplicateActivityOwners(t *testing
 }
 
 func TestUsageMatchingSessionCountRollupCountsUsageEventSessions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"first-event", "second-event"} {
 		insertSession(t, database, id, "project", func(session *Session) {
@@ -284,6 +293,7 @@ func TestUsageMatchingSessionCountRollupCountsUsageEventSessions(t *testing.T) {
 }
 
 func TestDailyUsageFactsDoesNotDeduplicateSourceUUIDWithoutAgent(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "blank-agent", "project", func(session *Session) {
 		session.Agent = ""
@@ -307,6 +317,7 @@ func TestDailyUsageFactsDoesNotDeduplicateSourceUUIDWithoutAgent(t *testing.T) {
 }
 
 func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	seedLiveWriteSession(t, database, "reported", "project", "2024-06-10T09:00:00Z", 0, 10)
 	_, err := database.getWriter().Exec(t.Context(), `UPDATE sessions SET user_message_count = 55296 WHERE id = 'reported'`)
@@ -338,6 +349,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 }
 
 func TestUsageWindowMemoSeparatesCursorPreparation(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "reported", "project", "2026-08-10T09:00:00Z", 0, 10)
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{OccurredAt: "2026-08-10T09:00:00Z", Model: "cursor-model", InputTokens: 7, DedupKey: "cursor"}}))
@@ -355,6 +367,7 @@ func TestUsageWindowMemoSeparatesCursorPreparation(t *testing.T) {
 }
 
 func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
 	want := getDailyUsageLegacyForRollupTest(t, database, filter)
@@ -382,6 +395,7 @@ func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
 }
 
 func TestUsageWindowMemoSharesConcurrentSides(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
 	wants := make(map[string]DailyUsageResult)
@@ -432,6 +446,7 @@ func TestUsageWindowMemoSharesConcurrentSides(t *testing.T) {
 }
 
 func TestUsageWindowMemoRecapturesAfterGenerationRetirement(t *testing.T) {
+	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
 	want := getDailyUsageLegacyForRollupTest(t, database, filter)

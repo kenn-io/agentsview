@@ -298,6 +298,7 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 // dedup across multi-run sessions) and one call per anchor (no dedup to
 // exercise, each call trivially batches a single probe).
 func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	wantUnits := seedUnitRangeCorpus(t, d)
 
@@ -344,6 +345,7 @@ func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 // and must still return exactly the reducer's extents, identical to the
 // sparse per-anchor derivation.
 func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitRangeCorpus(t, d)
 	units, _ := scanUnits(t, d, "", true)
@@ -425,6 +427,7 @@ func TestDeriveUnitRangesLocalAnchors(t *testing.T) {
 // TestDeriveUnitRangesEmptyAnchors asserts an empty anchor list returns an
 // empty result without backend calls.
 func TestDeriveUnitRangesEmptyAnchors(t *testing.T) {
+	t.Parallel()
 	got, err := DeriveUnitRanges(
 		t.Context(), noQueryUnitQuerier{}, nil,
 	)
@@ -442,6 +445,7 @@ func TestDeriveUnitRangesEmptyAnchors(t *testing.T) {
 // representative resolves the run and its extent is handed to every anchor
 // it covers with no second round.
 func TestDeriveUnitRangesBatchesRunAnchors(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// Comfortably past the gate in one session, with the run extending on
 	// both sides of the anchored ordinals.
@@ -486,6 +490,7 @@ func TestDeriveUnitRangesBatchesRunAnchors(t *testing.T) {
 // cannot cover the anchors past the flip: they must resolve in exactly one
 // second RunExtents round, with correct per-run extents.
 func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-flip2", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
 	insertMessages(t, d,
@@ -531,6 +536,7 @@ func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
 // system rows at 3-4 and 8-9 sitting between the user boundaries do not
 // widen the range past the first/last member.
 func TestDeriveUnitRangesNonMemberSpan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-span", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
 	insertMessages(t, d,
@@ -563,6 +569,7 @@ func TestDeriveUnitRangesNonMemberSpan(t *testing.T) {
 // SQLite first-code-point guard's COALESCE path: unicode(”) is NULL, and an
 // empty user row is still an embeddable boundary.
 func TestNearestUserBoundariesSentinels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-b", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
 	insertMessages(t, d,
@@ -611,6 +618,7 @@ func TestNearestUserBoundariesSentinels(t *testing.T) {
 // session's base, so a single misattributed slot fails the assertion for
 // that specific session.
 func TestUnitBoundsQuerierChunkingAlignment(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// >1 chunk boundary crossed for both methods (unitExtentChunk is the
@@ -674,6 +682,7 @@ func TestUnitBoundsQuerierChunkingAlignment(t *testing.T) {
 // context when a probe's anchor row does not qualify (here: the session does
 // not exist), instead of silently returning a zero range.
 func TestRunExtentsAnchorRowMissingErrors(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.RunExtents(t.Context(), []ExtentProbe{{
 		SessionID: "no-such-session", Ordinal: 3,

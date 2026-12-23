@@ -626,7 +626,7 @@ func buildGrokAgentHostMessages(
 			content, summary := grokAgentHostUserContent(root.Get("content"))
 			if summary {
 				segment++
-				add(grokCompactBoundary(content, last), id)
+				add(compactBoundary(content, last), id)
 				continue
 			}
 			if content == "" {

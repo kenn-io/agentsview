@@ -57,6 +57,7 @@ func tauBaseEntries() []string {
 }
 
 func TestTauParsesActiveLeafAndCanonicalFields(t *testing.T) {
+	t.Parallel()
 	lines := tauBaseEntries()
 	lines = append(lines,
 		`{"id":"old","parent_id":"u1","type":"message","timestamp":1700000004,"message":{"role":"assistant","content":"abandoned","usage":{"input":99,"output":99}}}`,
@@ -205,6 +206,7 @@ func TestTauSelectedAncestryErrors(t *testing.T) {
 }
 
 func TestTauMapsCompactionThinkingErrorsAndUsage(t *testing.T) {
+	t.Parallel()
 	result := parseTauTestSource(t, "usage.jsonl", tauLines(
 		`{"id":"info","type":"session_info","cwd":"/tmp/p"}`,
 		`{"id":"u","type":"message","message":{"role":"user","content":"request"}}`,
@@ -278,6 +280,7 @@ func TestTauLineSizeLimit(t *testing.T) {
 }
 
 func TestTauNonTauContentSkips(t *testing.T) {
+	t.Parallel()
 	root, path := writeTauTestSource(t, "pi.jsonl", `{"type":"session","id":"pi"}`+"\n")
 	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -290,6 +293,7 @@ func TestTauNonTauContentSkips(t *testing.T) {
 }
 
 func TestTauDefaultIdentityAndCapabilities(t *testing.T) {
+	t.Parallel()
 	root, path := writeTauTestSource(t, "default.jsonl", `{"type":"session_info"}`+"\n")
 	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -313,6 +317,7 @@ func TestTauDefaultIdentityAndCapabilities(t *testing.T) {
 }
 
 func TestTauCancellation(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cancel.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(`{"type":"session_info"}`), 0o644))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -323,6 +328,7 @@ func TestTauCancellation(t *testing.T) {
 }
 
 func TestTauSessionInfoCreatedAtUsesFractionalSeconds(t *testing.T) {
+	t.Parallel()
 	result := parseTauTestSource(t, "fractional.jsonl", `{"id":"info","type":"session_info","created_at":1700000000.125}`+"\n")
 	assert.Equal(t, time.Unix(1700000000, 125000000).UTC(), result.Session.StartedAt)
 }
@@ -360,6 +366,7 @@ func TestTauStartedAtFallbacks(t *testing.T) {
 }
 
 func TestTauUsageJSONIsStable(t *testing.T) {
+	t.Parallel()
 	result := parseTauTestSource(t, "tokens.jsonl", tauLines(
 		`{"type":"session_info"}`,
 		`{"id":"u","type":"message","message":{"role":"assistant","content":"ok","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}}`,

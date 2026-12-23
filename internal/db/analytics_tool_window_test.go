@@ -10,6 +10,7 @@ import (
 // Tool and skill analytics keep a session when it started in the window or
 // holds a message that is in the window or has no readable timestamp.
 func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, s := range []struct{ id, startedAt string }{
 		{"started-in", "2024-06-10T09:00:00Z"},

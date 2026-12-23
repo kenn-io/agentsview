@@ -41,7 +41,19 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
     Code**, and **Factory Droid**, and reads **DeepSeek Harness** formats
     through version 3.
 
-    Command Code forks count only usage produced after the fork.
+    A reply that a Command Code or Pi fork copied from its original counts
+    toward the original session and its project; the fork counts only its own
+    replies. Moving the original to Trash removes the copied replies' spend from
+    Usage, even if you keep its forks; restoring it brings the spend back.
+
+    If a Pi fork's original is readable but outside the configured Pi folders,
+    the copied replies aren't counted until you add that folder. If AgentsView
+    can't read the original when it first reads the fork, the copied replies
+    keep their usage in the fork, and ordinary syncs don't change that after the
+    original arrives. If the original's file is gone when a full resync rereads
+    the fork, they count in the fork too, even while AgentsView still holds the
+    original. Command Code forks never count copied usage, but a reply without a
+    timestamp counts as the fork's own.
 
     What you see depends on what each agent records. AgentsView uses recorded
     costs when available; otherwise it estimates cost from usable token counts

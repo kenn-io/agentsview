@@ -13,6 +13,7 @@ import (
 // Opening an archive that kept pricing metadata as model_pricing rows moves
 // each value to pricing_meta and leaves only model prices behind.
 func TestOpenMovesPricingMetaOutOfModelPricing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(ctx, path)

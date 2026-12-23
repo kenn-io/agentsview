@@ -11,6 +11,7 @@ export interface DbContentMatch {
   context_before?: DbMessage[];
   /** @nullable */
   display_name: string | null;
+  file_path?: string;
   is_sidechain?: boolean;
   is_system?: boolean;
   /** Where the match occurred: message, thinking, tool_input, or tool_result. */
@@ -24,6 +25,7 @@ export interface DbContentMatch {
    * @maxItems 2
    */
   ordinal_range: number[];
+  outcome?: string;
   parent_session_id?: string;
   project: string;
   relationship?: string;

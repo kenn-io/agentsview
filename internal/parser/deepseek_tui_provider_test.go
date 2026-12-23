@@ -12,6 +12,7 @@ import (
 )
 
 func TestDeepSeekTUIProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "session_123.json")
 	writeSourceFile(t, sourcePath, deepSeekTUIProviderFixture())
@@ -56,6 +57,7 @@ func TestDeepSeekTUIProviderSourceMethods(t *testing.T) {
 }
 
 func TestDeepSeekTUIProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	targetPath := filepath.Join(targetDir, "session_123.json")
@@ -93,6 +95,7 @@ func TestDeepSeekTUIProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T
 }
 
 func TestDeepSeekTUIProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "session_123.json")
 	content := deepSeekTUIProviderFixture()

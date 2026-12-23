@@ -274,7 +274,7 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	}
 	for _, msg := range m.appended {
 		msgIndex++
-		if msg.IsSystem || msg.SourceSubtype == string(parser.SourceSubtypeToolResult) {
+		if msg.IsSystem || msg.SourceSubtype == parser.SourceSubtypeToolResult || msg.SourceSubtype == parser.SourceSubtypeLocalCommand {
 			continue
 		}
 		lastRole, lastContent = msg.Role, msg.Content

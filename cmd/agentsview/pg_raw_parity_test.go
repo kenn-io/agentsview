@@ -114,6 +114,7 @@ raw_tenant = "tenant-b"
 }
 
 func TestWriteRawParityReportFormats(t *testing.T) {
+	t.Parallel()
 	report := postgres.RawParityReport{
 		Scope: postgres.RawParityScope{
 			Machine:  "laptop-a",

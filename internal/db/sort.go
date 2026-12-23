@@ -340,6 +340,9 @@ func typedCursorValue(value string, kind valueKind) (any, error) {
 }
 
 func tsValue(s *Session, _ SessionFilter) (string, bool) {
+	if s.activityAt != "" {
+		return s.activityAt, true
+	}
 	v := s.CreatedAt
 	if s.StartedAt != nil && *s.StartedAt != "" {
 		v = *s.StartedAt
@@ -364,11 +367,11 @@ func intValue(get func(*Session) int) func(*Session, SessionFilter) (string, boo
 }
 
 func recentExpr(b *QueryBuilder, _ SessionFilter) string {
-	return b.activityExpr("")
+	return b.dialect.instant(b.dialect.lastActivity())
 }
 
 func startedExpr(b *QueryBuilder, _ SessionFilter) string {
-	return "COALESCE(" + b.dialect.timestampExpr("started_at") + ", created_at)"
+	return b.dialect.instant("COALESCE(" + b.dialect.timestampExpr("started_at") + ", created_at)")
 }
 
 func plainExpr(col string) func(*QueryBuilder, SessionFilter) string {
@@ -491,6 +494,14 @@ func NormalizeSessionLimit(limit int) int {
 		return DefaultSessionLimit
 	}
 	return limit
+}
+
+// SessionPageColumns keeps the cursor time in the same snapshot as the sort.
+func (d QueryDialect) SessionPageColumns(columns string, rs []ResolvedSort) (string, bool) {
+	if slices.ContainsFunc(rs, func(r ResolvedSort) bool { return r.Sort.key == "recent" }) {
+		return columns + ", " + d.lastActivity(), true
+	}
+	return columns, false
 }
 
 // BuildSessionPage trims the extra row and encodes the next page's cursor.
