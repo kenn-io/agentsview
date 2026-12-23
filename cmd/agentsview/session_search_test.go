@@ -916,6 +916,24 @@ func TestSessionSearchRebuilding(t *testing.T) {
 	assert.Contains(t, stderr.String(), "hint: try again when it finishes\n")
 }
 
+func TestSessionSearchEmbeddingsUnavailable(t *testing.T) {
+	newAgentDataDir(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"` + db.ErrSemanticTransient.Error() + `: dial tcp: connection refused"}`))
+	}))
+	t.Cleanup(ts.Close)
+	for _, mode := range []string{"--semantic", "--hybrid"} {
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", mode, "--server", ts.URL}, &stdout, &stderr)
+		require.Error(t, err)
+		assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
+		assert.Contains(t, stderr.String(), db.ErrSemanticTransient.Error()+"\n")
+		assert.Contains(t, stderr.String(), "hint: check the embeddings server or use --fts for keyword search\n")
+	}
+}
+
 func TestSessionSearchRemoteFTSHints(t *testing.T) {
 	newAgentDataDir(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")
