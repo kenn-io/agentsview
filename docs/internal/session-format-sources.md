@@ -3066,7 +3066,9 @@ attribution and the tool metadata for navigation. The
 [v2 subagent tool](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/tool/plugin/subagent.ts#L176-L222)
 reports `metadata.sessionID`.
 A fork's copied call links to no subagent: v1 metadata names the real parent in
-`metadata.parentSessionId`, and for v2 the child's `parent_id` decides.
+`metadata.parentSessionId`, and for v2 the child's `parent_id` decides. Before
+[v1.14.51](https://github.com/anomalyco/opencode/blob/v1.14.51/packages/opencode/src/tool/task.ts#L171),
+v1 omits that field, so the copied call still links to the subagent.
 
 **Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
 mark text the program wrote with
