@@ -459,7 +459,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 }
 
 // contentScope filters sessions to those f selects. Candidates found by lookup
-// have passed that filter.
+// have passed that filter, and repeating it in every branch slows the search.
 func contentScope(f db.ContentSearchFilter, lookup string) (string, []any) {
 	if lookup != "" {
 		return "id IN " + candidateSessions, nil
@@ -765,15 +765,8 @@ func (s *Store) collectContentMatchesPass(
 		filtered = append(filtered, m)
 	}
 	all = filtered
-	if f.Cursor > 0 {
-		if f.Cursor >= len(all) {
-			return nil, nil
-		}
-		all = all[f.Cursor:]
-	}
-	if len(all) > f.Limit+1 {
-		all = all[:f.Limit+1]
-	}
+	all = all[min(f.Cursor, len(all)):]
+	all = all[:min(f.Limit+1, len(all))]
 	out := make([]db.ContentMatch, len(all))
 	for i, candidate := range all {
 		out[i] = candidate.match

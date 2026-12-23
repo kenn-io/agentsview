@@ -97,8 +97,11 @@ func newestMatches[T any](
 	// cursor so large that want overflows is left to the scan.
 	first, want := f, f.Cursor+f.Limit+1
 	first.Cursor, first.Limit = 0, want-1
+	// A swapped join would hold the matched text in memory.
+	settings := chdriver.Settings{"query_plan_join_swap_table": "false"}
+	scan := chdriver.Context(ctx, chdriver.WithSettings(settings))
 	if unbuilt > 0 || want < 0 {
-		return search(ctx, f, "", scanned)
+		return search(scan, f, "", scanned)
 	}
 	var matches []T
 	for held := len(words.Terms) + 1; held > 0 && len(matches) < want; held-- {
@@ -110,7 +113,7 @@ func newestMatches[T any](
 			continue
 		}
 		if lookup == "" {
-			return search(ctx, f, "", scanned)
+			return search(scan, f, "", scanned)
 		}
 		ids, rows, err := s.contentCandidates(ctx, first.Sources, scopeWhere, scopeArgs, lookup)
 		if err != nil {
@@ -120,9 +123,8 @@ func newestMatches[T any](
 		// reads the listed sessions by primary key.
 		const listed = `'session_id IN ` + candidateSessions + `'`
 		filters := chdriver.WithSettings(chdriver.Settings{
-			"additional_table_filters": "{'messages':" + listed + ",'tool_calls':" + listed + ",'tool_result_events':" + listed + "}",
-			// A swapped join would hold the matched text in memory.
-			"query_plan_join_swap_table": "false",
+			"additional_table_filters":   "{'messages':" + listed + ",'tool_calls':" + listed + ",'tool_result_events':" + listed + "}",
+			"query_plan_join_swap_table": settings["query_plan_join_swap_table"],
 		})
 		// Search the fewest newest sessions whose candidate rows could fill
 		// the page, and widen while too few of those rows match.

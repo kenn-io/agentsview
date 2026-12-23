@@ -1056,14 +1056,21 @@ func addSkipIndexes(ctx context.Context, conn *sql.DB, t tableSpec, existing map
 	return nil
 }
 
+// lacksTextIndexSQL tells whether the server is older than its text indexes.
+const lacksTextIndexSQL = `SELECT arrayMap(n -> toUInt32(n), arraySlice(splitByChar('.', version()), 1, 2)) < [26, 2]`
+
 // execIndexDDL runs a statement that can declare an index, and names the
-// server version that text indexes need when the server rejects one.
+// server version that text indexes need when an older server rejects one.
 func execIndexDDL(ctx context.Context, conn *sql.DB, query string) error {
 	_, err := conn.ExecContext(ctx, query)
-	if _, rejected := errors.AsType[*chdriver.Exception](err); rejected && strings.Contains(query, " TYPE text(") {
-		return fmt.Errorf("%w (content search needs ClickHouse 26.2 or later)", err)
+	if _, rejected := errors.AsType[*chdriver.Exception](err); !rejected || !strings.Contains(query, " TYPE text(") {
+		return err
 	}
-	return err
+	var old uint8
+	if versionErr := conn.QueryRowContext(ctx, lacksTextIndexSQL).Scan(&old); versionErr != nil || old == 0 {
+		return err
+	}
+	return fmt.Errorf("%w (content search needs ClickHouse 26.2 or later)", err)
 }
 
 // retiredSkipIndexes lists skipping indexes that an older release created
