@@ -1818,6 +1818,24 @@ describe("MessagesStore", () => {
       expect(messages.loadedRevision).toBe("r3");
     });
 
+    it("recovers the latest page after a failed refill", async () => {
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 5_000));
+      vi.mocked(api.getMessages).mockResolvedValueOnce(page(range(4000, 5000).reverse(), "r1"));
+      await messages.loadSession("s1");
+
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 4_001));
+      vi.mocked(api.getMessages)
+        .mockResolvedValueOnce(page([4000], "r2"))
+        .mockRejectedValueOnce(new Error("refill failed"))
+        .mockResolvedValueOnce(page([4000], "r2"))
+        .mockResolvedValueOnce(page(range(3001, 4001).reverse(), "r2"));
+      await messages.reload();
+      await messages.reload();
+
+      expect(messages.messages).toHaveLength(1000);
+      expect(messages.messages[0]!.ordinal).toBe(3001);
+    });
+
     it("refills the latest page when a rewrite leaves one visible row", async () => {
       vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 5_000));
       vi.mocked(api.getMessages).mockResolvedValueOnce(page(range(4000, 5000).reverse(), "r1"));

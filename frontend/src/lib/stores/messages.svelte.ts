@@ -540,9 +540,10 @@ export class MessagesStore {
     return true;
   }
 
-  /** Refresh from `from` onward and say whether rows landed, none came back, or a later load overtook this one. */
+  /** Keep the current window until a shorter partial page can be refilled. */
   private async loadFrom(id: string, from: number, signal: AbortSignal): Promise<WindowRefresh> {
     const ticket = ++this.loadTicket;
+    const held = this.messages.length;
     const page = await this.fetchPages(id, {
       from,
       limit: MESSAGE_PAGE_SIZE,
@@ -550,7 +551,7 @@ export class MessagesStore {
       signal,
     });
     if (this.sessionId !== id) return "superseded";
-    if (page.messages.length === 0) return "empty";
+    if (page.messages.length === 0 || (from > 0 && page.messages.length < held)) return "empty";
     return this.acceptWindow(page, from, ticket) ? "landed" : "superseded";
   }
 
@@ -873,11 +874,7 @@ export class MessagesStore {
         const newest = this.messages.at(-1)!;
         if (refreshed === "superseded") {
           landed = false;
-        } else if (
-          refreshed === "empty" ||
-          (this.hasOlder && this.messages.length < held) ||
-          (newCount > held && newest.ordinal < newCount - 1)
-        ) {
+        } else if (refreshed === "empty" || (newCount > held && newest.ordinal < newCount - 1)) {
           landed = await this.fullReload(id, signal, newCount);
         } else {
           this.messageCount = newest.ordinal + 1;
