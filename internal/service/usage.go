@@ -204,20 +204,20 @@ func (e *UsageInputError) Error() string { return e.Msg }
 // BuildUsageFilter validates a UsageRequest and maps it to a
 // db.UsageFilter. It is the single source of truth for usage filter
 // validation, shared by the usage summary seam method and the server's
-// comparison/top-sessions handlers. Date defaulting matches the
-// server's analytics range (last 30 days through today, UTC) unless
-// NoDefaultRange is set.
+// comparison/top-sessions handlers. Unless NoDefaultRange is set,
+// dates default to the last 30 days through today in the report's timezone.
 func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
 	tz := req.Timezone
 	if tz == "" {
 		tz = "UTC"
 	}
-	if _, err := time.LoadLocation(tz); err != nil {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
 		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 	}
 	from, to := req.From, req.To
 	if !req.NoDefaultRange {
-		from, to = defaultUsageDateRange(req.From, req.To)
+		from, to = defaultUsageDateRange(req.From, req.To, loc)
 	}
 	if (from != "" && !timeutil.IsValidDate(from)) ||
 		(to != "" && !timeutil.IsValidDate(to)) {
@@ -278,11 +278,8 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 	}, nil
 }
 
-// defaultUsageDateRange fills an empty from/to with the last 30 days
-// through today (UTC). It mirrors the server's defaultDateRange so the
-// seam and the analytics handlers default identically.
-func defaultUsageDateRange(from, to string) (string, string) {
-	now := time.Now().UTC()
+func defaultUsageDateRange(from, to string, loc *time.Location) (string, string) {
+	now := time.Now().In(loc)
 	if to == "" {
 		to = now.Format("2006-01-02")
 	}

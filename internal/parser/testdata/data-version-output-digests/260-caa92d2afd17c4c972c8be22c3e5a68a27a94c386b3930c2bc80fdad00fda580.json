@@ -1,7 +1,7 @@
 {
   "version": 260,
   "bump": true,
-  "digest": "410bb6452fa4172a7b69d67073d25475bb5420a155d2a768340c6808b02b767d",
+  "digest": "caa92d2afd17c4c972c8be22c3e5a68a27a94c386b3930c2bc80fdad00fda580",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -199,6 +199,7 @@
     "kimi": {
       "abc123/compact/wire.jsonl": "2b9fddf342d51edfcda0bf33dc1e261e7d9af33a1f78f3d1b844e1bca636ecf8",
       "abc123/steer/wire.jsonl": "8fb0a98532d2b8488d1c4d1e54957d68e03b451c0ed7cd4706a12b8a9d074949",
+      "abc123/usage/wire.jsonl": "c78a3ddc12eba65134f130ff500f7ce2291fc8b5f467d295f098b9d0d2686800",
       "abc123/uuid-1/wire.jsonl": "8f9ffa408cd55b18d49c305cc015668d83740512da5a30e41f46a398c6823a5b"
     },
     "kimi-work": {

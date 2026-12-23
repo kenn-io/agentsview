@@ -134,6 +134,16 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, commandRecoveryHint(sessionSync), "--host")
 
+	sourceSync, _, err := root.Find([]string{"source", "sync"})
+	require.NoError(t, err)
+	failure := errors.New("sync failed")
+	var diagnostic *cliDiagnosticError
+	require.ErrorAs(t, contextualizeCLIError(sourceSync, failure, false), &diagnostic)
+	assert.NotContains(t, diagnostic.hint, "[[remote_hosts]]")
+	require.NoError(t, sourceSync.ParseFlags([]string{"--host", "devbox"}))
+	require.ErrorAs(t, contextualizeCLIError(sourceSync, failure, false), &diagnostic)
+	assert.Contains(t, diagnostic.hint, "[[remote_hosts]]")
+
 	for _, tc := range []struct {
 		name   string
 		path   []string
@@ -144,7 +154,6 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 		{name: "clickhouse", path: []string{"replica", "clickhouse", "status"}, want: "AGENTSVIEW_CLICKHOUSE_URL"},
 		{name: "raw sync", path: []string{"source", "raw", "status"}, want: "AGENTSVIEW_RAW_SYNC_URL"},
 		{name: "raw cleanup", path: []string{"source", "raw", "clean-uploads"}, want: "AGENTSVIEW_PG_URL", reject: "AGENTSVIEW_RAW_SYNC_URL"},
-		{name: "source sync", path: []string{"source", "sync"}, want: "[[remote_hosts]]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, _, err := root.Find(tc.path)
