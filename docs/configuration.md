@@ -154,7 +154,9 @@ Keep these limits in mind when you use the narrower policies:
     boundaries. The semantic search mirror keeps previously embedded text until
     the next embedding pass refreshes it. With `[vector.embed] run_after_sync`
     enabled (the default), that pass starts right after the rebuild; otherwise
-    let the scheduled pass run before you push vectors to PostgreSQL.
+    let the scheduled pass run before you push vectors to PostgreSQL. A rebuild
+    also copies saved insights and Friction Log digests unchanged, so ones made
+    under `"full"` can still quote tool input or output.
 - **What `"usage"` disables.** `"usage"` supports usage reports such as
     `agentsview report usage daily`, while session search, transcript viewing,
     tool analytics, and content-derived quality metrics require a fuller
