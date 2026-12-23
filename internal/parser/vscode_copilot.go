@@ -39,14 +39,15 @@ func (m jsonMillis) Time() time.Time {
 
 // vscodeCopilotRequest is one turn (user prompt + response).
 type vscodeCopilotRequest struct {
-	RequestID string               `json:"requestId"`
-	Message   vscodeCopilotMessage `json:"message"`
-	Response  []jsontext.Value     `json:"response"`
-	Agent     *vscodeCopilotAgent  `json:"agent,omitempty"`
-	ModelID   string               `json:"modelId"`
-	Timestamp jsonMillis           `json:"timestamp"`
-	Result    *vscodeCopilotResult `json:"result,omitempty"`
-	FollowUps []jsontext.Value     `json:"followups,omitempty"`
+	IsSystemInitiated bool                 `json:"isSystemInitiated"`
+	RequestID         string               `json:"requestId"`
+	Message           vscodeCopilotMessage `json:"message"`
+	Response          []jsontext.Value     `json:"response"`
+	Agent             *vscodeCopilotAgent  `json:"agent,omitempty"`
+	ModelID           string               `json:"modelId"`
+	Timestamp         jsonMillis           `json:"timestamp"`
+	Result            *vscodeCopilotResult `json:"result,omitempty"`
+	FollowUps         []jsontext.Value     `json:"followups,omitempty"`
 }
 
 // vscodeCopilotMessage is the user prompt.
@@ -213,7 +214,7 @@ func parseVSCodeCopilotData(
 		// User message
 		text := strings.TrimSpace(req.Message.Text)
 		if text != "" {
-			if firstMessage == "" {
+			if !req.IsSystemInitiated && firstMessage == "" {
 				firstMessage = truncate(
 					strings.ReplaceAll(text, "\n", " "), 300,
 				)
@@ -221,6 +222,7 @@ func parseVSCodeCopilotData(
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
+				IsSystem:      req.IsSystemInitiated,
 				SourceUUID:    userUUID,
 				Content:       text,
 				Timestamp:     req.Timestamp.Time(),
@@ -302,7 +304,7 @@ func parseVSCodeCopilotData(
 
 	userCount := 0
 	for _, m := range messages {
-		if m.Role == RoleUser && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
 			userCount++
 		}
 	}
