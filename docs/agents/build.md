@@ -194,8 +194,8 @@ built into `./custom-gcl`, the same binary that carries the kit analyzers.
 
 - `.custom-gcl.yml` pins the NilAway and kit plugin versions.
   `make nilaway-golangci-build` builds `./custom-gcl` with
-  [fastgcl](https://github.com/kenn-io/fastgcl), and rebuilds it when that file
-  or the `Makefile` is newer than the binary.
+  [fastgcl](https://github.com/kenn-io/fastgcl), and rebuilds it when that
+  file or the `Makefile` is newer than the binary.
 - `FASTGCL_VERSION` in the `Makefile` pins fastgcl. Each release supports one
   golangci-lint version, so change it together with `version` in
   `.custom-gcl.yml`.
