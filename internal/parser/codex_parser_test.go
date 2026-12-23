@@ -2585,6 +2585,38 @@ func TestParseCodexSessionFrom_SubagentReplaySpansOffset(t *testing.T) {
 	assert.Equal(t, 500, newMsgs[1].OutputTokens)
 }
 
+func TestCodexDirectSkill(t *testing.T) {
+	read := func(id string) string {
+		return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "cat /skills/deploy-it/SKILL.md"}, tsEarlyS5)
+	}
+	prompt := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "$deploy-it please", tsEarlyS1),
+	)
+	expansion := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<skill>\n<name>deploy-it</name>\n<path>/skills/deploy-it/SKILL.md</path>\nInstructions</skill>", tsEarlyS1))
+	content := prompt + expansion + testjsonl.JoinJSONL(
+		read("first"),
+		testjsonl.CodexMsgJSON("user", "Check again", tsEarlyS5),
+		read("second"),
+	)
+	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "$deploy-it please", msgs[0].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "deploy-it", msgs[3].ToolCalls[0].SkillName)
+
+	path := createTestFile(t, "tail.jsonl", content)
+	for _, prefix := range []string{prompt, prompt + expansion} {
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	}
+}
+
 func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(

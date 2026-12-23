@@ -105,6 +105,8 @@ type codexSessionBuilder struct {
 	agentWaitCalls              map[string]string
 	pendingAgentEvents          map[string][]codexPendingEvent
 	unattachedTokenUsage        bool
+	skillNeedsPrompt            bool
+	promptIndex                 int // One-based index in this parse; zero if the prompt precedes the offset.
 	committedUsageTarget        *int
 	committedReasoningTarget    *int
 	committedUsageExact         bool
@@ -611,12 +613,20 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	}
 
 	var images promptImages
+	var skills []SkillInvocation
 	if msgRole == RoleUser {
 		images = codexPromptImages(payload)
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
-		content = preprocessCodexUserTextBlocks(textBlocks, !b.firstUserSeen)
+		content, skills = preprocessCodexUserTextBlocks(textBlocks, !b.firstUserSeen)
+		if len(skills) != 0 && content == "" && images.empty() {
+			// Codex normally sends expansions just after the visible prompt.
+			if prompt := b.skillPrompt(); prompt != nil {
+				prompt.DirectSkills = append(prompt.DirectSkills, skills...)
+			}
+			return
+		}
 	}
 	if strings.TrimSpace(content) == "" {
 		if images.empty() {
@@ -656,6 +666,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 				return
 			}
 			b.observeFirstMessage(content)
+			msg.DirectSkills = skills
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
@@ -670,6 +681,9 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+	if msgRole == RoleUser && !msg.IsSystem {
+		b.promptIndex = len(b.sink.Messages())
+	}
 	if shellRecord != "" {
 		output := attachedText(msg, shellRecord)
 		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
@@ -710,6 +724,7 @@ func (b *codexSessionBuilder) handleAgentMessage(
 		msg.SourceSubtype = SourceSubtypeHarnessMessage
 	}
 	b.sink.AppendMessage(msg)
+	b.promptIndex = len(b.sink.Messages())
 }
 
 var codexControlWrappers = []string{
@@ -1187,6 +1202,17 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		return
 	}
 	skillName := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
+	if skillName != "" {
+		// A read of the expanded skill isn't a second invocation.
+		if prompt := b.skillPrompt(); prompt != nil {
+			for _, skill := range prompt.DirectSkills {
+				if skill.SkillName == skillName {
+					skillName = ""
+					break
+				}
+			}
+		}
+	}
 	waitAgentIDs := []string(nil)
 	outputName := name
 	if isCodexWaitAgentCall(name) && callID != "" {
@@ -2304,22 +2330,39 @@ func codexAgentPathLeaf(agentPath string) string {
 	return trimmed
 }
 
+// A tail parse can't update or inspect a prompt already in the archive.
+func (b *codexSessionBuilder) skillPrompt() *ParsedMessage {
+	if b.promptIndex != 0 {
+		return &b.sink.Messages()[b.promptIndex-1]
+	}
+	b.skillNeedsPrompt = b.incremental && b.firstUserSeen
+	return nil
+}
+
+var codexSkillHeader = regexp.MustCompile(`^<skill>\s*<name>([^<]+)</name>\s*<path>[^<]+</path>`)
+
 // preprocessCodexUserTextBlocks removes recognized injected context from each
 // block before display and prompt classification. Plugin
 // discovery remains initial-only so later user quotations are preserved.
-func preprocessCodexUserTextBlocks(texts []string, initial bool) string {
+func preprocessCodexUserTextBlocks(texts []string, initial bool) (string, []SkillInvocation) {
+	var skills []SkillInvocation
 	if initial && len(texts) > 0 {
 		texts[0] = stripCodexRecommendedPlugins(texts[0])
 	}
 	kept := texts[:0]
 	for _, text := range texts {
 		text = stripCodexSystemPrefix(text)
+		if match := codexSkillHeader.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
+			if name := validSkillName(strings.TrimSpace(match[1])); name != "" {
+				skills = append(skills, SkillInvocation{SkillName: name})
+			}
+		}
 		if strings.TrimSpace(text) == "" || isCodexSystemMessage(text) {
 			continue
 		}
 		kept = append(kept, text)
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(kept, "\n"), skills
 }
 
 // IsCodexExecSessionFile reports whether any session_meta
@@ -3510,6 +3553,10 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 			}
 			_, fallbackErr = b.processLine(ctx, line)
 			if fallbackErr != nil {
+				return
+			}
+			if b.skillNeedsPrompt {
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "skill after stored prompt")
 				return
 			}
 			if b.unattachedTokenUsage {
