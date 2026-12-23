@@ -597,8 +597,10 @@ without a Git checkout or access to the file:
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
-When a call has no timestamp, sorting and `--since` use the session’s end time,
-or its start time if the end is missing. The call’s time stays blank.
+Calls are listed newest first. Some agents don't record a time for each call.
+AgentsView sorts those calls, and applies `--since` to them, by when their
+session ended, or when it started if no end was recorded. Their time is blank
+in the output.
 
 Each call shows its archived diff with secrets redacted, plus an outcome:
 `errored` when the tool failed, was cancelled, or was denied, `content` when
