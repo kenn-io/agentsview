@@ -971,18 +971,11 @@ func decodeOmnigentItem(
 		if json.Unmarshal([]byte(data), &fc) != nil {
 			return
 		}
-		var rendering string
-		if fc.Name == "sys_os_shell" {
-			rendering = ToolUseRendering(fc.Name, fc.Arguments)
-		}
 		*messages = append(*messages, ParsedMessage{
-			Ordinal:       position,
-			Role:          RoleAssistant,
-			Content:       rendering,
-			ContentLength: len(rendering),
-			HasToolUse:    true,
+			Ordinal:    position,
+			Role:       RoleAssistant,
+			HasToolUse: true,
 			ToolCalls: []ParsedToolCall{{
-				Rendering: rendering,
 				ToolUseID: fc.CallID,
 				ToolName:  fc.Name,
 				Category:  NormalizeToolCategory(fc.Name),
