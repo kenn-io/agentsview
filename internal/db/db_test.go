@@ -10416,7 +10416,6 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		{"Read", `{"AbsolutePath":"b","Path":"p"}`, nil, "b"},
 		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
 		{"Read", `{"AbsolutePathURI":"file:///w/a%20b.go"}`, nil, "/w/a b.go"},
-		{"Read", `{"Path":"\"/w/a.go\""}`, `"/w/a.go"`, "/w/a.go"},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},

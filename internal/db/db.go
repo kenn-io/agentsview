@@ -5288,23 +5288,21 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	}
-	// Repair a populated path only when it still holds Antigravity's quoted input.
+	// Keep the exact repair set for both updates, excluding calls without a
+	// usable path.
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE read_path_repairs AS
 		WITH paths AS MATERIALIZED (
-			SELECT id, session_id, file_path, agentsview_read_path(input_json) AS path
+			SELECT id, session_id, agentsview_read_path(input_json) AS path
 			FROM tool_calls
-			WHERE category = 'Read' AND input_json IS NOT NULL
-			  AND (file_path IS NULL OR file_path = '' OR file_path LIKE '"%"')`+scope+`
-		), normalized AS (
-			SELECT id, session_id, file_path, path, CASE
-				WHEN substr(path,1,1) = '"' AND json_valid(path)
-					AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
-				THEN json_extract(path, '$') ELSE path END AS resolved
-			FROM paths
+			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
+			  AND input_json IS NOT NULL`+scope+`
 		)
-		SELECT id, session_id, resolved AS path FROM normalized
-		WHERE resolved <> '' AND (file_path IS NULL OR file_path = '' OR (file_path = path AND path <> resolved));
+		SELECT id, session_id, CASE
+			WHEN substr(path,1,1) = '"' AND json_valid(path)
+				AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
+			THEN json_extract(path, '$') ELSE path END AS path
+		FROM paths WHERE path <> '';
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
 		WHERE tool_calls.id = r.id`); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
