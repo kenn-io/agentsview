@@ -11,6 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAntigravityCLIReadPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "read.trajectory.json")
+	mustWrite(t, path, []byte(`{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","plannerResponse":{"toolCalls":[
+        {"id":"read","name":"read_file","argumentsJson":"{\"Path\":\"\\\"/w/a.go\\\"\"}"},
+        {"id":"view","name":"view_file","argumentsJson":"{\"AbsolutePathURI\":\"file:///w/a%20b.go\"}"}
+    ]}}]}`))
+	result, err := parseAntigravityCLITrajectory(path, nil)
+	require.NoError(t, err)
+	require.Len(t, result.messages, 1)
+	msg := result.messages[0]
+	require.Len(t, msg.ToolCalls, 2)
+	assert.Equal(t, "/w/a.go", msg.ToolCalls[0].FilePath)
+	assert.Equal(t, "/w/a b.go", msg.ToolCalls[1].FilePath)
+	assert.Equal(t, "[Read: a.go]\n[Read: a b.go]", msg.Content)
+}
+
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body
 // becomes a message.
 func TestDecodeAntigravityStepBodies(t *testing.T) {
@@ -63,7 +79,7 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 				Role: RoleAssistant, Content: "[Read: a.go]", DialogueText: new(""), HasToolUse: true,
 				ToolCalls: []ParsedToolCall{{
 					ToolUseID: "call_read", ToolName: "read_file", Category: "Read",
-					InputJSON: `{"Path":"/w/a.go"}`, Rendering: "[Read: a.go]",
+					InputJSON: `{"Path":"/w/a.go"}`, FilePath: "/w/a.go", Rendering: "[Read: a.go]",
 				}},
 			},
 		},

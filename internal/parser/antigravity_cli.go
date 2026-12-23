@@ -1935,13 +1935,21 @@ func parseTrajectoryTime(ts string) time.Time {
 	return time.Time{}
 }
 
-// Brain transcripts can encode a path as a JSON string inside a string.
-func agyUnquotePath(path string) (string, bool) {
+// Antigravity can encode a path as a JSON string inside a string.
+func agyUnquotePath(path string) string {
 	var decoded string
 	if strings.HasPrefix(path, `"`) && json.Unmarshal([]byte(path), &decoded) == nil {
-		return decoded, true
+		return decoded
 	}
-	return path, false
+	return path
+}
+
+func antigravityToolCall(id, name, input string) ParsedToolCall {
+	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
+	if call.Category == "Read" {
+		call.FilePath = agyUnquotePath(ResolveFilePathFromJSON(input))
+	}
+	return call
 }
 
 func agyToolDetail(name, inputJSON string) string {
@@ -1969,10 +1977,8 @@ func agyToolDetail(name, inputJSON string) string {
 	}
 	switch name {
 	case "view_file", "read_file":
-		if p := getString("AbsolutePathURI", "AbsolutePath", "path", "Path"); p != "" {
-			p, _ = agyUnquotePath(p)
-			p = strings.TrimPrefix(p, "file://")
-			return filepath.Base(p)
+		if p := agyUnquotePath(ResolveFilePathFromJSON(inputJSON)); p != "" {
+			return filepath.Base(strings.ReplaceAll(p, `\`, "/"))
 		}
 	case "write_to_file", "replace_file_content", "multi_replace_file_content":
 		if p := getString("TargetFile", "file_path", "path"); p != "" {
@@ -2155,17 +2161,9 @@ func parseAntigravityCLITrajectory(
 			var toolHeaders []string
 
 			for _, tc := range pr.ToolCalls {
-				cat := NormalizeToolCategory(tc.Name)
-				detail := agyToolDetail(tc.Name, tc.ArgumentsJSON)
-				header := formatToolHeader(cat, detail)
-				toolHeaders = append(toolHeaders, header)
-
-				toolCalls = append(toolCalls, ParsedToolCall{
-					ToolUseID: tc.ID,
-					ToolName:  tc.Name,
-					Category:  cat,
-					InputJSON: tc.ArgumentsJSON,
-				})
+				call := antigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
+				toolCalls = append(toolCalls, call)
+				toolHeaders = append(toolHeaders, formatToolHeader(call.Category, agyToolDetail(tc.Name, tc.ArgumentsJSON)))
 			}
 
 			content := pr.Response

@@ -324,12 +324,7 @@ func formatToolUseInput(name string, input gjson.Result) string {
 	case "ExitPlanMode":
 		return "[Exiting Plan Mode]"
 	case "Read":
-		// Claude Code uses "file_path"; Amp uses "path"
-		path := input.Get("file_path").Str
-		if path == "" {
-			path = input.Get("path").Str
-		}
-		return fmt.Sprintf("[Read: %s]", path)
+		return fmt.Sprintf("[Read: %s]", resolveFilePath(input))
 	case "Glob":
 		return formatGlob(input)
 	case "Grep":
@@ -551,31 +546,21 @@ func formatTask(input gjson.Result) string {
 
 // resolveFilePath prefers file paths over Gemini list_directory's dir_path.
 func resolveFilePath(input gjson.Result) string {
-	if p := input.Get("file_path").Str; p != "" {
-		return p
-	}
-	if p := input.Get("path").Str; p != "" {
-		return p
-	}
-	if p := input.Get("filePath").Str; p != "" {
-		return p
-	}
-	if p := input.Get("file").Str; p != "" {
-		return p
-	}
-	if p := input.Get("notebook_path").Str; p != "" {
-		return p
-	}
-	for _, key := range []string{"absolute_path", "AbsolutePath", "Path"} {
+	for _, key := range []string{"file_path", "path", "filePath", "file", "notebook_path", "absolute_path", "AbsolutePath", "Path"} {
 		if p := input.Get(key).Str; p != "" {
 			return p
+		}
+	}
+	if uri := input.Get("AbsolutePathURI").Str; uri != "" {
+		if path := FileURIPath(agyUnquotePath(uri)); path != "" {
+			return path
 		}
 	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, notebook_path, absolute_path, AbsolutePath, Path, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, absolute_path, AbsolutePath, Path, AbsolutePathURI, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""
@@ -808,7 +793,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 	kept := map[string]string{}
 	input.ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
-		case "file_path", "path", "notebook_path", "absolute_path", "AbsolutePath", "Path", "dir_path":
+		case "file_path", "path", "notebook_path", "absolute_path", "AbsolutePath", "Path", "AbsolutePathURI", "dir_path":
 			// Get used the first occurrence, including an empty value.
 			if _, seen := kept[key.Str]; !seen {
 				kept[key.Str] = value.Str

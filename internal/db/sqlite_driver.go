@@ -10,6 +10,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 
+	"go.kenn.io/agentsview/internal/parser"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -189,7 +190,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
-	return nil
+	return conn.RegisterFunc("agentsview_read_path", parser.ResolveFilePathFromJSON, true)
 }
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {

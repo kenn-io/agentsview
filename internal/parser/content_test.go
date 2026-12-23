@@ -17,6 +17,7 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 		{"filePath key", `{"filePath":"app.ts"}`, "app.ts"},
 		{"file key", `{"file":"new.go"}`, "new.go"},
 		{"notebook", `{"notebook_path":"notes.ipynb"}`, "notes.ipynb"},
+		{"file URI", `{"AbsolutePathURI":"file:///w/a%20b.go"}`, "/w/a b.go"},
 		{"iFlow", `{"absolute_path":"a","dir_path":"src"}`, "a"},
 		{"Antigravity view", `{"AbsolutePath":"a","dir_path":"src"}`, "a"},
 		{"Antigravity read", `{"Path":"a","dir_path":"src"}`, "a"},

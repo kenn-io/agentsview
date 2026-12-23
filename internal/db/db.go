@@ -5288,30 +5288,23 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	}
-	// Match parser.ResolveFilePathFromJSON. Keep the exact repair set for
-	// both updates, excluding calls without a usable path.
+	// Repair a populated path only when it still holds Antigravity's quoted input.
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE read_path_repairs AS
 		WITH paths AS MATERIALIZED (
-			SELECT id, session_id, (
-				SELECT value FROM json_each(input_json)
-				WHERE type = 'text' AND value <> ''
-				  AND key IN ('file_path','path','filePath','file','notebook_path','absolute_path','AbsolutePath','Path','dir_path')
-				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
-					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 WHEN 'notebook_path' THEN 5
-					WHEN 'absolute_path' THEN 6 WHEN 'AbsolutePath' THEN 7 WHEN 'Path' THEN 8 ELSE 9 END
-				LIMIT 1
-			) AS path
+			SELECT id, session_id, file_path, agentsview_read_path(input_json) AS path
 			FROM tool_calls
-			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
-			  AND input_json IS NOT NULL
-			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END`+scope+`
+			WHERE category = 'Read' AND input_json IS NOT NULL
+			  AND (file_path IS NULL OR file_path = '' OR file_path LIKE '"%"')`+scope+`
+		), normalized AS (
+			SELECT id, session_id, file_path, path, CASE
+				WHEN substr(path,1,1) = '"' AND json_valid(path)
+					AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
+				THEN json_extract(path, '$') ELSE path END AS resolved
+			FROM paths
 		)
-		SELECT id, session_id, CASE
-			WHEN substr(path,1,1) = '"' AND json_valid(path)
-				AND session_id IN (SELECT id FROM sessions WHERE agent IN ('antigravity','antigravity-cli'))
-			THEN json_extract(path, '$') ELSE path END AS path
-		FROM paths WHERE path IS NOT NULL;
+		SELECT id, session_id, resolved AS path FROM normalized
+		WHERE resolved <> '' AND (file_path IS NULL OR file_path = '' OR (file_path = path AND path <> resolved));
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
 		WHERE tool_calls.id = r.id`); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)

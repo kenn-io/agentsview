@@ -227,15 +227,7 @@ func antigravityBrainToolCalls(calls gjson.Result) []ParsedToolCall {
 		if name == "" {
 			continue
 		}
-		tc := ParsedToolCall{
-			ToolName:  name,
-			Category:  NormalizeToolCategory(name),
-			InputJSON: call.Get("args").Raw,
-		}
-		if path, ok := agyUnquotePath(resolveFilePath(call.Get("args"))); ok {
-			tc.FilePath = path
-		}
-		out = append(out, tc)
+		out = append(out, antigravityToolCall("", name, call.Get("args").Raw))
 	}
 	return out
 }

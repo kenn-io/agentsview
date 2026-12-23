@@ -554,12 +554,7 @@ func antigravityStepRanCall(fields []agProtoField) ParsedToolCall {
 		return ParsedToolCall{}
 	}
 	name := agProtoNestedString(call, agChatToolCallNameField)
-	return ParsedToolCall{
-		ToolUseID: agProtoNestedString(call, agChatToolCallIDField),
-		ToolName:  name,
-		Category:  NormalizeToolCategory(name),
-		InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
-	}
+	return antigravityToolCall(agProtoNestedString(call, agChatToolCallIDField), name, agProtoNestedString(call, agChatToolCallArgumentsField))
 }
 
 type antigravityGenerationMetadata struct {
@@ -1539,12 +1534,7 @@ func decodeAntigravityPlannerResponse(
 		if id == "" {
 			id = fmt.Sprintf("ag-step-%d-%d", step.idx, len(calls))
 		}
-		calls = append(calls, ParsedToolCall{
-			ToolUseID: id,
-			ToolName:  name,
-			Category:  NormalizeToolCategory(name),
-			InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
-		})
+		calls = append(calls, antigravityToolCall(id, name, agProtoNestedString(call, agChatToolCallArgumentsField)))
 	}
 	content := response
 	if content == "" && len(calls) > 0 {

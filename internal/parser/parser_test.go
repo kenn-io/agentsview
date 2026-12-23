@@ -436,6 +436,7 @@ func TestFormatToolUseVariants(t *testing.T) {
 		json     string
 		want     string
 	}{
+		{"Claude absolute path", `{"name":"Read","input":{"absolute_path":"/work/a.go"}}`, "[Read: /work/a.go]"},
 		{"PowerShell", `{"name":"PowerShell","input":{"command":"Get-Date"}}`, "[Bash]\n$ Get-Date"},
 		{"sys_os_shell", `{"name":"sys_os_shell","input":{"command":"pwd"}}`, "[Bash]\n$ pwd"},
 		{
