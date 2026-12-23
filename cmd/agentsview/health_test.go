@@ -434,6 +434,22 @@ func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
 	assert.Contains(t, err.Error(), "abcdef1234567890")
 }
 
+func TestResolveBareParentID(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"qwen:parent01", "qwen:parent01:subagent:agent-worker"} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "p", Machine: "m", Agent: "qwen", MessageCount: 1,
+		}))
+	}
+	got, err := resolveSessionID(ctx, database, "parent01")
+	assert.NoError(t, err)
+	assert.Equal(t, "qwen:parent01", got)
+	got, err = resolveHealthSessionID(ctx, service.NewDirectBackend(database, nil), "parent01")
+	assert.NoError(t, err)
+	assert.Equal(t, "qwen:parent01", got)
+}
+
 func TestResolveSessionID(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 

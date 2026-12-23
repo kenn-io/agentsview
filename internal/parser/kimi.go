@@ -68,7 +68,7 @@ func kimiSessionIDFromPath(path string) string {
 		workdirDir := filepath.Dir(sessionDir)
 		projHash := filepath.Base(workdirDir)
 		if layout == "subagents" {
-			return projHash + ":subagents:" + agentID + ":" + sessionUUID
+			return projHash + ":subagents:" + sessionUUID + ":" + agentID
 		}
 		return projHash + ":" + agentID + ":" + sessionUUID
 	}

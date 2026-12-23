@@ -325,7 +325,7 @@ func TestKimiSubagentSources(t *testing.T) {
 	require.Len(t, refs, 2)
 	for _, tc := range []struct{ layout, id, parent string }{
 		{"agents", "atlas:worker:parent01", ""},
-		{"subagents", "atlas:subagents:worker:parent01", "kimi:atlas:parent01"},
+		{"subagents", "atlas:subagents:parent01:worker", "kimi:atlas:parent01"},
 	} {
 		ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: tc.id})
 		require.NoError(t, err)

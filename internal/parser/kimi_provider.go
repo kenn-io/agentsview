@@ -65,7 +65,7 @@ func kimiParseFile(
 		return nil, nil, nil
 	}
 	if parts := strings.Split(sess.ID, ":"); len(parts) == 5 && parts[2] == "subagents" {
-		sess.ParentSessionID = "kimi:" + parts[1] + ":" + parts[4]
+		sess.ParentSessionID = "kimi:" + parts[1] + ":" + parts[3]
 		sess.RelationshipType = RelSubagent
 	}
 	title, err := kimiSessionTitle(path)
@@ -120,7 +120,7 @@ func kimiRawSessionIDSourceFiles(roots []string, rawID string) []string {
 			)
 		case 4:
 			if parts[1] == "subagents" {
-				candidates = append(candidates, filepath.Join(root, parts[0], parts[3], "subagents", parts[2], "wire.jsonl"))
+				candidates = append(candidates, filepath.Join(root, parts[0], parts[2], "subagents", parts[3], "wire.jsonl"))
 			}
 		case 3:
 			candidates = append(candidates, filepath.Join(

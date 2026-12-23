@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -46,7 +47,7 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 func qwenStoredPathRoot(storedPath string) (string, bool) {
 	path := filepath.Clean(storedPath)
 	chatsDir := filepath.Dir(path)
-	if isQwenChild(path) {
+	if isQwenChild("", path) {
 		chatsDir = filepath.Dir(chatsDir)
 	}
 	root := filepath.Dir(filepath.Dir(chatsDir))
@@ -62,17 +63,17 @@ func qwenStoredPathRoot(storedPath string) (string, bool) {
 	return root, true
 }
 
+var qwenUnsafeFilenameChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
 func qwenParseFile(
 	ctx context.Context, path string, req ParseRequest,
 ) ([]ParseResult, []string, error) {
 	sess, msgs, err := parseQwenSession(ctx, path, req.Source.ProjectHint, req.Machine)
-	if err != nil {
+	if err != nil || sess == nil {
 		return nil, nil, err
 	}
-	if sess == nil {
-		return nil, nil, nil
-	}
-	if files := qwenCompanions(path); len(files) > 0 {
+	src, _ := req.Source.Opaque.(JSONLSource)
+	if files := qwenCompanions(path); len(files) > 0 && isQwenChild(src.Root, path) {
 		sess.ID = "qwen:" + qwenChildID(path)
 		sess.ParentSessionID = "qwen:" + filepath.Base(filepath.Dir(path))
 		sess.RelationshipType = RelSubagent
@@ -80,8 +81,8 @@ func qwenParseFile(
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
-		if parent := gjson.GetBytes(data, "parentAgentId").Str; IsValidSessionID(parent) && filepath.Base(path) != "agent-"+parent+".jsonl" {
-			sess.ParentSessionID += ":subagent:agent-" + parent
+		if parent := gjson.GetBytes(data, "parentAgentId").Str; parent != "" {
+			sess.ParentSessionID += ":subagent:agent-" + qwenUnsafeFilenameChar.ReplaceAllString(parent, "_")
 		}
 		model := firstNonEmptyJSONLString(gjson.GetBytes(data, "model").Str, gjson.GetBytes(data, "persistedCliFlags.model").Str)
 		for i := range msgs {
@@ -109,7 +110,7 @@ func isQwenSourcePath(root, path string) bool {
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) == 4 && parts[0] != ".." && parts[1] == "subagents" {
-		return IsValidSessionID(parts[2]) && isQwenChild(path)
+		return IsValidSessionID(parts[2]) && isQwenAgentFile(parts[3])
 	}
 	return len(parts) == 3 &&
 		parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
@@ -134,7 +135,7 @@ func qwenSessionIDFromPath(root, path string) string {
 	if !isQwenSourcePath(root, path) {
 		return ""
 	}
-	if isQwenChild(path) {
+	if isQwenChild(root, path) {
 		return qwenChildID(path)
 	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
@@ -159,13 +160,13 @@ func isQwenAgentID(stem string) bool {
 	return ok && IsValidSessionID(id)
 }
 
-func isQwenChild(path string) bool {
-	dir := filepath.Dir(path)
-	return filepath.Base(filepath.Dir(dir)) == "subagents" && isQwenAgentFile(filepath.Base(path))
+func isQwenChild(root, path string) bool {
+	dir := filepath.Dir(filepath.Dir(path))
+	return (root == "" || filepath.Dir(filepath.Dir(dir)) == filepath.Clean(root)) && filepath.Base(dir) == "subagents" && isQwenAgentFile(filepath.Base(path))
 }
 
 func qwenCompanions(path string) []string {
-	if !isQwenChild(path) {
+	if !isQwenChild("", path) {
 		return nil
 	}
 	return []string{strings.TrimSuffix(path, ".jsonl") + ".meta.json"}

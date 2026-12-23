@@ -4607,7 +4607,7 @@ schemas keep their existing ordering behavior.
   Its records carry the parent's session ID, so Agentsview builds a separate
   ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
   `qwen:<parent>` unless the sidecar names a `parentAgentId`. In that case,
-  the parent is `qwen:<parent>:subagent:agent-<parentAgentId>`.
+  the parent is `qwen:<parent>:subagent:agent-<parentAgentId>`, with characters outside `[A-Za-z0-9_-]` replaced by underscores as in Qwen’s filenames.
   When an assistant message has no model, Agentsview uses
   `model` from the `agent-<id>.meta.json` beside the transcript, or
   `persistedCliFlags.model` if that is empty. Token usage from a record with
@@ -5024,7 +5024,7 @@ schemas keep their existing ordering behavior.
 - **Subagents:** Kimi CLI writes each subagent's transcript to
   `<workspace>/<session>/subagents/<agent>/wire.jsonl`; see
   [store.py](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py).
-  Agentsview stores it as `kimi:<workspace>:subagents:<agent>:<session>` and
+  Agentsview stores it as `kimi:<workspace>:subagents:<session>:<agent>` and
   links it to `kimi:<workspace>:<session>`. Transcripts under
   `<session>/agents/<agent>/` are also read, but get no parent link.
 

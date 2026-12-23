@@ -250,8 +250,7 @@ func TestQwenSubagentSources(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ body, model, parent string }{
 		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback", "qwen:parent01"},
-		{`{"parentAgentId":"a"}`, "", "qwen:parent01"},
-		{`{"parentAgentId":"bad/id"}`, "", "qwen:parent01"},
+		{`{"parentAgentId":"bad/id"}`, "", "qwen:parent01:subagent:agent-bad_id"},
 		{`{"parentAgentId":"b","model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary", "qwen:parent01:subagent:agent-b"},
 	} {
 		writeSourceFile(t, meta, tc.body)
@@ -282,4 +281,21 @@ func TestQwenSubagentSources(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "atlas", ref.ProjectHint)
+}
+
+func TestQwenSubagentsProjectMainChat(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "subagents", "chats", "agent-main.jsonl")
+	writeSourceFile(t, path, qwenProviderFixture("agent-main"))
+	assert.Equal(t, "agent-main", qwenSessionIDFromPath(root, path))
+	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "qwen:agent-main", out.Results[0].Result.Session.ID)
+	assert.Empty(t, out.Results[0].Result.Session.ParentSessionID)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -150,20 +151,20 @@ func resolveHealthSessionID(
 		return matches[0], nil
 	}
 
-	exact := ""
-	for _, m := range matches {
-		if m == partial {
-			exact = m
-			break
-		}
-	}
-	if exact != "" {
+	if slices.Contains(matches, partial) {
 		for _, m := range matches {
-			if m != exact && shortID(m) == partial {
+			if m != partial && shortID(m) == partial {
 				return "", ambiguousMatchErr(partial, matches)
 			}
 		}
-		return exact, nil
+		return partial, nil
+	}
+	ids, err := svc.FindSessionIDsByRawSuffix(ctx, partial, 2)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 1 {
+		return ids[0], nil
 	}
 	return "", ambiguousMatchErr(partial, matches)
 }
@@ -207,20 +208,20 @@ func resolveSessionID(
 		return matches[0], nil
 	}
 
-	exact := ""
-	for _, m := range matches {
-		if m == partial {
-			exact = m
-			break
-		}
-	}
-	if exact != "" {
+	if slices.Contains(matches, partial) {
 		for _, m := range matches {
-			if m != exact && shortID(m) == partial {
+			if m != partial && shortID(m) == partial {
 				return "", ambiguousMatchErr(partial, matches)
 			}
 		}
-		return exact, nil
+		return partial, nil
+	}
+	ids, err := database.FindSessionIDsByRawSuffix(ctx, partial, 2)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 1 {
+		return ids[0], nil
 	}
 	return "", ambiguousMatchErr(partial, matches)
 }
