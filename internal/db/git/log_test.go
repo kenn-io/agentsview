@@ -352,3 +352,17 @@ func TestAggregateLog_LocalBranches(t *testing.T) {
 	gitRun(t, repo, nil, "checkout", "--orphan", "unborn")
 	check(2)
 }
+
+func TestAggregateLogLiteralAuthorEmail(t *testing.T) {
+	skipIfNoGit(t)
+	repo := initRepo(t)
+	const email = "12345+dev@users.noreply.github.com"
+	writeFile(t, repo, "a.txt", []byte("one\ntwo\n"))
+	commitAs(t, repo, email, "Dev", "add two lines")
+	writeFile(t, repo, "b.txt", []byte("other\n"))
+	commitAs(t, repo, "12345+dev@usersXnoreply.github.com", "Dev", "add one line")
+
+	got, err := AggregateLog(t.Context(), repo, email, "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+	require.NoError(t, err)
+	assert.Equal(t, LogResult{Commits: 1, LOCAdded: 2, FilesChanged: 1}, got)
+}
