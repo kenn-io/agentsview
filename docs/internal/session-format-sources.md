@@ -4717,7 +4717,7 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
-- **Rewinds:** When someone rewinds a session, [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds a `system` record with the subtype `rewind`. Its `parentUuid` holds the ID of the last record to keep, and everything between that record and the rewind is dropped. A null `parentUuid` drops everything before the rewind.
+- **Rewinds:** When someone rewinds a session, [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds a `system` record with the subtype `rewind`. Its `parentUuid` holds the ID of the last record to keep, and everything between that record and the rewind is dropped. A null `parentUuid` drops everything before the rewind. AgentsView shows one assistant turn as one message, so a rewind to a point inside a turn hides the whole turn.
 
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.

@@ -56,7 +56,7 @@ func parseQwenSession(
 		userCount    int
 		messages     []ParsedMessage
 		pending      qwenAssistantBuffer
-		cuts         = make(map[string]int)
+		cuts         = qwenCuts{after: make(map[string]qwenCut)}
 		lastID       string
 	)
 
@@ -79,10 +79,7 @@ func parseQwenSession(
 		root := gjson.Parse(line)
 		// Record the previous entry after processing it, including entries that emitted no row.
 		if lastID != "" {
-			cuts[lastID] = len(messages)
-			if pending.pending {
-				cuts[lastID]++
-			}
+			cuts.record(lastID, qwenCutAt(len(messages), &pending))
 		}
 		lastID = strings.Clone(root.Get("uuid").Str)
 		if sessionID == "" {
@@ -105,18 +102,12 @@ func parseQwenSession(
 		switch root.Get("type").Str {
 		case "system":
 			if root.Get("subtype").Str == "rewind" {
-				parent := root.Get("parentUuid")
-				cut, known := cuts[parent.Str]
-				if !known && (!parent.Exists() || parent.Type != gjson.Null) {
+				cut, known := cuts.rewind(root.Get("parentUuid"))
+				if !known {
 					continue
 				}
 				flushPending()
-				for id, row := range cuts {
-					if row > cut {
-						delete(cuts, id)
-					}
-				}
-				for i := cut; i < len(messages); i++ {
+				for i := cut.start(messages); i < len(messages); i++ {
 					messages[i].withdraw()
 				}
 				continue
@@ -372,6 +363,66 @@ func qwenExtractToolResults(parts gjson.Result) []ParsedToolResult {
 		return true
 	})
 	return results
+}
+
+// qwenCuts holds the cut after each record on the current branch.
+type qwenCuts struct {
+	after  map[string]qwenCut
+	branch []string
+}
+
+func (c *qwenCuts) record(id string, cut qwenCut) {
+	c.branch = append(c.branch, id)
+	c.after[id] = cut
+}
+
+// rewind returns the cut after parent, or the start for a null parent, and
+// forgets the records the rewind abandons. It reports false for any other
+// parent that is not on the current branch.
+func (c *qwenCuts) rewind(parent gjson.Result) (qwenCut, bool) {
+	cut, known := c.after[parent.Str]
+	if !known && (!parent.Exists() || parent.Type != gjson.Null) {
+		return qwenCut{}, false
+	}
+	for len(c.branch) > 0 && c.branch[len(c.branch)-1] != parent.Str {
+		delete(c.after, c.branch[len(c.branch)-1])
+		c.branch = c.branch[:len(c.branch)-1]
+	}
+	return cut, true
+}
+
+// qwenCut records where one record ended: the rows built by then and, while an
+// assistant turn was still merging, how much of that turn had arrived.
+type qwenCut struct {
+	rows, held int
+	merging    bool
+}
+
+func qwenCutAt(rows int, b *qwenAssistantBuffer) qwenCut {
+	thinkingBytes := max(0, len(b.thinking)-1)
+	for _, part := range b.thinking {
+		thinkingBytes += len(part)
+	}
+	held := qwenTurnSize(b.content, thinkingBytes, b.toolCalls, b.toolResults)
+	return qwenCut{rows: rows, held: held, merging: b.pending}
+}
+
+// start returns the first row a rewind to this record withdraws. A turn that
+// grew after the record is withdrawn whole, including its earlier part:
+// splitting it would leave an already stored merged row visible.
+func (c qwenCut) start(messages []ParsedMessage) int {
+	if !c.merging || c.rows >= len(messages) {
+		return c.rows
+	}
+	m := messages[c.rows]
+	if qwenTurnSize(m.Content, len(m.ThinkingText), m.ToolCalls, m.ToolResults) > c.held {
+		return c.rows
+	}
+	return c.rows + 1
+}
+
+func qwenTurnSize(content string, thinkingBytes int, calls []ParsedToolCall, results []ParsedToolResult) int {
+	return len(content) + thinkingBytes + len(calls) + len(results)
 }
 
 // qwenAssistantEntry holds the fields extracted from a single

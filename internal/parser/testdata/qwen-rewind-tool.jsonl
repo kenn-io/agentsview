@@ -2,5 +2,5 @@
 {"uuid":"call","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]}}
 {"uuid":"result","type":"tool_result","message":{"role":"user","parts":[{"functionResponse":{"id":"call","name":"read_file","response":{"output":"withdrawn result"}}}]}}
 {"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn reply"}]}}
-{"type":"system","subtype":"rewind","parentUuid":"first"}
+{"type":"system","subtype":"rewind","parentUuid":"call"}
 {"uuid":"third","type":"user","message":{"role":"user","parts":[{"text":"replacement"}]}}
