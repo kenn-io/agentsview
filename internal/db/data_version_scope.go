@@ -187,6 +187,7 @@ var dataVersionSessionScopes = map[int]string{
 	230: transcriptContains(`"type":"usage"`),
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
+	260: "agent <> 'claude' OR " + transcriptContains("PowerShell"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

@@ -4268,11 +4268,11 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.Equal(t, 260, database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, 259, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 260, database.GetSessionDataVersion(ctx, plain))
 	assert.Equal(t, 259, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	assert.Equal(t, source, database.GetSessionFilePath(ctx, session))
 	var pathRead, group string
 	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT file_path FROM tool_calls WHERE session_id=? AND tool_name='Read'`, session).Scan(&pathRead))
