@@ -2358,11 +2358,24 @@ func (b *codexSessionBuilder) turnInvokedSkill(name string) bool {
 			break
 		}
 	}
-	b.skillNeedsPrompt = b.incremental && b.firstUserSeen
+	b.skillNeedsPrompt = b.typedSkillSeen && b.incremental && b.firstUserSeen
 	return false
 }
 
 var codexSkillHeader = regexp.MustCompile(`^<skill>\s*<name>([^<]+)</name>\s*<path>([^<]+)</path>`)
+
+// typedSkillName returns the skill a <skill> block expands, or "".
+func (b *codexSessionBuilder) typedSkillName(ctx context.Context, text string) string {
+	match := codexSkillHeader.FindStringSubmatch(strings.TrimSpace(text))
+	if match == nil {
+		return ""
+	}
+	b.typedSkillSeen = true
+	if name := skillNameFromPath(ctx, match[2], b.cwd); name != "" {
+		return name
+	}
+	return validSkillName(strings.TrimSpace(match[1]))
+}
 
 // preprocessCodexUserTextBlocks removes recognized injected context from each
 // block before display and prompt classification. Plugin
@@ -2375,14 +2388,8 @@ func (b *codexSessionBuilder) preprocessCodexUserTextBlocks(ctx context.Context,
 	kept := texts[:0]
 	for _, text := range texts {
 		text = stripCodexSystemPrefix(text)
-		if match := codexSkillHeader.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
-			name := skillNameFromPath(ctx, match[2], b.cwd)
-			if name == "" {
-				name = validSkillName(strings.TrimSpace(match[1]))
-			}
-			if name != "" {
-				skills = append(skills, SkillInvocation{SkillName: name})
-			}
+		if name := b.typedSkillName(ctx, text); name != "" {
+			skills = append(skills, SkillInvocation{SkillName: name})
 		}
 		if strings.TrimSpace(text) == "" || isCodexSystemMessage(text) {
 			continue
