@@ -451,7 +451,7 @@ func TestParseChatGPTExport_EmptyDir(t *testing.T) {
 func TestParseChatGPTExport_SearchOnlyDir(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("[]"), 0o600))
+	writeChatGPTFixture(t, dir, "conversations.json", "[]")
 	require.NoError(t, os.Chmod(dir, 0o100))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 	if _, err := os.ReadDir(dir); err == nil {

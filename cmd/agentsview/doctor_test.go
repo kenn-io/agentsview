@@ -24,7 +24,7 @@ func TestListDoctorResyncTempFiles(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	dbPath := filepath.Join(dir, "archive.db")
 	for _, suffix := range []string{"-resync-wal", "-resync", "-wal"} {
-		require.NoError(t, os.WriteFile(dbPath+suffix, nil, 0o600))
+		writeTestFile(t, dbPath+suffix, nil)
 	}
 	assert.Equal(t, []string{dbPath + "-resync", dbPath + "-resync-wal"}, listDoctorResyncTempFiles(dbPath))
 }
