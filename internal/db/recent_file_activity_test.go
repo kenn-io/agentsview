@@ -18,6 +18,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 		{"reads", "Read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
