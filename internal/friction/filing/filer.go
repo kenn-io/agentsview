@@ -342,17 +342,15 @@ func (f *Filer) lastSignal(ctx context.Context, p db.FrictionPattern, days daily
 	return sig, p.LastSeenDate, nil
 }
 
-// dailySignals keeps one view of each day for a single automatic pass.
-// The pass won't see a digest rebuilt after it read that day. If the rebuild
-// moves a waiting pattern onto that day, the pass may mark it needs_person.
-// Later passes skip needs_person patterns. Filing or linking a pattern by
-// hand reads the day afresh.
-type dailySignals map[string][]friction.Signal
+// dailySignals reuses decoded signals until a pass sees a new build of the day.
+type dailySignals map[string]dailyBuild
+
+type dailyBuild struct {
+	runID   string
+	signals []friction.Signal
+}
 
 func (days dailySignals) load(ctx context.Context, store Store, date string) ([]friction.Signal, error) {
-	if signals, ok := days[date]; ok {
-		return signals, nil
-	}
 	d, err := store.GetFrictionDigest(ctx, date)
 	if err != nil {
 		return nil, err
@@ -360,12 +358,15 @@ func (days dailySignals) load(ctx context.Context, store Store, date string) ([]
 	if d == nil {
 		return nil, fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, date)
 	}
+	if build, ok := days[date]; ok && build.runID == d.RunID {
+		return build.signals, nil
+	}
 	snap, err := review.DecodeSnapshot(d.SnapshotJSON)
 	if err != nil {
 		return nil, err
 	}
 	if days != nil {
-		days[date] = snap.Signals
+		days[date] = dailyBuild{runID: d.RunID, signals: snap.Signals}
 	}
 	return snap.Signals, nil
 }

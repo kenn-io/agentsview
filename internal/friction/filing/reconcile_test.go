@@ -390,14 +390,54 @@ func TestReconcileFilesOnlyPatternsSeenInEnoughSessions(t *testing.T) {
 	assert.Nil(t, patternRow(t, d, once.Fingerprint()).Issue, "a one-session pattern waits for a person")
 }
 
-type countingDigestStore struct {
-	filing.Store
-	reads int
+type rebuildDuringCreate struct {
+	filing.Kata
+	rebuild func()
 }
 
-func (s *countingDigestStore) GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error) {
-	s.reads++
-	return s.Store.GetFrictionDigest(ctx, date)
+func (k *rebuildDuringCreate) CreateIssue(ctx context.Context, key string, req kata.CreateIssue) (kata.CreateResult, error) {
+	if k.rebuild != nil {
+		k.rebuild()
+		k.rebuild = nil
+	}
+	return k.Kata.CreateIssue(ctx, key, req)
+}
+
+func TestReconcileUsesRebuiltDigest(t *testing.T) {
+	const yesterday = "2026-09-13"
+	for _, tc := range []struct {
+		name      string
+		firstDate string
+	}{
+		{"waiting pattern moves onto the cached day", yesterday},
+		{"waiting pattern recurs on the cached day", digestDate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			early := toolError("build failed", "claude:early")
+			late := toolError("build failed", "claude:late")
+			signals := []friction.Signal{correction}
+			if tc.firstDate == digestDate {
+				signals = append(signals, early)
+			}
+			s := katatest.New(t)
+			f, d := newFiler(t, s, katatest.DefaultProjectName, signals...)
+			if tc.firstDate == yesterday {
+				seedDigestRevision(t, d, yesterday, 1, early)
+			}
+			f.Kata = &rebuildDuringCreate{Kata: f.Kata, rebuild: func() {
+				seedDigestRevision(t, d, digestDate, 2, append(signals, late)...)
+			}}
+
+			rep, err := f.Reconcile(t.Context(), filing.Policy{
+				Kinds: []friction.Kind{friction.KindCorrection, friction.KindError}, Since: yesterday,
+			})
+			require.NoError(t, err)
+			require.Equal(t, filing.ReconcileReport{Created: 2}, rep)
+			link := patternIssue(t, d, early.Fingerprint())
+			require.NotNil(t, link)
+			assert.Contains(t, mustIssue(t, s, link.IssueUID).Body, "/sessions/claude/late?msg=4")
+		})
+	}
 }
 
 func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
@@ -412,8 +452,6 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	sigs = append(sigs, correction)
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, sigs...)
-	store := &countingDigestStore{Store: d}
-	f.Store = store
 	now := f.Now()
 	next := now.Add(-time.Minute)
 	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
@@ -425,7 +463,6 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 		Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 2, MaxNew: 1,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 1, store.reads, "the retry and new filing share one digest")
 	assert.Equal(t, filing.ReconcileReport{Created: 2}, rep, "the retry plus one new pattern")
 	assert.NotNil(t, patternRow(t, d, correction.Fingerprint()).Issue, "a retry does not count against the cap")
 	assert.NotNil(t, patternRow(t, d, toolError("failure 0", "claude:s0").Fingerprint()).Issue, "the most frequent goes first")
@@ -435,6 +472,5 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 		Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 2, MaxNew: 1,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 2, store.reads, "a new pass reads the digest again")
 	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep, "the next pass takes the next one")
 }
