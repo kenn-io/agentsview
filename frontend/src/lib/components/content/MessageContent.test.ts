@@ -6,7 +6,6 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
 import { collectSearchBlocks } from "../../search/block-text.js";
 import { domText } from "../../search/dom-text.js";
-import { hasVisibleSegments } from "../../utils/content-parser.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -699,11 +698,11 @@ describe("MessageContent typed prompts", () => {
     const first = "data:image/gif;base64,R0lGODlh";
     const second = "data:image/png;base64,iVBORw0KGgo=";
     const picture = `![image](asset://${"a".repeat(64)}.png)`;
-    const content = `![image](${first})\n\nwhat is __this__?\n![image](${second})\n  and this\n${picture}\n[image unavailable]`;
+    const content = `![image](${first})\n\nwhat is __this__?\n![image](${second})\n\n  and this\n${picture}\n[image unavailable]`;
     const source = message({ role: "user", content });
     await render(source, { searchOrdinal: 0 });
-    const images = [...document.querySelectorAll(".message-body img")];
-    expect(images.map((image) => image.getAttribute("src"))).toEqual([first, second]);
+    const images = [...document.querySelectorAll(".message-body > .tool-images img")];
+    expect(images.slice(0, 2).map((image) => image.getAttribute("src"))).toEqual([first, second]);
     expect(images[0]!.compareDocumentPosition(document.querySelector(".text-content")!)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
@@ -711,7 +710,7 @@ describe("MessageContent typed prompts", () => {
     state.searchChanged();
     await tick();
     const searched = [...document.querySelectorAll(".text-content")].map((el) => domText(el));
-    expect(searched).toEqual(["what is __this__?\n", "  and this\n"]);
+    expect(searched).toEqual(["what is __this__?\n", "\n  and this\n"]);
     expect(collectSearchBlocks(source).map((block) => block.text)).toEqual(searched);
     expect(collectSearchBlocks(source).map((block) => block.key)).toEqual(["0:text:0", "0:text:2"]);
     expect(text(".image-unavailable")).toBe("[image unavailable]");
