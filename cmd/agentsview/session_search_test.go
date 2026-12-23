@@ -918,19 +918,23 @@ func TestSessionSearchRebuilding(t *testing.T) {
 
 func TestSessionSearchEmbeddingsUnavailable(t *testing.T) {
 	newAgentDataDir(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"` + db.ErrSemanticTransient.Error() + `: dial tcp: connection refused"}`))
-	}))
-	t.Cleanup(ts.Close)
-	for _, mode := range []string{"--semantic", "--hybrid"} {
+	for _, tc := range []struct{ mode, reason string }{
+		{"--semantic", "dial tcp: connection refused"},
+		{"--hybrid", "search by meaning is still starting; try again in a few seconds"},
+	} {
+		message := db.ErrSemanticTransient.Error() + ": " + tc.reason
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"` + message + `"}`))
+		}))
+		t.Cleanup(ts.Close)
 		var stdout, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", mode, "--server", ts.URL}, &stdout, &stderr)
+		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
 		require.Error(t, err)
 		assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
-		assert.Contains(t, stderr.String(), db.ErrSemanticTransient.Error()+"\n")
-		assert.Contains(t, stderr.String(), "hint: check the embeddings server or use --fts for keyword search\n")
+		assert.Contains(t, stderr.String(), message+"\n")
+		assert.Contains(t, stderr.String(), "hint: retry the command, check the embeddings server, or use --fts for keyword search\n")
 	}
 }
 
