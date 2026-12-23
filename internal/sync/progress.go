@@ -520,7 +520,10 @@ func (e RebuildFileError) Error() string { return string(e) }
 // ProcessingError describes a pass whose processing check failed.
 func (s *SyncStats) ProcessingError() error {
 	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
-		return RebuildFileError("the archive was rebuilt, but at least one session file could not be read: " + s.FileFailure)
+		if s.Failed > 1 {
+			return RebuildFileError(fmt.Sprintf("the archive was rebuilt with %d failures. Could not read session file %s", s.Failed, s.FileFailure))
+		}
+		return RebuildFileError("the archive was rebuilt, but one session file could not be read: " + s.FileFailure)
 	}
 	return errors.New("local sync processing incomplete")
 }
@@ -589,9 +592,6 @@ func (s *SyncStats) recordRetryCause(c retryCause) {
 // mergeCauses keeps the first abort cause and the bounded retry causes of a
 // merged pass.
 func (s *SyncStats) mergeCauses(src SyncStats) {
-	if s.FileFailure == "" {
-		s.FileFailure = src.FileFailure
-	}
 	if s.abortCause == "" {
 		s.abortCause = src.abortCause
 	}

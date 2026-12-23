@@ -2791,7 +2791,7 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	const detail = "session-cut.json: unexpected end of JSON input"
-	result := resyncBuildResultFromStats(t.Context(), agentsync.SyncStats{Synced: 1, Failed: 1, FileFailure: detail}, nil)
+	result := resyncBuildResultFromStats(t.Context(), agentsync.SyncStats{Synced: 1, Failed: 3, FileFailure: detail}, nil)
 	data, err := json.Marshal(result)
 	require.NoError(t, err)
 	var received workerResult
@@ -2804,7 +2804,7 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	}))
 	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
 	require.ErrorContains(t, err, detail)
-	assert.ErrorContains(t, err, "the archive was rebuilt")
+	assert.ErrorContains(t, err, "the archive was rebuilt with 3 failures")
 	var diagnostic cliDiagnosticError
 	applyCLIRecovery(nil, err, &diagnostic)
 	assert.Contains(t, diagnostic.hint, "session file")
