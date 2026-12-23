@@ -1506,23 +1506,71 @@ func (db *DB) computeOutcomeStats(
 	contributed := false
 	seen := make(map[string]struct{})
 	type logKey struct{ dir, email string }
-	walked := make(map[logKey]bool)
-	for _, checkouts := range repos {
-		counted := false
+	type checkout struct {
+		repo    string
+		group   int
+		key     logKey
+		commits map[string]git.LogResult
+		err     error
+	}
+	var entries []checkout
+	for group, checkouts := range repos {
 		for _, repo := range checkouts {
-			email := git.AuthorEmail(ctx, repo)
-			if email == "" {
-				out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{
-					Repo: repo, Op: "author", Reason: "no author email configured",
-				})
+			entries = append(entries, checkout{repo: repo, group: group})
+		}
+	}
+	git.ForEachCheckout(len(entries), func(i int) {
+		e := &entries[i]
+		e.key.email = git.AuthorEmail(ctx, e.repo)
+		if e.key.email != "" {
+			e.key.dir = git.CommonDir(ctx, e.repo)
+		}
+	})
+
+	walked := make(map[logKey]bool)
+	countedGroup := -1
+	// Keep at most one batch of decoded logs in memory. Linked worktrees
+	// share a log; try the next checkout only if the first one fails.
+	for len(entries) > 0 {
+		batch := entries
+		var jobs [][]*checkout
+		pending := make(map[logKey]int)
+		for i := range batch {
+			e := &batch[i]
+			if e.key.email == "" || walked[e.key] {
 				continue
 			}
-			key := logKey{git.CommonDir(ctx, repo), email}
+			if j, ok := pending[e.key]; ok {
+				jobs[j] = append(jobs[j], e)
+				continue
+			}
+			if len(jobs) == git.CheckoutWorkers {
+				batch = entries[:i]
+				break
+			}
+			if e.key.dir != "" {
+				pending[e.key] = len(jobs)
+			}
+			jobs = append(jobs, []*checkout{e})
+		}
+		entries = entries[len(batch):]
+		git.ForEachCheckout(len(jobs), func(i int) {
+			for _, e := range jobs[i] {
+				e.commits, e.err = git.LogCommitsCached(ctx, cache, e.repo, e.key.email, since, until, time.Hour)
+				if e.err == nil {
+					break
+				}
+			}
+		})
+		for i := range batch {
+			e := &batch[i]
+			repo, key := e.repo, e.key
+			if key.email == "" {
+				out.Skipped = append(out.Skipped, StatsOutcomeSkippedRepo{Repo: repo, Op: "author", Reason: "no author email configured"})
+				continue
+			}
 			if !walked[key] {
-				logRes, err := git.AggregateLogCached(
-					ctx, cache, repo, email, since, until, time.Hour, seen,
-				)
-				if err != nil {
+				if err := e.err; err != nil {
 					// Per-repo failures are logged but don't abort
 					// aggregation across other repos. Report the skipped checkout
 					// so callers know its commits are missing from the totals.
@@ -1535,6 +1583,8 @@ func (db *DB) computeOutcomeStats(
 					})
 					continue
 				}
+				logRes := git.AggregateCommits(e.commits, seen)
+				e.commits = nil
 				contributed = true
 				out.Commits += logRes.Commits
 				out.LOCAdded += logRes.LOCAdded
@@ -1545,10 +1595,10 @@ func (db *DB) computeOutcomeStats(
 				}
 			}
 
-			if counted {
+			if countedGroup == e.group {
 				continue
 			}
-			counted = true
+			countedGroup = e.group
 			out.ReposActive++
 			if f.GHToken != "" {
 				prRes, err := git.AggregatePRsCached(

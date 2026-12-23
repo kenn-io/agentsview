@@ -3444,3 +3444,26 @@ func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
 	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
 	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
 }
+
+func TestOutcomeStatsRetriesLinkedCheckoutAfterLogFailure(t *testing.T) {
+	skipIfNoGit(t)
+	d := testDB(t)
+	main := t.TempDir()
+	statsInitRepoAt(t, main)
+	statsCommitFile(t, main, "base.txt", "base\n", "base")
+	other := filepath.Join(t.TempDir(), "other")
+	statsRunGit(t, main, nil, "worktree", "add", "--detach", other)
+	statsRunGit(t, main, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+	statsRunGit(t, main, nil, "config", "extensions.worktreeConfig", "true")
+	statsRunGit(t, main, nil, "config", "--worktree", "log.showSignature", "invalid")
+	var stats SessionStats
+	now := time.Now()
+	require.NoError(t, d.computeOutcomeStats(t.Context(), &stats, StatsFilter{}, now.AddDate(-1, 0, 0), now.AddDate(0, 0, 1), []string{main, other}))
+	out := stats.OutcomeStats
+	require.NotNil(t, out)
+	require.Len(t, out.Skipped, 1)
+	assert.Equal(t, statsCanonPath(t, main), out.Skipped[0].Repo)
+	assert.Equal(t, "log", out.Skipped[0].Op)
+	assert.Equal(t, 1, out.ReposActive)
+	assert.Equal(t, 1, out.Commits)
+}

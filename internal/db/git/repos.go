@@ -26,6 +26,28 @@ import (
 	"go.kenn.io/kit/pathresolve"
 )
 
+// CheckoutWorkers limits simultaneous git subprocesses per report.
+const CheckoutWorkers = 8
+
+// ForEachCheckout runs independent checkout lookups with bounded concurrency.
+// Callers store results by index to preserve discovery order.
+func ForEachCheckout(n int, lookup func(int)) {
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for range min(n, CheckoutWorkers) {
+		wg.Go(func() {
+			for i := range jobs {
+				lookup(i)
+			}
+		})
+	}
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+}
+
 // DiscoverRepos resolves each cwd to its enclosing git repository toplevel and
 // returns one group of checkout paths per repository. Cwds with no enclosing
 // repo (or whose resolution fails) are silently dropped. Order follows
@@ -47,12 +69,17 @@ func DiscoverRepos(ctx context.Context, cwds []string) [][]string {
 	seen := map[string]struct{}{}
 	position := map[string]int{}
 	out := [][]string{}
+	var paths []string
 	for _, cwd := range cwds {
 		if _, ok := seenCwds[cwd]; ok {
 			continue
 		}
 		seenCwds[cwd] = struct{}{}
-		root := findRepoRoot(ctx, cwd)
+		paths = append(paths, cwd)
+	}
+	ForEachCheckout(len(paths), func(i int) { paths[i] = findRepoRoot(ctx, paths[i]) })
+	roots := paths[:0]
+	for _, root := range paths {
 		if root == "" {
 			continue
 		}
@@ -60,7 +87,12 @@ func DiscoverRepos(ctx context.Context, cwds []string) [][]string {
 			continue
 		}
 		seen[root] = struct{}{}
-		key := repoIdentity(ctx, root)
+		roots = append(roots, root)
+	}
+	keys := make([]string, len(roots))
+	ForEachCheckout(len(roots), func(i int) { keys[i] = repoIdentity(ctx, roots[i]) })
+	for i, root := range roots {
+		key := keys[i]
 		at, ok := position[key]
 		if !ok {
 			position[key] = len(out)
