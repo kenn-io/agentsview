@@ -115,3 +115,13 @@ func TestErrorGroupUsesSameProjectedBodyAcrossEventShapes(t *testing.T) {
 	}
 	assert.Equal(t, []string{keys[0], keys[0], keys[0], keys[0]}, keys)
 }
+
+func TestFrictionSinglePatch(t *testing.T) {
+	m := db.Message{Role: "assistant"}
+	for _, path := range []string{"a", "b", "c", "d", "e", "f"} {
+		m.ToolCalls = append(m.ToolCalls, db.ToolCall{ToolUseID: "patch", ToolName: "apply_patch", Category: "Edit", InputJSON: "patch", FilePath: path})
+	}
+	msgs, calls := FrictionRawInput([]db.Message{m})
+	in := friction.BuildSessionInput("s", friction.Dims{Agent: "codex"}, false, msgs, calls, friction.BuildOptions{})
+	assert.Empty(t, friction.DetectPatterns("s", false, in.Patterns))
+}

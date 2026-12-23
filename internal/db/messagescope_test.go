@@ -110,3 +110,11 @@ func TestScopeActiveSeconds(t *testing.T) {
 		})
 	}
 }
+
+func TestScopeHiddenUsageGap(t *testing.T) {
+	var rows []ScopedMessage
+	for i := range 3 {
+		rows = append(rows, ScopedMessage{Ordinal: i, Role: "assistant", IsSystem: i == 1, HasLocalTime: true, LocalTime: time.Unix(int64(i*600), 0)})
+	}
+	assert.InDelta(t, ActiveGapCapSec, ScopeActiveSeconds(rows), 1e-9)
+}

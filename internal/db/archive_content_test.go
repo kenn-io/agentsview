@@ -1629,3 +1629,22 @@ func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
 		assert.Equal(t, 1, countPromptRows(t, destination, "s"))
 	})
 }
+
+func TestArchiveHiddenUsage(t *testing.T) {
+	msg := Message{SessionID: "pi-test", Role: "assistant", Model: "model", IsSystem: true, TokenUsage: []byte(`{"output_tokens":7}`)}
+	projected := usageOnlyMessages([]Message{msg}, "pi", false)
+	require.Len(t, projected, 1)
+	assert.True(t, projected[0].IsSystem)
+
+	source := testDB(t)
+	require.NoError(t, source.UpsertSession(t.Context(), Session{ID: msg.SessionID, Agent: "pi", FilePath: new("/synthetic/session.jsonl")}))
+	require.NoError(t, source.InsertMessages(t.Context(), []Message{msg}))
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentUsage)
+	_, err := dest.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+	require.NoError(t, err)
+	rows, err := dest.GetAllMessages(t.Context(), msg.SessionID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].IsSystem)
+}
