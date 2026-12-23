@@ -3003,9 +3003,11 @@ fixtures retain this field; missing identities remain source-local.
   and the 2026-11-09 default branch do the same. Stored output adds reasoning
   back; see the shared rule in the `opencode` entry.
 - MiMo's [task tool](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/tool/task.ts)
-  manages a to-do list. Its [actor tool](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/tool/actor.ts#L505-L512)
-  runs subagents inside the parent session. Neither operation creates a
-  separate child session for a task link.
+  manages a to-do list. Actors in subagent mode share the parent's session,
+  but [peer actors](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/actor/spawn.ts#L670-L676)
+  create a session with `parentID`. AgentsView counts these sessions and
+  [checkpoint-writer, ask-tool fork, and workflow children](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/session/session.ts#L528-L533)
+  as subagents based on their recorded parent.
 - **Agentsview:** `internal/parser/mimocode.go` delegates to
   `internal/parser/opencode.go`; compare MiMo's pinned schema with OpenCode
   whenever their shared parser changes.

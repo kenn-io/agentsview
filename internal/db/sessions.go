@@ -2507,14 +2507,9 @@ func openCodeSessionSQL(alias string) string {
 	OR (%[1]s.agent = 'icodemate' AND %[1]s.file_path IS NOT NULL AND (%[1]s.file_path LIKE '%%.db#%%' OR %[1]s.file_path LIKE '%%.json')))`, alias)
 }
 
-// An OpenCode task can resume an independent session without spawning it.
-func independentOpenCodeSessionSQL(alias string) string {
-	return "(" + openCodeSessionSQL(alias) + " AND COALESCE(" + alias + ".parser_parent_session_id, '') = '')"
-}
-
-// OpenCode forks keep copied calls even if the original call is undone.
-// Use the child's recorded parent for cost attribution in that case.
-// Otherwise, subagentSpawnerExpr resolves the parent of the session aliased `s`
+// OpenCode tasks can resume independent sessions, and forks can copy calls.
+// Keep the parser's parent for these sessions.
+// For other sessions, subagentSpawnerExpr resolves the parent of the session aliased `s`
 // from the authoritative tool_calls spawn edges (recorded by the parser
 // from toolUseResult.agentId).
 //
@@ -2583,9 +2578,8 @@ const activeSubagentSpawnerSQL = `NOT EXISTS (
 	SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = tc.session_id
 )`
 
-var subagentSpawnerExpr = `
-		SELECT CASE WHEN ` + openCodeSessionSQL("s") + `
-			THEN s.parser_parent_session_id ELSE tc.session_id END
+const subagentSpawnerExpr = `
+		SELECT tc.session_id
 		FROM tool_calls tc
 		LEFT JOIN sessions ps ON ps.id = tc.session_id
 		WHERE tc.subagent_session_id = s.id
@@ -2645,7 +2639,7 @@ var linkSubagentSessionsQuery = `
 	)
 	` + subagentLinkConditions
 
-var subagentLinkConditions = `AND NOT ` + independentOpenCodeSessionSQL("s") + `
+var subagentLinkConditions = `AND NOT ` + openCodeSessionSQL("s") + `
 	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
 	AND (
 		relationship_type != 'subagent'

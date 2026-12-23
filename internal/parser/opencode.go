@@ -1900,8 +1900,9 @@ type openCodeToolState struct {
 
 // openCodeToolMetadata holds the optional metadata from a tool state.
 type openCodeToolMetadata struct {
-	Exit        int  `json:"exit"`
-	Interrupted bool `json:"interrupted"`
+	SessionID   string `json:"sessionId"`
+	Exit        int    `json:"exit"`
+	Interrupted bool   `json:"interrupted"`
 }
 
 func openCodeSubagentID(metadata []byte, key string) string {
@@ -1965,8 +1966,8 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 		SkillName: skillName,
 	}
 
-	if d.ToolName == "task" {
-		tc.SubagentSessionID = openCodeSubagentID(state.Metadata, "sessionId")
+	if d.ToolName == "task" && metadata.SessionID != "" {
+		tc.SubagentSessionID = "opencode:" + metadata.SessionID
 	}
 
 	// OpenCode records model calls to unknown or malformed tools as a
