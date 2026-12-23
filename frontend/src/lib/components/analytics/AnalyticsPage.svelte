@@ -708,7 +708,6 @@
 
   <div
     class="analytics-content"
-    class:querying={analytics.isQuerying}
     aria-busy={analytics.isQuerying}
     {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
@@ -873,11 +872,6 @@
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
-  }
-
-  .analytics-content.querying {
-    opacity: 0.88;
   }
 
   .analytics-unavailable {
