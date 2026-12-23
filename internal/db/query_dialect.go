@@ -132,11 +132,11 @@ func (d QueryDialect) RecursiveUnionSQL() string {
 	return d.recursiveUnion
 }
 
-func (d QueryDialect) recursiveChildJoinSQL(table string) string {
+func (d QueryDialect) recursiveChildJoinSQL() string {
 	if d.recursiveChildJoin == "" {
-		return "FROM sessions s JOIN " + table + " t ON "
+		return "FROM sessions s JOIN tree t ON "
 	}
-	return "FROM " + table + d.recursiveChildJoin
+	return d.recursiveChildJoin
 }
 
 func (d QueryDialect) starredPredicateSQL(idExpr string) string {
@@ -229,7 +229,7 @@ func SQLiteQueryDialect() QueryDialect {
 		placeholderStyle:   placeholderQuestion,
 		trueLiteral:        "1",
 		falseLiteral:       "0",
-		recursiveChildJoin: " t CROSS JOIN sessions s ON ",
+		recursiveChildJoin: "FROM tree t CROSS JOIN sessions s ON ",
 		dateStartExpr: func(q func(string) string) string {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
@@ -712,49 +712,25 @@ func BuildSidebarRootSQL(f SessionFilter, dialect QueryDialect) (string, []any) 
 	return sidebarRootPredicate(f, b, "sessions", sessionBaseMatch(f, b, "", true)), b.Args()
 }
 
-// A matching continuation needs its own row only if no visible group
-// reaches it. A filtered intermediate session can still carry descendants.
+// A nested parent can carry a continuation even when the parent itself
+// fails a row filter. Only group starts need to match that filter.
 func sidebarRootPredicate(f SessionFilter, b *QueryBuilder, alias, match string) string {
 	d := b.dialect
 	canonical := BuildCanonicalRootWhere(d, alias, f.IncludeOrphans)
 	if !f.IncludeOrphans {
 		return match + " AND " + canonical
 	}
-	candidate := alias + ".relationship_type = 'continuation'"
-	starter := sessionBaseMatch(f, b, "sessions.", false) + " AND (sessions.relationship_type = 'continuation' OR " + BuildCanonicalRootWhere(d, "sessions", true) + ")"
-	// A matching descendant already supplies the annotation to every
-	// ancestor that can carry it through the tree.
-	if f.HasAnnotationFilter() {
-		starter += " AND " + SessionTreeMemberPredicate(f, d, "sessions")
-	}
-	key, columns, projection := "id", "id", "s.id"
-	// SQLite indexes include rowid. Compare it directly so a root count
-	// can still use the covering message-count index.
+	// A matching descendant already supplies the parent's annotation.
+	member := SessionTreeMemberPredicate(f, d, "p")
+	nested := "NOT " + BuildCanonicalRootWhere(d, "p", false)
+	visible := member + " AND (" + nested + " OR (" + sessionBaseMatch(f, b, "p.", false) + "))"
+	missing := alias + ".parent_session_id NOT IN (SELECT p.id FROM sessions p WHERE " + visible + ")"
 	if d.name == "sqlite" {
-		key, columns, projection = "rowid", "id, rowid", "s.id, s.rowid"
+		missing = "NOT EXISTS (SELECT 1 FROM sessions p WHERE " + d.ParentRelation(alias, "p") + " AND " + visible + ")"
+	} else if d.sidebarParentEdges != "" {
+		missing = alias + ".id NOT IN (SELECT edge.child_id FROM " + d.sidebarParentEdges + " edge JOIN sessions p ON p.id=edge.parent_id WHERE " + visible + ")"
 	}
-	children := func(table string) string {
-		join := d.recursiveChildJoinSQL(table) + d.ParentRelation("s", "t")
-		if d.sidebarParentEdges != "" {
-			join = "FROM " + table + " t JOIN " + d.sidebarParentEdges + " edge ON edge.parent_id=t.id JOIN sessions s ON s.id=edge.child_id"
-		}
-		return "SELECT " + projection + " " + join + " WHERE " + SessionTreeMemberPredicate(f, d, "s")
-	}
-	result := key
-	// PostgreSQL overestimates the recursive result and scans it for
-	// every continuation. DISTINCT lets it hash the IDs once instead.
-	if d.name == "postgres" {
-		result = "DISTINCT " + key
-	}
-	// Restart at each starter instead of walking its descendants twice.
-	// This also stops cycles on engines that require UNION ALL.
-	covered := `WITH RECURSIVE starters AS (
-		SELECT id FROM sessions WHERE ` + starter + `
-	), covered(` + columns + `) AS (
-		` + children("starters") + " " + d.RecursiveUnionSQL() + " " + children("covered") + `
-		AND t.id NOT IN (SELECT id FROM starters)
-	) SELECT ` + result + ` FROM covered`
-	return match + " AND (" + canonical + " OR (" + candidate + " AND " + alias + "." + key + " NOT IN (" + covered + ")))"
+	return match + " AND (" + canonical + " OR (" + alias + ".relationship_type = 'continuation' AND " + missing + "))"
 }
 
 // StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.
@@ -942,7 +918,7 @@ func buildSessionFilterWithBuilder(
 			"SELECT root_session.id FROM sessions root_session" +
 			" WHERE " + rootMatch +
 			" " + b.dialect.RecursiveUnionSQL() + " " +
-			"SELECT s.id " + b.dialect.recursiveChildJoinSQL("tree") + b.dialect.ParentRelation("s", "t") +
+			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
 			" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
 			") SELECT id FROM tree"
 	}

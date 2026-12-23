@@ -49,11 +49,12 @@ func AssertSidebarContinuations(t *testing.T, store interface {
 		filter db.SessionFilter
 		ids    []string
 	}{
-		{"loop", db.SessionFilter{Project: "loop", ExcludeOneShot: true}, []string{"outside"}},
+		{"loop", db.SessionFilter{Project: "loop", ExcludeOneShot: true}, nil},
 		{"trash", db.SessionFilter{Project: "trash"}, []string{"survivor"}},
 		{"one prompt", db.SessionFilter{Project: "resumed", ExcludeOneShot: true}, []string{"newer"}},
 		{"date", db.SessionFilter{Project: "resumed", DateFrom: "2026-01-02"}, []string{"newer"}},
 		{"middle", db.SessionFilter{Project: "chain", ExcludeOneShot: true}, []string{"first", "middle", "last"}},
+		{"filtered ancestors", db.SessionFilter{Project: "chain", DateFrom: "2026-01-03"}, nil},
 		{"label", db.SessionFilter{Project: "resumed", Labels: []string{"role=worker"}}, []string{"older", "newer"}},
 		{"status", db.SessionFilter{Project: "resumed", Termination: "clean"}, []string{"newer"}},
 	} {
@@ -63,7 +64,7 @@ func AssertSidebarContinuations(t *testing.T, store interface {
 				f.Limit = limit
 				page, err := store.GetSidebarSessionIndex(t.Context(), f)
 				require.NoError(t, err)
-				require.Equal(t, 1, page.Total, "limit %d", limit)
+				require.Equal(t, min(1, len(tc.ids)), page.Total, "limit %d", limit)
 				var ids []string
 				for _, row := range page.Sessions {
 					ids = append(ids, row.ID)
