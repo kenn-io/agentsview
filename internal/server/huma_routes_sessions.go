@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/csv"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -501,7 +501,7 @@ func (s *Server) humaGetMessages(
 	if in.IncludeDigests {
 		list.Digests = make([]string, 0, len(list.Messages))
 		for i := range list.Messages {
-			data, err := json.Marshal(&list.Messages[i])
+			data, err := json.Marshal(&list.Messages[i], json.Deterministic(true))
 			if err != nil {
 				return nil, serverError(err)
 			}
