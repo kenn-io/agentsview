@@ -178,7 +178,7 @@ func ScopeActiveSeconds(rows []ScopedMessage) float64 {
 	var prev ScopedMessage
 	var seconds float64
 	for _, row := range orderedScope(rows) {
-		if parser.IsClaudeHookSubtype(row.SourceSubtype) || hiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
+		if parser.IsClaudeHookSubtype(row.SourceSubtype) {
 			continue
 		}
 		if prev.timingGroup == row.timingGroup && prev.HasLocalTime && row.HasLocalTime {

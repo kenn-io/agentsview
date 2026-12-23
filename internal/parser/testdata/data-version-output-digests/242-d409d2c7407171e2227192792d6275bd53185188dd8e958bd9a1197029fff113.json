@@ -1,0 +1,25 @@
+{
+  "version": 242,
+  "digest": "d409d2c7407171e2227192792d6275bd53185188dd8e958bd9a1197029fff113",
+  "providers": {
+    "claude": {
+      "project/typed.jsonl": "73ec8056c1bbda4d4b96724714848d248f6847467d51be919414dc963a813a4d"
+    },
+    "codex": {
+      "2026/09/02/rollout-2026-09-02T10-02-00-12345678-1234-4234-8234-12345678beef.jsonl": "08595790ae91d4db96bb41794e80105de1aa2eec8ec179415cfea987ffa6018c"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-06-19T12-01-typed.json": "518a036ea50561c804f8ba870085179389414a5a221fadd1c70498df187304bf"
+    },
+    "opencode": {
+      "opencode-typed.db#ses_files": "3ed184fa3c039616da8b22a3bbf2fb025a914b5c49cb996385a48f975f375fa4",
+      "opencode-typed.db#ses_typed": "33d96ee091e7364e34ca86cd2debe675392c1f4c638292e9bf24ffef394eccf1"
+    },
+    "qwen": {
+      "project/chats/session-typed.jsonl": "3325ee3e18f60459d2ffc5ad34314d6c0492fb86ec7979e6552741db7ddfabcd"
+    },
+    "vscode-copilot": {
+      "workspaceStorage/workspace-hash/chatSessions/typed.json": "3281989089358eb8f897bca45b8c879374442aa7fafcc4d62297898dd10a2fdc"
+    }
+  }
+}

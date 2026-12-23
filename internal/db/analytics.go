@@ -3615,9 +3615,13 @@ func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 	v := SessionVelocity{Messages: len(msgs)}
 
 	// Turn cycles: user→assistant transitions
-	for i := 1; i < len(msgs); i++ {
-		prev := msgs[i-1]
-		cur := msgs[i]
+	var last TimingMessage
+	for _, cur := range msgs {
+		if cur.Role == "tool" {
+			continue
+		}
+		prev := last
+		last = cur
 		if !prev.Valid || !cur.Valid {
 			continue
 		}
