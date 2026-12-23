@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
+import { formatCount } from "../../utils/format.js";
 import { testMoney } from "../../test/money.js";
 import type { UsageSummaryResponse } from "../../api/generated/index";
 import UsageSummaryCards from "./UsageSummaryCards.svelte";
@@ -221,6 +222,39 @@ describe("UsageSummaryCards", () => {
     component = mount(UsageSummaryCards, { target: document.body });
     await tick();
     expect(document.querySelector(".card-note")).toBeNull();
+  });
+
+  it.each([
+    { extra: 0, today: 8, cost: "$0.01", tokens: 1000 },
+    { extra: 1, today: 8, cost: "$0.01", tokens: 1000 },
+    { extra: 6, today: 8, cost: "$0.01", tokens: 1000 },
+    { extra: 0, today: 2, cost: "$0.04", tokens: 3500 },
+  ])("averages over elapsed days with $extra free days on Dec $today", async ({ extra, today, cost, tokens }) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, today, 12));
+      const s = summary();
+      s.from = "2026-12-01";
+      s.to = "2026-12-07";
+      s.totals.totalCost = testMoney(0.07);
+      s.totals.outputTokens = 7000;
+      s.daily = Array.from({ length: extra + 1 }, (_, i) => ({
+        ...s.daily[0]!,
+        date: `2026-12-0${i + 1}`,
+        outputTokens: i ? 0 : 7000,
+        totalCost: testMoney(i ? 0 : 0.07),
+      }));
+      usage.summary = s;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+      expect(cardValue("Daily Burn")).toBe(cost);
+      usage.mode = "token";
+      usage.setSelectedTokenTypes(["output"]);
+      await tick();
+      expect(cardValue("Daily Burn")).toBe(formatCount(tokens));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("uses the selected token types for aggregate token cards", async () => {
