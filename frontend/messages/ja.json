@@ -248,6 +248,7 @@
   "session_breadcrumb_command_copied": "コマンドがコピーされました!",
   "session_breadcrumb_failed": "失敗した",
   "session_breadcrumb_not_supported": "サポートされていません",
+  "session_resume_transcript_gone": "再開できません：元のトランスクリプトがありません",
   "session_breadcrumb_no_path_available": "利用可能なパスがありません",
   "session_breadcrumb_path_copied": "パスがコピーされました!",
   "session_breadcrumb_opened_in": "{target} でオープンしました",

@@ -244,6 +244,7 @@
   "session_breadcrumb_command_copied": "命令已复制！",
   "session_breadcrumb_failed": "失败",
   "session_breadcrumb_not_supported": "不支持",
+  "session_resume_transcript_gone": "无法继续：原始 transcript 已不存在",
   "session_breadcrumb_no_path_available": "无可用路径",
   "session_breadcrumb_path_copied": "路径已复制！",
   "session_breadcrumb_opened_in": "已在 {target} 中打开",
