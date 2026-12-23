@@ -1222,7 +1222,7 @@
   "data_reclassify_session_preview_next_project": "수정 후",
   "data_reclassify_session_preview_folder": "세션 폴더",
   "data_session_assignment_heading": "세션 프로젝트",
-  "data_session_assignment_intro": "따로 할당한 경우를 제외하고 현재와 이후의 서브에이전트도 이동합니다. 폴더와 폴더 규칙은 변경되지 않습니다.",
+  "data_session_assignment_intro": "따로 할당하지 않은 서브에이전트도 이동합니다. 폴더와 규칙은 변경되지 않습니다.",
   "data_session_assignment_target": "이 세션을 이동할 프로젝트",
   "data_session_assignment_save": "세션 할당",
   "data_session_assignment_saving": "할당 중…",
