@@ -94,7 +94,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -728,32 +728,6 @@ docs-assets-branch:
 docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
-# Build release binary for current platform (CGO required for sqlite3)
-release: pricing-snapshot frontend
-	mkdir -p dist
-	CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-$$(go env GOOS)-$$(go env GOARCH) ./cmd/agentsview
-
-# Cross-compile targets (require CC set to target cross-compiler)
-release-darwin-arm64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-arm64 ./cmd/agentsview
-
-release-darwin-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-amd64 ./cmd/agentsview
-
-release-linux-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-linux-amd64 ./cmd/agentsview
-
 # Install pre-commit and pre-push hooks via prek
 install-hooks:
 	@if ! command -v prek >/dev/null 2>&1; then \
@@ -810,7 +784,6 @@ help:
 	@echo "  nilaway        - Run NilAway through custom golangci-lint"
 	@echo "  tidy           - Tidy go.mod"
 	@echo ""
-	@echo "  release        - Release build for current platform"
 	@echo "  clean          - Remove build artifacts"
 	@echo "  install-hooks  - Install pre-commit and pre-push git hooks"
 
