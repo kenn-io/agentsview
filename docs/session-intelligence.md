@@ -121,9 +121,15 @@ distributions and completion rates by agent and by project.
 AgentsView derives tool-health signals from tool-call history, tool results,
 and tool-result status events:
 
-- **Failure signals.** Counts calls that look failed, either from explicit
-  `errored`, `cancelled`, `error`, or `denied` status events or from content
-  heuristics such as shell errors and `FAILED` write/edit results.
+- **Failure signals.** Counts calls that look failed. A recorded status
+  decides first: `errored`, `cancelled`, `error`, and `denied` count as
+  failures. Without a status, AgentsView reads the result text:
+    - An edit or write counts when its result starts with `FAILED`.
+    - A Codex command whose result reports `Process exited with code N` counts
+      when `N` isn't `0`. A command that exits `0` doesn't count, even if it
+      prints an error such as `Permission denied`.
+    - Any other shell command counts when its output contains an error such as
+      `command not found` or a stack trace.
 - **Retries.** Counts repeated identical tool calls when the same tool name and
   identical input run 3 or more times in a row. Calls without a stored input,
   such as every call in a `transcripts` archive, never count as retries.
