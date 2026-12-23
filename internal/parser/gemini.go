@@ -205,10 +205,8 @@ func parseGeminiJSONL(
 		if target := rec.Get("$rewindTo"); target.Exists() {
 			if start, ok := recordIDs[target.Str]; ok {
 				for i := start; i < len(records); i++ {
-					if !withdrawn[i] {
-						delete(recordIDs, records[i].Get("id").Str)
-						withdrawn[i] = true
-					}
+					delete(recordIDs, records[i].Get("id").Str)
+					withdrawn[i] = true
 				}
 			}
 			continue

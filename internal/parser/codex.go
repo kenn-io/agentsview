@@ -411,6 +411,8 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 	// resolves it, and a new turn expires it.
 	if lineType == codexTypeTurnContext {
 		b.expireUsageRecordAtTurn()
+	}
+	if lineType == codexTypeTurnContext {
 		b.sourceTurnID = strings.Clone(gjson.Get(line, "payload.turn_id").Str)
 		b.sourceTurnContexts = append(b.sourceTurnContexts, b.sourceTurnID)
 		b.sourceInTurn = true
@@ -891,20 +893,12 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		start := b.turnStarts[cut]
 		b.turnStarts = b.turnStarts[:cut]
 		b.sink.WithdrawFrom(start)
-		b.userEventPending, b.userItemPending = false, false
 		if b.previewOrdinal >= start {
 			b.firstMessage = ""
 			b.firstUserSeen = false
 			b.sawUserTurnAfterFirst = false
 			b.mayReplayFirstUserPrompt = false
 		}
-		clear(b.pendingCalls[:])
-		b.pendingCallCount = 0
-		b.pendingCallsOverflow = false
-		clear(b.overflowPendingCalls)
-		clear(b.callNames)
-		b.committedUsageTarget = nil
-		b.committedReasoningTarget = nil
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
