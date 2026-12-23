@@ -815,17 +815,29 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	usageOnly := options.ArchiveContent.UsageOnly()
 	merged := make([]db.Message, 0, max(len(prior.Messages), len(fresh)))
 	next := 0
-	for _, old := range prior.Messages {
+	sameToolID := func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID }
+	for i, old := range prior.Messages {
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
 			at = next + slices.IndexFunc(fresh[next:], func(m db.Message) bool {
 				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
 					return false
 				}
-				return usageOnly || matchesQwenPawLines(old.Content, m.Content) &&
-					slices.EqualFunc(old.ToolCalls, m.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
+				return usageOnly || matchesQwenPawLines(old.Content, db.SanitizeUTF8(m.Content)) &&
+					slices.EqualFunc(old.ToolCalls, m.ToolCalls, sameToolID)
 			})
 			found = at >= next
+			// Leave a partial match for a later archived row that matches exactly.
+			if found && !usageOnly {
+				m := fresh[at]
+				content := db.SanitizeUTF8(m.Content)
+				if old.Content != content {
+					found = !slices.ContainsFunc(prior.Messages[i+1:], func(row db.Message) bool {
+						return row.SourceUUID == "" && row.Timestamp == m.Timestamp && row.Role == m.Role && row.Content == content &&
+							slices.EqualFunc(row.ToolCalls, m.ToolCalls, sameToolID)
+					})
+				}
+			}
 			if found {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
 				if fresh[at].Content != old.Content {

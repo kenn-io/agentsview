@@ -13058,8 +13058,8 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func TestQwenPawConvertedHistory(t *testing.T) {
-	t.Parallel()
+func qwenPawHistoryFixture(t *testing.T) (*db.DB, func(string) []db.Message) {
+	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -13079,6 +13079,14 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	}
 	t.Cleanup(e.Close)
 
+	return database, save
+}
+
+func TestQwenPawConvertedHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
 	msgs := save(`{"agent":{"memory":{"content":[
 		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],
@@ -13086,7 +13094,7 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"b","name":"read_file"}]},[]],
 		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"first"}]},[]],
-		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"second"}]},[]]
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]},[]]
 	]}}}`)
 	require.Len(t, msgs, 7)
 	_, err := database.PinMessage(ctx, id, msgs[2].ID, nil)
@@ -13098,12 +13106,13 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 		{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{}"}]},
 		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},
 		{"id":"next","role":"assistant","content":[{"type":"tool_call","id":"c","name":"read_file"}]},
-		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"second"}]}
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]}
 	]}}}`
 	for _, data := range []string{window, strings.Replace(window, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
 		msgs = save(data)
 		require.Len(t, msgs, 8)
 		assert.Equal(t, "call", msgs[3].SourceUUID)
+		assert.Equal(t, "prompt", msgs[2].SourceUUID)
 	}
 	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:04","content":[{"type":"text","text":"continue"}]}]}}}`)
 	require.Len(t, msgs, 9)
@@ -13169,4 +13178,28 @@ func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Equal(t, 4, session.MessageCount)
 	assert.Equal(t, 2, session.UserMessageCount)
+}
+
+func TestQwenPawConvertedHistoryPrefersExactMatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
+	msgs := save(`{"agent":{"memory":{"content":[
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes\nplease"}]},[]]
+	]}}}`)
+	require.Len(t, msgs, 2)
+	_, err := database.PinMessage(ctx, id, msgs[1].ID, nil)
+	require.NoError(t, err)
+	msgs = save(`{"agent":{"state":{"context":[
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"yes\nplease"}]}
+	]}}}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "yes", msgs[0].Content)
+	assert.Equal(t, "prompt", msgs[1].SourceUUID)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, msgs[1].ID, pins[0].MessageID)
 }
