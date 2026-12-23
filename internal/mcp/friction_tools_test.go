@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"testing"
 	"time"
 
@@ -204,4 +205,36 @@ func TestFrictionErrorGroupsRequiresSupport(t *testing.T) {
 	for _, tool := range tools.Tools {
 		assert.NotEqual(t, ToolListFrictionErrorGroups, tool.Name)
 	}
+}
+
+func TestFrictionPatternPagination(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	ctx := t.Context()
+	var updates []db.FrictionPatternUpdate
+	for i := 0; i <= 100; i++ {
+		kind := "error"
+		if i == 100 {
+			kind = "correction"
+		}
+		updates = append(updates, db.FrictionPatternUpdate{Fingerprint: fmt.Sprintf("fl1:%03d", i), Kind: kind, Title: "pattern", Date: "2026-09-14", SubjectID: "s", Occurrences: 101 - i})
+	}
+	require.NoError(t, d.SaveFrictionDigest(ctx, db.FrictionDigest{Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: fixedNow, Revision: 1, SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), MarkdownSHA256: "s", RunID: "r"}, nil, updates))
+	require.NoError(t, d.SaveFrictionFilingState(ctx, db.FrictionFilingState{Fingerprint: "fl1:100", State: db.FrictionFilingNeedsPerson, Attempts: 1, UpdatedAt: fixedNow}))
+	tools := toolset{svc: service.NewDirectBackend(d, nil)}
+	_, first, err := tools.listFrictionPatterns(ctx, nil, listFrictionPatternsIn{Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, first.Patterns, 100)
+	require.NotEmpty(t, first.NextCursor)
+	_, last, err := tools.listFrictionPatterns(ctx, nil, listFrictionPatternsIn{Limit: 100, Cursor: first.NextCursor})
+	require.NoError(t, err)
+	require.Len(t, last.Patterns, 1)
+	require.NotNil(t, last.Patterns[0].Filing)
+	assert.Equal(t, "needs_person", string(last.Patterns[0].Filing.State))
+	assert.Empty(t, last.NextCursor)
+	_, exact, err := tools.listFrictionPatterns(ctx, nil, listFrictionPatternsIn{Limit: 100, Kind: "error"})
+	require.NoError(t, err)
+	assert.Len(t, exact.Patterns, 100)
+	assert.Empty(t, exact.NextCursor)
+	_, _, err = tools.listFrictionPatterns(ctx, nil, listFrictionPatternsIn{Cursor: "bad"})
+	require.Error(t, err)
 }
