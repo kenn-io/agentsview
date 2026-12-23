@@ -204,6 +204,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if err := validateServeConfig(cfg); err != nil {
 		fatal("invalid serve config: %v", err)
 	}
+	if !hosted && !cfg.NoSync {
+		if err := checkDeploymentSessionAccess(ctx, cfg); err != nil {
+			fatal("%v", err)
+		}
+	}
 
 	// Remote sync archive endpoints always require bearer auth, even when
 	// general API auth is disabled. Ensure a token exists before publishing
