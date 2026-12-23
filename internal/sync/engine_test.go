@@ -13057,8 +13057,8 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func qwenPawHistoryFixture(t *testing.T) (*db.DB, string, func(string) []db.Message) {
-	t.Helper()
+func TestQwenPawConvertedHistory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -13077,65 +13077,36 @@ func qwenPawHistoryFixture(t *testing.T) (*db.DB, string, func(string) []db.Mess
 		return msgs
 	}
 	t.Cleanup(e.Close)
-	return database, id, save
-}
 
-func TestQwenPawPrunedHistory(t *testing.T) {
-	t.Parallel()
-	_, _, save := qwenPawHistoryFixture(t)
-	save(`{"agent":{"memory":{"content":[
-		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"first"}]},[]],
-		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"second"}]},[]]
-	]}}}`)
-	const full = `{"agent":{"state":{"context":[
-		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"second"}]},
-		{"id":"split","role":"assistant","content":[{"type":"text","text":"first part"},{"type":"tool_call","id":"a","name":"read_file"},{"type":"text","text":"last part"}]},
-		{"id":"read","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]},
-		{"id":"result","role":"user","content":[{"type":"tool_result","id":"b","output":"full output"}]}
-	]}}}`
-	msgs := save(full)
-	require.GreaterOrEqual(t, len(msgs), 4)
-	assert.Equal(t, "first", msgs[0].Content)
-	assert.Equal(t, "reply", msgs[1].SourceUUID)
-	pruned := strings.Replace(full, `{"type":"text","text":"first part"},{"type":"tool_call","id":"a","name":"read_file"},`, "", 1)
-	msgs = save(strings.Replace(pruned, "full output", "full…", 1))
-	require.GreaterOrEqual(t, len(msgs), 4)
-	assert.Equal(t, "split", msgs[2].SourceUUID)
-	assert.Equal(t, "first part\nlast part", msgs[2].Content)
-	assert.Len(t, msgs[2].ToolCalls, 1)
-	assert.Equal(t, "read", msgs[3].SourceUUID)
-	require.Len(t, msgs[3].ToolCalls, 1)
-	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
-	assert.Equal(t, len("full output"), msgs[3].ToolCalls[0].ResultContentLength)
-}
-
-func TestQwenPawConvertedHistory(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	database, id, save := qwenPawHistoryFixture(t)
 	msgs := save(`{"agent":{"memory":{"content":[
 		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],
 		[{"role":"user","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"b","name":"read_file"}]},[]],
-		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]]
+		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"first"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"second"}]},[]]
 	]}}}`)
-	require.Len(t, msgs, 5)
+	require.Len(t, msgs, 7)
 	_, err := database.PinMessage(ctx, id, msgs[3].ID, nil)
 	require.NoError(t, err)
 	const window = `{"agent":{"state":{"context":[
 		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"continue"}]},
 		{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{}"}]},
-		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]}
+		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},
+		{"id":"next","role":"assistant","content":[{"type":"tool_call","id":"c","name":"read_file"}]},
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"second"}]},
+		{"id":"split","role":"assistant","content":[{"type":"text","text":"first part"},{"type":"tool_call","id":"d","name":"read_file"},{"type":"text","text":"last part"}]}
 	]}}}`
-	for _, data := range []string{window, strings.Replace(window, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
+	pruned := strings.Replace(window, `{"type":"text","text":"first part"},{"type":"tool_call","id":"d","name":"read_file"},`, "", 1)
+	for _, data := range []string{window, strings.Replace(pruned, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
 		msgs = save(data)
-		require.Len(t, msgs, 5)
+		require.Len(t, msgs, 9)
 		assert.Equal(t, "call", msgs[3].SourceUUID)
 	}
-	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"continue"}]}]}}}`)
-	require.Len(t, msgs, 6)
-	for i, content := range []string{"continue", "", "continue", "", "done", "continue"} {
+	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:04","content":[{"type":"text","text":"continue"}]}]}}}`)
+	require.Len(t, msgs, 10)
+	for i, content := range []string{"continue", "", "continue", "", "done", "first", "", "second", "first part\nlast part", "continue"} {
 		assert.Equal(t, i, msgs[i].Ordinal)
 		assert.Equal(t, content, msgs[i].Content)
 	}
@@ -13144,6 +13115,11 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 	assert.Equal(t, "a", msgs[1].ToolCalls[0].ToolUseID)
 	assert.Equal(t, "b", msgs[3].ToolCalls[0].ToolUseID)
 	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
+	assert.Equal(t, "next", msgs[6].SourceUUID)
+	assert.Equal(t, "reply", msgs[7].SourceUUID)
+	assert.Equal(t, "split", msgs[8].SourceUUID)
+	require.Len(t, msgs[8].ToolCalls, 1)
+	assert.Equal(t, "d", msgs[8].ToolCalls[0].ToolUseID)
 	pins, err := database.ListPinnedMessages(ctx, id, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)

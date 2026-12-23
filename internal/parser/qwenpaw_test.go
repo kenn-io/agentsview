@@ -787,30 +787,6 @@ func TestParseQwenPawSessionV2(t *testing.T) {
 	assert.Equal(t, len("Hello"), reply.ToolResults[0].ContentLength)
 }
 
-func TestParseQwenPawSessionV2ConvertedResult(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "converted.json")
-	data := `{"agent":{"state":{"context":[
-		{"role":"user","name":"memory","content":[{"type":"text","text":"History index"}]},
-		{"role":"assistant","name":"system","created_at":"2026-05-04 10:00:00.123",
-		 "content":[{"type":"tool_result","id":"old","output":"done"}]}
-	]}}}`
-	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
-	sess, messages, err := parseQwenPawTestSession(t, path, "default", "local")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Zero(t, sess.MalformedLines)
-	assert.Zero(t, sess.UserMessageCount)
-	assert.Empty(t, sess.FirstMessage)
-	msg := messages[0]
-	assert.Zero(t, msg.Ordinal)
-	assert.Equal(t, RoleUser, msg.Role)
-	assert.True(t, msg.IsSystem)
-	require.Len(t, msg.ToolResults, 1)
-	assert.Equal(t, "old", msg.ToolResults[0].ToolUseID)
-	assert.Equal(t, time.Date(2026, 5, 4, 10, 0, 0, 123000000, time.Local), msg.Timestamp) //nolint:forbidigo // QwenPaw records local wall-clock time.
-}
-
 func TestParseQwenPawSessionInvalidState(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "invalid.json")
@@ -826,18 +802,29 @@ func TestQwenPawRuntimeMessages(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "runtime.json")
 	data := `{"agent":{"state":{"context":[
-        {"role":"user","metadata":{"qwenpaw_tag":"loop_continuation"},"content":[{"type":"text","text":"Continue"}]},
-        {"role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"content":[{"type":"text","text":"Continue"}]},
-        {"role":"user","content":[{"type":"text","text":"Read the note."}]},
-        {"role":"assistant","content":[{"type":"hint","hint":"Notice"},{"type":"hint","hint":[{"type":"text","text":"Ready"}]}]}
-    ]}}}`
+		{"role":"user","name":"memory","content":[{"type":"text","text":"History index"}]},
+		{"role":"assistant","name":"system","created_at":"2026-05-04 10:00:00.123",
+		 "content":[{"type":"tool_result","id":"old","output":"done"}]},
+		{"role":"user","metadata":{"qwenpaw_tag":"loop_continuation"},"content":[{"type":"text","text":"Continue"}]},
+		{"role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"content":[{"type":"text","text":"Continue"}]},
+		{"role":"user","content":[{"type":"text","text":"Read the note."}]},
+		{"role":"assistant","content":[{"type":"hint","hint":"Notice"},{"type":"hint","hint":[{"type":"text","text":"Ready"}]}]}
+	]}}}`
 	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
 	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
 	require.NoError(t, err)
-	require.Len(t, msgs, 4)
-	assert.True(t, msgs[0].IsSystem)
+	require.Len(t, msgs, 5)
+	assert.Zero(t, sess.MalformedLines)
+	msg := msgs[0]
+	assert.Zero(t, msg.Ordinal)
+	assert.Equal(t, RoleUser, msg.Role)
+	assert.True(t, msg.IsSystem)
+	require.Len(t, msg.ToolResults, 1)
+	assert.Equal(t, "old", msg.ToolResults[0].ToolUseID)
+	assert.Equal(t, time.Date(2026, 5, 4, 10, 0, 0, 123000000, time.Local), msg.Timestamp) //nolint:forbidigo // QwenPaw records local wall-clock time.
 	assert.True(t, msgs[1].IsSystem)
+	assert.True(t, msgs[2].IsSystem)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "Read the note.", sess.FirstMessage)
-	assert.Equal(t, "Notice\nReady", msgs[3].Content)
+	assert.Equal(t, "Notice\nReady", msgs[4].Content)
 }
