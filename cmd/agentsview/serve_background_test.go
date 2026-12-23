@@ -2203,24 +2203,35 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 }
 
 func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testing.T) {
+	const token = "test-token"
 	for _, tt := range []struct {
-		name        string
-		runtimeAuth bool
-		configFile  string
-		want        []string
+		name       string
+		liveAuth   bool   // what the running daemon asks for
+		recorded   string // require_auth in its runtime record; empty means not recorded
+		configFile string
+		want       []string
 	}{
-		{"launch flag", true, "", []string{"serve", "--require-auth"}},
-		{"config file", true, "require_auth = true\n", []string{"serve"}},
-		{"auth off", false, "", []string{"serve"}},
+		{"launch flag", true, "true", "", []string{"serve", "--require-auth"}},
+		{"version that did not record it", true, "", "", []string{"serve", "--require-auth"}},
+		{"config file", true, "true", "require_auth = true\n", []string{"serve"}},
+		{"turned off in Settings", false, "true", "", []string{"serve"}},
+		{"never on", false, "false", "", []string{"serve"}},
+		{"never on and not recorded", false, "", "", []string{"serve"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := runtimeTestDir(t)
-			writeTestConfig(t, dir, tt.configFile)
-			host, port := testPingServer(t)
-			_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: true},
-				dir, host, port, "1.0.0", "", false, tt.runtimeAuth, false, nil,
-			)
-			require.NoError(t, err)
+			writeTestConfig(t, dir, "auth_token = \""+token+"\"\n"+tt.configFile)
+			endpoint := newPingDaemon(t)
+			if tt.liveAuth {
+				endpoint = newAuthenticatedPingDaemon(t, token)
+			}
+			writeRuntimeRecordFixture(t, dir, runtimeRecordForEndpoint(endpoint, func(rec *daemon.RuntimeRecord) {
+				rec.Version = "1.0.0"
+				delete(rec.Metadata, runtimeRequireAuth)
+				if tt.recorded != "" {
+					rec.Metadata[runtimeRequireAuth] = tt.recorded
+				}
+			}))
 			setTestVersion(t, "1.1.0")
 			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *DaemonRuntime) error {
 				RemoveDaemonRuntime(dir)
@@ -2236,8 +2247,8 @@ func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testin
 			}
 			t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
 
-			cfg := config.Config{DataDir: dir}
-			_, err = ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
+			cfg := config.Config{DataDir: dir, AuthToken: token}
+			_, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
 			require.ErrorIs(t, err, errStarted)
 			assert.Equal(t, tt.want, gotArgs)
 		})

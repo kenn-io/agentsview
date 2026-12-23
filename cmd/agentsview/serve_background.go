@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/daemon"
 )
 
 const (
@@ -448,7 +449,7 @@ func prepareAutoStartReplacement(
 	if err != nil {
 		return nil, fmt.Errorf("loading replacement config: %w", err)
 	}
-	if rt.RequireAuth && !effective.RequireAuth {
+	if !effective.RequireAuth && incumbentRequiresAuth(ctx, rt) {
 		effective.RequireAuth = true
 		childArgs = []string{"--require-auth"}
 	}
@@ -464,6 +465,22 @@ func prepareAutoStartReplacement(
 	cfg.NoSync = effective.NoSync
 	cfg.PersistentDaemon = effective.PersistentDaemon
 	return childArgs, nil
+}
+
+// incumbentRequiresAuth reports whether the running daemon asks for a token now.
+// Its runtime record holds the value from startup, so a later change in Settings
+// is missing, and older versions did not record it. The daemon is asked in both
+// cases, and only a clear answer without a token means that it needs none.
+func incumbentRequiresAuth(ctx context.Context, rt *DaemonRuntime) bool {
+	if rt.RequireAuthKnown && !rt.RequireAuth {
+		// Turning it on in Settings also saves it in config.toml.
+		return false
+	}
+	info, err := probeRuntime(ctx, rt.Record, "", daemon.ProbeOptions{
+		ExpectedService: daemonService,
+		Timeout:         runtimeProbeTimeout(),
+	})
+	return err != nil || info.PID != rt.Record.PID
 }
 
 func ensureBackgroundServe(
