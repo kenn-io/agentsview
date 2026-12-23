@@ -73,12 +73,16 @@ async function flushAsync() {
   await tick();
 }
 
-async function confirmPublish() {
+function findButton(label: string) {
   const button = [...document.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent?.trim() === m.publish_confirm(),
+    (candidate) => candidate.textContent?.trim() === label,
   );
   expect(button).toBeDefined();
-  button!.click();
+  return button!;
+}
+
+async function confirmPublish() {
+  findButton(m.publish_confirm()).click();
   await flushAsync();
 }
 
@@ -172,7 +176,8 @@ describe("PublishModal", () => {
     services.resolveConfig({ configured: true });
     await flushAsync();
 
-    expect(document.body.textContent).toContain(warning);
+    const describedBy = findButton(m.publish_confirm()).getAttribute("aria-describedby");
+    expect(document.getElementById(describedBy!)?.textContent?.trim()).toBe(warning);
     expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
 
     await confirmPublish();
@@ -180,6 +185,38 @@ describe("PublishModal", () => {
       { id: "session-123" },
       { secret },
     );
+  });
+
+  it("closes without publishing when the confirmation is cancelled", async () => {
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: true });
+    await flushAsync();
+
+    findButton(m.publish_cancel()).click();
+    await flushAsync();
+
+    expect(ui.activeModal).toBeNull();
+    expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+    expect(services.postApiV1InsightsByIdPublish).not.toHaveBeenCalled();
+  });
+
+  it("keeps focus in the dialog when a view replaces the focused button", async () => {
+    services.postApiV1SessionsByIdPublish.mockRejectedValueOnce(new Error("Publish failed"));
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".kit-modal-close")!.focus();
+
+    services.resolveConfig({ configured: true });
+    await flushAsync();
+    await tick();
+    expect(document.activeElement).toBe(findButton(m.publish_cancel()));
+
+    findButton(m.publish_confirm()).focus();
+    await confirmPublish();
+    await tick();
+    expect(document.activeElement).toBe(findButton(m.publish_retry()));
   });
 
   it("does not publish the active session after an insight publish closes during setup", async () => {

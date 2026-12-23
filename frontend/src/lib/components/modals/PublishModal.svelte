@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { Button, CopyValue, Modal, Spinner } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -115,6 +115,16 @@
     }
   }
 
+  // The footer replaces the header's close button, and each view replaces the
+  // last one's buttons, so focus would otherwise fall out of the dialog.
+  $effect(() => {
+    if (view !== "confirm" && view !== "error") return;
+    void tick().then(() => {
+      if (isClosed() || document.activeElement !== document.body) return;
+      document.querySelector<HTMLButtonElement>(".publish-focus")?.focus();
+    });
+  });
+
   onDestroy(() => {
     closed = true;
     configRead.cancel();
@@ -142,6 +152,7 @@
     />
   {:else if view === "confirm"}
     <Button
+      class="publish-focus"
       label={m.publish_cancel()}
       tone="neutral"
       surface="outline"
@@ -149,6 +160,7 @@
     />
     <Button
       label={m.publish_confirm()}
+      ariaDescribedby="publish-visibility"
       tone="info"
       surface="solid"
       onclick={doPublish}
@@ -168,6 +180,7 @@
     />
   {:else if view === "error"}
     <Button
+      class="publish-focus"
       label={m.publish_retry()}
       tone="info"
       surface="solid"
@@ -209,7 +222,7 @@
     </div>
 
   {:else if view === "confirm"}
-    <p class="confirm-text">
+    <p id="publish-visibility" class="confirm-text">
       {publishSecret ? m.publish_confirm_secret() : m.publish_confirm_public()}
     </p>
 
