@@ -1584,6 +1584,9 @@ const SourceSubtypeWithdrawn = "withdrawn"
 func (m *ParsedMessage) withdraw() {
 	m.IsSystem = true
 	m.SourceSubtype = SourceSubtypeWithdrawn
+	m.ToolCalls = nil
+	m.ToolResults = nil
+	m.HasToolUse = false
 	m.IsCompactBoundary = false
 }
 

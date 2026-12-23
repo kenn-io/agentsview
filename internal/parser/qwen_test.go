@@ -447,7 +447,8 @@ func TestQwenRewind(t *testing.T) {
 
 			assert.Equal(t, "withdrawn", msgs[1].Content)
 			assert.True(t, msgs[2].IsSystem)
-			assert.Len(t, msgs[2].ToolCalls, 1)
+			assert.Empty(t, msgs[2].ToolCalls)
+			assert.False(t, msgs[2].HasToolUse)
 		})
 	}
 

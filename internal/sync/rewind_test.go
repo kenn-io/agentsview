@@ -87,6 +87,12 @@ func TestSyncRewind(t *testing.T) {
 			require.NotEmpty(t, rows)
 			assert.Equal(t, "replacement", rows[len(rows)-1].Content)
 			if tc.partial {
+				if tc.agent == parser.AgentQwen {
+					timing, err := d.GetSessionTiming(ctx, tc.id)
+					require.NoError(t, err)
+					require.NotNil(t, timing)
+					assert.Zero(t, timing.ToolCallCount)
+				}
 				for _, row := range rows {
 					if row.IsSystem {
 						continue

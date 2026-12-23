@@ -1006,6 +1006,7 @@ func completeStoredMessagesTx(
 		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
 		if withdraw {
 			isSystem, subtype = true, m.SourceSubtype
+			hasToolUse = false
 		}
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
 		if role != m.Role || (!sameSource && stored != "" && stored != m.Content && !replaceText) {
