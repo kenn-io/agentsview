@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,27 +69,11 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 				dbtest.WriteTestFile(t, path, []byte(finish))
 				if tc.legacy {
 					// Model the old writer: partial messages, but the completed source's fingerprint.
-					hash, err := ComputeFileHash(path)
-					require.NoError(t, err)
-					info, err := os.Stat(path)
-					require.NoError(t, err)
 					require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-						if _, err := tx.ExecContext(t.Context(), `UPDATE messages SET source_uuid = '' WHERE session_id = ?`, sessionID); err != nil {
-							return err
-						}
-						if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 153 WHERE id = ?`, hash, info.Size(), info.ModTime().UnixNano(), sessionID); err != nil {
-							return err
-						}
-						_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 153")
+						_, err := tx.ExecContext(t.Context(), "UPDATE messages SET source_uuid = '' WHERE session_id = ?", sessionID)
 						return err
 					}))
-					engine.Close()
-					dbPath := database.Path()
-					require.NoError(t, database.Close())
-					database, err = db.OpenIsolated(t.Context(), dbPath)
-					require.NoError(t, err)
-					t.Cleanup(func() { require.NoError(t, database.Close()) })
-					assert.Equal(t, 153, database.GetSessionDataVersion(t.Context(), sessionID))
+					database = reopenCopilotUpgrade(t, engine, path, sessionID, 153)
 					engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 					t.Cleanup(engine.Close)
 				}
@@ -116,6 +101,7 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 }
 
 func TestVSCodeCopilotRewind(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/rewind.jsonl")
 	require.NoError(t, err)
 	initial, _, _ := strings.Cut(string(data), "\n")
@@ -143,24 +129,7 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 					require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
 				} else {
 					// The previous parser kept removed messages even with an up-to-date file fingerprint.
-					hash, err := ComputeFileHash(path)
-					require.NoError(t, err)
-					info, err := os.Stat(path)
-					require.NoError(t, err)
-					require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-						if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 259 WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), id); err != nil {
-							return err
-						}
-						_, err := tx.ExecContext(ctx, "PRAGMA user_version = 259")
-						return err
-					}))
-					engine.Close()
-					dbPath := database.Path()
-					require.NoError(t, database.Close())
-					database, err = db.OpenIsolated(ctx, dbPath)
-					require.NoError(t, err)
-					t.Cleanup(func() { require.NoError(t, database.Close()) })
-					require.Equal(t, 259, database.GetSessionDataVersion(ctx, id))
+					database = reopenCopilotUpgrade(t, engine, path, id, 259)
 					engine = NewEngine(ctx, database, cfg)
 					t.Cleanup(engine.Close)
 					require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{root}, false))
@@ -182,4 +151,28 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 			})
 		}
 	}
+}
+
+func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *db.DB {
+	t.Helper()
+	ctx := t.Context()
+	hash, err := ComputeFileHash(path)
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, engine.db.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = ? WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), version, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+		return err
+	}))
+	engine.Close()
+	dbPath := engine.db.Path()
+	require.NoError(t, engine.db.Close())
+	database, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.Equal(t, version, database.GetSessionDataVersion(ctx, id))
+	return database
 }
