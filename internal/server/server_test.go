@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -1797,6 +1798,52 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 	rows = sidebarIndexRowsByID(resp.Sessions)
 	if _, ok := rows["review"]; !ok {
 		require.FailNow(t, "automated review row missing with include_automated=true")
+	}
+}
+
+func TestSidebarIndexAppliesSignalFilters(t *testing.T) {
+	te := setup(t)
+	rulesVersion := secrets.ActiveRulesVersions()[0]
+	for _, seed := range []struct {
+		id, outcome, grade string
+		failures, leaks    int
+	}{
+		{id: "clean", outcome: "completed", grade: "A"},
+		{id: "retry", outcome: "errored", grade: "D", failures: 3, leaks: 1},
+	} {
+		te.seedSession(t, seed.id, "my-app", 8)
+		require.NoError(t, te.db.UpdateSessionSignals(t.Context(), seed.id, db.SessionSignalUpdate{
+			ToolFailureSignalCount: seed.failures,
+			Outcome:                seed.outcome,
+			HealthGrade:            new(seed.grade),
+		}))
+		require.NoError(t, te.db.ReplaceSessionSecretFindings(
+			t.Context(), seed.id, nil, seed.leaks, rulesVersion))
+	}
+	te.seedSession(t, "retry-child", "my-app", 3, func(s *db.Session) {
+		s.ParentSessionID = new("retry")
+		s.RelationshipType = "subagent"
+	})
+
+	for _, tc := range []struct {
+		query     string
+		wantTotal int
+		want      []string
+	}{
+		{"min_tool_failures=0", 2, []string{"clean", "retry", "retry-child"}},
+		{"min_tool_failures=3", 1, []string{"retry", "retry-child"}},
+		{"outcome=errored", 1, []string{"retry", "retry-child"}},
+		{"outcome=completed,errored", 2, []string{"clean", "retry", "retry-child"}},
+		{"health_grade=D", 1, []string{"retry", "retry-child"}},
+		{"has_secret=true", 1, []string{"retry", "retry-child"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/sessions/sidebar-index?limit=20&"+tc.query)
+			assertStatus(t, w, http.StatusOK)
+			index := decode[db.SidebarSessionIndex](t, w)
+			assert.Equal(t, tc.wantTotal, index.Total)
+			assert.ElementsMatch(t, tc.want, sidebarIndexRowIDs(index.Sessions))
+		})
 	}
 }
 
