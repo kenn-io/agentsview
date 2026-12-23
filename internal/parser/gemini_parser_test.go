@@ -75,6 +75,7 @@ func runGeminiParserTest(t *testing.T, content string) (*ParsedSession, []Parsed
 }
 
 func TestParseGeminiSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/standard_session.json")
 	sess, msgs := runGeminiParserTest(t, content)
 
@@ -91,6 +92,7 @@ func TestParseGeminiSession_Basic(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStream(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-1","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
 		`{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"Fix the import path"}]}`,
@@ -160,6 +162,7 @@ func TestGeminiProviderMissingSessionIDIsUnsupportedSource(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStreamLargeRecord(t *testing.T) {
+	t.Parallel()
 	largeContent := strings.Repeat("x", 16*1024*1024+1)
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-large","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
@@ -328,6 +331,7 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/thinking_only.json")
 	_, msgs := runGeminiParserTest(t, content)
 

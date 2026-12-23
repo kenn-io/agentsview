@@ -7,6 +7,7 @@ import (
 )
 
 func TestRooCodeIsCompactBoundary(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		say  string
 		want bool

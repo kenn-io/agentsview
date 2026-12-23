@@ -672,23 +672,21 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	}
 	clauses := make([]string, 0, len(lit))
 	for _, text := range lit {
+		var b strings.Builder
 		if text.Fold {
 			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
-			clauses = append(clauses, col+" ~ "+pb.add(pgFoldedPattern(t)))
+			b.WriteString(col + " ~ " + pb.add(pgFoldedPattern(t)))
 		} else {
-			p := pb.add(escapeLike(text.Text))
-			clause := fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p)
-			if text.Decoded {
-				var b strings.Builder
-				b.WriteString("(" + clause)
-				for _, alt := range db.LiteralEscapedText {
-					fmt.Fprintf(&b, " OR %s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(alt)))
-				}
-				b.WriteString(")")
-				clause = b.String()
-			}
-			clauses = append(clauses, clause)
+			fmt.Fprintf(&b, "%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(text.Text)))
 		}
+		clause := b.String()
+		if text.Decoded {
+			for _, alt := range db.LiteralEscapedText {
+				fmt.Fprintf(&b, " OR %s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(alt)))
+			}
+			clause = "(" + b.String() + ")"
+		}
+		clauses = append(clauses, clause)
 	}
 	return strings.Join(clauses, " AND ")
 }

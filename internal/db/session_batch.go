@@ -1120,12 +1120,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	upsertResult, err := upsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
@@ -1172,17 +1167,8 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return err
 		}
 	}
-	if !upsertResult.inserted &&
-		upsertResult.previousProject != upsertResult.currentProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, write.Session.ID,
-			[]string{
-				upsertResult.previousProject,
-				upsertResult.currentProject,
-			},
-		); err != nil {
-			return err
-		}
+	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
 		return err

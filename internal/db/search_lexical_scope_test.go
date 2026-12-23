@@ -7,6 +7,7 @@ import (
 )
 
 func TestLexicalScope(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedLexicalScope(t, d)
 	dbtest.AssertLexicalScope(t, d)

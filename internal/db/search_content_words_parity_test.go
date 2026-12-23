@@ -7,6 +7,7 @@ import (
 )
 
 func TestSearchContentWordParity(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedWordSearch(t, d)
 	dbtest.AssertWordSearch(t, d)

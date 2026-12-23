@@ -269,6 +269,7 @@ func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 }
 
 func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -402,6 +403,7 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 }
 
 func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -431,6 +433,7 @@ func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
 }
 
 func TestMigration_ThinkingTextColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -460,6 +463,10 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 		_, err = conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
+	_, err = conn.ExecContext(t.Context(), `DROP INDEX idx_messages_velocity`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER trg_dashboard_messages_update`)
+	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(),
 		`ALTER TABLE messages DROP COLUMN thinking_text`,
 	)
@@ -1141,6 +1148,7 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 }
 
 func TestToolCallJSONCommands(t *testing.T) {
+	t.Parallel()
 	encode := func(call ToolCall) []string {
 		data, err := json.Marshal(call)
 		require.NoError(t, err)

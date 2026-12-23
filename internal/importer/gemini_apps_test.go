@@ -349,7 +349,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, superset.Imported)
 		assert.Equal(t, 4, superset.Skipped)
-		assert.Equal(t, 1, indexing)
+		assert.Zero(t, indexing)
 		stored, err = d.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, stored.TranscriptRevision)

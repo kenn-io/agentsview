@@ -8,19 +8,26 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/environ"
 )
 
 // ExpandHome replaces a leading home shorthand ("~" or "~/") with the
 // current user's home directory. Named-user shorthands and tildes elsewhere
 // in the path are left unchanged.
 func ExpandHome(path string) (string, error) {
+	return ExpandHomeIn(environ.Env{}, path)
+}
+
+// ExpandHomeIn is ExpandHome for the home directory that env names.
+func ExpandHomeIn(env environ.Env, path string) (string, error) {
 	if path == "" || path[0] != '~' {
 		return path, nil
 	}
 	if len(path) > 1 && !os.IsPathSeparator(path[1]) {
 		return path, nil
 	}
-	home, err := os.UserHomeDir()
+	home, err := env.HomeDir()
 	if err != nil {
 		return "", fmt.Errorf("determining home directory: %w", err)
 	}

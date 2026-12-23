@@ -319,6 +319,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 }
 
 func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
+	t.Parallel()
 	rows := []StoredMemberFreshness{
 		{Path: "c#1", CoveredThroughNS: 100},
 		{Path: "c#2", CoveredThroughNS: 100},

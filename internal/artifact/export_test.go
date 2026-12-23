@@ -1697,7 +1697,7 @@ func TestExportToStoreIncrementalBatchIsBoundedAndFullStreamsAllBodies(t *testin
 	t.Parallel()
 
 	database := testExportDB(t)
-	const total = artifactExportBatchSize + 5
+	total := artifactExportBatchSize + 5
 	for i := range total {
 		seedSession(t, database, fmt.Sprintf("session-%03d", i), "project")
 	}

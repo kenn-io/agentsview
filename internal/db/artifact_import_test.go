@@ -26,6 +26,7 @@ func artifactImportTestWork(origin string, sequence int) ArtifactImportWork {
 }
 
 func TestArtifactImportQueueExactClaimsAndVersionGates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	work := artifactImportTestWork("peer-a1b2c3", 2)
@@ -70,6 +71,7 @@ func TestArtifactImportQueueExactClaimsAndVersionGates(t *testing.T) {
 }
 
 func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	work := artifactImportTestWork("peer-a1b2c3", 1)
@@ -105,6 +107,7 @@ func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
 }
 
 func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.EnqueueArtifactImport(
@@ -161,6 +164,7 @@ func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
 }
 
 func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	work := artifactImportTestWork("peer-a1b2c3", 1)
@@ -201,6 +205,7 @@ func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
 }
 
 func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	for i := 1; i <= 129; i++ {
@@ -257,6 +262,7 @@ func TestArtifactImportQueueStatsIncludeFutureRowsAndLimitsAreBounded(
 }
 
 func TestArtifactPeerCheckpointHeadIsMonotonic(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	head := ArtifactPeerCheckpointHead{
@@ -371,6 +377,7 @@ func BenchmarkGetArtifactCheckpointLandingIdentity(b *testing.B) {
 }
 
 func TestArtifactCheckpointLandingReadUsesOneSnapshot(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	firstHead := ArtifactPeerCheckpointHead{
@@ -428,6 +435,7 @@ func TestArtifactCheckpointLandingReadUsesOneSnapshot(t *testing.T) {
 }
 
 func TestArtifactImportedSessionProvenanceIsBoundedAndAdvances(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	origin := "peer-a1b2c3"
@@ -473,6 +481,7 @@ func TestArtifactImportedSessionProvenanceIsBoundedAndAdvances(t *testing.T) {
 }
 
 func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	origin := "peer-a1b2c3"
@@ -527,6 +536,7 @@ func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
 }
 
 func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	origin, gid := "peer-a1b2c3", "peer-a1b2c3~native"
@@ -549,6 +559,7 @@ func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
 }
 
 func TestApplyArtifactImportedSessionProjectsToolResultImages(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetToolResultImages(config.ToolResultImagesOffload)
 	database.SetAssetsDir(t.TempDir())
@@ -617,6 +628,7 @@ func TestArtifactImportedManifestHashesChunksWithinSQLiteVariableLimit(
 }
 
 func TestArtifactCheckpointStagePagesDeferredSessionsAndLands(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	landing := ArtifactCheckpointLanding{
@@ -742,6 +754,7 @@ func TestArtifactCheckpointStagePagesDeferredSessionsAndLands(t *testing.T) {
 }
 
 func TestPendingArtifactCheckpointSessionsUsesBoundedPendingOrder(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	landing := ArtifactCheckpointLanding{
@@ -820,6 +833,7 @@ func TestPendingArtifactCheckpointSessionsUsesBoundedPendingOrder(t *testing.T) 
 }
 
 func TestArtifactCheckpointStageRestartsForNewDecoderVersion(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	landing := ArtifactCheckpointLanding{
@@ -865,6 +879,7 @@ func TestArtifactCheckpointStageRestartsForNewDecoderVersion(t *testing.T) {
 }
 
 func TestArtifactCheckpointStageRejectsNestedNativeSessionID(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	landing := ArtifactCheckpointLanding{

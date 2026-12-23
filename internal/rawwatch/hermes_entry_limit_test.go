@@ -20,7 +20,16 @@ import (
 
 // Boundary counts come from the shared limit, so these tests also pin the
 // parser's private per-home planning cap to it in both directions.
-var hermesManifestMaxEntries = rawsync.DefaultManifestLimits().MaxEntries
+const hermesManifestMaxEntries = 64
+
+// hermesTestLimits lets a few dozen files cross the limits. The parser package
+// tests the default per-home limit.
+func hermesTestLimits() rawsync.ManifestLimits {
+	limits := rawsync.DefaultManifestLimits()
+	limits.MaxEntries = hermesManifestMaxEntries
+	limits.MaxCanonicalBytes = 16 << 10
+	return limits
+}
 
 // writeHermesSyntheticTranscripts adds count small transcripts with names shaped
 // like Hermes session IDs.
@@ -141,7 +150,7 @@ func TestHermesRawBackfillOverLimitProfileKeepsSiblingProgress(t *testing.T) {
 			}
 			run := func() (rawcheckpoint.BackfillProgress, error) {
 				// The largest batch covers the tiny container's whole pass.
-				return RunBackfill(t.Context(), h.store, rawcapture.New(h.store), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider, otherProvider}, BatchSize: 512})
+				return RunBackfill(t.Context(), h.store, rawcapture.NewWithLimits(h.store, hermesTestLimits()), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider, otherProvider}, BatchSize: 512})
 			}
 			want := int64(len(capturedKeys) + 1)
 
@@ -181,10 +190,10 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: []string{container}})
+	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{RawCaptureMaxEntries: hermesManifestMaxEntries, Roots: []string{container}})
 	require.True(t, ok)
 	transport := newBackfillCustody(t)
-	capturer := rawcapture.New(store)
+	capturer := rawcapture.NewWithLimits(store, hermesTestLimits())
 	// One bounded audit pass must traverse both profiles whatever order the
 	// filesystem lists them in: alpha alone streams more entries than one
 	// manifest allows before it is rejected, so the budget covers two homes'

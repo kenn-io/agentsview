@@ -26,6 +26,7 @@ import (
 )
 
 func TestUsageJournaledWindowDiscoverySeeksDates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
@@ -335,6 +336,7 @@ func TestUsageJournaledTrustBoundaries(t *testing.T) {
 }
 
 func TestUsageJournaledLostAndDeleted(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "live")
 	seedJournaledUsage(t, database, "deleted")
@@ -351,6 +353,7 @@ func TestUsageJournaledLostAndDeleted(t *testing.T) {
 }
 
 func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "a")
 	seedJournaledUsage(t, database, "b")
@@ -393,6 +396,7 @@ func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
 }
 
 func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T)
@@ -585,6 +589,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 }
 
 func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range usageCacheBackfillBatchSize + 1 {
 		seedJournaledUsage(t, database, fmt.Sprintf("session-%03d", i))
@@ -609,9 +614,10 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	orderUsageBackfillSnapshot(&snapshot, activity)
 	firstID := snapshot.Versions[0].SessionID
 	require.Equal(t, "session-000", firstID)
+	lastID := fmt.Sprintf("session-%03d", usageCacheBackfillBatchSize)
 	var published atomic.Bool
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
-		if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == "session-256" }) && published.CompareAndSwap(false, true) {
+		if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == lastID }) && published.CompareAndSwap(false, true) {
 			insertSession(t, database, "tombstone", "project")
 			require.NoError(t, database.DeleteSession(t.Context(), "tombstone"))
 		}
@@ -635,11 +641,15 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	assert.False(t, after.revision.Valid, "a missing first-batch install must prevent the coverage claim")
 	got, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	assert.Equal(t, 25700, got.Totals.InputTokens)
+	assert.Equal(t, 100*(usageCacheBackfillBatchSize+1), got.Totals.InputTokens)
 }
 
+// holdUsageCacheWriter keeps the cache locked for writing. The cache's own writer
+// gives up on the lock after 50 ms instead of the usual 5 seconds.
 func holdUsageCacheWriter(t *testing.T, cache *usageCache) {
 	t.Helper()
+	_, err := cache.writer.ExecContext(t.Context(), `PRAGMA busy_timeout=50`)
+	require.NoError(t, err)
 	conn, err := cache.db.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
@@ -652,6 +662,7 @@ func holdUsageCacheWriter(t *testing.T, cache *usageCache) {
 }
 
 func TestUsageJournaledEmptyNewTimezoneWhileCacheWriterBusy(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
@@ -663,6 +674,7 @@ func TestUsageJournaledEmptyNewTimezoneWhileCacheWriterBusy(t *testing.T) {
 }
 
 func TestUsageJournaledClaimFailureWhileCacheWriterBusy(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	seedJournaledUsage(t, database, "unchanged")
@@ -709,6 +721,7 @@ func TestUsageJournaledRefreshDiagnostics(t *testing.T) {
 }
 
 func TestUsageJournaledPartialRefresh(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range 260 {
 		seedJournaledUsage(t, database, fmt.Sprintf("session-%03d", i))
@@ -823,6 +836,7 @@ func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
 }
 
 func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -936,6 +950,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 }
 
 func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -1122,6 +1137,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 }
 
 func TestUsageJournaledConcurrentWriter(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}
@@ -1169,6 +1185,7 @@ func TestUsageJournaledConcurrentWriter(t *testing.T) {
 }
 
 func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	for i := range 29 {
@@ -1179,61 +1196,66 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 	other, err := OpenIsolatedContext(t.Context(), database.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, other.Close()) })
-	writes, results, done := make(chan int), make(chan error), make(chan struct{})
-	go func() {
-		defer close(done)
-		for ordinal := range writes {
-			err := other.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: ordinal, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":1}`)}})
-			if err == nil {
-				_, err = other.getDailyUsageUncached(t.Context(), UsageFilter{Timezone: "UTC", SkipSessionCounts: true})
-			}
-			results <- err
-		}
-	}()
-	t.Cleanup(func() { close(writes); <-done })
-	readerErrors := make(chan error, 10) // Three peer writes and seven readers.
-	var reads, prepares atomic.Int64
-	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
-	var readers sync.WaitGroup
+	// Hold three readers on the warm revision before any write. A fill
+	// started after the first write can extract the second write's facts
+	// under the first revision. A reader prepared at that revision then
+	// sees a matching install and needn't retry.
+	var ready, readers sync.WaitGroup
+	ready.Add(3)
+	installed := make(chan struct{})
 	for reader := range 7 {
-		filter := filter
-		if reader < 3 {
-			var once atomic.Bool
-			filter.Progress = func(phase string) {
-				if phase != "Reading cached daily totals" || !once.CompareAndSwap(false, true) {
-					return
-				}
-				// Each of three distinct readers loses its first prepared install.
-				ordinal := reads.Add(1)
-				writes <- int(ordinal)
-				readerErrors <- <-results
-			}
-		}
 		readers.Go(func() {
-			for range 10 {
+			filter := filter
+			reads := 0
+			if reader < 3 {
+				signal := sync.OnceFunc(ready.Done)
+				defer signal() // Release the writer if preparation fails.
+				filter.Progress = func(phase string) {
+					if phase == "Reading cached daily totals" {
+						reads++
+						signal()
+						<-installed
+					}
+				}
+			}
+			for i := range 10 {
 				got, err := database.getDailyUsageUncached(t.Context(), filter)
 				if err != nil {
-					readerErrors <- err
+					assert.Failf(t, "usage read failed", "reader %d: %v", reader, err)
 					return
+				}
+				if reader < 3 && i == 0 {
+					assert.GreaterOrEqual(t, reads, 2, "reader %d must recapture its displaced install", reader)
+					assert.Equal(t, 3003, got.Totals.InputTokens, "reader %d must see all three writes", reader)
+					continue
 				}
 				assert.GreaterOrEqual(t, got.Totals.InputTokens, 3000)
 				assert.LessOrEqual(t, got.Totals.InputTokens, 3003)
 			}
 		})
 	}
-	readers.Wait()
-	close(readerErrors)
-	for err := range readerErrors {
-		require.NoError(t, err)
+	ready.Wait()
+	for ordinal := 1; ordinal <= 3; ordinal++ {
+		err := other.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: ordinal, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":1}`)}})
+		if err != nil {
+			assert.Failf(t, "message insert failed", "ordinal %d: %v", ordinal, err)
+			break
+		}
+		_, err = other.getDailyUsageUncached(t.Context(), UsageFilter{Timezone: "UTC", SkipSessionCounts: true})
+		if err != nil {
+			assert.Failf(t, "usage install failed", "ordinal %d: %v", ordinal, err)
+			break
+		}
 	}
-	assert.GreaterOrEqual(t, prepares.Load(), int64(7*10+3), "each displaced journaled reader must recapture")
-	filter.Progress = nil
+	close(installed)
+	readers.Wait()
 	got, err := database.getDailyUsageUncached(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 3003, got.Totals.InputTokens)
 }
 
 func TestUsageJournaledUntrustedReadsSharePass(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -1341,6 +1363,7 @@ func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
 }
 
 func TestUsageJournaledWarmSevenDaysReuseInstalledTotals(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-05", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}

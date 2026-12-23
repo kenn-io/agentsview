@@ -90,6 +90,7 @@ func TestImageTextCompatibilityUpgradeKeepsStrippedImagesRemoved(t *testing.T) {
 }
 
 func TestLegacyUpgradePreservesIncompleteRetry(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	id := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -441,6 +442,7 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
+	t.Parallel()
 	const oldVersion, newVersion = 221, 222
 	const sessionID = "fx:retry-session"
 	ctx := t.Context()
@@ -1665,6 +1667,7 @@ func TestOMPParentLinkUpgradePreservesSessionIdentityAndCuration(t *testing.T) {
 }
 
 func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "delegated.jsonl")
@@ -1736,6 +1739,7 @@ func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "skills.jsonl")
@@ -1903,6 +1907,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestCopilotStandaloneSkillCountsOneSkillZeroToolExecutions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "slash-only.jsonl")
@@ -1958,6 +1963,7 @@ func TestCopilotStandaloneSkillCountsOneSkillZeroToolExecutions(t *testing.T) {
 }
 
 func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "live-skill.jsonl")
@@ -2028,6 +2034,7 @@ func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {
 }
 
 func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
@@ -2935,6 +2942,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "-workspace-demo")
@@ -3127,6 +3135,7 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 }
 
 func TestClaudeSubagentMetaRemoteImportEditAndRemoval(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	subBody := testjsonl.JoinJSONL(
@@ -3235,6 +3244,7 @@ func TestClaudeSubagentMetaRemoteImportEditAndRemoval(t *testing.T) {
 }
 
 func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "-workspace-cont")
@@ -3308,6 +3318,7 @@ func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
 }
 
 func TestSkillNameUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	const id = "77777777-7777-4777-8777-777777777777"
@@ -3544,6 +3555,7 @@ func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
 }
 
 func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
+	t.Parallel()
 	const version = 210
 	scope := db.ScopedDataVersionProviders(version-1, version)
 	assert.ElementsMatch(t,
@@ -3602,6 +3614,7 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 // An archive written before the retry tables existed gains them on open, at
 // the same data version and without a resync.
 func TestCodexRetryTablesAddedInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const (
 		thread    = "00000000-0000-4000-8000-000000000001"
@@ -3817,6 +3830,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "stopped.jsonl"), []byte(
@@ -4024,6 +4038,7 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 }
 
 func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -4257,8 +4272,47 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	assert.Equal(t, session, history.Calls[0].SessionID)
 }
 
+func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(253))
+	ctx := t.Context()
+	root := t.TempDir()
+	for id, content := range map[string]string{"exit": "<command-name>/exit</command-name><command-message>exit</command-message>", "shell": "<bash-input>git status</bash-input>", "plain": "Hello"} {
+		line := fmt.Sprintf(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":%q}}`, content)
+		dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(line+"\n"))
+	}
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, DisableFilesystemProjectDiscovery: true}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{"UPDATE sessions SET data_version = 252", "UPDATE messages SET source_subtype = ''", "PRAGMA user_version = 252"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentFull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+	for id, want := range map[string]string{"exit": parser.SourceSubtypeLocalCommand, "shell": parser.SourceSubtypeLocalCommand, "plain": ""} {
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Equal(t, want, messages[0].SourceSubtype, id)
+	}
+}
+
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(251))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(259))
 	ctx := t.Context()
 	root := t.TempDir()
 	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
@@ -4275,7 +4329,7 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=250; PRAGMA user_version=250")
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=258; PRAGMA user_version=258")
 		return err
 	}))
 	path := database.Path()

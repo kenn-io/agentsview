@@ -10,6 +10,7 @@ import (
 )
 
 func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
+	t.Parallel()
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -30,6 +31,7 @@ func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
 }
 
 func TestRemoteSyncStatusPersistsAndRecovers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)

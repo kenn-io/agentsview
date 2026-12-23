@@ -12,6 +12,7 @@ import (
 )
 
 func TestGetSessionActivity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
 	te.seedMessages(t, "s1", 10)
@@ -28,6 +29,7 @@ func TestGetSessionActivity(t *testing.T) {
 }
 
 func TestGetSessionActivity_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/nonexistent/activity")

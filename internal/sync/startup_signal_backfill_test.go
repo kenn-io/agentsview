@@ -12,6 +12,7 @@ import (
 )
 
 func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
@@ -72,6 +73,7 @@ func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
 }
 
 func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.MarkSignalsBackfillDone(t.Context()))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
@@ -85,6 +87,7 @@ func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
 }
 
 func TestStartupSignalBackfillDuringWriterHandoff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})

@@ -18,6 +18,7 @@ import (
 // function must chunk the query and still return exactly the real,
 // filter-passing sessions.
 func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
+	t.Parallel()
 	const varLimit = maxSQLVars + 16
 	d := testDB(t)
 	ctx := t.Context()
@@ -54,6 +55,7 @@ func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
 // query can bind. It must chunk and still resolve exactly the hits with a
 // real backing message/session row.
 func TestEnrichSemanticHitsOverSQLiteVarLimit(t *testing.T) {
+	t.Parallel()
 	const varLimit = 2 * enrichHitsChunk
 	d := testDB(t)
 	ctx := t.Context()

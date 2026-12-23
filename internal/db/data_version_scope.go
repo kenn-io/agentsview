@@ -154,7 +154,18 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	},
 	249: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentGemini, parser.AgentQwen, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 	250: {parser.AgentWorkBuddy},
-	251: {
+	251: {parser.AgentReasonix},
+	252: {parser.AgentCommandCode, parser.AgentPi},
+	253: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
+	254: {}, // Reply analytics use existing archive rows.
+	255: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	256: {}, // older builds cannot maintain inherited project assignments
+	257: {
+		parser.AgentQwen, parser.AgentOpenClaw, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCopilot,
+		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentGoose,
+	},
+	258: {parser.AgentCline},
+	259: {
 		parser.AgentVibe, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentGemini, parser.AgentQwen, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline,
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
@@ -175,6 +186,7 @@ var dataVersionSessionScopes = map[int]string{
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
+	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

@@ -10,6 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRecentFileActivityCoveringIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct{ name, category string }{
+		{"edits", ""},
+		{"reads", "Read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
+			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
+		})
+	}
+}
+
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
 // timestamp), and one Edit tool_call (filePath, callIndex) using the real
 // insert paths.
@@ -69,6 +86,7 @@ func seedEditTrashed(
 }
 
 func TestRecentFileActivityGroupingAndOrdering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -90,7 +108,33 @@ func TestRecentFileActivityGroupingAndOrdering(t *testing.T) {
 	assert.False(t, res.HasMore)
 }
 
+func TestRecentFileActivityOrdersWithinOneSecond(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seedEdit(t, d, "proj", "s000", 1, 0, "shared.go", "2026-06-24T10:00:02Z")
+	seedEdit(t, d, "proj", "s310", 1, 0, "shared.go", "2026-06-24T10:00:02.31Z")
+	seedEdit(t, d, "proj", "s319", 1, 0, "shared.go", "2026-06-24T10:00:02.319Z")
+	seedEdit(t, d, "proj", "s500", 1, 0, "shared.go", "2026-06-24T10:00:02.5Z")
+	seedEdit(t, d, "proj", "other", 1, 0, "other.go", "2026-06-24T10:00:02.4Z")
+
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 2)
+	shared := res.Files[0]
+	assert.Equal(t, "shared.go", shared.FilePath)
+	assert.Equal(t, "s500", shared.LastSessionID)
+	assert.Equal(t, "2026-06-24T10:00:02.5Z", shared.LastActivityAt)
+	var order []string
+	for _, c := range shared.Calls {
+		order = append(order, c.SessionID)
+	}
+	assert.Equal(t, []string{"s500", "s319", "s310", "s000"}, order)
+}
+
 func TestRecentFileActivityExcludesTrash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -104,6 +148,7 @@ func TestRecentFileActivityExcludesTrash(t *testing.T) {
 }
 
 func TestRecentFileActivityProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -160,6 +205,7 @@ func TestRecentFileActivitySearchFilter(t *testing.T) {
 }
 
 func TestRecentFileActivityTruncationAndHasMore(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -190,6 +236,7 @@ func TestRecentFileActivityTruncationAndHasMore(t *testing.T) {
 }
 
 func TestRecentFileActivityNullTimestampsSortLast(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -207,6 +254,7 @@ func TestRecentFileActivityNullTimestampsSortLast(t *testing.T) {
 }
 
 func TestRecentFileActivityTieByCallIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -244,6 +292,7 @@ func TestRecentFileActivityTieByCallIndex(t *testing.T) {
 }
 
 func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -280,6 +329,7 @@ func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
 }
 
 func TestRecentFileActivityFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "proj", "s1", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "proj", "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")

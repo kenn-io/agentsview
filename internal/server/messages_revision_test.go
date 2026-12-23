@@ -13,6 +13,7 @@ import (
 )
 
 func TestMessagesExpectedRevisionReturnsSourceChanged(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "revisioned", "proj", 2)
 	te.seedMessages(t, "revisioned", 2)

@@ -64,6 +64,7 @@ func parseAntigravitySources(
 // still has a plaintext transcript under brain/, and that transcript is the
 // session when no conversations/<id>.db exists for the same id.
 func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "04385df3-99c4-4772-81a9-24fb6508046a"
 	path := testjsonl.WriteAntigravityBrainTranscript(
@@ -134,6 +135,7 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 }
 
 func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
+	t.Parallel()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	dbOnly := t.TempDir()
@@ -292,6 +294,7 @@ func TestAntigravityBrainChangedPathRouting(t *testing.T) {
 
 // Copies in different roots share the same conversation identity.
 func TestAntigravityTwoRootsShareConversationID(t *testing.T) {
+	t.Parallel()
 	first := t.TempDir()
 	second := t.TempDir()
 	id := "68b6d305-c8a9-45b4-96c8-fbaff15fa2f3"

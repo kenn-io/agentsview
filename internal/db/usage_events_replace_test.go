@@ -11,6 +11,7 @@ import (
 )
 
 func TestUsageEventsReplaceKeepsPrefixAndSkipsIdenticalWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_origin_id", "origin-a"))
@@ -53,6 +54,7 @@ func TestUsageEventsReplaceKeepsPrefixAndSkipsIdenticalWrites(t *testing.T) {
 }
 
 func TestUsageEventsReplaceMiddleEditPreservesTimestampOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "ties", "project-a")
@@ -71,6 +73,7 @@ func TestUsageEventsReplaceMiddleEditPreservesTimestampOrder(t *testing.T) {
 }
 
 func TestUsageEventsReplaceStoresControlByteCorrection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "correction", "project-a")

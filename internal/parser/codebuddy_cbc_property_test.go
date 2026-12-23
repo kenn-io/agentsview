@@ -14,6 +14,7 @@ import (
 )
 
 func TestCodeBuddyCBCPartialUsageOrder(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "projects", "p", "usage.jsonl")
 	hegel.Test(t, func(ht *hegel.T) {
 		// Split one response into single-counter observations. Optional counters

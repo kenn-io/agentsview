@@ -517,30 +517,7 @@ func normalizeAntigravityCLIWorkspace(workspace string) string {
 func loadAntigravityCLIDBSteps(ctx context.Context,
 	path string,
 ) (antigravityStepLoadResult, error) {
-	result, err := loadAntigravityCLIDBStepsWithOptions(
-		ctx, path, sqliteReadOptions{},
-	)
-	if err != nil && !sqliteWALHasFrames(path+"-wal") {
-		// When a WAL database has been cleanly checkpointed and closed by
-		// agy (unlinking .db-shm) on a read-only filesystem mount, SQLite
-		// cannot create the shared-memory index in mode=ro and fails with
-		// SQLITE_CANTOPEN. When no data-bearing -wal sidecar is present,
-		// retry once with immutable=1 (stableSnapshot).
-		if retry, retryErr := loadAntigravityCLIDBStepsWithOptions(
-			ctx, path, sqliteReadOptions{stableSnapshot: true},
-		); retryErr == nil {
-			return retry, nil
-		}
-	}
-	return result, err
-}
-
-func loadAntigravityCLIDBStepsWithOptions(
-	ctx context.Context,
-	path string,
-	opts sqliteReadOptions,
-) (antigravityStepLoadResult, error) {
-	db, err := openSQLiteReadOnly(path, opts)
+	db, err := openSQLiteReadOnly(path, sqliteReadOptions{})
 	if err != nil {
 		return antigravityStepLoadResult{}, fmt.Errorf(
 			"open antigravity cli db %s: %w", path, err,

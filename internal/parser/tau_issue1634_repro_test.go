@@ -11,6 +11,7 @@ import (
 )
 
 func TestTauIssue1634ArtifactReproduction(t *testing.T) {
+	t.Parallel()
 	artifact := filepath.Join("testdata", "tau", "issue-session.jsonl")
 	data, err := os.ReadFile(artifact)
 	require.NoError(t, err)

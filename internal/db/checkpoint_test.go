@@ -14,6 +14,7 @@ import (
 )
 
 func TestParserCheckpointRoundTrip(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	cp := ParserCheckpoint{
 		SessionID:        "codex:019eb791-cf7d-75c1-8439-9ed74c122b02",
@@ -67,6 +68,7 @@ func TestParserCheckpointRoundTrip(t *testing.T) {
 }
 
 func TestReplaceSessionContentWithCheckpointUsesPrefixedSessionID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const storedID = "host:codex:native"
 	insertSession(t, d, storedID, "proj")
@@ -130,6 +132,7 @@ func TestReplaceSessionContentWithCheckpointUsesPrefixedSessionID(t *testing.T) 
 }
 
 func TestWriteSessionIncrementalPersistsCheckpointInSameTx(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -192,6 +195,7 @@ func TestWriteSessionIncrementalPersistsCheckpointInSameTx(t *testing.T) {
 }
 
 func TestParserCheckpointRollsBackWithTransaction(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	tx, err := d.getWriter().Begin(t.Context())
 	require.NoError(t, err)
@@ -317,6 +321,7 @@ func codexCursorBytes(t *testing.T) []byte {
 }
 
 func TestParserCheckpointBlobsKeptUnderCodexCursor(t *testing.T) {
+	t.Parallel()
 	blobs := ParserCheckpointBlobs{Cursor: codexCursorBytes(t), HashState: sha256StateAfter(t, 128)}
 	assert.True(t, blobs.keptUnder(config.ArchiveContentTranscripts))
 	assert.False(t, blobs.keptUnder(config.ArchiveContentUsage))

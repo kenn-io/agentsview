@@ -13,11 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 )
 
-// Reasonix stores each session as one .jsonl transcript with a sibling
-// .jsonl.meta sidecar. It is a single-file provider: one file parses into one
-// session, with a composite fingerprint that folds the sidecar in so a
-// metadata-only write still re-parses. All behavior is wired into the shared
-// single-file base via options.
+// The checkpoint, event log, and metadata describe one session.
 func newReasonixProviderFactory(def AgentDef) ProviderFactory {
 	watchSubdirs := append([]string(nil), def.WatchSubdirs...)
 	return NewSingleFileProviderFactory(
@@ -48,7 +44,7 @@ func reasonixDiscoverEach(
 	ctx context.Context, root string, yield func(singleFileMatch) error,
 ) error {
 	return streamDirectoryTree(ctx, root, func(path string, entry os.DirEntry) error {
-		if !strings.HasSuffix(entry.Name(), ".jsonl") {
+		if !strings.HasSuffix(entry.Name(), ".jsonl") || strings.HasSuffix(entry.Name(), ".events.jsonl") {
 			return nil
 		}
 		if match, ok := reasonixClassifyPath(root, path, false); ok {
@@ -81,28 +77,28 @@ func reasonixWatchRoots(roots, watchSubdirs []string) []WatchRoot {
 	return out
 }
 
-// reasonixClassifyPath classifies a stored or changed path under root into a
-// Reasonix session source. It mirrors the legacy classifyReasonixPath: a
-// .jsonl.meta sidecar event maps to its sibling transcript, and only the four
-// recognized layouts (project sessions, global sessions, archive, subagents)
-// qualify. Reasonix performs no transcript existence check, so allowMissing is
-// unused.
+// ReasonixCheckpoint maps sidecar notifications, including removals, to the checkpoint.
+func ReasonixCheckpoint(path string) (string, bool) {
+	if stem, ok := strings.CutSuffix(path, ".events.jsonl"); ok {
+		path = stem + ".jsonl"
+	} else if strings.HasSuffix(path, ".jsonl.meta") {
+		path = strings.TrimSuffix(path, ".meta")
+	} else {
+		return path, strings.HasSuffix(path, ".jsonl")
+	}
+	_, err := os.Stat(path)
+	return path, err == nil
+}
+
 func reasonixClassifyPath(
 	root, path string, _ bool,
 ) (singleFileMatch, bool) {
-	rel, ok := relUnder(filepath.Clean(root), filepath.Clean(path))
+	path, ok := ReasonixCheckpoint(path)
 	if !ok {
 		return singleFileMatch{}, false
 	}
-	if strings.HasSuffix(path, ".jsonl.meta") {
-		jsonlPath := strings.TrimSuffix(path, ".meta")
-		if _, err := os.Stat(jsonlPath); err != nil {
-			return singleFileMatch{}, false
-		}
-		path = jsonlPath
-		rel = strings.TrimSuffix(rel, ".meta")
-	}
-	if !strings.HasSuffix(path, ".jsonl") {
+	rel, ok := relUnder(filepath.Clean(root), filepath.Clean(path))
+	if !ok {
 		return singleFileMatch{}, false
 	}
 	project, ok := reasonixLayoutProject(
@@ -125,6 +121,18 @@ func reasonixFindFile(root, rawID string) (singleFileMatch, bool) {
 	return reasonixClassifyPath(root, path, false)
 }
 
+// ReasonixSourceStat includes sidecar writes in both sync and provider freshness checks.
+func ReasonixSourceStat(path string, info os.FileInfo) (int64, int64) {
+	size, mtime := info.Size(), info.ModTime().UnixNano()
+	for _, sidecar := range []string{path + ".meta", reasonixEventPath(path)} {
+		if stat, err := os.Stat(sidecar); err == nil && !stat.IsDir() {
+			size += stat.Size()
+			mtime = max(mtime, stat.ModTime().UnixNano())
+		}
+	}
+	return size, mtime
+}
+
 func reasonixFingerprintSource(
 	ctx context.Context, src singleFileSource,
 ) (SourceFingerprint, error) {
@@ -137,18 +145,7 @@ func reasonixFingerprintSource(
 			"stat %s: source is a directory", src.Path,
 		)
 	}
-	// Composite identity: fold the sibling .jsonl.meta sidecar into size and
-	// mtime so a metadata-only write (timestamps, topic title) re-parses the
-	// transcript, mirroring the legacy reasonixEffectiveInfo.
-	size := info.Size()
-	mtime := info.ModTime().UnixNano()
-	metaPath := src.Path + ".meta"
-	if metaInfo, err := os.Stat(metaPath); err == nil {
-		size += metaInfo.Size()
-		if metaMTime := metaInfo.ModTime().UnixNano(); metaMTime > mtime {
-			mtime = metaMTime
-		}
-	}
+	size, mtime := ReasonixSourceStat(src.Path, info)
 	hash, err := hashReasonixSourceFile(ctx, src.Path)
 	if err != nil {
 		return SourceFingerprint{}, err
@@ -175,9 +172,7 @@ func reasonixParseFile(
 	if req.Source.ProjectHint != "" && sess.Project == "" {
 		sess.Project = req.Source.ProjectHint
 	}
-	// Reasonix uses a composite fingerprint (transcript plus .jsonl.meta
-	// sidecar); honor it so freshness state stays in lockstep with the skip
-	// cache while keeping the transcript content hash.
+	// Keep the stored file identity in sync with the composite fingerprint.
 	if req.Fingerprint.Size > 0 {
 		sess.File.Size = req.Fingerprint.Size
 	}
@@ -206,21 +201,22 @@ func hashReasonixSourceFile(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("hash %s: %w", path, err)
 	}
 
-	metaPath := path + ".meta"
-	meta, err := os.Open(metaPath)
-	if err != nil {
+	for _, sidecar := range []struct{ path, marker string }{
+		{path + ".meta", "\x00reasonix-meta\x00"},
+		{reasonixEventPath(path), "\x00reasonix-events\x00"},
+	} {
+		file, err := os.Open(sidecar.path)
 		if os.IsNotExist(err) {
-			return hex.EncodeToString(h.Sum(nil)), nil
+			continue
 		}
-		return "", fmt.Errorf("open %s: %w", metaPath, err)
-	}
-	defer meta.Close()
-
-	if _, err := io.WriteString(h, "\x00reasonix-meta\x00"); err != nil {
-		return "", fmt.Errorf("hash %s: %w", metaPath, err)
-	}
-	if _, err := io.Copy(h, ctxio.Reader{Context: ctx, Reader: meta}); err != nil {
-		return "", fmt.Errorf("hash %s: %w", metaPath, err)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		_, _ = io.WriteString(h, sidecar.marker)
+		if _, err := io.Copy(h, ctxio.Reader{Context: ctx, Reader: file}); err != nil {
+			return "", fmt.Errorf("hash %s: %w", sidecar.path, err)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

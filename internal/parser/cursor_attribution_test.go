@@ -15,6 +15,7 @@ import (
 // Cursor owns and actively writes ai-code-tracking.db; agentsview must
 // never hold a writable handle on it.
 func TestOpenCursorAttributionDB_ReadOnly(t *testing.T) {
+	t.Parallel()
 	path := seedCursorAttributionDBTest(t)
 
 	conn, err := openCursorAttributionDB(t.Context(), path)
@@ -30,6 +31,7 @@ func TestOpenCursorAttributionDB_ReadOnly(t *testing.T) {
 }
 
 func TestOpenCursorAttributionDB_DoesNotCreateMissingDB(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing.db")
 
 	conn, err := openCursorAttributionDB(t.Context(), missing)

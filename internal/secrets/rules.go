@@ -685,24 +685,38 @@ func looksLikePEMHeaderStart(body string) bool {
 // interrupted, and they can arrive later from machines still running old
 // binaries, so they must read as stale by value everywhere; a one-time
 // local migration could not invalidate either case.
-const rulesAlgorithmVersion = 7
+//
+// v8: scan decoded JSON strings in tool inputs.
+const rulesAlgorithmVersion = 8
 
 // Verify reports whether the named rule still produces a finding at exactly
-// [start:end) within source. Used by --reveal to confirm a stored finding's
-// coordinates still resolve to the same secret before printing a full value.
-// It re-runs the canonical Scan (the same function that produces findings, so
-// overlap suppression is applied identically) and matches grouped rules by
-// their captured-group span.
-func Verify(ruleName, source string, start, end int) bool {
-	if start < 0 || end > len(source) || start >= end {
-		return false
-	}
-	for _, m := range Scan(source) {
+// [start:end) within a stored field, and returns the string the rule matched,
+// which for tool input is the decoded text rather than the stored escapes.
+// Used by --reveal before printing a full value. It re-runs the same scan that
+// produces findings, so overlap suppression is applied identically, and matches
+// grouped rules by their captured-group span.
+func Verify(ruleName, location, source string, start, end int) (string, bool) {
+	matches, values := scanFieldValues(location, source)
+	for i, m := range matches {
 		if m.Rule == ruleName && m.Start == start && m.End == end {
-			return true
+			return values[i], true
 		}
 	}
-	return false
+	return "", false
+}
+
+// scanFieldValues runs Scan over a stored field and also returns, for each
+// match, the string the detector matched.
+func scanFieldValues(location, source string) ([]Match, []string) {
+	values := []string{}
+	matches := ScanField(location, source, func(text string) []Match {
+		found := Scan(text)
+		for _, m := range found {
+			values = append(values, text[m.Start:m.End])
+		}
+		return found
+	})
+	return matches, values
 }
 
 // RulesVersion is a stable hex SHA-256 over the algorithm version and the full
@@ -736,7 +750,7 @@ func ActiveRulesVersions() []string {
 }
 
 // supersededRulesVersions are the stamps of shipped scans (full and definite)
-// at rulesAlgorithmVersion = 5, 6, and 7. A later binary whose rules differ may
+// at rulesAlgorithmVersion = 5 through 8. A later binary whose rules differ may
 // replace their findings and loses none. A scan backfill skips the stamp this
 // binary writes, so listing it here changes nothing until the rules change.
 // Append the new full and definite hashes whenever the rules change; the
@@ -751,6 +765,9 @@ var supersededRulesVersions = []string{
 	// v7 full, then definite.
 	"bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93",
 	"e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14",
+	// v8 full, then definite.
+	"b4672efd2bc98e33fc67385507c51c8656132262c0ec1da9d94ae7338bd465d7",
+	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
 }
 
 // ReplaceableRulesVersions are the stamps whose findings a full scan may

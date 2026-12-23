@@ -68,15 +68,13 @@ func (c *ImportCallbacks) indexing() {
 // ftsSuspender is optionally implemented by stores that
 // support dropping and rebuilding FTS indexes.
 type ftsSuspender interface {
+	CanSuspendFTSForImport(ctx context.Context) bool
 	DropFTS(ctx context.Context) error
 	RebuildFTS(ctx context.Context) error
 }
 
-// lazyFTS suspends FTS triggers on first call to suspend()
-// and rebuilds on restore(). If suspend() is never called
-// (no message work happened), restore() is a no-op. This
-// avoids the expensive FTS rebuild when re-importing an
-// unchanged archive.
+// lazyFTS suspends search on the first write to an initially empty archive.
+// Existing archives keep their triggers so search stays available throughout.
 type lazyFTS struct {
 	sus        ftsSuspender
 	dropped    bool
@@ -87,7 +85,7 @@ func newLazyFTS(ctx context.Context,
 	store db.Store, onIndexing func(),
 ) *lazyFTS {
 	s, ok := store.(ftsSuspender)
-	if !ok || !store.HasFTS(ctx) {
+	if !ok || !s.CanSuspendFTSForImport(ctx) {
 		return nil
 	}
 	return &lazyFTS{sus: s, onIndexing: onIndexing}
@@ -756,8 +754,8 @@ func missingModelRows(archived, incoming []db.Message) []db.Message {
 }
 
 // syncedFillRows copies rows with filled results, extended text, or missing
-// models, keeping only the tool results being filled. Without sync the rows
-// carry no models or source identities, so stored ones stay as they are.
+// models, keeping only the tool results being filled. Only browser sync
+// fills missing source identities.
 func syncedFillRows(
 	archived, incoming []db.Message, filled []int, sync bool,
 ) []db.Message {
@@ -765,7 +763,7 @@ func syncedFillRows(
 	for _, i := range filled {
 		row := incoming[i]
 		if !sync {
-			row.Model, row.SourceUUID, row.SourceParentUUID = "", "", ""
+			row.SourceUUID, row.SourceParentUUID = "", ""
 		}
 		if missingCodeCall(archived[i], row) {
 			rows = append(rows, row)
@@ -907,7 +905,7 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 // archived messages and which archived rows the export completes: a result
 // that was empty when archived and is filled now, archived text the export
 // completes or that is an earlier rendering of the same message
-// (db.CompletesStoredText), and with sync a missing model or missing
+// (db.CompletesStoredText), a missing model, or (with sync) missing
 // source identities. It compares turn fields, conflicting source IDs (with
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
@@ -946,7 +944,7 @@ func compareSyncedPrefix(
 				fill = true
 			}
 		}
-		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
+		if fill || replaceText || b.Model != "" && a.Model == "" || sync && missingSourceIdentity(a, b) {
 			completed = append(completed, i)
 		}
 	}

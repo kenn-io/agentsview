@@ -173,6 +173,9 @@ func TestWarnStaleChromeLauncher(t *testing.T) {
 }
 
 func TestChromeHostRelay(t *testing.T) {
+	previous := chromeHostRetryDelay
+	chromeHostRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() { chromeHostRetryDelay = previous })
 	dir := t.TempDir()
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))
 	socket := filepath.Join(dir, "host.sock")
@@ -227,11 +230,13 @@ func TestChromeHostRelay(t *testing.T) {
 }
 
 func TestChromeHostRelayEOFWhileServerDown(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "missing")
 	require.NoError(t, relayChromeHost(t.Context(), filepath.Join(dir, "host.sock"), strings.NewReader(""), io.Discard))
 }
 
 func TestChromeHostSocketReader(t *testing.T) {
+	t.Parallel()
 	var wire bytes.Buffer
 	frames := [][]byte{[]byte(`{"id":"a"}`), []byte(`{"id":"b"}`)}
 	for _, frame := range frames {
@@ -513,6 +518,7 @@ func TestChromeSyncCommand(t *testing.T) {
 // TestImportGrokWebNeedsSync checks that grok-web without --sync names
 // --sync, with or without a path, instead of calling the type unknown.
 func TestImportGrokWebNeedsSync(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"grok-export.zip"}} {
 		cmd := newImportCommand()
 		require.NoError(t, cmd.ParseFlags([]string{"--type", "grok-web"}))

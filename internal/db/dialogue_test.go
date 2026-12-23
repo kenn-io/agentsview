@@ -15,6 +15,7 @@ import (
 )
 
 func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
+	t.Parallel()
 	const total, needle = 21, 12
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -118,6 +119,7 @@ END`,
 }
 
 func TestDialogueFTSRefreshImageText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "version", "proj", nil)
 	insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "existingneedle"})
@@ -146,6 +148,7 @@ func TestDialogueFTSRefreshImageText(t *testing.T) {
 }
 
 func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().Exec(t.Context(), `CREATE TRIGGER stats_fail BEFORE DELETE ON stats
  BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
@@ -288,6 +291,7 @@ WHERE session_id = 'search' AND ordinal = 1`)
 }
 
 func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "projection", "project")
 	messages := []Message{{SessionID: "projection", Role: "assistant", Content: "Answer [Thinking] reasoning"}}
@@ -345,7 +349,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			if state != "current" {
 				filter := ContentSearchFilter{Pattern: "deploy window", Limit: 50, Sources: []string{"messages"}}
 				_, err := d.SearchContent(t.Context(), filter)
-				require.ErrorIs(t, err, errFTSUnavailable)
+				require.ErrorIs(t, err, ErrSearchRebuilding)
 				filter.Pattern = `"deploy window"`
 				page, err := d.SearchContent(t.Context(), filter)
 				require.NoError(t, err)
@@ -417,6 +421,7 @@ func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
 }
 
 func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		require.NoError(t, d.DropFTS(t.Context()))
@@ -437,6 +442,7 @@ func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 }
 
 func TestPromptImageFTSUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "legacy", "project")
@@ -466,6 +472,7 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 }
 
 func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "legacy", "project")
 	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: "![image](asset://oldimage.png)\n\nlegacy prompt", DialogueText: new("legacy prompt")})

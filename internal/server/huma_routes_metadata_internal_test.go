@@ -99,6 +99,7 @@ func TestLongRoutesOutliveWriteTimeout(t *testing.T) {
 }
 
 func TestHumaGetSessionStatsUsesServerGitHubToken(t *testing.T) {
+	t.Parallel()
 	spy := &longRouteSpyService{}
 	srv := &Server{
 		cfg:      config.Config{GithubToken: "server-token"},
@@ -114,6 +115,7 @@ func TestHumaGetSessionStatsUsesServerGitHubToken(t *testing.T) {
 }
 
 func TestHumaGetSessionStatsOutcomesOnly(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	spy := &longRouteSpyService{}
 	srv.sessions = spy

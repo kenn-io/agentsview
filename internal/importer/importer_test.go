@@ -167,6 +167,22 @@ func TestImportClaudeAI(t *testing.T) {
 	assert.Len(t, msgs, 2)
 }
 
+func TestImportDuringScopedUpgradeKeepsToolSearch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "SELECT 1 FROM tool_input_trigram_fts, tool_result_trigram_fts, tool_event_trigram_fts LIMIT 0")
+		return err
+	}))
+}
+
 func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	d := testDB(t)
 	require.True(t, d.HasFTS(t.Context()))
@@ -185,6 +201,7 @@ func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	_, err = ImportClaudeAI(ctx, d, strings.NewReader("["+first+","+second+"]"), &ImportCallbacks{
 		OnProgress: func(stats ImportStats) {
 			if stats.Imported == 1 {
+				assert.True(t, d.HasFTS(t.Context()))
 				cancel()
 			}
 		},
@@ -1847,19 +1864,18 @@ func TestImportChatGPTReimportLegacyRows(t *testing.T) {
 				body = strings.ReplaceAll(body, `"metadata":{}`, `"metadata":{"model_slug":"gpt-4o"}`)
 			} else {
 				require.Empty(t, before[1].Model)
-				// A ZIP re-import does not fill the missing model; Sync does.
 				modelDir, modelCleanup, err := ExtractZip(createTestZip(t, map[string]string{"conversations.json": "[" + detail + "]"}))
 				require.NoError(t, err)
 				defer modelCleanup()
 				stats, err = ImportChatGPT(ctx, d, modelDir, t.TempDir(), nil)
 				require.NoError(t, err)
-				assert.Equal(t, 1, stats.Skipped)
-				assert.Zero(t, stats.Updated)
-				unfilled, err := d.GetAllMessages(ctx, id)
+				assert.Equal(t, 1, stats.Updated)
+				assert.Zero(t, stats.Skipped)
+				filled, err := d.GetAllMessages(ctx, id)
 				require.NoError(t, err)
-				require.Len(t, unfilled, 2)
-				assert.Empty(t, unfilled[1].Model)
-				assert.Equal(t, before[1].SourceUUID, unfilled[1].SourceUUID)
+				require.Len(t, filled, 2)
+				assert.Equal(t, "gpt-4o", filled[1].Model)
+				assert.Equal(t, before[1].SourceUUID, filled[1].SourceUUID)
 				detail = strings.Replace(detail, `"update_time":1706745710`, `"update_time":1706745720`, 1)
 				_, err = syncChatGPT(ctx, d, chatGPTSyncFetch(t, "1706745720", detail, &details), BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
@@ -2847,6 +2863,52 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
+}
+
+func TestImportChatGPTUnknownModels(t *testing.T) {
+	models := []string{"gpt-4o", "", "", "", "", "", "gpt-4o", "o3"}
+	var texts []string
+	for i := range models {
+		texts = append(texts, fmt.Sprintf("Question %d", i), fmt.Sprintf("Answer %d", i))
+	}
+	for _, path := range []string{"fresh", "incremental"} {
+		t.Run(path, func(t *testing.T) {
+			d := testDB(t)
+			dir, data := t.TempDir(), t.TempDir()
+			importPairs := func(n int) int {
+				var convs []map[string]any
+				require.NoError(t, json.Unmarshal([]byte(chatGPTTextConv("migration", texts[:2*n]...)), &convs))
+				nodes := convs[0]["mapping"].(map[string]any)
+				for i, model := range models[:n] {
+					node := nodes[fmt.Sprintf("n%d", 2*i+2)].(map[string]any)
+					msg := node["message"].(map[string]any)
+					if model != "" {
+						msg["metadata"] = map[string]string{"model_slug": model}
+					}
+					convs[0]["update_time"] = msg["create_time"]
+				}
+				body, err := json.Marshal(convs)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), body, 0o600))
+				stats, err := ImportChatGPT(t.Context(), d, dir, data, nil)
+				require.NoError(t, err)
+				return stats.Skipped
+			}
+			if path == "incremental" {
+				importPairs(len(models) - 1)
+			}
+			importPairs(len(models))
+			require.Equal(t, 1, importPairs(len(models)))
+			msgs, err := d.GetAllMessages(t.Context(), "chatgpt:migration")
+			require.NoError(t, err)
+			require.Len(t, msgs, 2*len(models))
+			var got []string
+			for i := range models {
+				got = append(got, msgs[2*i+1].Model)
+			}
+			assert.Equal(t, models, got)
+		})
+	}
 }
 
 func TestChatGPTReimportHiddenInstructions(t *testing.T) {

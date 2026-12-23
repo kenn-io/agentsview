@@ -280,6 +280,7 @@ func TestExtractLastMessageRole(t *testing.T) {
 		{Ordinal: 1, Role: "assistant", Content: "hello"},
 		{Ordinal: 2, Role: "user", Content: "thanks"},
 		{Ordinal: 3, Role: "user", Content: "system noise", IsSystem: true},
+		{Ordinal: 4, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
 	}
 	role, content := extractLastMessageRole(msgs)
 	assert.Equal(t, "user", role)

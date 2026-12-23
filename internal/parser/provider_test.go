@@ -11,6 +11,7 @@ import (
 )
 
 func TestProviderConfigCloneCopiesRoots(t *testing.T) {
+	t.Parallel()
 	cfg := ProviderConfig{
 		Roots:   []string{"one", "two"},
 		Machine: "devbox",
@@ -29,6 +30,7 @@ func TestProviderConfigCloneCopiesRoots(t *testing.T) {
 }
 
 func TestProviderBaseZeroValueOptionalMethods(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	var base ProviderBase
 
@@ -88,6 +90,7 @@ func TestProviderBaseZeroValueOptionalMethods(t *testing.T) {
 }
 
 func TestUnsupportedProviderFeatureErrorWrapsSentinel(t *testing.T) {
+	t.Parallel()
 	err := UnsupportedProviderFeatureError{
 		Provider: AgentCodex,
 		Feature:  ProviderFeatureFingerprint,
@@ -99,6 +102,7 @@ func TestUnsupportedProviderFeatureErrorWrapsSentinel(t *testing.T) {
 }
 
 func TestCapabilitySupportTextAndJSON(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "unsupported", CapabilityUnsupported.String())
 	assert.Equal(t, "supported", CapabilitySupported.String())
 	assert.Equal(t, "not_applicable", CapabilityNotApplicable.String())
@@ -121,6 +125,7 @@ func TestCapabilitySupportTextAndJSON(t *testing.T) {
 }
 
 func TestProviderRegistryMirrorsAgentRegistry(t *testing.T) {
+	t.Parallel()
 	factories := ProviderFactories()
 	require.Len(t, factories, len(Registry))
 
@@ -148,6 +153,7 @@ func TestProviderRegistryMirrorsAgentRegistry(t *testing.T) {
 }
 
 func TestStoredSourceHintCapabilitiesMatchConsumers(t *testing.T) {
+	t.Parallel()
 	wantSupported := map[AgentType]bool{
 		AgentOpenClaw:  true,
 		AgentCursorIDE: true,
@@ -183,6 +189,7 @@ func TestStoredSourceHintCapabilitiesMatchConsumers(t *testing.T) {
 }
 
 func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	forge, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -216,6 +223,7 @@ func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.
 }
 
 func TestProviderFactoryLookupRejectsMissingAgent(t *testing.T) {
+	t.Parallel()
 	require.NotEmpty(t, Registry)
 	agent := Registry[0].Type
 
@@ -237,6 +245,7 @@ func TestProviderFactoryLookupRejectsMissingAgent(t *testing.T) {
 }
 
 func TestProviderMigrationModesCoverRegistry(t *testing.T) {
+	t.Parallel()
 	err := ValidateProviderMigrationModes(
 		ProviderFactories(),
 		ProviderMigrationModes(),
@@ -245,6 +254,7 @@ func TestProviderMigrationModesCoverRegistry(t *testing.T) {
 }
 
 func TestProviderMigrationModesRestrictImportOnlyMode(t *testing.T) {
+	t.Parallel()
 	factory := testProviderFactory{
 		def: AgentDef{
 			Type:        AgentCodex,

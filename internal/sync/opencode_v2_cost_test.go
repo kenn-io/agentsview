@@ -100,6 +100,7 @@ func assertOpenCodeV2RecordedCosts(t *testing.T, database *db.DB) {
 }
 
 func TestOpenCodeV2RecordedCostsReachUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeOpenCodeV2CostSource(t, root)
 	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))

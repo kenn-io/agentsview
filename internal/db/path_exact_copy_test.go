@@ -11,6 +11,7 @@ import (
 // A rebuild writes fresh snapshots, then copies the archive's over them. A
 // verified fresh row keeps its proof only where the archive holds the same root.
 func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source.db")
@@ -63,6 +64,7 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 }
 
 func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source.db")

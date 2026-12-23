@@ -74,9 +74,9 @@ jobs:
         id: linter_version
         shell: bash
         run: |
-          version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
+          version="$(sed -nE "/^[[:space:]]*FASTGCL_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
           if [ -z "$version" ]; then
-            echo "Makefile GOLANGCI_LINT_VERSION must be nonempty" >&2
+            echo "Makefile FASTGCL_VERSION must be nonempty" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -98,7 +98,7 @@ jobs:
           # The cache key validates the binary without checkout timestamps.
           if [ ! -x "$GOBIN/custom-gcl" ]; then
             mkdir -p "$GOBIN"
-            kit-retry 3 5 make lint-tools nilaway-golangci-build
+            kit-retry 3 5 make nilaway-golangci-build
             mv custom-gcl "$GOBIN/custom-gcl"
           fi
         env:

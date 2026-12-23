@@ -125,6 +125,7 @@ func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
 // archive moved underneath it. Facts now come from each session's own read
 // snapshot, so a pass finishes against a continuously written archive.
 func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for index := range 4 {
 		id := "churn-" + strconv.Itoa(index)
@@ -377,6 +378,7 @@ func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
 }
 
 func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
@@ -495,6 +497,7 @@ func TestUsageNotificationRefreshesWrittenSession(t *testing.T) {
 }
 
 func TestUsageNotificationLeavesCursorRollupForRequest(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	_, cache := usageCursorBatchFailureFixture(t, database)
@@ -520,6 +523,7 @@ func TestUsageNotificationLeavesCursorRollupForRequest(t *testing.T) {
 }
 
 func TestUsageNotificationDeletesSessionAfterReset(t *testing.T) {
+	t.Parallel()
 	database, cache := usageSpoolExtractionFixture(t, 2)
 	require.NoError(t, cache.resetRewoundUsage(t.Context(), 0))
 	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -533,6 +537,7 @@ func TestUsageNotificationDeletesSessionAfterReset(t *testing.T) {
 }
 
 func TestUsageNotificationRequeuesPeersWhenChannelFull(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"peer-a", "peer-b"} {
 		seedUsageSnapshotSession(t, database, id, "project", "2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -589,6 +594,7 @@ func TestUsageNotificationRequeuesPeersWhenChannelFull(t *testing.T) {
 }
 
 func TestUsageNotificationRefreshChunks(t *testing.T) {
+	size := usageCacheBackfillBatchSize
 	for _, testCase := range []struct {
 		name         string
 		sessions     int
@@ -596,8 +602,8 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 		wantSizes    []int
 		wantInstalls int
 	}{
-		{name: "chunks", sessions: 600, wantSizes: []int{256, 256, 88}, wantInstalls: 600},
-		{name: "continues after chunk failure", sessions: 257, failFirst: true, wantSizes: []int{256, 1}, wantInstalls: 1},
+		{name: "chunks", sessions: 2*size + 5, wantSizes: []int{size, size, 5}, wantInstalls: 2*size + 5},
+		{name: "continues after chunk failure", sessions: size + 1, failFirst: true, wantSizes: []int{size, 1}, wantInstalls: 1},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			database := testDB(t)
@@ -803,6 +809,7 @@ func TestUsageTimezoneRecencyOrder(t *testing.T) {
 // tail during the load be skipped as an append, and the restored trigger must
 // keep catching such inserts afterwards.
 func TestBulkImportRestoresUsageGenerationInvalidation(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const day = "2026-08-10T09:00:00Z"
 	seedLiveWriteSession(t, database, "session", "project", day, 0, 10)
@@ -836,6 +843,7 @@ func TestBulkImportRestoresUsageGenerationInvalidation(t *testing.T) {
 // immediately with "locking usage cache for fill: database is locked" unless
 // in-process cache writes serialize through a dedicated single-writer pool.
 func TestUsageCacheFillSerializesBehindHeldCacheWriter(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	const day = "2026-08-10T09:00:00Z"

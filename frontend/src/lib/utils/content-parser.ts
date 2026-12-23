@@ -592,13 +592,21 @@ export function parseContent(
 /** Parses a stored message, separating attachments and folding harness envelopes in user turns. */
 export function parseMessageContent(msg: Message): ContentSegment[] {
   const isUser = msg.role === "user";
-  return parseContent(
+  const segments = parseContent(
     isUser ? splitUserImageLines(msg.content).text : msg.content,
     msg.has_tool_use,
     msg.id,
     msg.content_length,
     isUser,
   );
+  if (
+    !isUser &&
+    msg.thinking_text?.trim() &&
+    !segments.some((segment) => segment.type === "thinking")
+  ) {
+    return [{ type: "thinking", content: msg.thinking_text }, ...segments];
+  }
+  return segments;
 }
 
 /** Attach structured tool_calls data to parsed segments.

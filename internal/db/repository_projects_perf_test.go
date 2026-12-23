@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryProjectImportsReuseSQL(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	var nameReads atomic.Int64
 	conn, err := d.getWriter().Conn(t.Context())

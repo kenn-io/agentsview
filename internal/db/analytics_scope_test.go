@@ -180,6 +180,6 @@ func TestModelOutputSources(t *testing.T) {
 
 func TestAnalyticsDurationCoveringIndex(t *testing.T) {
 	d := testDB(t)
-	plan := queryPlanOf(t, d, analyticsScopeSQL("(?, ?)", false, true), "a", "b")
+	plan := queryPlanOf(t, d, analyticsScopeSQL("(?, ?)", false, scopeDuration), "a", "b")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_velocity")
 }
