@@ -131,7 +131,7 @@ func TestIsFailure_EditWrite(t *testing.T) {
 		{
 			"edit success",
 			"Edit",
-			"Edit applied successfully",
+			"Edit applied successfully\nconst FAILED = 1",
 			false,
 		},
 		{

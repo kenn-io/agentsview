@@ -84,7 +84,7 @@ func isContentFailure(category, content string) bool {
 	case "Bash":
 		return isBashFailure(content)
 	case "Edit", "Write":
-		return strings.Contains(content, "FAILED")
+		return strings.HasPrefix(content, "FAILED")
 	default:
 		return false
 	}
