@@ -52,6 +52,7 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
+  import { AnalyticsService } from "../../api/generated/index.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
@@ -319,16 +320,26 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, analytics.model, analytics.modelAliases),
   );
-  function handleExportCSV() {
-    exportAnalyticsCSV({
-      from: analytics.from,
-      to: analytics.to,
+  async function handleExportCSV() {
+    const day = analytics.selectedDate;
+    const data = {
+      from: day ?? analytics.from,
+      to: day ?? analytics.to,
       summary: analytics.summary,
       activity: analytics.activity,
       projects: analytics.projects,
       tools: analytics.tools,
       velocity: analytics.velocity,
-    });
+    };
+    // The timeline keeps the full range while a day is selected, so the
+    // day's Activity table needs its own read.
+    if (day) {
+      data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
+        ...analytics.filterParams(),
+        granularity: "day",
+      }).catch(() => null);
+    }
+    exportAnalyticsCSV(data);
   }
 
   let unsubEvents: (() => void) | undefined;
@@ -527,7 +538,11 @@
     untrack(() => {
       if (route !== "sessions") return;
       if (router.isRootPath) {
-        if (lastAnalyticsDateUrlSignature !== "root-landing") {
+        // InitRan is still set here after a heatmap day left the root URL.
+        if (
+          lastAnalyticsDateUrlSignature !== "root-landing" ||
+          analyticsDateUrlInitRan
+        ) {
           analytics.applyRollingWindow(
             ANALYTICS_DEFAULT_WINDOW_DAYS,
           );
@@ -558,6 +573,19 @@
       const firstRun = !analyticsDateUrlInitRan;
       const initialHydration = firstRun && !userDateSelectionPending;
       userDateSelectionPending = false;
+      // A selected heatmap day narrows the Sessions dates, not the page range.
+      if (
+        state && state.from === analytics.selectedDate &&
+        state.to === analytics.selectedDate
+      ) {
+        // Without an earlier URL the page just mounted and has not loaded yet.
+        if (lastAnalyticsDateUrlSignature === null) {
+          startAnalyticsLoad(initialHydration);
+        }
+        analyticsDateUrlInitRan = true;
+        analyticsDateUrlInitComplete = true;
+        return;
+      }
       const dateSignature = sessionAnalyticsDateUrlSignature(
         params,
         state,

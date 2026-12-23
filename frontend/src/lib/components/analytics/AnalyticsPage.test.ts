@@ -17,6 +17,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
+import { makeSummary } from "../../test-support/analytics.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
 import { ApiError, TransportError } from "../../api/runtime.js";
 import { m, setLocale } from "../../i18n/index.js";
@@ -1020,6 +1021,66 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(sessions.filters.dateTo).toBe("2026-08-06");
     expect(router.params).toEqual({ date_from: from, date_to: to });
     expect(loadSessions).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["succeeds", true],
+    ["fails", false],
+  ])("exports the selected day when its Activity read %s", async (_name, succeeds) => {
+    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const day = {
+      date: "2026-08-03",
+      sessions: 7,
+      messages: 9,
+      user_messages: 4,
+      assistant_messages: 5,
+      tool_calls: 2,
+      thinking_messages: 1,
+      by_agent: {},
+    };
+    let finish!: () => void;
+    const activity = vi.spyOn(AnalyticsService, "getApiV1AnalyticsActivity").mockReturnValue(
+      new Promise((resolve, reject) => {
+        finish = () =>
+          succeeds ? resolve({ granularity: "day", series: [day] }) : reject(new Error("boom"));
+      }),
+    );
+    let csv: Blob | undefined;
+    let filename = "";
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, {
+        createObjectURL: (blob: Blob) => {
+          csv = blob;
+          return "blob:csv";
+        },
+        revokeObjectURL: () => {},
+      }),
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      filename = this.download;
+    });
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    analytics.activity = { granularity: "day", series: [{ ...day, date: "2026-08-01" }] };
+    analytics.summary = makeSummary();
+    analytics.selectedDate = "2026-08-03";
+
+    document.querySelector<HTMLButtonElement>(".export-btn")!.click();
+    analytics.selectedDate = "2026-08-04";
+    finish();
+    await vi.waitFor(() => expect(csv).toBeDefined());
+
+    expect(activity.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ from: "2026-08-03", to: "2026-08-03", granularity: "day" }),
+    );
+    expect(filename).toBe("analytics-2026-08-03-to-2026-08-03.csv");
+    const text = await csv!.text();
+    expect(text).toContain("Summary");
+    expect(text).not.toContain("2026-08-01");
+    expect(text.includes("2026-08-03,7,9")).toBe(succeeds);
   });
 
   it("keeps requested GitHub totals through automatic refresh", async () => {
