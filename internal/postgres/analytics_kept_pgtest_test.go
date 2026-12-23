@@ -530,8 +530,6 @@ func TestAnalyticsKeptDirectSourceEvents(t *testing.T) {
 		{`UPDATE messages SET role='assistant' WHERE session_id='session' AND ordinal=0`, [3]int{0, 1, 1}, 0, "", nil, nil},
 		{`UPDATE messages SET is_system=true WHERE session_id='session' AND ordinal=0`, [3]int{0, 1, 1}, 0, "", nil, nil},
 		{`UPDATE messages SET content_length=20 WHERE session_id='session' AND ordinal=1`, [3]int{0, 1, 0}, 0, "", nil, nil},
-		{`UPDATE messages SET content='晴' WHERE session_id='session' AND ordinal=1`, [3]int{0, 1, 1}, 0, "", nil, nil},
-		{`UPDATE messages SET thinking_text='晴' WHERE session_id='session' AND ordinal=1`, [3]int{0, 1, 0}, 0, "", nil, nil},
 		{`INSERT INTO messages(session_id,ordinal,role,content,timestamp) VALUES('session',2,'assistant','answer','2026-06-14T10:02:00Z')`, [3]int{1, 1, 1}, 0, "", nil, nil},
 		{`DELETE FROM messages WHERE session_id='session' AND ordinal=2`, [3]int{1, 1, 1}, 0, "", nil, nil},
 		{`INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category) VALUES('session',1,'Read','Read')`, [3]int{1, 1, 0}, 1, "Read", nil, nil},

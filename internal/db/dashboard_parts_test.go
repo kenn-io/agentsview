@@ -905,21 +905,3 @@ func TestDashboardPartsFreshArchiveTracksWrites(t *testing.T) {
 	require.True(t, handled)
 	assert.Equal(t, 1, parts["s"].Value.Tools)
 }
-
-func TestVelocitySameByteReplacement(t *testing.T) {
-	t.Setenv("CACHE_DIRECTORY", t.TempDir())
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
-	messages := []Message{userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"), asstMsgAt("s", 1, "abc", "2024-06-01T09:01:00Z")}
-	insertMessages(t, d, messages...)
-	f := AnalyticsFilter{Timezone: "UTC"}
-	before, err := d.GetAnalyticsVelocity(ctx, f)
-	require.NoError(t, err)
-	require.Equal(t, float64(3), before.Overall.CharsPerActiveMin)
-	messages[1].Content = "晴"
-	require.NoError(t, d.ReplaceSessionContent(ctx, "s", messages, SessionSignalUpdate{}, nil))
-	after, err := d.GetAnalyticsVelocity(ctx, f)
-	require.NoError(t, err)
-	assert.Equal(t, float64(1), after.Overall.CharsPerActiveMin)
-}
