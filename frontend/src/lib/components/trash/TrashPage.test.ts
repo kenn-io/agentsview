@@ -62,12 +62,6 @@ describe("TrashPage", () => {
     document.body.innerHTML = "";
   });
 
-  it("counts all messages in the trashed session", async () => {
-    mocks.getApiV1Trash.mockResolvedValueOnce({ sessions: [trashed] });
-    component = mount(TrashPage, { target: document.body });
-    await vi.waitFor(() => expect(document.body.textContent).toContain("9 msgs"));
-  });
-
   it("shows a failed load with Retry instead of an empty trash", async () => {
     mocks.getApiV1Trash
       .mockRejectedValueOnce(new Error("archive is busy"))
@@ -118,6 +112,7 @@ describe("TrashPage", () => {
 
     component = mount(TrashPage, { target: document.body });
     await vi.waitFor(() => expect(document.querySelector(".restore-btn")).not.toBeNull());
+    expect(document.body.textContent).toContain("9 msgs");
     document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
 
     await vi.waitFor(() => expect(getFlashMessage()).toBe("session is locked"));

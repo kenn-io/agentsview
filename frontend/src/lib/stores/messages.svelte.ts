@@ -873,7 +873,7 @@ export class MessagesStore {
         const newest = this.messages.at(-1)!;
         if (refreshed === "superseded") {
           landed = false;
-        } else if (refreshed === "empty" || this.messages.length < held || (newCount > held && newest.ordinal < newCount - 1)) {
+        } else if (refreshed === "empty" || (this.hasOlder && this.messages.length < held) || (newCount > held && newest.ordinal < newCount - 1)) {
           landed = await this.fullReload(id, signal, newCount);
         } else {
           this.messageCount = newest.ordinal + 1;

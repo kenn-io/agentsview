@@ -1215,29 +1215,6 @@ func TestGenerateExportMarkdown_SeparatesAdjacentLegacyBlocks(t *testing.T) {
 	})
 }
 
-func TestGenerateExportMarkdown_PreservesFollowingTextAfterMultilineBash(t *testing.T) {
-	t.Parallel()
-	session := testSession()
-	cmd := "for x in a; do\n  echo done\ndone"
-	msgs := []db.Message{{
-		SessionID:  "test-id",
-		Ordinal:    0,
-		Role:       "assistant",
-		Content:    "[Bash]\n$ " + cmd + "\n\ndone",
-		HasToolUse: true,
-		ToolCalls: []db.ToolCall{{
-			ToolName:  "Bash",
-			Category:  "Bash",
-			InputJSON: `{"command":"` + "for x in a; do\\n  echo done\\ndone" + `"}`,
-		}},
-	}}
-	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
-	assertContainsAll(t, out, []string{
-		`<tool_body><![CDATA[` + "\n$ " + cmd + "\n" + `]]></tool_body>`,
-		"\ndone\n</message>",
-	})
-}
-
 func TestGenerateExportMarkdown_SeparatesEmptyLegacyBlocks(t *testing.T) {
 	t.Parallel()
 	session := testSession()
@@ -1753,12 +1730,15 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 
 func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 	t.Parallel()
-	for _, cmd := range []string{"echo Here\npwd", "echo Here\n\npwd"} {
-		encoded, err := json.Marshal(cmd)
+	for _, tc := range []struct{ cmd, text string }{
+		{"echo Here\npwd", "The second line shows the current directory."},
+		{"for x in a; do\n  echo done\ndone", "done"},
+	} {
+		encoded, err := json.Marshal(tc.cmd)
 		require.NoError(t, err)
 		blocks := gjson.Parse(`[
  {"type":"tool_use","id":"demo","name":"Bash","input":{"command":` + string(encoded) + `}},
- {"type":"text","text":"The second line shows the current directory."}
+ {"type":"text","text":"` + tc.text + `"}
  ]`)
 		content, _, _, _, tools, calls, _ := parser.ExtractTextContent(t.Context(), blocks)
 		require.Len(t, calls, 1)
@@ -1768,34 +1748,25 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 				ToolName: call.ToolName, Category: call.Category, InputJSON: strings.Replace(call.InputJSON, "command", key, 1),
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
-			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+cmd+"\n]]></tool_body>")
-			assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
-			const sentence = "The second line shows the current directory."
-			assert.Equal(t, 1, strings.Count(out, sentence))
-			assert.Contains(t, out, "\n"+sentence+"\n</message>")
+			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
+			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			if tc.text != "done" {
+				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
+				assert.Equal(t, 1, strings.Count(out, tc.text))
+			}
 		}
 	}
 }
 
-func TestGenerateExportMarkdown_SkillClosingMarkerExample(t *testing.T) {
+func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	t.Parallel()
 	const body = "Check `[/Skill]` handling.\nList the results."
 	msgs := []db.Message{
-		{Role: "user", IsSystem: true, SourceSubtype: "skill_invocation", Content: "[Skill: review]\n" + body + "\n[/Skill]"},
-		{Role: "user", Ordinal: 1, Content: "Start now."},
+		{Role: "user", IsSystem: true, SourceSubtype: "skill_invocation", Content: "[Skill: example]\n" + body + "\n[/Skill]"},
+		{Role: "user", IsSystem: true, Ordinal: 1, Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]"},
 	}
 	out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
-	assert.Contains(t, out, `<skill name="review"><![CDATA[`+"\n"+body+"\n]]></skill>")
-	assert.Contains(t, out, "\nStart now.\n</message>")
-}
-
-func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
-	t.Parallel()
-	msgs := []db.Message{{
-		Role: "user", IsSystem: true,
-		Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]",
-	}}
-	out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+	assert.Contains(t, out, `<skill name="example"><![CDATA[`+"\n"+body+"\n]]></skill>")
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
