@@ -574,7 +574,7 @@ func jsonStreamResponse(value any) *huma.StreamResponse {
 }
 
 func (s *Server) notifyImport(stats importer.ImportStats) {
-	// Title-only updates count as skipped.
+	// Even a failed import can commit title-only changes counted as skipped.
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}
@@ -642,6 +642,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 			var err error
 			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, zone, &importer.ImportCallbacks{
 				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
+				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
 			}, in.Body.Replace...)
 			return err
 		})

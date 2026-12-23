@@ -39,7 +39,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	tr, err := detectClientTransportContext(ctx, &appCfg, startupWaitTimeout)
+	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentArchiveWrite, 0)
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 		fmt.Fprintf(os.Stderr, "\r%d %s processed...", s.Imported+s.Updated+s.Skipped, unit)
 	}
 	var stats importer.ImportStats
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if useDaemonForSync(tr) {
 		stats, err = importViaDaemon(ctx, tr.URL, appCfg.AuthToken, cfg, progress)
 	} else {
 		database, writeLock, openErr := openWriteDB(ctx, appCfg)
@@ -89,9 +89,27 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 
 func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") }
 
+// Preserve directory checks like "export.zip/." when the service opens the path.
+func absoluteImportPath(path string) (string, error) {
+	if os.PathSeparator == '\\' {
+		if _, err := os.Stat(path); err != nil {
+			return "", err
+		}
+		return filepath.Abs(path)
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return wd + string(os.PathSeparator) + path, nil
+}
+
 func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, progress func(importer.ImportStats)) (importer.ImportStats, error) {
 	var stats importer.ImportStats
-	path, err := pathutil.AbsoluteInputPath(cfg.Path)
+	path, err := absoluteImportPath(cfg.Path)
 	if err != nil {
 		return stats, err
 	}

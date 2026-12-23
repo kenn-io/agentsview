@@ -514,9 +514,10 @@ fields can change with any web app release.
 
 ## Importing via the CLI
 
-You can import while AgentsView is running. If the local service already owns
-the archive, `agentsview source import` sends it the export's path. Otherwise,
-the command imports directly.
+`agentsview source import` sends the export path to the local service, starting it
+if needed. If you set `AGENTSVIEW_NO_DAEMON=1` and no service is running, the
+command imports directly. Both modes show `Rebuilding search index...` when
+indexing new or changed messages.
 
 ```bash
 agentsview source import --type claude-ai ~/Downloads/claude-export.zip

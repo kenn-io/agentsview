@@ -25,14 +25,10 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-// geminiAppsCLIHTML is one Prompted record in the cell layout Google Takeout
-// writes.
-const geminiAppsCLIHTML = `<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM EDT<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`
-
 func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	direct := filepath.Join(t.TempDir(), "activity.html")
-	require.NoError(t, os.WriteFile(direct, []byte(geminiAppsCLIHTML), 0o644))
+	require.NoError(t, os.WriteFile(direct, []byte(dbtest.GeminiAppsHTML), 0o644))
 
 	stats, err := importer.ImportPath(
 		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", time.UTC, nil,
@@ -46,7 +42,7 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	zipWriter := zip.NewWriter(archiveFile)
 	entry, err := zipWriter.Create("Takeout/My Activity/Gemini Apps/activity.html")
 	require.NoError(t, err)
-	_, err = entry.Write([]byte(geminiAppsCLIHTML))
+	_, err = entry.Write([]byte(dbtest.GeminiAppsHTML))
 	require.NoError(t, err)
 	require.NoError(t, zipWriter.Close())
 	require.NoError(t, archiveFile.Close())
@@ -60,7 +56,7 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
 		nonPrompt,
-		[]byte(strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
+		[]byte(strings.Replace(dbtest.GeminiAppsHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
 		0o644,
 	))
 	stats, err = importer.ImportPath(
@@ -87,6 +83,7 @@ func claudeAIExportFile(t *testing.T, n int) string {
 }
 
 func TestImportSessionsReplace(t *testing.T) {
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	testDataDir(t)
 	require.NoError(t, importSessions(t.Context(), ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
 	require.NoError(t, importSessions(t.Context(), ImportConfig{

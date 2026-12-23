@@ -63,10 +63,17 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, z.Close())
 	require.NoError(t, f.Close())
+	if os.PathSeparator == '/' {
+		abs, err := filepath.Abs(archive)
+		require.NoError(t, err)
+		for _, path := range []string{archive + "/", archive + "/.", abs + "/", abs + "/."} {
+			require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: path}), "cannot access")
+		}
+	}
 	require.NoError(t, os.Mkdir("takeout", 0o755))
 	for _, tc := range []struct{ kind, path, html, want string }{
 		{"chatgpt", archive, "", "1 new"},
-		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
+		{"gemini-apps", "takeout", strings.Replace(dbtest.GeminiAppsHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
 	} {
 		if tc.html != "" {
 			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0o644))
@@ -76,22 +83,15 @@ func TestImportViaRunningDaemon(t *testing.T) {
 			require.ErrorContains(t, err, "no admissible Prompted records")
 		} else {
 			require.NoError(t, err)
+			assert.Contains(t, output, "Rebuilding search index...")
 		}
 		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
 	}
 }
 
 func TestDirectImportMissingExport(t *testing.T) {
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	dir := testDataDir(t)
 	err := importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: filepath.Join(dir, "missing")})
 	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestImportViaDaemonTrailingSlash(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "export.zip")
-	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	_, err := importViaDaemon(t.Context(), "://", "", ImportConfig{Path: path + "/"}, nil)
-	var pathErr *os.PathError
-	require.ErrorAs(t, err, &pathErr)
-	assert.Equal(t, path+"/", pathErr.Path)
 }
