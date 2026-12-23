@@ -24,28 +24,21 @@ import (
 	gitenv "go.kenn.io/kit/git/env"
 	gitrepo "go.kenn.io/kit/git/repo"
 	"go.kenn.io/kit/pathresolve"
+	"golang.org/x/sync/errgroup"
 )
-
-// CheckoutWorkers limits simultaneous git subprocesses per report.
-const CheckoutWorkers = 8
 
 // ForEachCheckout runs independent checkout lookups with bounded concurrency.
 // Callers store results by index to preserve discovery order.
 func ForEachCheckout(n int, lookup func(int)) {
-	var wg sync.WaitGroup
-	jobs := make(chan int)
-	for range min(n, CheckoutWorkers) {
-		wg.Go(func() {
-			for i := range jobs {
-				lookup(i)
-			}
+	var group errgroup.Group
+	group.SetLimit(8)
+	for i := range n {
+		group.Go(func() error {
+			lookup(i)
+			return nil
 		})
 	}
-	for i := range n {
-		jobs <- i
-	}
-	close(jobs)
-	wg.Wait()
+	_ = group.Wait()
 }
 
 // DiscoverRepos resolves each cwd to its enclosing git repository toplevel and
