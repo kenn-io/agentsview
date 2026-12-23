@@ -21388,12 +21388,6 @@ paths:
               schema:
                 type: string
           description: Request failed
-        "422":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Request failed
         "426":
           content:
             text/plain:
@@ -21489,12 +21483,6 @@ paths:
               schema:
                 type: string
           description: Request failed
-        "422":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Request failed
         "426":
           content:
             text/plain:
@@ -21585,12 +21573,6 @@ paths:
                 type: string
           description: Request failed
         "413":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Request failed
-        "422":
           content:
             text/plain:
               schema:
