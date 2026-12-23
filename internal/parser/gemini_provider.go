@@ -725,8 +725,6 @@ func geminiProviderCapabilities() Capabilities {
 			SharedSessionIDs:     CapabilitySupported,
 		},
 		Content: ContentCapabilities{
-			Relationships:        CapabilitySupported,
-			Subagents:            CapabilitySupported,
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Thinking:             CapabilitySupported,

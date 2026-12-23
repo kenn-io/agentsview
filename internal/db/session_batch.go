@@ -699,8 +699,10 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
+			agent := write.Session.Agent
+			subagent := write.Session.RelationshipType == "subagent" && (agent == "gemini" || agent == "qwen" || agent == "kimi")
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd,
+				queries, write.Session.ID, msgs, maxOrd, subagent,
 			)
 			if err != nil {
 				return 0, err
@@ -975,7 +977,7 @@ func fillEmptyToolResultsTx(
 
 // Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
+	tx transactionQueries, sessionID string, msgs []Message, maxOrd int, subagent bool,
 ) (int, error) {
 	completed := 0
 	for _, m := range msgs {
@@ -1013,7 +1015,9 @@ func completeStoredMessagesTx(
 			m.ToolCalls, m.HasToolUse = nil, false
 		}
 		usageChanged := false
-		if matches && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+		fillThinking := false
+		if subagent && matches && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+			fillThinking = thinking == "" && m.ThinkingText != ""
 			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
 			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
 				usage = string(m.TokenUsage)
@@ -1030,30 +1034,37 @@ func completeStoredMessagesTx(
 		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			if added {
 				completed++
 			}
 			continue
 		}
-		if matches && stored == "" {
+		if stored == "" && (replaceText || subagent && matches) {
 			isSystem = m.IsSystem
+		}
+		if fillThinking {
+			thinking = m.ThinkingText
 		}
 		if replaceText {
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
-		usageOutput, searches := storedMessageUsageCounters(usage)
-		if _, err := tx.Exec(
-			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?,
-			        token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
-			        usage_output_tokens = ?, usage_web_search_requests = ?
-			 WHERE id = ?`,
-			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse,
-			usage, contextTokens, outputTokens, hasContext, hasOutput, usageOutput, searches, id,
-		); err != nil {
+		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?`
+		args := []any{stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
+			dialogue, dialogueIsContent, isSystem, toolUse}
+		if usageChanged {
+			usageOutput, searches := storedMessageUsageCounters(usage)
+			update += `, token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
+			             usage_output_tokens = ?, usage_web_search_requests = ?`
+			args = append(args, usage, contextTokens, outputTokens, hasContext, hasOutput, usageOutput, searches)
+		}
+		if fillThinking {
+			update += `, thinking_text = ?, has_thinking = 1`
+			args = append(args, thinking)
+		}
+		if _, err := tx.Exec(update+" WHERE id = ?", append(args, id)...); err != nil {
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		completed++

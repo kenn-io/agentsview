@@ -180,8 +180,6 @@ func qwenProviderCapabilities() Capabilities {
 	return withPollMetadataScan(Capabilities{
 		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{
-			Relationships:        CapabilitySupported,
-			Subagents:            CapabilitySupported,
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Cwd:                  CapabilitySupported,

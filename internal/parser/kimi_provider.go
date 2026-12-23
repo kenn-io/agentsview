@@ -168,13 +168,11 @@ func kimiProviderCapabilities() Capabilities {
 	return Capabilities{
 		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{
-			Relationships: CapabilitySupported,
-			Subagents:     CapabilitySupported,
-			FirstMessage:  CapabilitySupported,
-			Thinking:      CapabilitySupported,
-			ToolCalls:     CapabilitySupported,
-			ToolResults:   CapabilitySupported,
-			Cwd:           CapabilitySupported,
+			FirstMessage: CapabilitySupported,
+			Thinking:     CapabilitySupported,
+			ToolCalls:    CapabilitySupported,
+			ToolResults:  CapabilitySupported,
+			Cwd:          CapabilitySupported,
 		},
 	}
 }

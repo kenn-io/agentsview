@@ -798,11 +798,13 @@ func TestCompleteStoredRowsRejectsEditedReply(t *testing.T) {
 func TestCompleteUsageOnlyMessage(t *testing.T) {
 	d := testDB(t)
 	const id = "usage-only"
+	session := extendTestSession(id, 1)
+	session.Agent, session.RelationshipType = "qwen", "subagent"
 	m := asstMsg(id, 0, "")
 	write := func() {
 		t.Helper()
 		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+			Session: session, Messages: []Message{m}, CompleteStoredRows: true,
 		}})
 		require.NoError(t, err)
 	}
@@ -820,4 +822,63 @@ func TestCompleteUsageOnlyMessage(t *testing.T) {
 	require.Len(t, rows[0].ToolCalls, 1)
 	assert.False(t, rows[0].IsSystem)
 	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
+}
+
+func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
+	d := testDB(t)
+	const id = "main-chat"
+	session := extendTestSession(id, 1)
+	session.Agent = "qwen"
+	m := asstMsg(id, 0, "")
+	m.IsSystem = true
+	m.TokenUsage = []byte(`{"input_tokens":50}`)
+	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
+	ctx := t.Context()
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	write.Messages[0].Model = "qwen"
+	write.Messages[0].TokenUsage = []byte(`{"input_tokens":100}`)
+	write.Messages[0].IsSystem = false
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "qwen", rows[0].Model)
+	assert.True(t, rows[0].IsSystem)
+	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
+}
+
+func TestCompleteSubagentReasoning(t *testing.T) {
+	d := testDB(t)
+	const id = "reasoning"
+	session := extendTestSession(id, 1)
+	session.Agent, session.RelationshipType = "qwen", "subagent"
+	m := asstMsg(id, 0, "")
+	m.IsSystem = true
+	m.TokenUsage = []byte(`{"input_tokens":50}`)
+	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
+	ctx := t.Context()
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	messageID := fillTestMessageID(t, d, id, 0)
+	_, err = d.PinMessage(ctx, id, messageID, nil)
+	require.NoError(t, err)
+
+	write.Messages[0].IsSystem = false
+	write.Messages[0].ThinkingText = "Check the totals"
+	write.Messages[0].HasThinking = true
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, messageID, rows[0].ID)
+	assert.False(t, rows[0].IsSystem)
+	assert.True(t, rows[0].HasThinking)
+	assert.Equal(t, "Check the totals", rows[0].ThinkingText)
+	pins, err := d.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, messageID, pins[0].MessageID)
 }
