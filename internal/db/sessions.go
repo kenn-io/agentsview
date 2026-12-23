@@ -169,7 +169,7 @@ const sessionFullColsAfterRelationship = `,
 	file_hash, local_modified_at, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id AND spa.inherited = 0
+		WHERE spa.session_id = sessions.id
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	parser_relationship_type, relationship_inferred, spawn_linked`

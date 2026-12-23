@@ -342,6 +342,15 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	require.NoError(t, err)
 	check("child", "billing", false)
 	check("nested", "billing", false)
+	exported, err := d.ListSessionsModifiedBetween(ctx, "", "", nil, nil)
+	require.NoError(t, err)
+	assigned := make(map[string]bool)
+	for _, session := range exported {
+		assigned[session.ID] = session.ProjectAssigned
+	}
+	assert.True(t, assigned["child"], "mirror folder rules must skip inherited assignments")
+	assert.True(t, assigned["nested"])
+	assert.False(t, assigned["fork"])
 	_, err = d.RestoreSession(ctx, "trashed")
 	require.NoError(t, err)
 	check("trashed", "billing", false)
