@@ -149,7 +149,7 @@ func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 }
 
 func TestCompactionUpgradeScope(t *testing.T) {
-	providers := ScopedDataVersionProviders(249, 250)
+	providers := ScopedDataVersionProviders(250, 251)
 	assert.Contains(t, providers, parser.AgentKimiWork)
 	assert.Contains(t, providers, parser.AgentIcodemate)
 }
@@ -190,6 +190,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,
 	}, ScopedDataVersionProviders(243, 244))
+	assert.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, ScopedDataVersionProviders(249, 250))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
