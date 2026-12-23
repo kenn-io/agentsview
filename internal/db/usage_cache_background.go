@@ -17,7 +17,7 @@ import (
 
 // Match the install transaction bound so foreground waiters are released as
 // soon as each committed batch is available.
-const usageCacheBackfillBatchSize = usageFillInstallBatchSize
+var usageCacheBackfillBatchSize = usageFillInstallBatchSize
 
 const (
 	usageCacheVacuumFreelistThreshold = 4096

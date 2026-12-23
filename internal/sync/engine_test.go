@@ -1830,7 +1830,7 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
 	const agent parser.AgentType = "unsupported-streaming"
-	const sourceCount = reconciliationPageSize*2 + 17
+	sourceCount := reconciliationPageSize*2 + 17
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("container-%03d", i), "state.vscdb")
@@ -2246,7 +2246,7 @@ func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T
 
 func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
 	t.Parallel()
-	for _, sourceCount := range []int{1, 100} {
+	for _, sourceCount := range []int{1, PageSizeForTest} {
 		t.Run(fmt.Sprintf("sources-%d", sourceCount), func(t *testing.T) {
 			t.Parallel()
 			const agent parser.AgentType = "warm-db-backed"
@@ -2401,7 +2401,7 @@ func TestSyncProviderDBBackedAgentFlushesEachSourceBeforeParsingNext(t *testing.
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	const sourceCount = reconciliationPageSize + 1
+	sourceCount := reconciliationPageSize + 1
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("session-%02d.db", i))
@@ -3179,7 +3179,7 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
 	const agent parser.AgentType = "paged-write-failure"
-	sources := make([]parser.SourceRef, 300)
+	sources := make([]parser.SourceRef, PageSizeForTest+4)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("session-%03d.fixture", i))
 		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
@@ -3209,7 +3209,8 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 		batch []pendingWrite, mode syncWriteMode, force bool,
 	) (int, int, int, int) {
 		writeCalls++
-		if writeCalls == 4 {
+		// Each page fits one write batch, so this is the second page.
+		if writeCalls == 2 {
 			return 0, 0, len(batch), 0
 		}
 		return engine.writeBatch(batch, mode, force)
@@ -3218,14 +3219,14 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.Error(t, err)
-	assert.Equal(t, 4, writeCalls, "failure must occur in the second spool page")
+	assert.Equal(t, 2, writeCalls, "failure must occur in the second spool page")
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Aborted)
 	assert.False(t, result.Complete)
 	firstPage, getErr := database.GetSession(t.Context(), "session-000")
 	require.NoError(t, getErr)
 	require.NotNil(t, firstPage, "completed first-page writes must be durable")
-	failedPage, getErr := database.GetSession(t.Context(), "session-256")
+	failedPage, getErr := database.GetSession(t.Context(), fmt.Sprintf("session-%03d", PageSizeForTest))
 	require.NoError(t, getErr)
 	assert.Nil(t, failedPage, "failed second-page batch must not be acknowledged")
 }
@@ -3707,7 +3708,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	total := db.WatchReconcileSourcePageSize*3 + 17
+	total := db.WatchReconcileSourcePageSize*2 + 1
 	sources := make([]db.SessionSourcePath, 0, total)
 	for i := range total {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))

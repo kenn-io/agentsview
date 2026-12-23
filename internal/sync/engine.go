@@ -4158,6 +4158,11 @@ func (e *Engine) lockSync(try bool) error {
 	return nil
 }
 
+// LiveSyncWaiting reports whether a live sync is next in line for the sync lock.
+func (e *Engine) LiveSyncWaiting() bool {
+	return e.syncMu.liveWaiting()
+}
+
 func (e *Engine) lockLiveSync(try bool) error {
 	if try {
 		return e.lockSync(true)

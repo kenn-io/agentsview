@@ -171,6 +171,12 @@ var deferredMigrationIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL`,
 	},
 	{
+		"idx_tool_calls_category_file_path",
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_category_file_path
+		 ON tool_calls(category, file_path, session_id, message_id, call_index, tool_name, tool_use_id)
+		 WHERE file_path IS NOT NULL AND file_path <> ''`,
+	},
+	{
 		"idx_tool_calls_session_tool_use",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
 		 ON tool_calls(session_id, tool_use_id)
@@ -194,6 +200,8 @@ var deferredMigrationIndexSpecs = []struct {
 	},
 }
 
+var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending", "tool_use_id"}
+
 // widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
 // createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
 var widenedArchiveIndexSpecs = []struct {
@@ -201,6 +209,12 @@ var widenedArchiveIndexSpecs = []struct {
 	columns []string
 	ddl     string
 }{
+	{
+		"idx_tool_calls_session_category",
+		toolCategoryIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_category
+		 ON tool_calls(session_id, category, tool_name, message_id, observed_outcome, observed_repeat, sequence_ending, tool_use_id)`,
+	},
 	{
 		"idx_messages_session_role",
 		messageSessionRoleIndexColumns,

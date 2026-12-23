@@ -2673,6 +2673,39 @@ func TestSearch_Deduplication(t *testing.T) {
 	}
 }
 
+func TestSearch_Rebuilding(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	d := dbtest.OpenTestDBAt(t, path)
+	dbtest.SeedSession(t, d, "s1", "project")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg("s1", 0, "deploy window")}))
+	require.NoError(t, d.DropFTS(t.Context()))
+	require.NoError(t, d.Close())
+	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { d.Close() })
+	require.True(t, d.BlockingSearchRepairPending())
+	d.SetVectorSearcher(fakeHitsVectorSearcher{})
+	cfg := config.Config{Host: "127.0.0.1", DataDir: dir, DBPath: path}
+	srv := server.New(cfg, d, nil, server.WithReplicas(postgres.Backend{}, clickhouse.Backend{}))
+	handler := wrapTestHandler(cfg, srv.Handler())
+	for _, route := range []string{
+		"/api/v1/search?q=deploy",
+		"/api/v1/search/content?pattern=deploy&mode=fts",
+		"/api/v1/search/content?pattern=deploy&mode=hybrid",
+		"/api/v1/search/content?pattern=deploy+window",
+	} {
+		t.Run(route, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, route, nil)
+			req.Header.Set(service.SemanticSearchIntentHeader, service.SemanticSearchIntentValue)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
+		})
+	}
+}
+
 func TestSearch_NotAvailable(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
