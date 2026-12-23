@@ -7860,9 +7860,13 @@ func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testi
 func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []string{"vscode-copilot", "positron"} {
-		t.Run(agent, func(t *testing.T) {
+		t.Run(agent+"/upgrade", func(t *testing.T) {
 			t.Parallel()
 			checkLostPinInTrash(t, agent, 259, "Intro")
+		})
+		t.Run(agent+"/resync", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, CurrentDataVersion(), "Intro")
 		})
 	}
 }

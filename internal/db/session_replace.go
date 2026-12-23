@@ -152,14 +152,14 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return copyID, nil
 }
 
-// trashLostPinsOnUpgradeTx keeps the original session in Trash when a parser upgrade drops a pinned message.
-func (db *DB) trashLostPinsOnUpgradeTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
+// trashLostPinsOnResyncTx keeps the original session in Trash when a rewind or parser upgrade drops a pinned message.
+func (db *DB) trashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
 	// A copy absent from old_db was already made while reparsing into this database.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT n.id FROM main.sessions n
 		JOIN old_db.sessions o ON o.id = n.id
 		WHERE ((n.agent = 'aider' AND o.data_version < 246)
-			OR (n.agent IN ('vscode-copilot', 'positron') AND o.data_version < 260))
+			OR n.agent IN ('vscode-copilot', 'positron'))
 		AND (SELECT COUNT(*) FROM old_db.pinned_messages p JOIN old_db.messages m ON m.id = p.message_id WHERE p.session_id = n.id)
 			> (SELECT COUNT(*) FROM main.pinned_messages p WHERE p.session_id = n.id)
 		AND NOT EXISTS (SELECT 1 FROM main.sessions c
