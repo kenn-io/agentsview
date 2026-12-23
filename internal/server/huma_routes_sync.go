@@ -851,6 +851,7 @@ func (s *Server) runRemoteSyncRequest(
 	var localStats *syncpkg.SyncStats
 	failures := make([]remoteSyncFailure, 0)
 	var blocked error
+	var rebuildFailure error
 	fullLocal, skipUnavailable := req.IncludeLocal, false
 	var flushErr error
 	if req.IncludeLocal && req.LocalChangesOnly && !req.Full {
@@ -920,7 +921,11 @@ func (s *Server) runRemoteSyncRequest(
 				},
 			)
 			localStats = &stats
-			if err == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
+			if err == nil && !stats.Aborted && req.Full && stats.ArchiveRebuilt && stats.Failed > 0 && stats.FileFailure != "" {
+				// A scheduled retry doesn't make the requested rebuild complete.
+				rebuildFailure = stats.ProcessingError()
+				err = rebuildFailure
+			} else if err == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
 				err = requireProcessingComplete(stats)
 			}
 			return remotesync.SyncStats{}, err
@@ -988,6 +993,9 @@ func (s *Server) runRemoteSyncRequest(
 		Failures:   failures,
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
+	}
+	if rebuildFailure != nil && errors.Is(blocked, rebuildFailure) {
+		response.Error = rebuildFailure.Error()
 	}
 	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
 		s.notifyOnDemandSyncDone()

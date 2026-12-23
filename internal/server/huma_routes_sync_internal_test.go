@@ -835,6 +835,31 @@ func TestRunRemoteSyncRequestHTTPPreparationFailurePreservesArchive(t *testing.T
 	assertSessionCount(t, f.db, 0)
 }
 
+func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
+	root := t.TempDir()
+	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+	f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
+	path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
+	stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
+		return &fakePreparedHTTPRebuild{}, nil
+	})
+
+	response := f.srv.runRemoteSyncRequest(
+		t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db),
+		remoteSyncRequest{
+			Full: true, IncludeLocal: true,
+			Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
+		}, nil,
+	)
+
+	require.NotNil(t, response.LocalStats)
+	require.True(t, response.LocalStats.ArchiveRebuilt)
+	assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
+	assert.Empty(t, response.Failures)
+}
+
 func TestRunRemoteSyncRequestAbortedUnifiedRebuildReturnsTopLevelError(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	missingPath := filepath.Join(f.dir, "missing.jsonl")
