@@ -1,11 +1,15 @@
 package db
 
 import (
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestSanitizeSessionDropsSelfParent(t *testing.T) {
@@ -175,4 +179,46 @@ func TestSanitizeMessagePreservesDialogueClassification(t *testing.T) {
 	require.NotNil(t, stored)
 	require.NotNil(t, stored.DialogueText)
 	assert.Equal(t, "answer", *stored.DialogueText)
+}
+
+func TestSanitizeMessageCleansWhatMirrorsIndex(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 3000)
+	toolUseID := "call_1|" + strings.Repeat("y", 900)
+	m := Message{
+		SourceUUID: long, SourceParentUUID: "parent\x00", ClaudeMessageID: long, ClaudeRequestID: "req_1",
+		ToolCalls: []ToolCall{{
+			ToolName: "Ba\xffsh", Category: "Bash", SkillName: "skill\x00", ToolUseID: toolUseID,
+			FilePath: "/" + long, SubagentSessionID: long,
+			ResultEvents: []ToolResultEvent{{ToolUseID: toolUseID, AgentID: "agent\x00", SubagentSessionID: long, Source: "s\xff", Status: "ok"}},
+		}, {FilePath: "/work/a.go", SubagentSessionID: "claude:agent-1"}},
+	}
+	SanitizeMessage(&m)
+	assert.Equal(t, Message{
+		SourceParentUUID: "parent", ClaudeRequestID: "req_1",
+		ToolCalls: []ToolCall{{
+			ToolName: "Bash", Category: "Bash", SkillName: "skill", ToolUseID: toolUseID,
+			ResultEvents: []ToolResultEvent{{ToolUseID: toolUseID, AgentID: "agent", Source: "s", Status: "ok"}},
+		}, {FilePath: "/work/a.go", SubagentSessionID: "claude:agent-1"}},
+	}, m)
+}
+
+func TestNormalizeProjectIdentityBoundsForeignValues(t *testing.T) {
+	t.Parallel()
+	before := time.Now().Add(-time.Minute)
+	got, err := normalizeProjectIdentityObservation(export.ProjectIdentityObservation{
+		Project: "app\x00", Machine: "lap\xfftop", RootPath: "/work/app", GitBranch: "main\x00",
+		RemoteCandidateCount: 1 << 40, ObservedAt: time.Date(9999, 12, 31, 23, 59, 0, 0, time.FixedZone("", -12*3600)),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "app", got.Project)
+	assert.Equal(t, "laptop", got.Machine)
+	assert.Equal(t, "main", got.GitBranch)
+	assert.Equal(t, math.MaxInt32, got.RemoteCandidateCount)
+	assert.WithinRange(t, got.ObservedAt, before, time.Now().Add(time.Minute))
+	observed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	got, err = normalizeProjectIdentityObservation(export.ProjectIdentityObservation{Project: "p", Machine: "m", RemoteCandidateCount: 2, ObservedAt: observed})
+	require.NoError(t, err)
+	assert.Equal(t, observed, got.ObservedAt)
+	assert.Equal(t, 2, got.RemoteCandidateCount)
 }

@@ -58,7 +58,7 @@ func (s *Sync) syncMachineMetadata(ctx context.Context) error {
 				INSERT INTO sync_metadata (key, value) VALUES ($1, $2)
 				ON CONFLICT(key) DO UPDATE SET value = excluded.value
 				WHERE sync_metadata.value IS DISTINCT FROM excluded.value`,
-				prefix+machine, value); err != nil {
+				sanitizePG(prefix+machine), sanitizePG(value)); err != nil {
 				return fmt.Errorf("syncing machine metadata: %w", err)
 			}
 		}

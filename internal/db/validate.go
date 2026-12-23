@@ -85,6 +85,12 @@ const (
 	// the antigravity proto parser already uses for decoded timestamps.
 	minPlausibleYear = 2000
 	maxPlausibleYear = 2100
+
+	// maxIDLen and maxFilePathLen bound values that PostgreSQL indexes. An
+	// index entry holds about 2,700 bytes, and a longer value fails the push of
+	// its session every time. Real IDs and paths are far shorter.
+	maxIDLen       = 512
+	maxFilePathLen = 2048
 )
 
 func validMessageRole(role string) bool {
@@ -208,16 +214,16 @@ func SanitizeMessage(m *Message) ValidationStats {
 	// Keep the parser's classification even when dialogue equals Content.
 	// NULL also represents older or unclassified messages, so storage drops
 	// an equal copy only with a marker (see StoredDialogue).
-	sanitizeStringField(&m.ClaudeMessageID, &stats)
-	sanitizeStringField(&m.ClaudeRequestID, &stats)
+	sanitizeIDField(&m.ClaudeMessageID, &stats)
+	sanitizeIDField(&m.ClaudeRequestID, &stats)
 	sanitizeStringField(&m.SourceType, &stats)
 	sanitizeStringField(&m.SourceSubtype, &stats)
 	sanitizeStringField(&m.PromptSource, &stats)
 	for i := range m.DirectSkills {
 		sanitizeStringField(&m.DirectSkills[i].SkillName, &stats)
 	}
-	sanitizeStringField(&m.SourceUUID, &stats)
-	sanitizeStringField(&m.SourceParentUUID, &stats)
+	sanitizeIDField(&m.SourceUUID, &stats)
+	sanitizeIDField(&m.SourceParentUUID, &stats)
 
 	for i := range m.ToolCalls {
 		sanitizeToolCallContent(&m.ToolCalls[i], &stats)
@@ -250,6 +256,15 @@ func sanitizeToolCallContent(
 	// just like result content; unsanitized rows break replica pushes
 	// and force the resync copy path to re-scan them (#945).
 	sanitizeStringField(&tc.InputJSON, stats)
+	sanitizeStringField(&tc.ToolName, stats)
+	sanitizeStringField(&tc.Category, stats)
+	sanitizeStringField(&tc.SkillName, stats)
+	sanitizeStringField(&tc.ToolUseID, stats)
+	sanitizeIDField(&tc.SubagentSessionID, stats)
+	sanitizeStringField(&tc.FilePath, stats)
+	if len(tc.FilePath) > maxFilePathLen {
+		tc.FilePath = ""
+	}
 	// The recorded rendering must keep matching the message content byte
 	// for byte after the content is sanitized, so it gets the same
 	// treatment. Its stripped bytes are already counted under the content.
@@ -263,6 +278,11 @@ func sanitizeToolCallContent(
 			&tc.ResultEvents[i].ContentLength,
 			stats,
 		)
+		sanitizeStringField(&tc.ResultEvents[i].ToolUseID, stats)
+		sanitizeStringField(&tc.ResultEvents[i].AgentID, stats)
+		sanitizeIDField(&tc.ResultEvents[i].SubagentSessionID, stats)
+		sanitizeStringField(&tc.ResultEvents[i].Source, stats)
+		sanitizeStringField(&tc.ResultEvents[i].Status, stats)
 	}
 }
 
@@ -403,6 +423,14 @@ func SanitizeSession(s *Session) ValidationStats {
 // a control-char strip when the value changed. SanitizeUTF8 also
 // removes NUL bytes and fixes invalid UTF-8; any of those changing the
 // string counts under the same category since they share the seam.
+// sanitizeIDField also drops a value that is too long to be an ID.
+func sanitizeIDField(p *string, stats *ValidationStats) {
+	sanitizeStringField(p, stats)
+	if len(*p) > maxIDLen {
+		*p = ""
+	}
+}
+
 func sanitizeStringField(p *string, stats *ValidationStats) {
 	clean := SanitizeUTF8(*p)
 	if clean != *p {

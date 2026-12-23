@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type claudeAIConversation struct {
@@ -357,7 +359,7 @@ func convertClaudeAIConversation(
 
 	return ParseResult{
 		Session: ParsedSession{
-			ID:               claudeAISessionID(conv.UUID),
+			ID:               claudeAISessionID(stringutil.SanitizeUTF8(conv.UUID)),
 			Project:          "claude.ai",
 			Machine:          "local",
 			Agent:            AgentClaudeAI,
