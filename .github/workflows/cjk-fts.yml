@@ -83,7 +83,7 @@ jobs:
         env:
           AGENTSVIEW_SIMPLE_DIR: ${{ github.workspace }}/dist/agentsview-simple
           CGO_ENABLED: "1"
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --raw-command -- go run ./internal/testutil/cmd/testpool -shuffle=${{ github.run_id }} -tags=fts5 ./internal/db ./internal/service ./internal/mcp
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
 
       - name: Upload gotestsum cjk-fts results
         if: failure() || github.run_attempt > 1
