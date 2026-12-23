@@ -2175,3 +2175,11 @@ func resumeInDir(dir, cmd string) string {
 	}
 	return "cd '" + dir + "' && " + cmd
 }
+
+func TestResumeClaudeSubagent(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "agent-worker", "project", 1, func(s *db.Session) { s.Agent = "claude" })
+	w := te.post(t, "/api/v1/sessions/agent-worker/resume", `{"command_only":true}`)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "subagent")
+}

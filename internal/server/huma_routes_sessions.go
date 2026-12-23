@@ -1997,6 +1997,9 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
+	if session.Agent == "claude" && strings.HasPrefix(rawID, "agent-") {
+		return nil, apiError(http.StatusBadRequest, "Claude Code cannot resume a subagent directly")
+	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err
 	}
@@ -2213,7 +2216,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		proc := launchClaudeDesktop(context.WithoutCancel(ctx), rawID, launchDir)
+		proc := launchClaudeDesktop(context.WithoutCancel(ctx), resumeCLISessionID(session.Agent, rawID), launchDir)
 		if err := proc.Start(); err != nil {
 			log.Printf("resume: Claude Desktop launch failed: %v", err)
 			return &jsonOutput[resumeResponse]{

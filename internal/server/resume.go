@@ -16,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/google/shlex"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -68,6 +69,10 @@ const syntheticModel = "<synthetic>"
 // resumeCLISessionID returns the session id the agent's CLI knows the
 // session by, which can differ from the id the archive stores it under.
 func resumeCLISessionID(agent, rawID string) string {
+	// Claude appends the fork entry ID to the session UUID in the archive.
+	if agent == "claude" && len(rawID) > 37 && rawID[36] == '-' && uuid.Validate(rawID[:36]) == nil {
+		return rawID[:36]
+	}
 	if agent == "copilot" {
 		rawID, _, _ = strings.Cut(rawID, ":subagent:")
 	}

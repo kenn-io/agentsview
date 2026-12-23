@@ -1231,3 +1231,12 @@ func TestWindowsDefaultTerminal(t *testing.T) {
 		config.TerminalConfig{Mode: "custom"}))
 	assert.False(t, windowsDefaultTerminal("linux", auto))
 }
+
+func TestResumeClaudeFork(t *testing.T) {
+	const root = "11111111-1111-4111-8111-111111111111"
+	const fork = root + "-22222222-2222-4222-8222-222222222222"
+	for _, id := range []string{root, fork} {
+		assert.Equal(t, "claude --resume "+root, resumeCommand("claude", resumeAgents["claude"], id, ""))
+	}
+	assert.Equal(t, fork, resumeCLISessionID("gemini", fork))
+}
