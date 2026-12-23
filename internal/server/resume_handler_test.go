@@ -368,6 +368,11 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 }
 
 func TestResumeSession(t *testing.T) {
+	// Message-point forks write prompt files to os.UserCacheDir.
+	cacheHome := t.TempDir()
+	t.Setenv("HOME", cacheHome)           // macOS
+	t.Setenv("XDG_CACHE_HOME", cacheHome) // Linux
+	t.Setenv("LocalAppData", cacheHome)   // Windows
 	te := setup(t)
 
 	t.Run("remote launch guard", func(t *testing.T) {
