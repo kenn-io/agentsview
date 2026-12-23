@@ -1496,7 +1496,7 @@ func TestParseOpenCodeDB_ToolResults(t *testing.T) {
 func TestOpenCodeStructuredToolResult(t *testing.T) {
 	for _, field := range []string{`"output":{}`, `"error":{"message":"failed"}`} {
 		data := `{"tool":"bash","state":{"status":"completed","input":{"command":"build"},"metadata":{"exit":1},"time":{"start":1000,"end":2000},` + field + `}}`
-		call := extractOpenCodeToolCall(t.Context(), data, "", "")
+		call := extractOpenCodeToolCall(t.Context(), data, "")
 		assert.JSONEq(t, `{"command":"build"}`, call.InputJSON)
 		require.Len(t, call.ResultEvents, 2)
 		assert.Equal(t, time.UnixMilli(1000), call.ResultEvents[0].Timestamp)
@@ -2319,27 +2319,6 @@ func TestParseOpenCodeDB_ParentSession(t *testing.T) {
 	}
 	require.NotNil(t, child, "child session not found")
 	assertEq(t, "ParentSessionID", child.Session.ParentSessionID, "opencode:ses_parent")
-}
-
-func TestOpenCodeForkCopiedTask(t *testing.T) {
-	t.Parallel()
-	path, seeder, db := newTestDB(t)
-	defer db.Close()
-
-	const now = 1700000000000
-	seeder.AddProject("prj_1", "/tmp/proj")
-	seeder.AddSession("ses_fork", "prj_1", "", "", now, now)
-	seeder.AddMessage("msg_1", "ses_fork", now, now, `{"role":"assistant"}`)
-	seeder.AddPart("prt_1", "msg_1", "ses_fork", now, now,
-		`{"type":"tool","tool":"task","callID":"call_1","state":{"status":"completed","metadata":{"parentSessionId":"ses_original","sessionId":"ses_child"}}}`)
-
-	sessions, err := parseOpenCodeAll(path, "m")
-	require.NoError(t, err)
-	require.Len(t, sessions, 1)
-	require.Len(t, sessions[0].Messages, 1)
-	calls := sessions[0].Messages[0].ToolCalls
-	require.Len(t, calls, 1)
-	assert.Empty(t, calls[0].SubagentSessionID)
 }
 
 func TestOpenCodeTaskSessions(t *testing.T) {

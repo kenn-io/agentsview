@@ -1313,7 +1313,7 @@ func buildOpenCodeSessionContext(
 		if err != nil {
 			return nil, nil, err
 		}
-		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, dbPath, s.id, cwd, v2, partRows)
+		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1332,7 +1332,7 @@ func buildOpenCodeSessionContext(
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
 		var legacy []ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, s.id, cwd, msgs, parts)
+		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]ParsedMessage, 0, len(legacy)+len(projected))
@@ -1370,7 +1370,7 @@ func buildOpenCodeParsedSessionContext(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (*ParsedSession, []ParsedMessage, error) {
-	parsed, hasUserOrAst, malformed := decodeOpenCodeMessageRowsContext(ctx, s.id, cwd, msgs, parts)
+	parsed, hasUserOrAst, malformed := decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
 	if !hasUserOrAst || len(parsed) == 0 {
 		return nil, nil, nil
 	}
@@ -1439,7 +1439,7 @@ func splitOpenCodeReasoning(parsed []ParsedMessage, boundary *ParsedMessage) []P
 // many message and part rows were skipped because their data did not decode.
 func decodeOpenCodeMessageRowsContext(
 	ctx context.Context,
-	sessionID, cwd string,
+	cwd string,
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (parsed []ParsedMessage, hasUserOrAst bool, malformed int) {
@@ -1473,7 +1473,7 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		pm, attached := buildOpenCodeMessage(
-			ctx, ordinal, m.id, role, m.timeCreated, msgParts, sessionID, cwd,
+			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
@@ -1778,7 +1778,7 @@ func buildOpenCodeMessage(
 	role RoleType,
 	timeCreatedMs int64,
 	parts []openCodePartRow,
-	sessionID, cwd string,
+	cwd string,
 ) (ParsedMessage, string) {
 	var synthetic []string
 	var (
@@ -1804,7 +1804,7 @@ func buildOpenCodeMessage(
 			}
 		case "tool":
 			hasToolUse = true
-			tc := extractOpenCodeToolCall(ctx, p.data, sessionID, cwd)
+			tc := extractOpenCodeToolCall(ctx, p.data, cwd)
 			if tc.ToolName != "" {
 				toolCalls = append(toolCalls, tc)
 			}
@@ -1911,15 +1911,7 @@ func openCodeSubagentID(metadata []byte, key string) string {
 	return ""
 }
 
-// OpenCode copies task calls into forks. Only the recorded parent owns the child.
-func openCodeTaskSubagentID(metadata []byte, sessionID string) string {
-	if parent := gjson.GetBytes(metadata, "parentSessionId").Str; parent != "" && parent != sessionID {
-		return ""
-	}
-	return openCodeSubagentID(metadata, "sessionId")
-}
-
-func extractOpenCodeToolCall(ctx context.Context, data, sessionID, cwd string) ParsedToolCall {
+func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCall {
 	var d openCodeToolData
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
 		return ParsedToolCall{}
@@ -1974,7 +1966,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, sessionID, cwd string) P
 	}
 
 	if d.ToolName == "task" {
-		tc.SubagentSessionID = openCodeTaskSubagentID(state.Metadata, sessionID)
+		tc.SubagentSessionID = openCodeSubagentID(state.Metadata, "sessionId")
 	}
 
 	// OpenCode records model calls to unknown or malformed tools as a

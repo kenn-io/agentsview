@@ -2501,7 +2501,12 @@ func UniqueNonEmptyStrings(values []string) []string {
 	return out
 }
 
-// subagentSpawnerExpr resolves the parent of the session aliased `s`
+const openCodeSessionSQL = `(s.agent IN ('opencode', 'kilo', 'mimocode')
+	OR (s.agent = 'icodemate' AND (s.file_path LIKE '%.db#%' OR s.file_path LIKE '%.json')))`
+
+// OpenCode forks keep copied calls even if the original call is undone.
+// Use the child's recorded parent for cost attribution in that case.
+// Otherwise, subagentSpawnerExpr resolves the parent of the session aliased `s`
 // from the authoritative tool_calls spawn edges (recorded by the parser
 // from toolUseResult.agentId).
 //
@@ -2571,7 +2576,8 @@ const activeSubagentSpawnerSQL = `NOT EXISTS (
 )`
 
 const subagentSpawnerExpr = `
-		SELECT tc.session_id
+		SELECT CASE WHEN s.parser_parent_session_id <> '' AND ` + openCodeSessionSQL + `
+			THEN s.parser_parent_session_id ELSE tc.session_id END
 		FROM tool_calls tc
 		LEFT JOIN sessions ps ON ps.id = tc.session_id
 		WHERE tc.subagent_session_id = s.id
@@ -2740,13 +2746,12 @@ func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, err
 // Only ICodeMate's SQLite and legacy JSON stores use OpenCode parent IDs;
 // its CLI writes Claude-format JSONL transcripts.
 const repairOpenCodeSubagentsSQL = `
-	UPDATE sessions
+	UPDATE sessions AS s
 	SET relationship_type = 'subagent',
 	    parser_relationship_type = 'subagent',
 	    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
-	  AND (agent IN ('opencode', 'kilo', 'mimocode')
-	       OR (agent = 'icodemate' AND (file_path LIKE '%.db#%' OR file_path LIKE '%.json')))`
+	  AND ` + openCodeSessionSQL
 
 func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key, query string) (int, error) {
 	var repaired int

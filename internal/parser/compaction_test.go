@@ -46,7 +46,7 @@ func TestOpenCodeCompaction(t *testing.T) {
 		{"failed", `,"finish":"stop","error":{"name":"aborted"}`, "Draft", "Thinking ahead", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", "", []openCodeMessageRow{
+			msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", []openCodeMessageRow{
 				{id: "request", data: `{"role":"user"}`},
 				{id: "summary", data: `{"role":"assistant","summary":true,"tokens":{"input":12,"output":5}` + tc.status + `}`},
 			}, map[string][]openCodePartRow{
@@ -76,7 +76,7 @@ func TestOpenCodeCompaction(t *testing.T) {
 }
 
 func TestOpenCodeCompactionKeepsReasoning(t *testing.T) {
-	msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", "", []openCodeMessageRow{
+	msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", []openCodeMessageRow{
 		{id: "request", data: `{"role":"user"}`},
 		{id: "summary", data: `{"role":"assistant","summary":true,"finish":"stop","tokens":{"input":12,"output":5}}`},
 	}, map[string][]openCodePartRow{

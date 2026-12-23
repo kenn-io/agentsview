@@ -4315,7 +4315,7 @@ func TestArchivedOpenCodeSubagentUsage(t *testing.T) {
 	t.Run("full rebuild", func(t *testing.T) { checkArchivedOpenCodeUsage(t, true) })
 }
 
-func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
+func newOpenCodeTaskArchive(t *testing.T) (*db.DB, *sync.Engine, string) {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
@@ -4329,6 +4329,59 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 	}}))
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}})
 	t.Cleanup(engine.Close)
+	return database, engine, path
+}
+
+func TestOpenCodeForkKeepsLinkWithoutSubagentCost(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"before first import", "after first import"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database, engine, path := newOpenCodeTaskArchive(t)
+			source, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { source.Close() })
+			// Older task metadata names only the child. Copy it along with the conversation.
+			_, err = source.ExecContext(ctx, `
+				INSERT INTO session SELECT 'ses_fork', project_id, NULL, 'Fork', directory, time_created+10000, time_updated+10000 FROM session WHERE id='ses_parent';
+				INSERT INTO message SELECT 'f'||id, 'ses_fork', time_created, time_updated, data FROM message WHERE session_id='ses_parent';
+				INSERT INTO part SELECT 'f'||id, 'f'||message_id, 'ses_fork', time_created, time_updated, data FROM part WHERE session_id='ses_parent'`)
+			require.NoError(t, err)
+			if when == "after first import" {
+				require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+			}
+			_, err = source.ExecContext(ctx, `
+				DELETE FROM part WHERE id='m02p1';
+				UPDATE session SET time_updated=time_updated+20000 WHERE id='ses_parent'`)
+			require.NoError(t, err)
+			engine.SyncAll(ctx, nil)
+			for _, id := range []string{"opencode:ses_parent", "opencode:ses_fork"} {
+				msgs, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, msgs, 4)
+				usage, err := service.SessionUsageWithSubagents(ctx, database, id, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				if id == "opencode:ses_parent" {
+					assert.Empty(t, msgs[1].ToolCalls)
+					assert.Equal(t, 1, usage.SubagentCount)
+					assert.EqualValues(t, 909000, usage.Cost.Microdollars)
+				} else {
+					require.Len(t, msgs[1].ToolCalls, 1)
+					assert.Equal(t, "opencode:ses_child", msgs[1].ToolCalls[0].SubagentSessionID)
+					assert.Zero(t, usage.SubagentCount)
+					assert.EqualValues(t, 9000, usage.Cost.Microdollars)
+				}
+			}
+		})
+	}
+}
+
+func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
+	t.Helper()
+	ctx := t.Context()
+	database, engine, path := newOpenCodeTaskArchive(t)
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 	require.NoError(t, os.Remove(path))
 

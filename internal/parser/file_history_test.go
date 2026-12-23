@@ -26,7 +26,7 @@ func TestPatchEditPaths(t *testing.T) {
 	want := []string{"a", "b"}
 	assert.Equal(t, want, codexApplyPatchFiles(gjson.Parse(`{"arguments":`+strconv.Quote(input)+`}`)))
 	part := openCodePartRow{data: `{"type":"tool","tool":"apply_patch","callID":"id","state":{"status":"completed","time":{"start":1000,"end":2000},"input":` + strings.Replace(input, "input", "patchText", 1) + `}}`}
-	message, _ := buildOpenCodeMessage(t.Context(), 0, "msg", RoleAssistant, 1000, []openCodePartRow{part}, "", "")
+	message, _ := buildOpenCodeMessage(t.Context(), 0, "msg", RoleAssistant, 1000, []openCodePartRow{part}, "")
 	messages, _, _ := parseClineRawMessages(t.Context(), []clineRawMessage{
 		{Role: "assistant", Content: []clineRawBlock{{Type: "tool_use", ID: "id", Name: "apply_patch", Input: jsontext.Value(input)}}},
 		{Role: "user", Content: []clineRawBlock{{Type: "tool_result", ToolUseID: "id", Content: jsontext.Value(`"done"`)}}},
