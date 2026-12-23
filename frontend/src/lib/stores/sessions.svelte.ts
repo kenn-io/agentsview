@@ -240,10 +240,9 @@ class SessionsStore {
 
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
-    const selected = this.selectedProjects;
     const exclude = joinCsvParts(
-      ...f.excludeProjects.filter((name) => !selected.includes(name)),
-      f.hideUnknownProject && !selected.includes("unknown") ? "unknown" : "",
+      ...f.excludeProjects,
+      f.hideUnknownProject && f.project !== "unknown" ? "unknown" : "",
     );
     return {
       project: f.project || undefined,

@@ -1140,7 +1140,7 @@ describe("SessionsStore", () => {
       const params = vi.mocked(api.getSidebarSessionIndex).mock.calls[0]![0];
       expect(params).toMatchObject({
         project: "proj",
-        exclude_project: "other,unknown",
+        exclude_project: "proj,other,unknown",
         machine: "host-a",
         agent: "codex",
         date: "2026-05-23",
@@ -2535,6 +2535,13 @@ describe("SessionsStore", () => {
   });
 
   describe("hideUnknownProject filter", () => {
+    it("keeps an excluded project hidden when the link also selects it", async () => {
+      const params = { project: "alpha,beta", exclude_project: "beta" };
+      sessions.filters = parseFiltersFromParams(params);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+    });
+
     it("keeps named exclusions in links and requests until removed", async () => {
       const params = { project: "alpha,beta", exclude_project: "gamma,delta,unknown" };
       sessions.filters = parseFiltersFromParams(params);
