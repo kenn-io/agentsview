@@ -75,7 +75,7 @@ func TestDirectBackend_Search_MasksSecrets(t *testing.T) {
 	for _, tt := range []struct{ query, want string }{
 		{"deploy", "<mark>deploy</mark> with AKIA…PLJM and ghp_…UeIo today"},
 		{"today", "deploy with AKIA…PLJM and ghp_…UeIo <mark>today</mark>"},
-		{awsKey, "deploy with AKIA…PLJM and ghp_…UeIo today"},
+		{awsKey, "deploy with <mark>AKIA…PLJM</mark> and ghp_…UeIo today"},
 		{"ghp", "deploy with AKIA…PLJM and ghp_…UeIo today"},
 	} {
 		res, err := be.Search(t.Context(), service.SearchRequest{Query: tt.query, Limit: 10})
@@ -83,6 +83,51 @@ func TestDirectBackend_Search_MasksSecrets(t *testing.T) {
 		require.Len(t, res.Results, 1, tt.query)
 		assert.Equal(t, tt.want, res.Results[0].Snippet, tt.query)
 		assert.Equal(t, "use AKIA…PLJM", res.Results[0].Name)
+	}
+
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: "deploy", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "use "+awsKey, page.Results[0].Name, "the page that the store keeps is unchanged")
+}
+
+func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("FTS not available in this build")
+	}
+	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	be := service.NewDirectBackend(d, nil)
+	for _, tt := range []struct{ id, content, name, query, want string }{
+		{"tag", "literal x<mark>" + awsKey + " here", "", "literal", "<mark>literal</mark> x<mark>AKIA…PLJM here"},
+		{"many", "alpha " + awsKey + " alpha", "", "alpha", "<mark>alpha</mark> AKIA…PLJM <mark>alpha</mark>"},
+		{"name", "nothing", "customname " + awsKey, "customname", "customname AKIA…PLJM"},
+	} {
+		seedSearchSession(t, d, tt.id, "proj-a", tt.content)
+		if tt.name != "" {
+			require.NoError(t, d.RenameSession(t.Context(), tt.id, &tt.name))
+		}
+		res, err := be.Search(t.Context(), service.SearchRequest{Query: tt.query, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, res.Results, 1, tt.id)
+		assert.Equal(t, tt.want, res.Results[0].Snippet, tt.id)
+	}
+}
+
+func TestDirectBackend_SearchContent_MasksSessionName(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	name := "use " + "AKIA" + "7QHWN2DKR4FYPLJM"
+	seedSearchSession(t, d, "s1", "proj-a", "the quick brown fox")
+	require.NoError(t, d.RenameSession(t.Context(), "s1", &name))
+	be := service.NewDirectBackend(d, nil)
+	for reveal, want := range map[bool]string{false: "use AKIA…PLJM", true: name} {
+		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "brown", Limit: 10, Reveal: reveal})
+		require.NoError(t, err)
+		require.Len(t, res.Matches, 1)
+		require.NotNil(t, res.Matches[0].DisplayName)
+		assert.Equal(t, want, *res.Matches[0].DisplayName)
 	}
 }
 

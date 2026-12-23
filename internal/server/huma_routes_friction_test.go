@@ -277,6 +277,9 @@ func TestFrictionRoutesMaskSecrets(t *testing.T) {
 	snap := review.Snapshot{Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: date, Signals: []friction.Signal{{
 		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
 		Detector: "error", ToolName: "Bash", Text: text, Evidence: text, Ordinal: new(0),
+	}, {
+		Kind: friction.KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: friction.SubjectDiagnostic,
+		Label: "worker", Text: text,
 	}}}
 	raw, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
@@ -300,8 +303,8 @@ func TestFrictionRoutesMaskSecrets(t *testing.T) {
 	}}))
 
 	for path, places := range map[string]int{
-		"digests/" + date:         6, // signal text, evidence, and title; pattern title; session name and preview
-		"digests/" + date + "/md": 1, "findings": 3, "groups": 1, "patterns": 1,
+		"digests/" + date:         8, // error text, evidence, title, and pattern; session name and preview; diagnostic, twice
+		"digests/" + date + "/md": 2, "findings": 3, "groups": 1, "patterns": 1,
 	} {
 		w := te.get(t, "/api/v1/friction/"+path)
 		assertStatus(t, w, http.StatusOK)

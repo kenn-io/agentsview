@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	stdsync "sync"
@@ -1155,10 +1156,8 @@ func (b *directBackend) Search(
 	if err != nil {
 		return nil, err
 	}
-	results := page.Results
-	if results == nil {
-		results = []db.SearchResult{}
-	}
+	// The store may keep this page for other callers.
+	results := append([]db.SearchResult{}, page.Results...)
 	for i := range results {
 		results[i].Name = secrets.Redact(results[i].Name)
 		results[i].Snippet = maskSnippet(results[i].Snippet)
@@ -1169,24 +1168,30 @@ func (b *directBackend) Search(
 	}, nil
 }
 
-var snippetMarks = strings.NewReplacer("<mark>", "", "</mark>", "")
+var snippetTag = regexp.MustCompile(`</?mark>`)
 
-// maskSnippet masks detected secrets in a search snippet. The highlight can
-// split a secret, so the text is scanned without it. The highlight comes back
-// unless it touches a secret.
+// maskSnippet masks detected secrets in a search snippet. It masks the text
+// between the highlight tags piece by piece, which also covers messages that
+// contain such a tag themselves. A highlight can split a secret, so the text is
+// scanned again without tags; if that finds more, the highlights are dropped.
 func maskSnippet(snippet string) string {
-	plain := snippetMarks.Replace(snippet)
-	masked := secrets.Redact(plain)
-	if masked == plain {
-		return snippet
+	var out strings.Builder
+	start := 0
+	for _, tag := range snippetTag.FindAllStringIndex(snippet, -1) {
+		out.WriteString(secrets.Redact(snippet[start:tag[0]]))
+		out.WriteString(snippet[tag[0]:tag[1]])
+		start = tag[1]
 	}
-	before, rest, _ := strings.Cut(snippet, "<mark>")
-	match, after, _ := strings.Cut(rest, "</mark>")
-	marked := secrets.Redact(before) + "<mark>" + match + "</mark>" + secrets.Redact(after)
-	if snippetMarks.Replace(marked) == masked {
+	out.WriteString(secrets.Redact(snippet[start:]))
+	marked := out.String()
+	if start == 0 {
 		return marked
 	}
-	return masked
+	plain := snippetTag.ReplaceAllLiteralString(marked, "")
+	if masked := secrets.Redact(plain); masked != plain {
+		return masked
+	}
+	return marked
 }
 
 // UsageSummary validates the request, runs the daily-usage query
@@ -1557,6 +1562,11 @@ func (b *directBackend) SearchContent(
 	}
 	if err != nil {
 		return nil, err
+	}
+	for i := range page.Matches {
+		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
+			page.Matches[i].DisplayName = new(secrets.Redact(*name))
+		}
 	}
 	ctx, cancelFollowup := ContentSearchFollowupContext(ctx, b, req)
 	defer cancelFollowup()

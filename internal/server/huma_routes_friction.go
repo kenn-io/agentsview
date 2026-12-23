@@ -511,6 +511,9 @@ func (s *Server) humaGetFrictionDigest(
 		Patterns:    frictionPatternItems(patterns),
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
 	}
+	for i := range resp.Diagnostics {
+		resp.Diagnostics[i].Message = secrets.Redact(resp.Diagnostics[i].Message)
+	}
 	resp.Sessions, err = s.frictionSessions(ctx, snap.DigestSnapshot)
 	if err != nil {
 		return nil, frictionStoreError("friction digest sessions", err)

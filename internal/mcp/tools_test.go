@@ -93,6 +93,17 @@ func TestSearchSessions_ReturnsHitsWithOrdinal(t *testing.T) {
 	assert.Zero(t, out.ExcludedActive)
 }
 
+func TestSearchSessions_SessionIDLookupMasksSecrets(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "proj-a", func(s *db.Session) {
+		s.FirstMessage = new("use " + "AKIA" + "7QHWN2DKR4FYPLJM")
+	})
+	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "s1"})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "use AKIA…PLJM", out.Results[0].Name)
+}
+
 func TestSearchSessions_SessionIDLookup(t *testing.T) {
 	ts, d := newTestToolset(t)
 	active := fixedNow.Add(-time.Minute).Format(time.RFC3339)
