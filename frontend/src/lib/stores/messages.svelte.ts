@@ -360,24 +360,19 @@ export class MessagesStore {
   }
 
   /** Take a refreshed window that starts at the loaded window's oldest row; false when a later-started load already replaced it. */
-  private acceptWindow(page: MessagePage, append: boolean, ticket: number): boolean {
+  private acceptWindow(page: MessagePage, from: number, ticket: number): boolean {
     if (page.revision !== this.loadedRevision && ticket < this.windowTicket) return false;
     clearContentCaches();
     if (page.revision !== this.loadedRevision) {
       // Rows from two transcript revisions never share the list, so a new revision replaces the window.
       this.windowTicket = ticket;
       this.messages = page.messages;
-      this.hasOlder = page.messages[0]!.ordinal > 0;
+      this.hasOlder = from > 0;
       this.messageCount = Math.max(this.messageCount, page.messages.at(-1)!.ordinal + 1);
     } else {
-      const oldest = this.messages[0]?.ordinal ?? 0;
-      const newest = this.messages.at(-1)?.ordinal ?? -1;
-      const kept = append
-        ? page.messages
-        : page.messages.filter((m) => m.ordinal >= oldest && m.ordinal <= newest);
-      const updates = new Map(kept.map((m) => [m.ordinal, m]));
+      const updates = new Map(page.messages.map((m) => [m.ordinal, m]));
       const existingOrdinals = new Set(this.messages.map((m) => m.ordinal));
-      const appended = append ? page.messages.filter((m) => !existingOrdinals.has(m.ordinal)) : [];
+      const appended = page.messages.filter((m) => !existingOrdinals.has(m.ordinal));
       this.messages = [...this.messages.map((m) => updates.get(m.ordinal) ?? m), ...appended];
     }
     this.loadedRevision = page.revision;
@@ -556,7 +551,7 @@ export class MessagesStore {
     });
     if (this.sessionId !== id) return "superseded";
     if (page.messages.length === 0) return "empty";
-    return this.acceptWindow(page, true, ticket) ? "landed" : "superseded";
+    return this.acceptWindow(page, from, ticket) ? "landed" : "superseded";
   }
 
   async loadOlder() {
@@ -868,40 +863,23 @@ export class MessagesStore {
 
       const pendingToken = buildReadProgressToken(sess);
       const newCount = sess.message_count ?? 0;
-      const oldCount = this.messageCount;
+      // Ordinals can have gaps, so compare the row count with the rows we hold.
+      const held = this.messages.length;
+      const oldest = this.messages[0];
       let landed = true;
-      if (newCount === oldCount) {
-        const refreshed = await this.refreshLoadedWindow(id, signal);
+      if (oldest && newCount >= held) {
+        const refreshed = await this.loadFrom(id, this.hasOlder ? oldest.ordinal : 0, signal);
         if (this.sessionId !== id) return false;
+        const newest = this.messages.at(-1)!;
         if (refreshed === "superseded") {
           landed = false;
-        } else if (refreshed === "empty") {
-          // No window to refresh, or it came back empty because the transcript shrank underneath it.
-          // An empty session with no rows has nothing to reload, so it skips the full load and its loading state.
-          if (newCount > 0 || this.messages.length > 0) {
-            landed = await this.fullReload(id, signal, newCount);
-          }
-        } else {
-          const newest = this.messages[this.messages.length - 1];
-          this.historyComplete =
-            this.messages[0]?.ordinal === 0 && newest?.ordinal === oldCount - 1;
-        }
-      } else if (newCount > oldCount && this.messages.length > 0) {
-        const oldestOrdinal = this.messages[0]!.ordinal;
-        const refreshed = await this.loadFrom(id, oldestOrdinal, signal);
-        if (this.sessionId !== id) return false;
-
-        const newest = this.messages[this.messages.length - 1];
-        if (refreshed === "superseded") {
-          landed = false;
-        } else if (refreshed === "empty" || !newest || newest.ordinal !== newCount - 1) {
-          // An empty refresh means the transcript shrank underneath the window.
+        } else if (refreshed === "empty" || (newCount > held && newest.ordinal < newCount - 1)) {
           landed = await this.fullReload(id, signal, newCount);
         } else {
-          this.messageCount = newCount;
-          this.historyComplete = this.messages[0]?.ordinal === 0 && newest.ordinal === newCount - 1;
+          this.messageCount = newest.ordinal + 1;
+          this.historyComplete = !this.hasOlder;
         }
-      } else {
+      } else if (newCount > 0 || held > 0) {
         landed = await this.fullReload(id, signal, newCount);
       }
 
@@ -966,23 +944,6 @@ export class MessagesStore {
     this.pendingSessionToken = null;
     this.hasPendingSessionToken = false;
     this.pendingSessionUnreadOrdinal = null;
-  }
-
-  private async refreshLoadedWindow(id: string, signal: AbortSignal): Promise<WindowRefresh> {
-    const oldest = this.messages[0];
-    const newest = this.messages[this.messages.length - 1];
-    if (!oldest || !newest) return "empty";
-
-    const ticket = ++this.loadTicket;
-    const refreshed = await this.fetchPages(id, {
-      from: oldest.ordinal,
-      limit: MESSAGE_PAGE_SIZE,
-      direction: "asc",
-      signal,
-    });
-    if (this.sessionId !== id) return "superseded";
-    if (refreshed.messages.length === 0) return "empty";
-    return this.acceptWindow(refreshed, false, ticket) ? "landed" : "superseded";
   }
 
   /** Reload from scratch; false when the session changed or a later load overtook this one. */

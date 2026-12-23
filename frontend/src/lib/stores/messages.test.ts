@@ -1617,6 +1617,51 @@ describe("MessagesStore", () => {
       },
     );
 
+    it("keeps a complete sparse history across an append and a second refresh", async () => {
+      const rows = range(1, 3004).filter((ordinal) => ordinal !== 3000);
+      let revision = "r1";
+      vi.mocked(api.getSession).mockImplementation(async () => makeSession("s1", rows.length));
+      const reads = vi.mocked(api.getMessages);
+      reads.mockImplementation(async (_id, { from, limit, direction }) => {
+        const ordinals =
+          direction === "desc"
+            ? rows.filter((n) => from === undefined || n <= from).reverse()
+            : rows.filter((n) => n >= (from ?? 0));
+        return page(ordinals.slice(0, limit), revision);
+      });
+      await messages.loadSession("s1");
+      await messages.ensureOrdinalLoaded(1);
+      await messages.loadOlder();
+      expect(messages.messages).toHaveLength(3002);
+      expect(messages.hasOlder).toBe(false);
+
+      reads.mockClear();
+      rows.push(3004);
+      revision = "r2";
+      for (let i = 0; i < 2; i++) {
+        await messages.reload();
+        expect(messages.messages.map((m) => m.ordinal)).toEqual(rows);
+        expect(messages.messageCount).toBe(3005);
+        expect(messages.historyComplete).toBe(true);
+        expect(messages.hasOlder).toBe(false);
+      }
+      for (const [, params] of reads.mock.calls) expect(params.direction).toBe("asc");
+    });
+
+    it("picks up a new first row when refreshing a complete history", async () => {
+      vi.mocked(api.getSession)
+        .mockResolvedValueOnce(makeSession("s1", 3))
+        .mockResolvedValue(makeSession("s1", 4));
+      vi.mocked(api.getMessages)
+        .mockResolvedValueOnce(page([1, 2, 3], "r1"))
+        .mockImplementation(async (_id, { from }) => page(range(from ?? 0, 4), "r2"));
+      await messages.loadSession("s1");
+      expect(messages.hasOlder).toBe(false);
+      await messages.reload();
+      expect(messages.messages.map((m) => m.ordinal)).toEqual([0, 1, 2, 3]);
+      expect(messages.hasOlder).toBe(false);
+    });
+
     it("replaces the window rather than merging rows from a new revision", async () => {
       vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 3));
       vi.mocked(api.getMessages).mockResolvedValueOnce(page([0, 1, 2], "r1", "old"));
@@ -1626,6 +1671,7 @@ describe("MessagesStore", () => {
       vi.mocked(api.getMessages).mockResolvedValueOnce(page([0, 1], "r2", "new"));
       await messages.reload();
 
+      expect(api.getMessages).toHaveBeenCalledTimes(2);
       expect(messages.loadedRevision).toBe("r2");
       expect(messages.messages.map((message) => message.content)).toEqual(["new 0", "new 1"]);
     });
