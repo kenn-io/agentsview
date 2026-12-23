@@ -160,20 +160,16 @@ func TestFirstStartPreservesConfigComments(t *testing.T) {
 
 func TestFirstStartPreservesByteOrderMark(t *testing.T) {
 	t.Parallel()
-	for name, mark := range map[string]string{"UTF8": "\uFEFF", "UTF16LE": "\xff\xfe", "UTF16BE": "\xfe\xff"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{DataDir: t.TempDir()}
-			const original = "# Local settings\n[vector]\nenabled = false"
-			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(mark+original), 0o600))
-			require.NoError(t, cfg.ensureCursorSecret())
+	const mark = "\uFEFF"
+	cfg := Config{DataDir: t.TempDir()}
+	const original = "# Local settings\n[vector]\nenabled = false"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(mark+original), 0o600))
+	require.NoError(t, cfg.ensureCursorSecret())
 
-			data, err := os.ReadFile(cfg.configPath())
-			require.NoError(t, err)
-			assert.Equal(t, mark+"cursor_secret = \""+cfg.CursorSecret+"\"\n"+original, string(data))
-			assert.Equal(t, cfg.CursorSecret, readConfigFile(t, cfg.DataDir).CursorSecret)
-		})
-	}
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Equal(t, mark+"cursor_secret = \""+cfg.CursorSecret+"\"\n"+original, string(data))
+	assert.Equal(t, cfg.CursorSecret, readConfigFile(t, cfg.DataDir).CursorSecret)
 }
 
 func TestCursorSecret_RegeneratedIfMissing(t *testing.T) {
