@@ -1346,6 +1346,7 @@ func deferStartupMaintenance(skipInitialSync, workerSyncDone bool) bool {
 func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	if r.Stats != nil {
 		stats := *r.Stats
+		stats.FileFailure = r.FileFailure
 		stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
 		stats.SetFileRetryBatch(r.FileRetry)
 		if r.Tombstoned > stats.Tombstoned {

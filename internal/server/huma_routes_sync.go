@@ -102,7 +102,7 @@ func requireProcessingComplete(stats syncpkg.SyncStats) error {
 	if stats.ProcessingComplete() {
 		return nil
 	}
-	return errors.New("local sync processing incomplete")
+	return stats.ProcessingError()
 }
 
 // requireArchiveRebuilt fails a sync that left the archive stale. When a
