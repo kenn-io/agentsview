@@ -187,6 +187,12 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+Session token counters are 64-bit, because a long session can pass 2.1 billion
+cached tokens. The next push using the schema-owner connection widens them on an
+existing archive. It rewrites `usage_events` and `sessions` once and blocks reads
+and writes of each table meanwhile. Until then, a session with a larger count
+fails to push, and the push reports the error.
+
 To speed up searches of tool inputs and results, run this command with the
 schema-owner connection after pushing or provisioning a hosted tenant:
 
