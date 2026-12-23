@@ -165,23 +165,24 @@ func TestParserProcessKillsAndReaps(t *testing.T) {
 			defer stopChild()
 			cmd := exec.CommandContext(childCtx, os.Args[0], "-test.run=^TestParserProcessHarness$", "--", tc.mode)
 			cmd.Env = []string{"RAW_TEST_CHILD=1"}
+			var reachErr error
 			err := runParserProcess(ctx, stopChild, cmd, input, 1024, 1024, func(src io.Reader) error {
 				// The child has printed READY and is still running.
 				switch tc.mode {
 				case "blocked":
 					close(deadline.passed)
 				case "blocked_stdin":
-					_, err := io.ReadFull(src, make([]byte, 1))
-					assert.NoError(t, err)
+					_, reachErr = io.ReadFull(src, make([]byte, 1))
 					close(deadline.passed)
 				}
 				_, err := decodeParserOutcome(src)
 				if tc.mode == "closed_stdout" {
-					assert.NoError(t, err)
+					reachErr = err
 					close(deadline.passed)
 				}
 				return err
 			})
+			require.NoError(t, reachErr, "the child must reach the state under test")
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 				assert.NotContains(t, err.Error(), strings.Repeat("x", 16))
