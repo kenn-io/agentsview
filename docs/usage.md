@@ -491,7 +491,7 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on the messages you added them to, even hidden ones.
 
-The `agentsview session search` command can still find hidden turns, because it includes system messages by default and AgentsView stores hidden turns as system messages. Add `--exclude-system` to leave them out. Searches with `--semantic` or `--hybrid` never match system messages.
+Searches also leave hidden turns out, including `agentsview session search`, along with the tool calls and results in those turns. HTML export, gist publishing, and Markdown export leave them out too.
 
 AgentsView automatically detects conversation forks in Claude Code sessions, for
 example when you use "retry from here" to branch a conversation. Large forks

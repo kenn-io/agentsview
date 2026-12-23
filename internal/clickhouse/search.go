@@ -69,7 +69,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
 				FROM tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL(f.Scope) + `
+				` + db.LexicalEventAnchorJoinSQL() + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
@@ -502,7 +502,7 @@ func (s *Store) collectContentSubstringMatches(
 func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked, all bool,
 ) ([]db.ContentMatch, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
 
 	scopeWhere, scopeArgs := contentScope(f)
 	callSQL, callArgs := chToolCallFilter(f)
@@ -751,7 +751,7 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the
