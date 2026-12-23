@@ -7,6 +7,7 @@ import type { Session } from "../api/types.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import type { ServiceMessageList as MessagesResponse } from "../api/generated/index.js";
 import { ApiError, TransportError } from "../api/runtime.js";
+import { SessionsService } from "../api/generated/index";
 
 const api = vi.hoisted(() => ({
   changes: vi.fn(),
@@ -157,12 +158,17 @@ describe("MessagesStore", () => {
 
   it("reuses unchanged rows when a tool finishes and a reply arrives", async () => {
     const rows = [0, 1, 2].map(makeMessage);
+    const pending = { call_index: 0, category: "Read", tool_name: "Read", tool_use_id: "call-1" };
+    rows[1] = { ...rows[1]!, has_tool_use: true, tool_calls: [pending] };
     const digests = ["a", "b", "c"];
     api.getSession.mockResolvedValue(makeSession("s1", 3));
     api.getMessages.mockResolvedValueOnce({ ...makeMessagesResponse(rows), digests });
     await messages.loadSession("s1");
 
-    const changed = { ...rows[1]!, tool_calls: [{ result_content: "done" }] };
+    const requests = vi.mocked(SessionsService.getApiV1SessionsByIdMessages).mock.calls;
+    expect(requests[0]?.[1]).toMatchObject({ include_digests: true });
+
+    const changed = { ...rows[1]!, tool_calls: [{ ...pending, result_content: "done" }] };
     api.getSession.mockResolvedValue(makeSession("s1", 4));
     api.changes.mockResolvedValueOnce({
       messages: [changed, makeMessage(3)],

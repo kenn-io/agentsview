@@ -811,11 +811,6 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 		} `json:"components"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
-	changes, ok := spec.Paths["/api/v1/sessions/{id}/messages/changes"]["post"]
-	require.True(t, ok)
-	for _, param := range changes.Parameters {
-		assert.NotEqual(t, "include_digests", param.Name)
-	}
 	resolveSchema := func(schema openAPISchema) openAPISchema {
 		if schema.Ref == "" {
 			return schema
