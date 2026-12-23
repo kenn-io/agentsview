@@ -34,9 +34,9 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.version == 249 {
-				local := time.Local
-				t.Cleanup(func() { time.Local = local })
-				time.Local = time.FixedZone("UTC-4", -4*60*60)
+				local := time.Local                            //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
+				t.Cleanup(func() { time.Local = local })       //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
+				time.Local = time.FixedZone("UTC-4", -4*60*60) //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
 			}
 			content := []byte(tc.log)
 			root := t.TempDir()
