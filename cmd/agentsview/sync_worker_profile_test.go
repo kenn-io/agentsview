@@ -135,9 +135,6 @@ func TestSyncWorkerProfilesActualPass(t *testing.T) {
 // for the final heap profile happens after tracing stops, so profiling cleanup
 // does not appear as work done by the measured operation.
 func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
-	if testing.Short() {
-		t.Skip("parses the trace with the Go toolchain; skipped in -short")
-	}
 	dir := t.TempDir()
 	tracePath := filepath.Join(dir, "runtime.trace")
 	memPath := filepath.Join(dir, "memory.pprof")
@@ -145,12 +142,12 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	stop()
 
 	require.FileExists(t, memPath, "heap snapshot must still be written")
-	cmd := exec.CommandContext(t.Context(), "go", "tool", "trace", "-d=parsed", tracePath)
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
-	// The parsed dump prints each event's stack; a runtime.GC frame means the
-	// forced collection ran while tracing was still active.
-	assert.NotContains(t, string(output), "\truntime.GC @",
+	recorded, err := os.ReadFile(tracePath)
+	require.NoError(t, err)
+	require.Contains(t, string(recorded), "runtime/trace.Start", "the trace must name the functions in its stacks")
+	// A stack with runtime.GC means the forced collection ran while tracing was
+	// still active. The trace stores function names as plain text.
+	assert.NotRegexp(t, `runtime\.GC\b`, string(recorded),
 		"the trace must end before the heap snapshot's forced GC")
 }
 

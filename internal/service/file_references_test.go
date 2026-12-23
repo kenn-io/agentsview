@@ -232,13 +232,13 @@ func TestFileReferencesRequestBudget(t *testing.T) {
 	// four lookups take longer than the whole request may spend on Docbank.
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
-		case <-time.After(1500 * time.Millisecond):
+		case <-time.After(300 * time.Millisecond):
 			_, _ = w.Write([]byte(`{"items":[],"total":0}`))
 		case <-r.Context().Done():
 		}
 	}))
 	defer stub.Close()
-	svc := service.NewDirectBackend(env.db, nil, service.WithDocbank(docbank.New(config.DocbankIntegration{URL: stub.URL, APIKeyEnv: "DOCBANK_TEST_KEY"})))
+	svc := service.NewDirectBackend(env.db, nil, service.WithDocbank(docbank.New(config.DocbankIntegration{URL: stub.URL, APIKeyEnv: "DOCBANK_TEST_KEY"})), service.WithFileLookupBudgetForTest(time.Second))
 	out, err := service.FileReferences(t.Context(), svc, id)
 	require.NoError(t, err)
 	assert.True(t, out.LookupFailed)

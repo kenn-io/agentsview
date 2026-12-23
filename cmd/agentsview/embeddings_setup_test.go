@@ -600,6 +600,9 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 }
 
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	cases := []struct {
 		name string
 		// start blocks the first start, returns the owner, and returns a
@@ -949,6 +952,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 }
 
 func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint

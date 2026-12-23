@@ -252,7 +252,15 @@ func (p *pass) threadStep(ctx context.Context, acct AccountState, logins []Login
 	if err := p.dialFirst(ctx, logins); err != nil {
 		return p.finish(ctx, err)
 	}
-	defer func() { _ = p.conn.Close() }()
+	defer func() {
+		if ctx.Err() != nil {
+			// A normal close waits for the host to answer, which would delay
+			// shutdown when the host is busy or gone.
+			p.conn.fail(ErrClosed)
+			return
+		}
+		_ = p.conn.Close()
+	}()
 	return p.finish(ctx, p.threads(ctx))
 }
 
