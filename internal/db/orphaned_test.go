@@ -157,7 +157,6 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	require.NoError(t, err)
 	pending, err := source.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -234,7 +233,6 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	assert.Greater(t, nextAttempt, attempt)
 	pending, err = destination.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		nextAttempt,
 		10,
 	)

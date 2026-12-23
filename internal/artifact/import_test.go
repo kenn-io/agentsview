@@ -435,17 +435,6 @@ func TestStoreImportCoordinatorRetriesFutureSessionFiles(t *testing.T) {
 			retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, result.Omitted, retry.Omitted)
-			attempt, err := destination.ReserveArtifactImportAttemptGeneration(
-				t.Context(),
-			)
-			require.NoError(t, err)
-			pending, err := destination.PendingArtifactImports(
-				t.Context(), db.ArtifactImportVersions{Checkpoint: checkpointFormatVersion, Manifest: manifestFormatVersion, Segment: messageSegmentFormatVersion}, attempt, 10,
-			)
-			require.NoError(t, err)
-			require.Len(t, pending, 1)
-			assert.Equal(t, manifestFormatVersion, pending[0].RequiredManifestVersion)
-			assert.Equal(t, messageSegmentFormatVersion, pending[0].RequiredSegmentVersion)
 		})
 	}
 }
@@ -488,7 +477,8 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Deferred)
 	require.Len(t, result.Omitted, 1)
-	assert.Equal(t, contractOrigin+"/"+futureRef.Name, result.Omitted[0].SessionID)
+	assert.Empty(t, result.Omitted[0].SessionID)
+	assert.Contains(t, result.Omitted[0].Reason, contractOrigin+"/"+futureRef.Name)
 	assert.Contains(t, result.Omitted[0].Reason, "upgrade AgentsView")
 	retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
 	require.NoError(t, err)
@@ -580,17 +570,11 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	require.NoError(t, err)
 	pending, err := destination.PendingArtifactImports(
 		t.Context(),
-		db.ArtifactImportVersions{
-			Checkpoint: checkpointFormatVersion,
-			Manifest:   manifestFormatVersion,
-			Segment:    messageSegmentFormatVersion,
-		},
 		attempt,
 		10,
 	)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	assert.Equal(t, manifestFormatVersion, pending[0].RequiredManifestVersion)
 }
 
 func TestStoreImportCoordinatorQuarantinesInvalidCheckpointAndContinues(

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 
@@ -131,10 +130,7 @@ func (c *StoreImportCoordinator) RecordChanged(
 	err = c.database.EnqueueArtifactImport(ctx, db.ArtifactImportWork{
 		Origin: entry.Ref.Origin, Kind: string(entry.Ref.Kind),
 		Name: entry.Ref.Name, SHA256: entry.Identity.SHA256,
-		Size:                      entry.Identity.Size,
-		RequiredCheckpointVersion: checkpointFormatVersion,
-		RequiredManifestVersion:   manifestFormatVersion,
-		RequiredSegmentVersion:    messageSegmentFormatVersion,
+		Size: entry.Identity.Size,
 	})
 	if err != nil {
 		return err
@@ -187,12 +183,6 @@ func (c *StoreImportCoordinator) Finalize(
 	}
 	work, err := c.database.PendingArtifactImports(
 		ctx,
-		db.ArtifactImportVersions{
-			// Retry each sync to name files that still need an upgrade.
-			Checkpoint: math.MaxInt,
-			Manifest:   math.MaxInt,
-			Segment:    math.MaxInt,
-		},
 		c.activeAttemptGeneration,
 		c.drainLimit,
 	)
@@ -413,11 +403,10 @@ func (c *StoreImportCoordinator) processImportClaim(
 func (c *StoreImportCoordinator) deferFutureCheckpoint(
 	ctx context.Context, work db.ArtifactImportWork, future *futureArtifactVersionError, result *ImportResult,
 ) error {
-	work.RequiredCheckpointVersion = max(work.RequiredCheckpointVersion, future.Version)
 	if err := c.deferImportClaim(ctx, work); err != nil {
 		return err
 	}
-	result.Omitted = append(result.Omitted, SessionOmission{work.Origin + "/" + work.Name, "upgrade AgentsView: " + future.Error()})
+	result.Omitted = append(result.Omitted, SessionOmission{Reason: fmt.Sprintf("%s/%s: upgrade AgentsView: %s", work.Origin, work.Name, future)})
 	result.Deferred++
 	return nil
 }
@@ -655,9 +644,6 @@ func (c *StoreImportCoordinator) markCheckpointSessionAttempted(
 func (c *StoreImportCoordinator) deferImportClaim(
 	ctx context.Context, work db.ArtifactImportWork,
 ) error {
-	if err := c.database.EnqueueArtifactImport(ctx, work); err != nil {
-		return err
-	}
 	marked, err := c.database.MarkArtifactImportAttempted(
 		ctx, work, c.activeAttemptGeneration,
 	)

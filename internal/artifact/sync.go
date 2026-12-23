@@ -20,9 +20,9 @@ type SyncOptions struct {
 	Full           bool
 }
 
-// SessionOmission identifies a session that could not be exchanged.
+// SessionOmission reports a skipped session or a checkpoint whose session IDs cannot be read.
 type SessionOmission struct {
-	SessionID string `json:"session_id"`
+	SessionID string `json:"session_id,omitempty"`
 	Reason    string `json:"reason"`
 }
 

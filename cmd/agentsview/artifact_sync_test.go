@@ -138,7 +138,7 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
-		Omitted:            []artifact.SessionOmission{{SessionID: "laptop~worker", Reason: "missing message segment"}},
+		Omitted:            []artifact.SessionOmission{{SessionID: "laptop~worker", Reason: "missing message segment"}, {Reason: "peer/checkpoint: upgrade AgentsView"}},
 		ExportedSessions:   2,
 		RejectedSessions:   1,
 		ImportedSessions:   3,
@@ -154,6 +154,7 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 			"received 8 objects; published 9 objects; rejected 1 session; "+
 			"quarantined 1 object\n"+
 			"  Skipped laptop~worker: missing message segment\n"+
+			"  Skipped peer/checkpoint: upgrade AgentsView\n"+
 			"Artifact work remains; run the sync command again.\n",
 		output.String(),
 	)
