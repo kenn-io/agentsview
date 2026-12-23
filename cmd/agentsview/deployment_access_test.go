@@ -55,7 +55,7 @@ func TestCheckDeploymentSessionAccess(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, fs.ErrPermission)
-			assert.ErrorContains(t, err, "cannot read any claude sessions in "+root)
+			require.ErrorContains(t, err, "cannot read any claude sessions in "+root)
 			assert.Contains(t, deploymentPermissionHint(err), "--user UID:GID")
 		})
 	}
