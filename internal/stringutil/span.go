@@ -6,7 +6,7 @@ import (
 )
 
 // CaseInsensitiveSpan returns the byte range of the first match under
-// Unicode lowercasing with both forms of lowercase sigma treated alike.
+// Unicode lowercasing followed by simple case folding.
 // Both offsets index the original string because
 // lowercasing can change the byte length of the prefix or the match.
 func CaseInsensitiveSpan(s, sub string) (int, int, bool) {
@@ -32,7 +32,7 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 			return 0, false
 		}
 		got, size := utf8.DecodeRuneInString(s[i:])
-		if got != want && lowerSearchRune(got) != lowerSearchRune(want) {
+		if got != want && LowerSearchRune(got) != LowerSearchRune(want) {
 			return 0, false
 		}
 		i += size
@@ -40,9 +40,18 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 	return i, true
 }
 
-func lowerSearchRune(r rune) rune {
-	if r == 'ς' {
-		return 'σ'
+// LowerSearchRune lowercases before folding so dotted I matches i.
+func LowerSearchRune(r rune) rune {
+	return FoldRune(unicode.ToLower(r))
+}
+
+// FoldRune returns the smallest rune in the simple fold cycle.
+func FoldRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
 	}
-	return unicode.ToLower(r)
 }

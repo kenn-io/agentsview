@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // RecentFileActivityParams controls the cross-session file activity query.
@@ -181,15 +182,7 @@ func needsUnicodePathFold(r rune) bool {
 // foldFilePath maps each simple fold cycle to its smallest rune, which
 // agrees with SQLite's upper() on ASCII paths.
 func foldFilePath(path string) string {
-	return strings.Map(func(r rune) rune {
-		for {
-			next := unicode.SimpleFold(r)
-			if next <= r {
-				return next
-			}
-			r = next
-		}
-	}, path)
+	return strings.Map(stringutil.FoldRune, path)
 }
 
 func filePathSearchClause(search string, b *QueryBuilder) string {

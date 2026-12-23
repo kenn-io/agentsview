@@ -1813,6 +1813,18 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
 }
 
+func TestSearchContentSubstringFoldCycle(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "ΦΩΣ STRASSE"}})
+	for _, session := range []string{"", "demo"} {
+		for _, pattern := range []string{"ϕως", "ſtrasse"} {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: session})
+			require.NoError(t, err)
+			assert.Len(t, page.Matches, 1, "pattern %q, session %q", pattern, session)
+		}
+	}
+}
+
 func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 	d := testDB(t)
 	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ ΛΌΓΟΣ IŞIK"}})

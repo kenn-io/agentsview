@@ -12,6 +12,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	corerecall "go.kenn.io/agentsview/internal/recall"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -131,8 +132,8 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		text = strings.ReplaceAll(strings.ToLower(text), "ς", "σ")
-		term = strings.ReplaceAll(strings.ToLower(term), "ς", "σ")
+		text = strings.Map(stringutil.LowerSearchRune, text)
+		term = strings.Map(stringutil.LowerSearchRune, term)
 		return strings.Contains(text, term)
 	}, true); err != nil {
 		return err
