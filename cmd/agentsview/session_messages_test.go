@@ -1,11 +1,13 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -132,4 +134,16 @@ func TestSessionMessagesAroundNoOtherFlagsSucceeds(t *testing.T) {
 		"before is capped at 4 available messages; after takes the full 5")
 	assert.InDelta(t, float64(1), got.Messages[0]["ordinal"], 0)
 	assert.InDelta(t, float64(10), got.Messages[len(got.Messages)-1]["ordinal"], 0)
+}
+
+func TestPrintMessagesHumanWithdrawn(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	require.NoError(t, printMessagesHuman(&out, &service.MessageList{Messages: []db.Message{
+		{Role: "user", Content: "discarded", SourceSubtype: "withdrawn", IsSystem: true},
+		{Ordinal: 1, Role: "user", Content: "replacement"},
+	}}))
+	assert.NotContains(t, out.String(), "discarded")
+	assert.Contains(t, out.String(), "#1  user")
+	assert.Contains(t, out.String(), "replacement")
 }
