@@ -41,6 +41,17 @@ func toolRate(numerator, denominator int) *float64 {
 	return &rate
 }
 
+// ToolCallCountSQL groups patch paths within a message. Supply the table
+// alias, message key, patch ID without a numeric path suffix, and row key.
+const ToolCallCountSQL = `COUNT(DISTINCT concat(%[2]s, ':', CASE
+	WHEN %[1]s.tool_name = 'apply_patch' AND %[1]s.tool_use_id <> '' THEN concat('p', %[3]s)
+	ELSE concat('r', %[4]s) END))`
+
+// SQLite lacks regexp_replace. Strip trailing digits only after a hash.
+const sqlitePatchID = `CASE WHEN tc.tool_use_id GLOB '*[0-9]' AND substr(rtrim(tc.tool_use_id, '0123456789'), -1) = '#'
+	THEN substr(tc.tool_use_id, 1, length(rtrim(tc.tool_use_id, '0123456789')) - 1)
+	ELSE tc.tool_use_id END`
+
 // ToolEffectivenessSQL extends a store's existing grouped call query.
 func ToolEffectivenessSQL(alias, versionColumn string) string {
 	fresh := toolObservationFreshSQL(versionColumn)

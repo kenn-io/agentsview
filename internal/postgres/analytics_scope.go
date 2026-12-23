@@ -19,6 +19,10 @@ func (s *Store) resolveAnalyticsMessageScope(
 	f db.AnalyticsFilter,
 	includeContent bool,
 ) (db.MessageScope, error) {
+	return s.readMessageScope(ctx, sessionIDs, f, includeContent, "content_length")
+}
+
+func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (db.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
@@ -53,7 +57,7 @@ func (s *Store) resolveAnalyticsMessageScope(
 			SELECT session_id, ordinal, role, source_subtype, is_system,
 				model, has_thinking, has_tool_use,
 				timestamp,
-				output_tokens, has_output_tokens, content_length,
+				output_tokens, has_output_tokens, `+lengthExpr+`,
 				`+contentExpr+`
 			FROM messages
 			WHERE session_id IN `+placeholders+`

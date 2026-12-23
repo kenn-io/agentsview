@@ -136,6 +136,11 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 	return s
 }
 
+// Parsers retain usage without a visible reply as an empty system assistant row.
+func hiddenUsageRow(role string, system bool, length int) bool {
+	return role == "assistant" && system && length == 0
+}
+
 // ScopeTiming projects matched rows into the velocity timing view in ordinal
 // (conversation) order. The reducer emits a selected non-assistant row ahead of
 // an earlier buffered user turn (see ScopeReducer), so emitted rows can be out
@@ -146,6 +151,9 @@ func ScopeTiming(rows []ScopedMessage) []TimingMessage {
 	ordered := orderedScope(rows)
 	out := make([]TimingMessage, 0, len(ordered))
 	for _, row := range ordered {
+		if hiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
+			continue
+		}
 		out = append(out, TimingMessage{
 			Role:          row.Role,
 			Time:          row.LocalTime,

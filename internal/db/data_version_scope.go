@@ -157,6 +157,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	251: {parser.AgentReasonix},
 	252: {parser.AgentCommandCode, parser.AgentPi},
 	253: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
+	254: {}, // Reply analytics use existing archive rows.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

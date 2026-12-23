@@ -212,7 +212,7 @@ var widenedArchiveIndexSpecs = []struct {
 		messageVelocityIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
 		 ON messages(session_id, ordinal, role, timestamp, content_length,
-		             model, is_system, source_subtype, source_type)`,
+	             model, is_system, source_subtype, source_type, has_thinking, ` + VelocityCharsSQL + `)`,
 	},
 	{
 		"idx_sessions_search_recency",
