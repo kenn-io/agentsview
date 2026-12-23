@@ -338,9 +338,9 @@ uncached input, cache writes, and cache reads to show the full prompt volume the
 models read. **Uncached Input** counts input not reported as a cache read or
 cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
-active days. When Copilot-family sessions in the date range have a cost or use a
-model with no known rate, an extra **Copilot AI Credits** card shows their spend
-converted at 100 credits per dollar. The card says when that number is
+active days. When the date range has priced Copilot usage, an extra
+**Copilot AI Credits** card shows Copilot-family spend converted at 100 credits
+per dollar. The card says when that number is
 [missing models with no known rate](#copilot-ai-credits).
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
@@ -893,9 +893,9 @@ model in `copilotUnpricedModels`. To include that usage, add a
 priced, and a session is never partial when its Copilot-reported total sets the
 cost. Model-filtered reports, and date ranges that end before the reported total,
 use catalog prices instead, so they can be partial for that session. The card
-appears when any Copilot usage in the date range has a cost or no known rate. If
-the selected Copilot usage has no known rate and nothing else selected has a
-cost, the card shows `0` with the note, even when nothing in the range is priced.
+appears when the date range has priced Copilot usage that costs more than zero.
+Within such a range, if you select a project or model whose only Copilot usage
+has no known rate, the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 
