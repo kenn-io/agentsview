@@ -350,7 +350,7 @@ function closingFence(
 
     const tickCount = countBackticks(text, tickStart);
     const rest = text.slice(tickStart + tickCount, lineEnd);
-    if (tickCount >= fenceLen && atFenceLineStart(text, tickStart) && /^[ \t]*$/.test(rest)) {
+    if (tickCount >= fenceLen && atFenceLineStart(text, tickStart) && /^[ \t]*\r?$/.test(rest)) {
       return { contentEnd: lineStart, end: lineEnd };
     }
 

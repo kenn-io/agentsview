@@ -262,12 +262,14 @@ export function isPromptMessage(m: Message): boolean {
 
 /**
  * Reports whether the transcript can show a message's text literally: a
- * prompt other than a `!` shell command, which renders from its wrapper tag.
+ * prompt other than a `!` shell command, which is one complete wrapper tag.
  */
 export function isTypedPrompt(m: Message): boolean {
   if (!isPromptMessage(m)) return false;
   const source = stripLeadingReminderEnvelopes(splitUserImageLines(m.content).text);
-  return !source.trimStart().startsWith("<bash-input>");
+  const text = source.trim();
+  const close = "</bash-input>";
+  return !(text.startsWith("<bash-input>") && text.indexOf(close) === text.length - close.length);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

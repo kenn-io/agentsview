@@ -32,34 +32,15 @@ const uiState = vi.hoisted(() => {
   return {
     hidden,
     alwaysShowYear: false,
-    messageLayout: "default",
-    layoutChanged: () => {},
     isBlockVisible: (type: string) => !hidden.has(type),
     hideBlock: (type: string) => hidden.add(type),
     showAllBlocks: () => hidden.clear(),
   };
 });
 
-vi.mock("../../stores/ui.svelte.js", async () => {
-  const { createSubscriber } = await import("svelte/reactivity");
-  // Lets a test change the layout under a mounted message.
-  const subscribe = createSubscriber((update) => {
-    uiState.layoutChanged = update;
-  });
-  const layout = uiState.messageLayout;
-  let current = layout;
-  Object.defineProperty(uiState, "messageLayout", {
-    get() {
-      subscribe();
-      return current;
-    },
-    set(next: string) {
-      current = next;
-      uiState.layoutChanged();
-    },
-  });
-  return { ui: uiState };
-});
+vi.mock("../../stores/ui.svelte.js", () => ({
+  ui: uiState,
+}));
 
 vi.mock("../../stores/pins.svelte.js", () => ({
   pins: { isPinned: () => false, togglePin: pinMock },
@@ -203,7 +184,6 @@ afterEach(async () => {
   state.hostSessionActionsAvailable = true;
   uiState.showAllBlocks();
   uiState.alwaysShowYear = false;
-  uiState.messageLayout = "default";
 });
 
 describe("MessageContent", () => {
@@ -769,6 +749,14 @@ describe("MessageContent typed prompts", () => {
       expect(text(".text-content")).toContain("!pwd");
       expect(control()).toBeNull();
     }
+  });
+
+  it("shows a question that only opens with a shell wrapper as typed", async () => {
+    const content =
+      "<bash-input>pwd</bash-input> or <bash-input>ls</bash-input> for __init__.py?\n# why";
+    await render(message({ role: "user", content }));
+    expect(shown()).toBe(content);
+    expect(control()).not.toBeNull();
   });
 
   it("shows the indexed raw text during find, then the formatted pick again", async () => {

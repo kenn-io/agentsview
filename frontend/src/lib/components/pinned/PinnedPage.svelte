@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { CopyButton, EmptyState, overlayScrollbars, SegmentedControl } from "@kenn-io/kit-ui";
+  import { CopyButton, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
@@ -24,7 +24,7 @@
   import CodeBlock from "../content/CodeBlock.svelte";
   import PromptImages from "../content/PromptImages.svelte";
   import XmlFoldBlock from "../content/XmlFoldBlock.svelte";
-  import { outputModeOptions } from "../content/output-mode-options.js";
+  import PromptModeControl from "../content/PromptModeControl.svelte";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   $effect(() => {
     pins.loadAll(sessions.filters.project || undefined);
@@ -130,7 +130,8 @@
     const cleaned = (isUser ? previewMessage(content).text : content)
       .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
       .replace(/\[tool_use:.*?\]/g, "")
-      .trim();
+      .replace(/^\s*\n/, "")
+      .trimEnd();
     return truncate(cleaned, 300);
   }
 </script>
@@ -200,8 +201,7 @@
             {@const typed = isExpanded && !!pin.content && isTypedPin(pin)}
             <div class="pin-content-wrap">
               {#if typed}
-                <SegmentedControl class="prompt-mode" options={outputModeOptions()}
-                  value={formatted.has(pin.id) ? "formatted" : "raw"} ariaLabel={m.message_content_prompt_mode()}
+                <PromptModeControl value={formatted.has(pin.id) ? "formatted" : "raw"}
                   onchange={(next) => setFormatted(pin.id, next === "formatted")} />
               {/if}
               {#if typed && !formatted.has(pin.id)}
@@ -381,15 +381,7 @@
     padding: 8px 14px;
   }
 
-  .pin-content-wrap :global(.prompt-mode) {
-    --kit-control-height: 22px;
-    --kit-control-font-size: 11px;
-    margin-bottom: 8px;
-  }
-
-  @media (max-width: 640px) {
-    .pin-content-wrap :global(.prompt-mode) { --kit-control-height: 32px; }
-  }
+  .pin-content-wrap :global(.prompt-mode) { margin-bottom: 8px; }
 
   .pin-prompt-text {
     white-space: pre-wrap;

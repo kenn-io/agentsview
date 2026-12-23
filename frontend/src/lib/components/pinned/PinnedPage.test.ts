@@ -173,6 +173,33 @@ it("badges pinned attached output as tool output", async () => {
   }
 });
 
+it("keeps the first line's indent in a collapsed pin", async () => {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      role: "user",
+      content: "\n    if path:\n        return path\n",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(
+      "    if path:\n        return path",
+    );
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});
+
 /** Mounts the page with one user pin, expands it, and runs the assertions. */
 async function withExpandedPin(content: string, check: () => Promise<void> | void) {
   vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);

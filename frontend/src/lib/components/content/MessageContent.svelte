@@ -20,13 +20,14 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import DocbankMatches from "./DocbankMatches.svelte";
   import ToolBlock from "./ToolBlock.svelte";
   import PromptImages from "./PromptImages.svelte";
-  import { outputModeOptions, type OutputMode } from "./output-mode-options.js";
+  import PromptModeControl from "./PromptModeControl.svelte";
+  import type { OutputMode } from "./output-mode-options.js";
   import ParallelGroup from "./ParallelGroup.svelte";
   import CodeBlock from "./CodeBlock.svelte";
   import MermaidBlock from "./MermaidBlock.svelte";
   import SkillBlock from "./SkillBlock.svelte";
   import XmlFoldBlock from "./XmlFoldBlock.svelte";
-  import { Button, CopyButton, SegmentedControl } from "@kenn-io/kit-ui";
+  import { Button, CopyButton } from "@kenn-io/kit-ui";
   import { ui, type BlockType } from "../../stores/ui.svelte.js";
   import { pins } from "../../stores/pins.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -291,8 +292,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       </button>
     {/if}
     {#if typedText && showText && !hasSearchQuery}
-      <SegmentedControl class="prompt-mode" options={outputModeOptions()} value={promptMode}
-        ariaLabel={m.message_content_prompt_mode()} onchange={(next) => (promptMode = next as OutputMode)} />
+      <PromptModeControl value={promptMode} onchange={(next) => (promptMode = next)} />
     {/if}
     {#if pinFeedback}<span class="pin-feedback" role={pinFailed ? "alert" : undefined}>{pinFeedback}</span>{/if}
     {#if forkFeedback}<span class="fork-feedback">{forkFeedback}</span>{/if}
@@ -472,24 +472,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .pin-btn:hover { background: var(--bg-surface-hover); color: var(--text-secondary); }
   .pin-btn.pinned { color: var(--accent-blue); }
   .pin-btn:active { transform: var(--press-transform); }
-  /* Bare like the icon buttons beside it, not kit-ui's filled track. */
-  .message-header :global(.prompt-mode) {
-    --kit-control-height: 22px; --kit-control-font-size: 12px;
-    background: transparent; box-shadow: none; padding: 0; flex-shrink: 0;
-    opacity: 0; transition: opacity 0.15s;
-  }
-  .message-header :global(.prompt-mode .kit-segmented__btn) { min-height: 22px; padding: 0 8px; }
-  .message-header :global(.prompt-mode .kit-segmented__btn.active) { background: var(--bg-surface-hover); box-shadow: none; }
+  .message-header :global(.prompt-mode) { opacity: 0; transition: opacity 0.15s; }
   .message-header:has(:global(.prompt-mode)) { flex-wrap: wrap; row-gap: 4px; }
   /* A phone's first row is full, and there the two choices would read as more
-     actions, so they take a row of their own with a track and taller targets.
-     The empty ::after forces the break. */
+     actions, so they take a row of their own. The empty ::after forces the break. */
   @media (max-width: 640px) {
     .message-header:has(:global(.prompt-mode))::after { content: ""; flex-basis: 100%; order: 1; }
-    .message-header :global(.prompt-mode) {
-      order: 2; --kit-control-height: 32px; padding: 2px; background: var(--bg-inset);
-    }
-    .message-header :global(.prompt-mode .kit-segmented__btn) { min-height: 28px; padding: 0 12px; }
+    .message-header :global(.prompt-mode) { order: 2; }
   }
   .message:hover :global(.prompt-mode), .message-header :global(.prompt-mode:focus-within) { opacity: 1; }
   @media (hover: none) { .message-header :global(.prompt-mode) { opacity: 1; } }

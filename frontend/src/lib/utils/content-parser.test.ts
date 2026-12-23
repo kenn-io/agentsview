@@ -1548,6 +1548,14 @@ describe("parseTypedPrompt", () => {
     ]);
   });
 
+  it("recognises a fence with CRLF line endings", () => {
+    expect(typed("a\r\n```sh\r\nls\r\n```\r\nb")).toEqual([
+      ["text", "a\r\n"],
+      ["code", "ls\r\n"],
+      ["text", "b"],
+    ]);
+  });
+
   it("shows a picture after a closed fence and keeps one inside as code", () => {
     expect(typed(`${fence}\n${picture}`)).toEqual([
       ["code", "ls\n"],
