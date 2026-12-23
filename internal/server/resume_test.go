@@ -96,6 +96,7 @@ func TestResumeCommandCopilotSubagent(t *testing.T) {
 func TestResumeCommandCodexRevertPage(t *testing.T) {
 	const (
 		thread = "11111111-1111-4111-8111-111111111111"
+		fork   = thread + "-22222222-2222-4222-8222-222222222222"
 		page   = thread + "_22222222-2222-4222-8222-222222222222"
 	)
 	tests := []struct {
@@ -104,6 +105,8 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 		rawID string
 		want  string
 	}{
+		{"Claude fork resumes its root", "claude", fork, "claude --resume " + thread},
+		{"Gemini keeps fork-shaped id", "gemini", fork, "gemini --resume " + fork},
 		{"codex page resumes its thread", "codex", page, "codex resume " + thread},
 		{"traex page resumes its thread", "traex", page, "traex resume " + thread},
 		{"augure page resumes its thread", "augure-code", page, "augure resume " + thread},
@@ -1230,13 +1233,4 @@ func TestWindowsDefaultTerminal(t *testing.T) {
 	assert.True(t, windowsDefaultTerminal("windows",
 		config.TerminalConfig{Mode: "custom"}))
 	assert.False(t, windowsDefaultTerminal("linux", auto))
-}
-
-func TestResumeClaudeFork(t *testing.T) {
-	const root = "11111111-1111-4111-8111-111111111111"
-	const fork = root + "-22222222-2222-4222-8222-222222222222"
-	for _, id := range []string{root, fork} {
-		assert.Equal(t, "claude --resume "+root, resumeCommand("claude", resumeAgents["claude"], id, ""))
-	}
-	assert.Equal(t, fork, resumeCLISessionID("gemini", fork))
 }

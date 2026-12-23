@@ -680,7 +680,11 @@ describe("SessionBreadcrumb", () => {
     unmount(component);
   });
 
-  it("offers a Claude subagent the Open menu without resume entries", async () => {
+  it.each([
+    ["a Claude subagent", "claude", "agent-a1b2c3"],
+    ["an implicit Antigravity session", "antigravity-cli", "antigravity-cli:implicit-abc"],
+  ])("keeps file actions without resume entries for %s", async (_, agent, id) => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
     openersService.getApiV1Openers.mockResolvedValue({
       openers: [
         { id: "kitty", name: "kitty", kind: "terminal", bin: "kitty" },
@@ -691,7 +695,10 @@ describe("SessionBreadcrumb", () => {
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
-      props: { session: makeSession("claude", { id: "agent-a1b2c3" }), onBack: () => {} },
+      props: {
+        session: makeSession(agent, { id, cwd: "/work/project", file_path: "/work/project/session.jsonl" }),
+        onBack: () => {},
+      },
     });
     await flushPromises();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
@@ -704,7 +711,7 @@ describe("SessionBreadcrumb", () => {
     ).toEqual(["Copy directory path", "VS Code"]);
     expect(sessionsService.postApiV1SessionsByIdResume).not.toHaveBeenCalled();
 
-    unmount(component);
+    await unmount(component);
   });
 
   it("keeps whole-session resume request bodies unchanged", async () => {
@@ -1162,31 +1169,6 @@ describe("SessionBreadcrumb", () => {
       expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
     );
     expect(copyToClipboard).not.toHaveBeenCalled();
-    await unmount(component);
-  });
-
-  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
-    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("antigravity-cli", {
-          id: "antigravity-cli:implicit-abc",
-          cwd: "/work/project",
-          file_path: "/work/project/session.jsonl",
-        }),
-        onBack: () => {},
-      },
-    });
-    await flushPromises();
-    await tick();
-    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
-    expect(trigger?.textContent).toContain("Open");
-    trigger?.click();
-    await tick();
-    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
-    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
-    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
     await unmount(component);
   });
 

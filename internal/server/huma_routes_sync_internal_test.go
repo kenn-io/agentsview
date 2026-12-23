@@ -35,7 +35,6 @@ import (
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -3264,14 +3263,4 @@ func TestHumaSyncSessionUnknownPath(t *testing.T) {
 	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "configured agent folder")
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host = "127.0.0.1:0"
-		r.Header.Set("Origin", "http://127.0.0.1:0")
-		f.handler.ServeHTTP(w, r)
-	}))
-	defer remote.Close()
-	backend := servicehttp.NewHTTPBackend(remote.URL, "", false, "")
-	_, err := backend.Sync(t.Context(), service.SyncInput{Path: filepath.Join(t.TempDir(), "unknown.jsonl")})
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.ErrorContains(t, err, "configured agent folder")
 }

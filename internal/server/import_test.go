@@ -937,32 +937,29 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 	}
 }
 
-func TestImportPathRequiresLocalConnection(t *testing.T) {
-	srv := testServer(t, 5*time.Second)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/path", nil)
-	req.RemoteAddr = "192.0.2.10:1234"
-	rec := httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Contains(t, rec.Body.String(), "computer running AgentsView")
-}
-
 func TestImportPathSameAddress(t *testing.T) {
 	srv := testServer(t, 5*time.Second)
 	ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8080})
-	for _, forwarded := range []bool{false, true} {
+	for _, tc := range []struct {
+		remote    string
+		forwarded bool
+		want      int
+	}{
+		{"192.0.2.11:1234", false, http.StatusForbidden},
+		{"192.0.2.10:1234", false, http.StatusOK},
+		{"192.0.2.10:1234", true, http.StatusForbidden},
+	} {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/import/path", strings.NewReader(fmt.Sprintf(`{"type":"claude-ai","path":%q}`, filepath.Join(t.TempDir(), "missing"))))
-		req.RemoteAddr = "192.0.2.10:1234"
+		req.RemoteAddr = tc.remote
 		req.Header.Set("Content-Type", "application/json")
-		if forwarded {
+		if tc.forwarded {
 			req.Header.Set("X-Forwarded-For", "192.0.2.11")
 		}
 		rec := httptest.NewRecorder()
 		srv.mux.ServeHTTP(rec, req)
-		if forwarded {
-			require.Equal(t, http.StatusForbidden, rec.Code)
-		} else {
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, tc.want, rec.Code, rec.Body.String())
+		if tc.want == http.StatusForbidden {
+			assert.Contains(t, rec.Body.String(), "computer running AgentsView")
 		}
 	}
 }

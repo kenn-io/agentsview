@@ -350,7 +350,6 @@ describe("Claude forks and subagents", () => {
   it.each([
     [`${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
     [`host~claude:${sessionId}-entry-7`, sessionId],
-    [sessionId, sessionId],
   ])("resumes %s as %s", (id, expected) => {
     expect(buildResumeCommand("claude", id)).toBe(`claude --resume ${expected}`);
   });

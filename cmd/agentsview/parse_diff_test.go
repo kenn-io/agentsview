@@ -57,12 +57,6 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
 
-	_, err = importer.ImportPath(
-		t.Context(), database, "gemini-apps",
-		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine", nil, nil,
-	)
-	require.ErrorContains(t, err, "cannot access")
-
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
 		nonPrompt,

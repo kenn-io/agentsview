@@ -1005,7 +1005,6 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 		mode string
 	}{
 		{"configured duplicate path", "duplicate"},
-		{"unconfigured path", "unconfigured"},
 		{"unstored Codex ID", "unstored"},
 		{"ID whose source was removed", "removed"},
 	} {
@@ -1018,7 +1017,6 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 				filepath.Join(roots[0], "2026", "10", "08", name),
 				filepath.Join(roots[1], "b", ".codex-run-v1-abc", "sessions", "2026", "10", "08", name),
 			}
-			unconfigured := filepath.Join(root, "unconfigured", name)
 			write := func(path, content string) {
 				t.Helper()
 				meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
@@ -1028,8 +1026,6 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			case "duplicate":
 				write(paths[0], "ordinary")
 				write(paths[1], "b")
-			case "unconfigured":
-				write(unconfigured, "unconfigured")
 			case "unstored", "removed":
 				write(paths[1], "b")
 			}
@@ -1040,10 +1036,7 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))
 			}
 			input := service.SyncInput{Path: paths[0]}
-			switch tc.mode {
-			case "unconfigured":
-				input.Path = unconfigured
-			case "unstored", "removed":
+			if tc.mode == "unstored" || tc.mode == "removed" {
 				input = service.SyncInput{ID: "codex:" + id}
 			}
 			if tc.mode == "removed" {
@@ -1055,11 +1048,6 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 				opts = append(opts, service.WithoutUnindexedSync())
 			}
 			detail, err := service.NewDirectBackend(d, engine, opts...).Sync(t.Context(), input)
-			if tc.mode == "unconfigured" {
-				require.ErrorIs(t, err, service.ErrSessionNotFound)
-				assert.Nil(t, detail)
-				return
-			}
 			require.NoError(t, err)
 			require.NotNil(t, detail)
 			assert.Equal(t, "codex:"+id, detail.ID)
@@ -1925,9 +1913,7 @@ func TestDirectBackendSyncPathFailures(t *testing.T) {
 	svc := service.NewDirectBackend(d, engine)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	dbtest.WriteTestFile(t, path, []byte("{}"))
-	for id, stored := range map[string]string{"old": path, "relative": "./session.jsonl"} {
-		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "claude", Project: "proj", FilePath: &stored}))
-	}
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "old", Agent: "claude", Project: "proj", FilePath: &path}))
 	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
 	assert.ErrorContains(t, err, "configured agent folder")

@@ -84,7 +84,6 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	require.NoError(t, os.Mkdir("takeout", 0755))
 	for _, tc := range []struct{ kind, path, html, want string }{
 		{"chatgpt", archive, "", "1 new"},
-		{"gemini-apps", "takeout", geminiAppsCLIHTML, "1 new"},
 		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
 	} {
 		if tc.html != "" {

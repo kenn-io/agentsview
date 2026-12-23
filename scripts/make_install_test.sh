@@ -101,7 +101,7 @@ if (cd "$success_work" && eval "$success_recipe"); then
 fi
 [ -z "$(ls -A "$success_install_dir/agentsview")" ] || fail "install wrote into a directory"
 
-cjk_recipe="$(PATH="$fakebin:$PATH" HOME="$home" make -C "$REPO_ROOT" -n install-cjk-fts | sed -n '/^set -e; if /,$p')"
+cjk_recipe="$(PATH="$fakebin:$PATH" HOME="$home" make -C "$REPO_ROOT" -s -n -o install -o simple-fts install-cjk-fts)"
 [ -n "$cjk_recipe" ] || fail "could not extract CJK install recipe"
 set +e
 output=$(
