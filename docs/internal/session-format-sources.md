@@ -2421,7 +2421,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
-- **Rewinds:** When someone rewinds a session, [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds one with a `$rewindTo` field. That field holds the ID of the first record to drop, and every record after it is dropped too. The ID can belong to an informational record instead of a prompt or a reply, so the parser tracks the IDs of those records as well.
+- **Rewinds:** When someone rewinds a session, [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds one with a `$rewindTo` field. That field holds the ID of the first record to drop, and every record after it is dropped too.
 
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.

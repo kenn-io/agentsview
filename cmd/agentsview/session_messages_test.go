@@ -143,6 +143,7 @@ func TestPrintMessagesHumanWithdrawn(t *testing.T) {
 		{Role: "user", Content: "discarded", SourceSubtype: "withdrawn", IsSystem: true},
 		{Ordinal: 1, Role: "user", Content: "replacement"},
 	}}))
+	assert.Contains(t, out.String(), "#0  [withdrawn]")
 	assert.NotContains(t, out.String(), "discarded")
 	assert.Contains(t, out.String(), "#1  user")
 	assert.Contains(t, out.String(), "replacement")

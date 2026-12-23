@@ -178,6 +178,7 @@ func splitTrimmedNonEmpty(s string) []string {
 func printMessagesHuman(w io.Writer, list *service.MessageList) error {
 	for _, m := range list.Messages {
 		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			fmt.Fprintf(w, "--- #%d  [withdrawn] ---\n\n", m.Ordinal)
 			continue
 		}
 		ts := m.Timestamp[:min(len(m.Timestamp), 19)]

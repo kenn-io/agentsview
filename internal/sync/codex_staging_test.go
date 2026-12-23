@@ -1201,3 +1201,32 @@ func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provi
 	require.True(tb, ok)
 	return provider
 }
+
+func TestCodexStagedRewindReusedCallID(t *testing.T) {
+	t.Parallel()
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
+	const ts = "2024-01-01T10:00:00Z"
+	const prompt = `{"type":"event_msg","payload":{"type":"user_message"}}`
+	call := testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "same", nil, ts)
+	transcript := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", ts),
+		testjsonl.CodexMsgJSON("user", "first", ts), prompt, call,
+		testjsonl.CodexFunctionCallOutputJSON("same", "old output", ts),
+		`{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`,
+		testjsonl.CodexMsgJSON("user", "replacement", ts), prompt, call,
+		testjsonl.CodexFunctionCallOutputJSON("same", "new output", ts),
+	)
+	load := func(threshold int64) []db.Message {
+		database := openTestDB(t)
+		syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		return msgs
+	}
+	want := load(0)
+	require.NotEmpty(t, want)
+	calls := want[len(want)-1].ToolCalls
+	require.Len(t, calls, 1)
+	require.Equal(t, "new output", calls[0].ResultContent)
+	require.Equal(t, want, load(1))
+}

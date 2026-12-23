@@ -13607,9 +13607,25 @@ func (e *Engine) writeStagedFullParse(
 		}
 	}
 	positions := stagedToolCallPositions(msgs)
+	var toolKeys map[string]string
 	if write != nil && write.CodexForkState != nil {
-		sourcePositions := make(map[string]db.StagedToolCallPosition, len(write.StagedToolKeys))
-		for final, source := range write.StagedToolKeys {
+		toolKeys = write.StagedToolKeys
+	} else if slices.ContainsFunc(msgs, func(m db.Message) bool { return m.SourceSubtype == parser.SourceSubtypeWithdrawn }) {
+		// Withdrawn calls leave gaps in the scratch occurrence sequence.
+		toolKeys = make(map[string]string, len(positions))
+		for final, pos := range positions {
+			key := parser.ParsedToolCallPosition{MessageOrdinal: pos.Ordinal, CallIndex: pos.CallIndex}
+			if source, ok := pw.staged.callKeyByPosition[key]; ok {
+				toolKeys[final] = source
+			}
+		}
+		if write != nil {
+			write.StagedToolKeys = toolKeys
+		}
+	}
+	if toolKeys != nil {
+		sourcePositions := make(map[string]db.StagedToolCallPosition, len(toolKeys))
+		for final, source := range toolKeys {
 			sourcePositions[source] = positions[final]
 		}
 		positions = sourcePositions
@@ -13619,9 +13635,9 @@ func (e *Engine) writeStagedFullParse(
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
-			if write != nil && write.CodexForkState != nil {
+			if toolKeys != nil {
 				finalVerdicts := make(map[string]db.StagedToolVerdict, len(verdicts))
-				for final, source := range write.StagedToolKeys {
+				for final, source := range toolKeys {
 					if verdict, ok := verdicts[source]; ok {
 						finalVerdicts[final] = verdict
 					}
@@ -13655,7 +13671,7 @@ func (e *Engine) writeStagedFullParse(
 	}
 	var writeErr error
 	if write == nil {
-		writeErr = e.db.ReplaceSessionContentStagedWithCheckpoint(ctx, s.ID, msgs, pw.staged, e.blockedResultCategories, closure, cp, blobs)
+		writeErr = e.db.ReplaceSessionContentStagedWithCheckpoint(ctx, s.ID, msgs, pw.staged, e.blockedResultCategories, closure, cp, blobs, toolKeys)
 	} else {
 		write.Checkpoint, write.CheckpointBlobs = cp, blobs
 		writeErr = e.db.WriteSessionBatchStaged(ctx, *write, pw.staged, e.blockedResultCategories, closure)

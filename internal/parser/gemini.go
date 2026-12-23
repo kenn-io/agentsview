@@ -195,10 +195,11 @@ func parseGeminiJSONL(
 			}
 			continue
 		}
-		msgID := rec.Get("id").Str
-		if msgID == "" && rec.Get("type").Str != "user" && rec.Get("type").Str != "gemini" {
+		msgType := rec.Get("type").Str
+		if msgType != "user" && msgType != "gemini" {
 			continue
 		}
+		msgID := rec.Get("id").Str
 		if msgID != "" {
 			// Later record with same id replaces the earlier one in
 			// place. Assumes Gemini does not reuse ids across roles
