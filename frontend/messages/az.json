@@ -1294,7 +1294,7 @@
   "data_reclassify_session_preview_next_project": "Düzəlişdən sonra",
   "data_reclassify_session_preview_folder": "Sessiya qovluğu",
   "data_session_assignment_heading": "Sessiya layihəsi",
-  "data_session_assignment_intro": "Yalnız bu sessiyanı dəyişir. Onun qovluğu və qovluq qaydaları dəyişməz qalır.",
+  "data_session_assignment_intro": "Ayrıca təyin edilənlər istisna olmaqla, mövcud və gələcək alt agentləri də köçürür. Qovluqlar və qovluq qaydaları dəyişmir.",
   "data_session_assignment_target": "Bu sessiya üçün hədəf layihə",
   "data_session_assignment_save": "Sessiyanı təyin et",
   "data_session_assignment_saving": "Təyin edilir…",

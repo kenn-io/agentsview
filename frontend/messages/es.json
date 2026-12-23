@@ -1295,7 +1295,7 @@
   "data_reclassify_session_preview_next_project": "Después de la corrección",
   "data_reclassify_session_preview_folder": "Carpeta de la sesión",
   "data_session_assignment_heading": "Proyecto de la sesión",
-  "data_session_assignment_intro": "Cambia solo esta sesión. Su carpeta y las reglas de carpeta no se modifican.",
+  "data_session_assignment_intro": "También mueve los subagentes actuales y futuros, salvo los asignados por separado. Las carpetas y sus reglas no cambian.",
   "data_session_assignment_target": "Mover esta sesión a",
   "data_session_assignment_save": "Asignar sesión",
   "data_session_assignment_saving": "Asignando…",

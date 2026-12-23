@@ -1220,7 +1220,7 @@
   "data_reclassify_session_preview_next_project": "更正后",
   "data_reclassify_session_preview_folder": "会话文件夹",
   "data_session_assignment_heading": "会话项目",
-  "data_session_assignment_intro": "仅更改此会话，其文件夹和文件夹规则保持不变。",
+  "data_session_assignment_intro": "同时移动现有和今后的 Subagent，单独分配的除外。文件夹和文件夹规则不变。",
   "data_session_assignment_target": "将此会话移动到",
   "data_session_assignment_save": "分配会话",
   "data_session_assignment_saving": "正在分配…",

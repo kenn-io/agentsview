@@ -1306,7 +1306,7 @@
   "data_reclassify_session_preview_next_project": "Après correction",
   "data_reclassify_session_preview_folder": "Dossier de la session",
   "data_session_assignment_heading": "Projet de la session",
-  "data_session_assignment_intro": "Modifie uniquement cette session. Son dossier et les règles de dossier restent inchangés.",
+  "data_session_assignment_intro": "Déplace aussi les sous-agents actuels et futurs, sauf ceux affectés séparément. Les dossiers et leurs règles ne changent pas.",
   "data_session_assignment_target": "Déplacer cette session vers",
   "data_session_assignment_save": "Affecter la session",
   "data_session_assignment_saving": "Affectation…",
