@@ -158,10 +158,32 @@ func TestFirstStartPreservesConfigComments(t *testing.T) {
 	assert.NotEmpty(t, saved.AuthToken)
 }
 
+func TestFirstStartFillsEmptySecrets(t *testing.T) {
+	t.Parallel()
+	for _, empty := range []string{`""`, `''`, `""""""`, `''''''`, "\"\"\"\r\n\"\"\"", "'''\n'''", "\"\"\"\\\n  \"\"\""} {
+		t.Run(empty, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{DataDir: t.TempDir()}
+			const prefix = "\uFEFF# Local settings\r\n'cursor_secret'  =\t"
+			const middle = " # cursor\r\nauth_token = "
+			const suffix = " # auth\r\n[other]\r\ncursor_secret = \"\""
+			original := prefix + empty + middle + empty + suffix
+			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
+			require.NoError(t, cfg.ensureCursorSecret())
+			require.NoError(t, cfg.EnsureAuthToken())
+
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, prefix+"\""+cfg.CursorSecret+"\""+middle+"\""+cfg.AuthToken+"\""+suffix, string(data))
+		})
+	}
+}
+
 func TestFirstStartPreservesByteOrderMark(t *testing.T) {
 	t.Parallel()
 	for name, mark := range map[string]string{"UTF-8": "\uFEFF", "UTF-16LE": "\xff\xfe", "UTF-16BE": "\xfe\xff"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cfg := Config{DataDir: t.TempDir()}
 			const original = "# Local settings\n[vector]\nenabled = false"
 			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(mark+original), 0o600))
