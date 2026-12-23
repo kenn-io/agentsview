@@ -109,10 +109,12 @@ func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			plan := tt.plan()
-			_, step, ok := strings.Cut(plan, "RECURSIVE STEP\n")
-			require.True(t, ok, "expected recursive child lookup\n%s", plan)
-			assert.True(t, strings.HasPrefix(step, "SCAN t\nSEARCH s USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)"),
-				"each queued tree row must seek its children\n%s", plan)
+			steps := strings.Split(plan, "RECURSIVE STEP\n")
+			require.Greater(t, len(steps), 1, "expected recursive child lookup\n%s", plan)
+			for _, step := range steps[1:] {
+				assert.True(t, strings.HasPrefix(step, "SCAN t\n"), "expected tree first\n%s", plan)
+				assert.Contains(t, step, "SEARCH s USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)", "each queued tree row must seek its children\n%s", plan)
+			}
 		})
 	}
 }
@@ -207,7 +209,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := buildSidebarPredicates(tt.filter)
-			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere + " AND " + p.canonicalRootWhere
+			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere
 			assert.Contains(t, queryPlanOf(t, d, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
 			where, args := buildSessionFilter(tt.filter)
 			query = "SELECT COUNT(*) FROM sessions WHERE " + where
@@ -273,7 +275,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		filter.IncludeChildren, filter.IncludeOrphans, filter.SidebarTree = true, true, true
 		predicates := buildSidebarPredicates(filter)
 		var total int
-		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
 		for limit := 1; limit <= 3; limit++ {
 			filter.Limit = limit

@@ -1587,7 +1587,7 @@ func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
 	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "orphan-sub", "orphan-fork"})
 }
 
-func TestSidebarSessionIndexPagedExcludesContinuationWithSoftDeletedParent(t *testing.T) {
+func TestSidebarSessionIndexPagedPromotesContinuationWithSoftDeletedParent(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
@@ -1613,8 +1613,14 @@ func TestSidebarSessionIndexPagedExcludesContinuationWithSoftDeletedParent(t *te
 
 	index, err := d.GetSidebarSessionIndex(ctx, SessionFilter{Limit: 10})
 	requireNoError(t, err, "GetSidebarSessionIndex")
-	require.Equal(t, 1, index.Total, "soft-deleted parent should not promote continuation root")
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root"})
+	require.Equal(t, 2, index.Total)
+	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "continuation-child"})
+	_, err = d.RestoreSession(ctx, "deleted-parent")
+	require.NoError(t, err)
+	index, err = d.GetSidebarSessionIndex(ctx, SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, 2, index.Total)
+	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "deleted-parent", "continuation-child"})
 }
 
 func TestSidebarSessionIndexPagedKeepsContinuationUnderLiveParent(t *testing.T) {
@@ -1961,4 +1967,19 @@ func TestSessionFilterActiveSinceInstants(t *testing.T) {
 	insertSession(t, d, "equal", "p", func(s *Session) { s.EndedAt = Ptr(cutoff) })
 	insertSession(t, d, "before", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T13:00:00.1231Z") })
 	assert.Equal(t, []string{"equal"}, listSortedIDs(t, d, SessionFilter{ActiveSince: cutoff}))
+}
+
+func TestTreeIncludeEmptySkipsEmptyStarters(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSession(t, d, "empty", "proj", func(s *Session) { s.MessageCount = 0 })
+	insertSession(t, d, "continued", "proj", func(s *Session) {
+		s.MessageCount = 2
+		s.ParentSessionID = new("empty")
+		s.RelationshipType = "continuation"
+	})
+	page, err := d.ListSessions(t.Context(), SessionFilter{IncludeChildren: true, IncludeEmpty: true, IncludeOrphans: true})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	require.Equal(t, "continued", page.Sessions[0].ID)
 }

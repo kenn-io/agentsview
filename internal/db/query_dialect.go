@@ -35,6 +35,7 @@ const (
 // table schemas.
 type QueryDialect struct {
 	position           func(haystack, needle string) string
+	sidebarParentEdges string
 	parentRelation     func(childAlias, parentAlias string) string
 	machinePredicate   func(sessionIDExpr, machineExpr string, placeholders []string) string
 	name               string
@@ -131,11 +132,11 @@ func (d QueryDialect) RecursiveUnionSQL() string {
 	return d.recursiveUnion
 }
 
-func (d QueryDialect) recursiveChildJoinSQL() string {
+func (d QueryDialect) recursiveChildJoinSQL(table string) string {
 	if d.recursiveChildJoin == "" {
-		return "FROM sessions s JOIN tree t ON "
+		return "FROM sessions s JOIN " + table + " t ON "
 	}
-	return d.recursiveChildJoin
+	return "FROM " + table + d.recursiveChildJoin
 }
 
 func (d QueryDialect) starredPredicateSQL(idExpr string) string {
@@ -228,7 +229,7 @@ func SQLiteQueryDialect() QueryDialect {
 		placeholderStyle:   placeholderQuestion,
 		trueLiteral:        "1",
 		falseLiteral:       "0",
-		recursiveChildJoin: "FROM tree t CROSS JOIN sessions s ON ",
+		recursiveChildJoin: " t CROSS JOIN sessions s ON ",
 		dateStartExpr: func(q func(string) string) string {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
@@ -677,33 +678,92 @@ func BuildSessionBaseFilterSQL(
 ) (string, []any) {
 	f = f.withSelectionDefaults(f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
+	return sessionBaseMatch(f, b, "", true), b.Args()
+}
+
+func sessionBaseMatch(f SessionFilter, b *QueryBuilder, prefix string, annotations bool) string {
+	q := func(col string) string { return prefix + col }
 	preds := []string{
-		"message_count > 0",
-		"deleted_at IS NULL",
+		b.dialect.nonEmptyPredicateSQL(q("message_count")),
+		q("deleted_at") + " IS NULL",
 	}
 	if f.IncludeEmpty {
 		preds = preds[1:]
 	}
-	filterPreds, oneShotPred := sessionFilterPredicates(f, b, func(col string) string { return col })
+	filterPreds, oneShotPred := sessionFilterPredicates(f, b, q)
 	preds = append(preds, filterPreds...)
 	if oneShotPred != "" {
 		preds = append(preds, oneShotPred)
 	}
 	// Callers select roots themselves, so label and pull request filters
 	// keep a root whose tree holds a match.
-	if pred := annotationTreePredicate(f, b, "id"); pred != "" {
-		preds = append(preds, pred)
+	if annotations {
+		if pred := annotationTreePredicate(f, b, q("id")); pred != "" {
+			preds = append(preds, pred)
+		}
 	}
-	return strings.Join(preds, " AND "), b.Args()
+	return strings.Join(preds, " AND ")
+}
+
+// BuildSidebarRootSQL selects the sessions that start visible groups.
+func BuildSidebarRootSQL(f SessionFilter, dialect QueryDialect) (string, []any) {
+	f = f.withSelectionDefaults(f.HasAnnotationFilter())
+	b := NewQueryBuilder(dialect, 0)
+	return sidebarRootPredicate(f, b, "sessions", sessionBaseMatch(f, b, "", true)), b.Args()
+}
+
+// A matching continuation needs its own row only if no visible group
+// reaches it. A filtered intermediate session can still carry descendants.
+func sidebarRootPredicate(f SessionFilter, b *QueryBuilder, alias, match string) string {
+	d := b.dialect
+	canonical := BuildCanonicalRootWhere(d, alias, f.IncludeOrphans)
+	if !f.IncludeOrphans {
+		return match + " AND " + canonical
+	}
+	candidate := alias + ".relationship_type = 'continuation'"
+	starter := sessionBaseMatch(f, b, "sessions.", false) + " AND (sessions.relationship_type = 'continuation' OR " + BuildCanonicalRootWhere(d, "sessions", true) + ")"
+	// A matching descendant already supplies the annotation to every
+	// ancestor that can carry it through the tree.
+	if f.HasAnnotationFilter() {
+		starter += " AND " + SessionTreeMemberPredicate(f, d, "sessions")
+	}
+	key, columns, projection := "id", "id", "s.id"
+	// SQLite indexes include rowid. Compare it directly so a root count
+	// can still use the covering message-count index.
+	if d.name == "sqlite" {
+		key, columns, projection = "rowid", "id, rowid", "s.id, s.rowid"
+	}
+	children := func(table string) string {
+		join := d.recursiveChildJoinSQL(table) + d.ParentRelation("s", "t")
+		if d.sidebarParentEdges != "" {
+			join = "FROM " + table + " t JOIN " + d.sidebarParentEdges + " edge ON edge.parent_id=t.id JOIN sessions s ON s.id=edge.child_id"
+		}
+		return "SELECT " + projection + " " + join + " WHERE " + SessionTreeMemberPredicate(f, d, "s")
+	}
+	result := key
+	// PostgreSQL overestimates the recursive result and scans it for
+	// every continuation. DISTINCT lets it hash the IDs once instead.
+	if d.name == "postgres" {
+		result = "DISTINCT " + key
+	}
+	// Restart at each starter instead of walking its descendants twice.
+	// This also stops cycles on engines that require UNION ALL.
+	covered := `WITH RECURSIVE starters AS (
+		SELECT id FROM sessions WHERE ` + starter + `
+	), covered(` + columns + `) AS (
+		` + children("starters") + " " + d.RecursiveUnionSQL() + " " + children("covered") + `
+		AND t.id NOT IN (SELECT id FROM starters)
+	) SELECT ` + result + ` FROM covered`
+	return match + " AND (" + canonical + " OR (" + candidate + " AND " + alias + "." + key + " NOT IN (" + covered + ")))"
 }
 
 // StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.
-// Its separate scan excludes continuation segments from the session count.
 func StatsRootCountSQL(dialect QueryDialect, excludeOneShot, excludeAutomated bool) (string, []any) {
-	where, args := BuildSessionBaseFilterSQL(SessionFilter{
+	where, args := BuildSidebarRootSQL(SessionFilter{
+		SidebarTree:    true,
+		IncludeOrphans: true,
 		ExcludeOneShot: excludeOneShot, ExcludeAutomated: excludeAutomated,
 	}, dialect)
-	where += " AND " + BuildCanonicalRootWhere(dialect, "sessions", true)
 	return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where + ")", args
 }
 
@@ -738,6 +798,12 @@ func SidebarOrphanPredicate(sessionAlias, parentAlias string) string {
 			FROM sessions ` + parentAlias + `
 			WHERE ` + parentAlias + `.id = ` + sessionAlias + `.parent_session_id
 		)`
+}
+
+// WithSidebarParentEdges uses the hosted parent links for sidebar traversal.
+func (d QueryDialect) WithSidebarParentEdges(table string) QueryDialect {
+	d.sidebarParentEdges = table
+	return d
 }
 
 func (d QueryDialect) WithParentRelation(relation func(string, string) string) QueryDialect {
@@ -867,29 +933,16 @@ func buildSessionFilterWithBuilder(
 	// The model applies to each returned session, not to the tree root.
 	rootF := f
 	rootF.Model = ""
+	rootF.IncludeEmpty = false
 	// buildTree renders the tree CTE. It runs once per use because ClickHouse
 	// placeholders are positional, so each copy needs its own arguments.
 	buildTree := func() string {
-		rootFilter, oneShotPred := sessionFilterPredicates(rootF, b, func(col string) string {
-			return "root_session." + col
-		})
-		rootMatchParts := append([]string{}, rootFilter...)
-		if oneShotPred != "" {
-			rootMatchParts = append(rootMatchParts, oneShotPred)
-		}
-		if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
-			rootMatchParts = append(rootMatchParts, pred)
-		}
-		rootMatchParts = append(rootMatchParts,
-			BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
-		rootMatch := strings.Join(rootMatchParts, " AND ")
+		rootMatch := sidebarRootPredicate(rootF, b, "root_session", sessionBaseMatch(rootF, b, "root_session.", true))
 		return "WITH RECURSIVE tree(id) AS (" +
 			"SELECT root_session.id FROM sessions root_session" +
-			" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
-			" AND root_session.deleted_at IS NULL AND " +
-			rootMatch +
+			" WHERE " + rootMatch +
 			" " + b.dialect.RecursiveUnionSQL() + " " +
-			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
+			"SELECT s.id " + b.dialect.recursiveChildJoinSQL("tree") + b.dialect.ParentRelation("s", "t") +
 			" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
 			") SELECT id FROM tree"
 	}
@@ -1254,7 +1307,7 @@ func oneShotPredicate(
 // predicates (message_count > 0, deleted_at IS NULL) plus user-facing filter
 // predicates (project, machine, agent, date, etc.) WITHOUT the relationship_type
 // exclusion. Callers that handle root-vs-child discrimination externally (e.g.
-// via buildCanonicalRootWhere) should use this instead of buildSessionFilter.
+// via BuildCanonicalRootWhere) should use this instead of buildSessionFilter.
 func buildSessionBaseFilter(f SessionFilter) (string, []any) {
 	return BuildSessionBaseFilterSQL(f, SQLiteQueryDialect())
 }
