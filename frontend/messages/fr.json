@@ -1677,6 +1677,7 @@
   "recall_generated_export": "Exporter",
   "recall_generated_publish": "Publier",
   "recall_generated_publish_secret": "Secret",
+  "recall_generated_single_turn_human_hidden": "Sessions humaines à un seul tour masquées",
   "recall_generated_group_sessions": "Sessions",
   "recall_generated_group_report": "Rapport",
   "recall_generated_read_only_reason": "Cette archive est en lecture seule : impossible d’y générer de nouveaux rapports.",
