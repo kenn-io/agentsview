@@ -9,9 +9,15 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 )
 
+type patternSubject struct {
+	Fingerprint string `json:"fingerprint"`
+	SubjectID   string `json:"subject_id"`
+}
+
 // Snapshot freezes the renderer input and usage at build time.
 type Snapshot struct {
 	friction.DigestSnapshot
+	counted                []patternSubject
 	Timezone, RulesVersion string
 	Spend                  *SpendSummary
 	ArchiveSpend           *db.FrictionArchiveSpendSummary
@@ -20,6 +26,7 @@ type Snapshot struct {
 // snapshot_json is the canonical frozen input of a digest (spec §5.4). The
 // wire form stores USD as decimal strings so scale survives the round trip.
 type snapshotWire struct {
+	Counted         []patternSubject    `json:"counted,omitempty"`
 	Date            string              `json:"date"`
 	Timezone        string              `json:"timezone"`
 	RulesVersion    string              `json:"rules_version"`
@@ -139,7 +146,7 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 	w := snapshotWire{
 		Date: s.Date, Timezone: s.Timezone, RulesVersion: s.RulesVersion,
 		Signals: make([]signalWire, 0, len(s.Signals)), P0Alerts: s.P0Alerts, SessionsScanned: s.SessionsScanned,
-		SessionsSkipped: s.SessionsSkipped,
+		SessionsSkipped: s.SessionsSkipped, Counted: s.counted,
 	}
 	for _, sig := range s.Signals {
 		sw := signalWire{
@@ -184,7 +191,7 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("decoding friction snapshot: %w", err)
 	}
 	s := Snapshot{
-		Date: w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, SessionsSkipped: w.SessionsSkipped, Timezone: w.Timezone, RulesVersion: w.RulesVersion,
+		counted: w.Counted, Date: w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, SessionsSkipped: w.SessionsSkipped, Timezone: w.Timezone, RulesVersion: w.RulesVersion,
 	}
 	for _, sw := range w.Signals {
 		sig := friction.Signal{
