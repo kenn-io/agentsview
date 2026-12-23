@@ -691,7 +691,7 @@ func newHealthCommandWithFlags(includeSharedFlags bool) *cobra.Command {
 			"With a session ID, prints detailed signal " +
 			"counts for that session.\n\n" +
 			"The list includes one-shot and automated sessions. " +
-			"Use a full ID from session list when a displayed short ID is ambiguous.",
+			"Use a full ID from the list when a shortened ID is ambiguous.",
 		GroupID:      groupCore,
 		SilenceUsage: true,
 		Args:         cobra.MaximumNArgs(1),

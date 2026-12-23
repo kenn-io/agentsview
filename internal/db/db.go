@@ -844,9 +844,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
 // (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: count Kimi input and cache tokens from StatusUpdate.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 258
+	dataVersion                         = 259
 )
 
 const archiveOnlyVersionBase = 1 << 20

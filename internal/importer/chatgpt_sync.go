@@ -326,7 +326,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 	}
 	msgs := identityMessages(result.Session.ID, result.Messages)
 	keepArchivedChatGPTModels(msgs, archived)
-	canonical := canonicalChatGPTMessages(store, importedSession(result.Session), msgs, storeArchiveContent(store))
+	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
 	if chatGPTToolsChanged(archived, canonical) {
 		status, err := replaceSyncedConversation(ctx, store, result, msgs, true)
 		if errors.Is(err, db.ErrReplaceUnchanged) {
