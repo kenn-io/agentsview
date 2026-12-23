@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -1784,6 +1785,23 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	detail := decodeRecorder[service.SessionDetail](t, w)
 	assert.Equal(t, "claude", detail.Agent)
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
+}
+
+func TestHumaSyncSessionRemoteID(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	const id = "devbox~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	path := "devbox:/archive/session.jsonl"
+	require.NoError(t, f.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "devbox", Project: "archived", FilePath: &path}))
+	ts := httptest.NewUnstartedServer(nil)
+	f.srv.SetPort(ts.Listener.Addr().(*net.TCPAddr).Port)
+	ts.Config.Handler = f.srv.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	_, err := servicehttp.NewHTTPBackend(ts.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: id})
+	require.ErrorContains(t, err, "agentsview source sync --host devbox")
+	assert.ErrorContains(t, err, "HTTP 409")
 }
 
 // Sync by an ID the archive hasn't stored leaves a --no-sync archive

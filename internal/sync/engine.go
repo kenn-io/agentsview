@@ -14975,6 +14975,9 @@ func (e *Engine) SyncSingleSessionContext(
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
 
+// ErrRemoteSessionSync indicates that a remote session cannot be refreshed locally.
+var ErrRemoteSessionSync = errors.New("cannot sync remote session")
+
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
 
@@ -15016,14 +15019,15 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	e.resetSourceClaims()
 	e.refreshSourceIdentities(ctx)
 
-	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if strings.HasPrefix(storedPath, "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")
 	}
-	host, _ := parser.StripHostPrefix(sessionID)
-	if host != "" && !isS3SourcePath(e.db.GetSessionFilePath(ctx, sessionID)) {
-		return fmt.Errorf(
-			"cannot sync remote session %s locally", sessionID,
-		)
+	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("%w %s locally", ErrRemoteSessionSync, sessionID)
+		}
+		return fmt.Errorf("%w %s locally; run agentsview source sync --host %s", ErrRemoteSessionSync, sessionID, host)
 	}
 
 	def, ok := parser.AgentByPrefix(sessionID)

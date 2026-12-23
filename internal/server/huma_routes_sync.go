@@ -1435,7 +1435,7 @@ func (s *Server) humaSyncSession(
 			errors.Is(err, syncpkg.ErrSourceFileNotFound) {
 			return nil, apiErrorWithCode(http.StatusConflict, service.SessionNotFoundCode, err.Error())
 		}
-		if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, syncpkg.ErrRemoteSessionSync) {
 			return nil, apiError(http.StatusConflict, err.Error())
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())

@@ -778,6 +778,9 @@ directory, but it must contain a path separator: `./session.jsonl` is a path,
 while `session.jsonl` is treated as a session ID. Any argument that isn't a path
 to an existing file is also treated as a session ID.
 
+`session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
+refresh that session, run `agentsview source sync --host <host>`.
+
 When you pass `--server <url>`, use the file's absolute path on the server, such
 as `/var/log/agent/session.jsonl`. The server rejects relative paths such as
 `./session.jsonl`. Bare values without path separators are treated as session
