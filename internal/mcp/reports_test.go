@@ -253,33 +253,43 @@ func TestServer_LocalDateFilters(t *testing.T) {
 		want  int
 	}{
 		{ToolListSessions, map[string]any{"date_from": day, "date_to": day}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return len(decodeStructured[listSessionsOut](t, r).Sessions)
 		}, 1},
 		{ToolSearchSessions, map[string]any{"date_from": day, "date_to": day, "query": "needle"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return len(decodeStructured[searchSessionsOut](t, r).Results)
 		}, 1},
 		{ToolSearchContent, map[string]any{"date_from": day, "date_to": day, "pattern": "needle"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return len(decodeStructured[searchContentOut](t, r).Matches)
 		}, 1},
 		{ToolGetUsageSummary, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[service.UsageSummaryResult](t, r).Totals.InputTokens
 		}, 42},
 		{ToolCompareUsage, map[string]any{"from": day, "to": day, "dimension": "project", "left": "proj", "right": "other"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[service.UsagePairwiseComparisonResponse](t, r).Left.InputTokens
 		}, 42},
 		{ToolGetToolUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[db.ToolsAnalyticsResponse](t, r).TotalCalls
 		}, 1},
 		{ToolGetSkillUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[db.SkillsAnalyticsResponse](t, r).TotalSkillCalls
 		}, 1},
 		{ToolGetQualitySignals, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[qualitySignalsOut](t, r).Signals.ToolHealth.TotalFailureSignals
 		}, 2},
 		{ToolGetActivityReport, map[string]any{"preset": "day", "date": day}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			return decodeStructured[activityReportOut](t, r).Totals.Sessions
 		}, 1},
 		{ToolGetTermTrends, map[string]any{"from": day, "to": day, "terms": []string{"needle"}}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
 			out := decodeStructured[db.TrendsTermsResponse](t, r)
 			require.Len(t, out.Series, 1)
 			return out.Series[0].Total
