@@ -1643,7 +1643,7 @@ func parseCodexFunctionArgs(
 			if s == "" {
 				continue
 			}
-			if gjson.Valid(s) {
+			if validJSONText(s) {
 				return gjson.Parse(s), ""
 			}
 			return gjson.Result{}, s
@@ -1664,7 +1664,7 @@ func parseCodexFunctionArgs(
 			if raw == "" {
 				continue
 			}
-			if gjson.Valid(raw) {
+			if validJSONText(raw) {
 				return gjson.Parse(raw), ""
 			}
 			return gjson.Result{}, raw
@@ -1690,7 +1690,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 			if s == "" {
 				continue
 			}
-			if gjson.Valid(s) {
+			if validJSONText(s) {
 				if s == "{}" || s == "[]" {
 					continue
 				}
@@ -1712,7 +1712,7 @@ func formatCodexBashCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
 	cmd := codexArgValue(args, "cmd", "command")
-	if cmd == "" && rawArgs != "" && !gjson.Valid(rawArgs) {
+	if cmd == "" && rawArgs != "" && !validJSONText(rawArgs) {
 		cmd = rawArgs
 	}
 	if cmd == "" && args.Type == gjson.String {
@@ -2069,7 +2069,7 @@ func parseCodexFunctionOutput(
 		if s == "" {
 			return gjson.Result{}, ""
 		}
-		if gjson.Valid(s) {
+		if validJSONText(s) {
 			return gjson.Parse(s), s
 		}
 		return gjson.Result{}, s
@@ -2078,7 +2078,7 @@ func parseCodexFunctionOutput(
 		if raw == "" {
 			return gjson.Result{}, ""
 		}
-		if gjson.Valid(raw) {
+		if validJSONText(raw) {
 			return gjson.Parse(raw), raw
 		}
 		return gjson.Result{}, raw
@@ -2128,7 +2128,7 @@ func parseCodexSubagentNotification(
 	body = strings.TrimPrefix(body, "<subagent_notification>")
 	body = strings.TrimSuffix(body, "</subagent_notification>")
 	body = strings.TrimSpace(body)
-	if !gjson.Valid(body) {
+	if !validJSONText(body) {
 		return "", "", ""
 	}
 	parsed := gjson.Parse(body)

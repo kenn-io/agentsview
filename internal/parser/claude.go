@@ -2017,8 +2017,9 @@ func parseDAG(
 	var walkBranch func(startIdx int, ownerID string) ([]int, error)
 	var forkBranches []branch
 	var subtreeTurns, subtreeChannel []int
-	// Repeated lines lead to the same fork more than once.
-	walkedForks := make(map[int]bool)
+	// Repeated lines lead to the same fork more than once. The last way to it
+	// names its parent.
+	walkedForks := make(map[int]int) // entry index -> index in forkBranches
 
 	walkBranch = func(startIdx int, ownerID string) ([]int, error) {
 		var path []int
@@ -2059,10 +2060,10 @@ func parseDAG(
 					mainKid, forkKids = kids[len(kids)-1], kids[:len(kids)-1]
 				}
 				for _, kid := range forkKids {
-					if walkedForks[kid] {
+					if at, walked := walkedForks[kid]; walked {
+						forkBranches[at].parentID = ownerID
 						continue
 					}
-					walkedForks[kid] = true
 					forkSID := sessionID + "-" +
 						entries[kid].uuid
 					forkPath, err := walkBranch(kid, forkSID)
@@ -2076,6 +2077,7 @@ func parseDAG(
 							parentID: ownerID,
 						},
 					)
+					walkedForks[kid] = len(forkBranches) - 1
 				}
 				current = mainKid
 			}

@@ -55,6 +55,50 @@ func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
 	}
 }
 
+func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
+	t.Parallel()
+	var lines strings.Builder
+	add := func(uuid, parent, role string) {
+		quoted := "null"
+		if parent != "" {
+			quoted = `"` + parent + `"`
+		}
+		fmt.Fprintf(&lines, `{"type":%q,"uuid":%q,"parentUuid":%s,"timestamp":"2026-01-02T03:04:05Z","message":{"role":%q,"content":"text %s"}}`+"\n",
+			role, uuid, quoted, role, uuid)
+	}
+	add("r", "", "user")
+	add("x", "r", "assistant")
+	add("x", "r", "assistant")
+	parent := "x"
+	for i := range 5 {
+		uuid := fmt.Sprintf("u%d", i)
+		add(uuid, parent, "user")
+		parent = uuid
+	}
+	add("f", "x", "user")
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(lines.String()), 0o600))
+
+	results, err := parseClaudeSession(path, "project", "machine")
+
+	require.NoError(t, err)
+	var parents []string
+	for _, result := range results {
+		if result.Session.ID == "s-f" {
+			parents = append(parents, result.Session.ParentSessionID)
+		}
+	}
+	assert.Equal(t, []string{"s"}, parents)
+}
+
+func TestValidJSONTextRefusesExcessiveNesting(t *testing.T) {
+	t.Parallel()
+	assert.True(t, validJSONText(`{"a":[1,"["]}`))
+	assert.False(t, validJSONText(`{"a":`))
+	n := nestingCheckBytes
+	assert.False(t, validJSONText(strings.Repeat("[", n)+strings.Repeat("]", n)))
+}
+
 func TestPiebaldRepeatedIDKeepsRowOrder(t *testing.T) {
 	t.Parallel()
 	parent := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }

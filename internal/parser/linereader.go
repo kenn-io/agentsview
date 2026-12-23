@@ -232,7 +232,7 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 		}
 	}
 
-	if len(lr.buf) > nestingCheckBytes && nestsDeeperThan(lr.buf, maxJSONNesting) {
+	if nestsTooDeep(lr.buf) {
 		lr.skippedLines++
 		return nil, nil
 	}
@@ -248,7 +248,16 @@ const (
 	maxJSONNesting    = 100_000
 )
 
-func nestsDeeperThan(line []byte, limit int) bool {
+// validJSONText is gjson.Valid for JSON that a string in a line holds. Its brackets
+// do not count for the line.
+func validJSONText(s string) bool {
+	return !nestsTooDeep(s) && gjson.Valid(s)
+}
+
+func nestsTooDeep[T string | []byte](line T) bool {
+	if len(line) <= nestingCheckBytes {
+		return false
+	}
 	depth := 0
 	inString := false
 	for i := 0; i < len(line); i++ {
@@ -259,7 +268,7 @@ func nestsDeeperThan(line []byte, limit int) bool {
 			inString = !inString
 		case '[', '{':
 			if !inString {
-				if depth++; depth > limit {
+				if depth++; depth > maxJSONNesting {
 					return true
 				}
 			}
