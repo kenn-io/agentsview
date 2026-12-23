@@ -309,7 +309,12 @@ func AssembleTiming(
 
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
+	patches := signals.SeenPatches{}
 	for i, r := range calls {
+		// A patch has one row per file but is one call.
+		if patches.Duplicate(r.MessageID, r.ToolName, r.ToolUseID) {
+			continue
+		}
 		pos := len(callsByMsg[r.MessageID])
 		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
@@ -344,11 +349,7 @@ func AssembleTiming(
 				t.DurationMs = &v
 			}
 		}
-		patches := signals.SeenPatches{}
 		for i := range turnCalls {
-			if !patches.Duplicate(t.MessageID, turnCalls[i].ToolName, turnCalls[i].ToolUseID) {
-				out.ToolCallCount++
-			}
 			turnCalls[i].IsParallel = len(turnCalls) > 1
 			if turnCalls[i].SubagentSessionID != nil {
 				out.SubagentCount++
@@ -358,6 +359,7 @@ func AssembleTiming(
 				out.SlowestCall = &c
 			}
 		}
+		out.ToolCallCount += len(turnCalls)
 		out.Turns = append(out.Turns, TurnTiming{
 			MessageID:       t.MessageID,
 			Ordinal:         int(t.Ordinal),

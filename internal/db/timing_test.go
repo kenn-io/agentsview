@@ -501,5 +501,6 @@ func TestAssembleTimingPatchPaths(t *testing.T) {
 	require.Len(t, got.ByCategory, 1)
 	assert.Equal(t, CategoryTotal{Category: "Edit", CallCount: 1}, got.ByCategory[0])
 	require.Len(t, got.Turns, 1)
-	assert.Len(t, got.Turns[0].Calls, 6)
+	require.Len(t, got.Turns[0].Calls, 1)
+	assert.False(t, got.Turns[0].Calls[0].IsParallel)
 }

@@ -271,10 +271,11 @@ type patchKey struct {
 type SeenPatches map[patchKey]bool
 
 func (seen SeenPatches) Duplicate(message int64, name, id string) bool {
-	if name != "apply_patch" || id == "" {
+	patch := PatchID(name, id)
+	if patch == "" {
 		return false
 	}
-	key := patchKey{message, PatchID(name, id)}
+	key := patchKey{message, patch}
 	if seen[key] {
 		return true
 	}
