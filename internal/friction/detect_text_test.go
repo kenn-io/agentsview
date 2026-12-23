@@ -69,6 +69,35 @@ func TestDetectWorkaroundsContext(t *testing.T) {
 	short := DetectWorkarounds([]Message{assistant("for now")}, "s1")
 	require.Len(t, short, 1)
 	assert.Equal(t, "for now", short[0].Text)
+
+	detect := func(text string) Signal {
+		t.Helper()
+		got := DetectWorkarounds([]Message{assistant(text)}, "s1")
+		require.Len(t, got, 1)
+		return got[0]
+	}
+	intro := strings.Repeat("a", 226) + ". "
+	original := Signal{Kind: KindWorkaround, Label: "workaround", Text: intro[:200], SubjectID: "s1"}
+	action := "Workaround: use the second printer."
+	got := detect(intro + action)
+	assert.Equal(t, action, got.Evidence)
+	assert.Equal(t, original.Text, got.Text)
+	assert.Equal(t, original.Title(), got.Title())
+	assert.Equal(t, original.Fingerprint(), got.Fingerprint())
+	assert.Contains(t, string(RenderMarkdown(DigestSnapshot{Signals: []Signal{got}})), action)
+	const chinese = "Workaround:切换打印机。"
+	assert.Equal(t, chinese, detect(intro+chinese+strings.Repeat("日", 200)).Evidence)
+	late := "When " + strings.Repeat("the printer stalls and ", 5) + "the workaround is to use CSV."
+	assert.Equal(t, late, detect(intro+late).Evidence)
+	wrapped := "Workaround:\r\nexport the table as CSV."
+	assert.Equal(t, wrapped, detect(intro[:185]+". "+wrapped).Evidence)
+	assert.Empty(t, detect("Workaround: use CSV. Next: "+intro).Evidence)
+	assert.Equal(t, "Workaround: use CSV.", detect(strings.Repeat("a", 187)+". Workaround: use CSV.").Evidence)
+	assert.Equal(t, strings.Repeat("日", 100)+"Workaround: use CSV.", detect(strings.Repeat("日", 240)+"Workaround: use CSV.").Evidence)
+	token := "sk-" + strings.Repeat("x", 110)
+	got = detect(intro + token + " workaround: use CSV.")
+	assert.NotContains(t, got.Evidence, strings.Repeat("x", 20))
+	assert.Contains(t, got.Evidence, "use CSV")
 }
 
 func TestDetectDeferrals(t *testing.T) {
@@ -159,34 +188,4 @@ func TestTextDetectorsIndependentAndPreserveMessageIdentity(t *testing.T) {
 			assert.Equal(t, "s1", s.SubjectID)
 		}
 	}
-}
-
-func TestDetectWorkaroundsLateMatch(t *testing.T) {
-	detect := func(text string) Signal {
-		t.Helper()
-		got := DetectWorkarounds([]Message{assistant(text)}, "s1")
-		require.Len(t, got, 1)
-		return got[0]
-	}
-	intro := strings.Repeat("a", 226) + ". "
-	original := Signal{Kind: KindWorkaround, Label: "workaround", Text: intro[:200], SubjectID: "s1"}
-	for _, action := range []string{"Workaround: use the second printer.", "Workaround: export the table as CSV."} {
-		got := detect(intro + action)
-		assert.Equal(t, action, got.Evidence)
-		assert.Equal(t, original.Text, got.Text)
-		assert.Equal(t, original.Title(), got.Title())
-		assert.Equal(t, original.Fingerprint(), got.Fingerprint())
-		assert.Contains(t, string(RenderMarkdown(DigestSnapshot{Signals: []Signal{got}})), action)
-	}
-	late := "When " + strings.Repeat("the printer stalls and ", 5) + "the workaround is to use CSV."
-	assert.Equal(t, late, detect(intro+late).Evidence)
-	wrapped := "Workaround:\r\nexport the table as CSV."
-	assert.Equal(t, wrapped, detect(intro[:185]+". "+wrapped).Evidence)
-	assert.Empty(t, detect("Workaround: use CSV. Next: "+intro).Evidence)
-	assert.Equal(t, "Workaround: use CSV.", detect(strings.Repeat("a", 187)+". Workaround: use CSV.").Evidence)
-	assert.Equal(t, strings.Repeat("日", 100)+"Workaround: use CSV.", detect(strings.Repeat("日", 240)+"Workaround: use CSV.").Evidence)
-	token := "sk-" + strings.Repeat("x", 110)
-	got := detect(intro + token + " workaround: use CSV.")
-	assert.NotContains(t, got.Evidence, strings.Repeat("x", 20))
-	assert.Contains(t, got.Evidence, "use CSV")
 }
