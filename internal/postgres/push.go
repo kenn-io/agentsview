@@ -2706,12 +2706,16 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 	if err := s.migrateCodexPages(ctx, tx, staleSessions, ownerMarker, legacyMarkerMachines); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		WITH deleted AS (DELETE FROM sessions WHERE owner_marker = $1 AND id = ANY($2) RETURNING id)
-		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`, ownerMarker, staleIDs); err != nil {
+	// Another machine can take over a session after the listing above, so only
+	// the rows that this delete removed lose their links and vectors.
+	deleted, err := deleteOwnedPGSessions(ctx, tx, ownerMarker, staleIDs)
+	if err != nil {
 		return nil, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
 	}
-	for _, id := range staleIDs {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
+		return nil, fmt.Errorf("deleting commit links of pg sessions that moved out of scope: %w", err)
+	}
+	for _, id := range deleted {
 		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
 			return nil, err
 		}
@@ -2719,7 +2723,25 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit project-scope reconciliation: %w", err)
 	}
-	return staleIDs, nil
+	return deleted, nil
+}
+
+func deleteOwnedPGSessions(ctx context.Context, tx *sql.Tx, ownerMarker string, ids []string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`DELETE FROM sessions WHERE owner_marker = $1 AND id = ANY($2) RETURNING id`, ownerMarker, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deleted := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	return deleted, rows.Err()
 }
 
 // listPGProjectScopeMoveCandidates returns the same incremental sync-marker

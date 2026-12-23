@@ -698,6 +698,11 @@ func (s *Server) humaReplicaPush(
 	engine := s.syncEngineForLocal(ctx, local)
 	vectorSource := s.replicaPushVectorSource(target, in.Body.NoVectors)
 	body := in.Body
+	syncStateTarget, migrateLegacy := body.SyncStateTarget, body.MigrateLegacySyncState
+	if body.Replica == nil && syncStateTarget == "" {
+		// Share the watermarks with the CLI's pushes to the same target.
+		syncStateTarget, migrateLegacy = configured.SyncStateTarget(), configured.MigrateLegacySyncState()
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		runPushStream(hctx, func(
 			streamProgress, streamPhase func(storage.PushProgress),
@@ -719,8 +724,8 @@ func (s *Server) humaReplicaPush(
 					return replica.NewPusher(c, target, local, storage.PusherOptions{
 						Projects:               configured.Projects,
 						ExcludeProjects:        configured.ExcludeProjects,
-						SyncStateTarget:        body.SyncStateTarget,
-						MigrateLegacySyncState: body.MigrateLegacySyncState,
+						SyncStateTarget:        syncStateTarget,
+						MigrateLegacySyncState: migrateLegacy,
 						VectorSource:           vectorSource,
 					})
 				},

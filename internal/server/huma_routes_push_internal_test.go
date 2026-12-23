@@ -1065,6 +1065,8 @@ func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
 		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
 		ExcludeProjects: []string{"private"},
 	}
+	f.srv.cfg.DefaultPG = "work"
+	f.srv.cfg.PGTargets = map[string]config.PGConfig{"work": f.srv.cfg.PG}
 	explicit := &daemonReplicaTarget{URL: f.srv.cfg.PG.URL, MachineName: "test"}
 	for _, tt := range []struct {
 		name          string
@@ -1087,6 +1089,12 @@ func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
 			stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
 			assert.Equal(t, tt.want, got.Projects)
 			assert.Equal(t, tt.exclude, got.ExcludeProjects)
+			wantState := ""
+			if tt.body.Replica == nil {
+				wantState = "work"
+			}
+			assert.Equal(t, wantState, got.SyncStateTarget)
+			assert.Equal(t, wantState != "", got.MigrateLegacySyncState)
 		})
 	}
 }
