@@ -24,7 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 )
 
@@ -972,25 +971,4 @@ func TestImportBroadcastsSkippedSessions(t *testing.T) {
 	srv.notifyImport(importer.ImportStats{Skipped: 1})
 	require.NotEmpty(t, events)
 	assert.Equal(t, "sessions", (<-events).Scope)
-}
-
-func TestImportPathTimeZone(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	f := newSyncRouteFixture(t)
-	path := filepath.Join(t.TempDir(), "activity.html")
-	dbtest.WriteTestFile(t, path, []byte(`<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM CST<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`))
-	for _, tc := range []struct {
-		path, zone string
-		status     int
-	}{
-		{"relative.html", "", http.StatusBadRequest},
-		{path, "Invalid/Zone", http.StatusBadRequest},
-		{path, "Asia/Shanghai", http.StatusOK},
-	} {
-		rec := serveJSON(t, f.handler, http.MethodPost, "/api/v1/import/path", importPathRequest{Path: tc.path, Type: "gemini-apps", TimeZone: tc.zone})
-		require.Equal(t, tc.status, rec.Code, rec.Body.String())
-	}
-	var started string
-	require.NoError(t, f.db.Reader().QueryRowContext(t.Context(), "SELECT started_at FROM sessions WHERE agent = 'gemini-apps'").Scan(&started))
-	assert.Contains(t, started, "2025-01-02T07:04:05")
 }

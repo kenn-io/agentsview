@@ -7,6 +7,5 @@ export interface ImportPathRequest {
   /** @minLength 1 */
   path: string;
   replace?: string[];
-  time_zone?: string;
   type: ImportPathRequestType;
 }

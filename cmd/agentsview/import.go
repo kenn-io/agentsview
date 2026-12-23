@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type ImportConfig struct {
@@ -64,7 +63,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 			return err
 		}
 
-		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, nil, &importer.ImportCallbacks{
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
 			OnProgress: progress,
 			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
@@ -91,7 +90,7 @@ func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index..
 
 func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, progress func(importer.ImportStats)) (importer.ImportStats, error) {
 	var stats importer.ImportStats
-	path, err := absoluteSourcePath(cfg.Path)
+	path, err := filepath.Abs(cfg.Path)
 	if err != nil {
 		return stats, err
 	}
@@ -99,12 +98,8 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if err != nil {
 		return stats, err
 	}
-	zone := timeutil.LocalLocation().String()
-	if zone == "Local" {
-		zone = ""
-	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, TimeZone: &zone, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
+		Path: path, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err
@@ -113,7 +108,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if response.StatusCode != http.StatusOK {
 		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
 	}
-	result, err := consumeDaemonEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) }, reportImportIndexing)
+	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
 	if err != nil {
 		return stats, err
 	}

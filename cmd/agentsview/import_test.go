@@ -4,14 +4,10 @@ package main
 
 import (
 	"archive/zip"
-	"bytes"
-	"io"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -51,27 +47,12 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	addr := ts.Listener.Addr().(*net.TCPAddr)
 	srv := server.New(config.Config{Host: addr.IP.String(), Port: addr.Port, DataDir: dir, InstallationID: "test"}, dbtest.OpenTestDB(t), nil)
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
-	t.Setenv("TZ", "Asia/Shanghai")
-	handler := srv.Handler()
-	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/import/path" {
-			body, err := io.ReadAll(r.Body)
-			assert.NoError(t, err)
-			assert.Contains(t, string(body), `"time_zone":"Asia/Shanghai"`)
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		handler.ServeHTTP(w, r)
-	})
+	ts.Config.Handler = srv.Handler()
 	ts.Start()
 	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())
 	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
 	archive := "chat.zip"
-	if runtime.GOOS != "windows" {
-		require.NoError(t, os.MkdirAll("exports/sub", 0755))
-		require.NoError(t, os.Symlink("exports/sub", "link"))
-		archive = "link/../chat.zip"
-	}
 	f, err := os.Create(archive)
 	require.NoError(t, err)
 	z := zip.NewWriter(f)
@@ -81,22 +62,19 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, z.Close())
 	require.NoError(t, f.Close())
-	require.NoError(t, os.Mkdir("takeout", 0755))
+	require.NoError(t, os.Mkdir("takeout", 0o755))
 	for _, tc := range []struct{ kind, path, html, want string }{
 		{"chatgpt", archive, "", "1 new"},
 		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
 	} {
 		if tc.html != "" {
-			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0644))
+			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0o644))
 		}
 		output := captureStderr(t, func() { err = importSessions(t.Context(), ImportConfig{Type: tc.kind, Path: tc.path}) })
 		if tc.want == "1 skipped" {
 			require.ErrorContains(t, err, "no admissible Prompted records")
 		} else {
 			require.NoError(t, err)
-		}
-		if tc.kind == "chatgpt" {
-			assert.Contains(t, output, "Rebuilding search index")
 		}
 		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
 	}

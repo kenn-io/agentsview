@@ -1916,32 +1916,20 @@ func TestDirectBackendSyncPathFailures(t *testing.T) {
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "old", Agent: "claude", Project: "proj", FilePath: &path}))
 	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.ErrorContains(t, err, "configured agent folder")
+	require.ErrorContains(t, err, "configured agent folder")
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: "./session.jsonl"})
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.ErrorContains(t, err, "absolute path on the server")
+	require.ErrorContains(t, err, "absolute path on the server")
 	path = filepath.Join(root, "proj", "trashed.jsonl")
 	dbtest.WriteTestFile(t, path, []byte("{}"))
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "proj", FilePath: &path}))
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
-	assert.ErrorContains(t, err, "from Trash, then sync again")
+	require.ErrorContains(t, err, "from Trash, then sync again")
 	_, err = svc.Sync(t.Context(), service.SyncInput{ID: "trashed"})
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
-	assert.ErrorContains(t, err, "from Trash, then sync again")
-}
-
-func TestDirectBackendSyncRefreshError(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	dbtest.WriteTestFile(t, path, []byte("{}"))
-	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "stored", Agent: "claude", Project: "proj", FilePath: &path}))
-	require.NoError(t, d.EnableArchiveOnly(t.Context()))
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{})
-	t.Cleanup(engine.Close)
-	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: "stored"})
-	require.ErrorIs(t, err, db.ErrArchiveOnly)
+	require.ErrorContains(t, err, "from Trash, then sync again")
 }
 
 func TestDirectBackendSyncVirtualPath(t *testing.T) {

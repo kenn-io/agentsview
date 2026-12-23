@@ -696,7 +696,11 @@ describe("SessionBreadcrumb", () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
-        session: makeSession(agent, { id, cwd: "/work/project", file_path: "/work/project/session.jsonl" }),
+        session: makeSession(agent, {
+          id,
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
         onBack: () => {},
       },
     });

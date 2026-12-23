@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -289,7 +288,13 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if compatibilityErr != nil {
 			err = compatibilityErr
 		}
-		s.notifyImport(stats)
+		if stats.Imported+stats.Updated > 0 {
+			if s.broadcaster != nil {
+				s.broadcaster.Emit("sessions")
+			}
+			s.notifySessionMutation()
+			s.notifyRecallCorpusMutation()
+		}
 		if err != nil {
 			payload := map[string]string{"error": err.Error()}
 			if errors.Is(err, importer.ErrBrowserAuthRequired) {
@@ -576,10 +581,9 @@ func (s *Server) notifyImport(stats importer.ImportStats) {
 }
 
 type importPathRequest struct {
-	TimeZone string   `json:"time_zone,omitempty"`
-	Type     string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
-	Path     string   `json:"path" minLength:"1"`
-	Replace  []string `json:"replace,omitempty"`
+	Type    string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
+	Path    string   `json:"path" minLength:"1"`
+	Replace []string `json:"replace,omitempty"`
 }
 
 func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPathRequest }) (*huma.StreamResponse, error) {
@@ -603,14 +607,6 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 	if err := importer.ValidateImportType(in.Body.Type, in.Body.Replace); err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
-	var zone *time.Location
-	if in.Body.TimeZone != "" {
-		var err error
-		zone, err = time.LoadLocation(in.Body.TimeZone)
-		if err != nil {
-			return nil, apiError(http.StatusBadRequest, "Unknown time zone: "+in.Body.TimeZone)
-		}
-	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {
@@ -621,9 +617,8 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 		var stats importer.ImportStats
 		err := s.SerializeArchiveWrite(ctx, func() error {
 			var err error
-			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, zone, &importer.ImportCallbacks{
+			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, &importer.ImportCallbacks{
 				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
-				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
 			}, in.Body.Replace...)
 			return err
 		})

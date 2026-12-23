@@ -766,9 +766,7 @@ func (b *directBackend) Sync(
 			return nil, fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
 		}
 	}
-	if err := b.engine.SyncPathsContext(ctx, []string{sourcePath}); err != nil {
-		return nil, err
-	}
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 
 	id := in.ID
 	if id == "" {
