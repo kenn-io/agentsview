@@ -12,7 +12,7 @@ func ensureAnalyticsIndexLocked(ctx context.Context, w *writerHandle) error {
 	var exists bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata')
-		WHERE name = 'ordinal'
+		WHERE name = 'source_subtype'
 	)`).Scan(&exists); err != nil {
 		return fmt.Errorf("checking analytics metadata index: %w", err)
 	}
@@ -22,7 +22,7 @@ func ensureAnalyticsIndexLocked(ctx context.Context, w *writerHandle) error {
 			return fmt.Errorf("dropping stale analytics metadata index: %w", err)
 		}
 		if _, err := w.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_analytics_metadata
-			ON messages(session_id, id, timestamp, model, ordinal)`); err != nil {
+			ON messages(session_id, id, timestamp, model, ordinal, source_subtype)`); err != nil {
 			return fmt.Errorf("creating analytics metadata index: %w", err)
 		}
 	}

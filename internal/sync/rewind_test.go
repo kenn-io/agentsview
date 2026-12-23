@@ -88,12 +88,7 @@ func TestSyncRewind(t *testing.T) {
 			assert.Equal(t, "replacement", rows[len(rows)-1].Content)
 			if tc.partial {
 				if tc.agent == parser.AgentQwen {
-					timing, err := d.GetSessionTiming(ctx, tc.id)
-					require.NoError(t, err)
-					require.NotNil(t, timing)
-					assert.Zero(t, timing.ToolCallCount)
-					require.Len(t, rows[1].ToolCalls, 1)
-					assert.Contains(t, rows[1].ToolCalls[0].ResultContent, "withdrawn result")
+					checkRewoundCalls(t, d, tc.id, rows)
 				}
 				for _, row := range rows {
 					if row.IsSystem {
@@ -127,5 +122,25 @@ func TestSyncRewind(t *testing.T) {
 				assert.Equal(t, new("keep my note"), pins[0].Note)
 			}
 		})
+	}
+}
+
+func checkRewoundCalls(t *testing.T, d *db.DB, id string, rows []db.Message) {
+	t.Helper()
+	ctx := t.Context()
+	timing, err := d.GetSessionTiming(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Zero(t, timing.ToolCallCount)
+	require.Len(t, rows[1].ToolCalls, 1)
+	assert.Contains(t, rows[1].ToolCalls[0].ResultContent, "withdrawn result")
+	tools, err := d.GetAnalyticsTools(ctx, db.AnalyticsFilter{})
+	require.NoError(t, err)
+	assert.Zero(t, tools.TotalCalls)
+	activity, err := d.GetAnalyticsActivity(ctx, db.AnalyticsFilter{}, "day")
+	require.NoError(t, err)
+	require.NotEmpty(t, activity.Series)
+	for _, day := range activity.Series {
+		assert.Zero(t, day.ToolCalls)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -2214,7 +2215,7 @@ func LexicalAnchorScopeSQL(f ContentSearchFilter, sessionAlias, anchorAlias stri
 // NotWithdrawnSQL drops rows the user rewound. Their tool calls and results
 // share the message anchor, so they go with them.
 func NotWithdrawnSQL(anchorAlias string) string {
-	return "COALESCE(" + anchorAlias + ".source_subtype, '') <> 'withdrawn'"
+	return "COALESCE(" + anchorAlias + ".source_subtype, '') <> '" + parser.SourceSubtypeWithdrawn + "'"
 }
 
 // ScopeExcludes reports whether a unit with the given subordinate flag
