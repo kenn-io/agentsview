@@ -144,30 +144,34 @@ func resolveHealthSessionID(
 	case 1:
 		return matches[0], nil
 	}
-
-	for _, m := range matches {
-		if m == partial {
-			return m, nil
-		}
-	}
 	return "", ambiguousMatchErr(partial, matches)
 }
 
-// resolveLookupLimit bounds the list of ambiguous matches.
+// resolveLookupLimit caps the partial-match query for
+// ambiguity detection. The previous limit of 5 was a real
+// hole: if the exact ID was in the top 5 but a colliding
+// short-ID match fell outside that window, the function would
+// silently resolve to the exact match instead of reporting
+// ambiguity. A limit this high also acts as a defensive bound
+// -- a user with hundreds of substring matches has bigger
+// problems than a missed ambiguity warning.
 const resolveLookupLimit = 1000
 
-// resolveSessionID prefers an exact ID, then a unique substring,
-// and returns "" when no session matches.
+// resolveSessionID returns the unique session id matching the
+// input (full ID or substring against id), or "" when no row
+// matches. Substring matching covers short IDs.
+//
+// When the input matches multiple rows, an exact full-ID match
+// wins as long as no other matching row's displayed short ID
+// also equals the input. This preserves the natural case where
+// a local ID is a substring of a host-prefixed remote ID
+// (host~<id>) -- the user typed the full local ID and clearly
+// meant that row -- while still flagging true display
+// collisions where two sessions are indistinguishable in the
+// list output.
 func resolveSessionID(
 	ctx context.Context, database *db.DB, partial string,
 ) (string, error) {
-	session, err := database.GetSession(ctx, partial)
-	if err != nil {
-		return "", err
-	}
-	if session != nil {
-		return partial, nil
-	}
 	matches, err := database.FindSessionIDsByPartial(
 		ctx, partial, resolveLookupLimit,
 	)
@@ -179,6 +183,22 @@ func resolveSessionID(
 		return "", nil
 	case 1:
 		return matches[0], nil
+	}
+
+	exact := ""
+	for _, m := range matches {
+		if m == partial {
+			exact = m
+			break
+		}
+	}
+	if exact != "" {
+		for _, m := range matches {
+			if m != exact && shortID(m) == partial {
+				return "", ambiguousMatchErr(partial, matches)
+			}
+		}
+		return exact, nil
 	}
 	return "", ambiguousMatchErr(partial, matches)
 }

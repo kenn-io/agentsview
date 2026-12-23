@@ -451,9 +451,15 @@ func TestResolveSessionID(t *testing.T) {
 		}), "upsert %q", id)
 	}
 
+	// "abcdef12" is both a full session ID and the short-ID
+	// (first 8 chars) of another session.
 	upsert("abcdef12")
 	upsert("abcdef1234567890")
 	upsert("unique-session-id")
+	// Host-prefixed remote ID where the full local ID is a
+	// substring. Looking up by the full local ID must NOT
+	// be ambiguous -- the user typed an exact ID and the
+	// remote one displays as a different short ID.
 	upsert("local-uuid-aaaa-bbbb")
 	upsert("remotehost~local-uuid-aaaa-bbbb")
 
@@ -465,16 +471,13 @@ func TestResolveSessionID(t *testing.T) {
 		assert.Equal(t, "unique-session-id", got)
 	})
 
-	t.Run("exact prefix resolves", func(t *testing.T) {
-		got, err := resolveSessionID(ctx, database, "abcdef12")
-		require.NoError(t, err)
-		assert.Equal(t, "abcdef12", got)
-	})
-
-	t.Run("shared partial id is ambiguous", func(t *testing.T) {
-		_, err := resolveSessionID(ctx, database, "abcdef1")
-		require.ErrorContains(t, err, "ambiguous")
-	})
+	t.Run("exact full id matching another short id is ambiguous",
+		func(t *testing.T) {
+			_, err := resolveSessionID(ctx, database, "abcdef12")
+			require.Error(t, err, "expected ambiguity error")
+			assert.Contains(t, err.Error(), "ambiguous",
+				"error lacks 'ambiguous'")
+		})
 
 	t.Run("no match returns empty", func(t *testing.T) {
 		got, err := resolveSessionID(ctx, database, "zzznope")
@@ -498,6 +501,54 @@ func TestResolveSessionID(t *testing.T) {
 			require.NoError(t, err, "resolveSessionID")
 			assert.Equal(t, "local-uuid-aaaa-bbbb", got)
 		})
+}
+
+// TestResolveSessionIDCollisionBeyondTopFew exercises the
+// resolveLookupLimit bump: the previous limit of 5 could miss
+// a short-ID collision when the colliding row sat outside the
+// top-5 partial-match window. We seed many partial matches
+// with timestamps that push the collider past position 5 and
+// confirm ambiguity is still reported.
+func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+
+	upsert := func(id string, started string) {
+		t.Helper()
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+			ID: id, Project: "p", Machine: "m",
+			Agent: "claude", MessageCount: 1,
+			StartedAt: &started,
+		}), "upsert %q", id)
+	}
+
+	// shortID() truncates the segment after the last "~" to
+	// 8 chars, so any input that can collide via shortID is
+	// at most 8 chars long. Use an 8-char input, the exact
+	// full ID, several distractor substring matches that
+	// crowd the top of the result set, and one collider
+	// whose first 8 chars equal the input -- pushed past
+	// position 5 by an old timestamp.
+	const partial = "abcdef12"
+	upsert(partial, "2026-04-15T12:00:00Z")
+	for i := range 10 {
+		ts := "2026-04-15T10:00:0" + string(rune('0'+i)) + "Z"
+		// Each distractor contains partial as a substring
+		// but its own shortID starts with "x-" so it won't
+		// trigger the ambiguity check on its own.
+		upsert(
+			"x-"+partial+"-"+string(rune('a'+i)), ts,
+		)
+	}
+	// Collider: starts with partial, so shortID() == partial.
+	// Old timestamp pushes it to the bottom of the partial
+	// match result set (well beyond the previous limit of 5).
+	upsert(partial+"-collide", "2020-01-01T00:00:00Z")
+
+	ctx := t.Context()
+	_, err := resolveSessionID(ctx, database, partial)
+	require.Error(t, err, "expected ambiguity error")
+	assert.Contains(t, err.Error(), "ambiguous",
+		"error lacks 'ambiguous'")
 }
 
 func TestPrintHealthListRecoveredFailures(t *testing.T) {
