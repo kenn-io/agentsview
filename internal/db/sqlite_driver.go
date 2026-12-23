@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
 
 	corerecall "go.kenn.io/agentsview/internal/recall"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -131,8 +131,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		_, _, ok := stringutil.CaseInsensitiveSpan(text, term)
-		return ok
+		return strings.Contains(strings.ToLower(text), strings.ToLower(term))
 	}, true); err != nil {
 		return err
 	}

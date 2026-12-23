@@ -1835,5 +1835,8 @@ func TestTermsContainsPredicateSQLite(t *testing.T) {
 	assert.True(t, absent)
 
 	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
-	assert.Contains(t, termsContainsPredicate(b, "body", "数据ABC"), "LIKE")
+	predicate := termsContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.True(t, found)
 }
