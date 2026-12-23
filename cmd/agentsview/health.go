@@ -180,7 +180,7 @@ const resolveLookupLimit = 1000
 
 // resolveSessionID returns the unique session id matching the
 // input (full ID or substring against id), or "" when no row
-// matches. Substring matching covers the short IDs shown in
+// matches. Substring matching covers short IDs from older
 // `health` list output.
 //
 // When the input matches multiple rows, an exact full-ID match
@@ -246,9 +246,9 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
 			s.MessageCount,
-			s.FinalFailureStreak,
+			s.ToolFailureSignalCount,
 			truncate(sanitizeTerminal(s.Project), 30),
-			shortID(sanitizeTerminal(s.ID)),
+			sanitizeTerminal(s.ID),
 		)
 	}
 	_ = tw.Flush()

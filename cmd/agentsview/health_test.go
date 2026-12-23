@@ -553,3 +553,15 @@ func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
 	assert.Contains(t, err.Error(), "ambiguous",
 		"error lacks 'ambiguous'")
 }
+
+func TestPrintHealthListRecoveredFailures(t *testing.T) {
+	var buf bytes.Buffer
+	printHealthList(&buf, []db.Session{
+		{ID: "codex:01912345-0001", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2},
+		{ID: "codex:01912345-0002", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2, FinalFailureStreak: 2},
+		{ID: "codex:01912345-0003", Agent: "codex", Project: "demo"},
+	})
+	for i, fails := range []int{2, 2, 0} {
+		assert.Regexp(t, fmt.Sprintf(`\s%d\s+demo\s+codex:01912345-000%d\s`, fails, i+1), buf.String())
+	}
+}
