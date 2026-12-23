@@ -433,15 +433,11 @@ func folderRootNames(root *os.Root) ([]string, bool, error) {
 		return nil, false, fmt.Errorf("opening artifact target directory: %w", err)
 	}
 	defer directory.Close()
-	entries, err := directory.ReadDir(4)
+	names, err := directory.Readdirnames(4)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, false, fmt.Errorf("reading artifact target directory: %w", err)
 	}
-	names := make([]string, min(len(entries), 3))
-	for i := range names {
-		names[i] = entries[i].Name()
-	}
-	return names, len(entries) > len(names), nil
+	return names[:min(len(names), 3)], len(names) > 3, nil
 }
 
 func recoverFolderMarkerTemporaries(

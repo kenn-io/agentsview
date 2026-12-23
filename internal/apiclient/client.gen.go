@@ -8370,6 +8370,10 @@ func (c *Client) PostAPIV1ArtifactsExchangeWithResponse(ctx context.Context, opt
 		v := PostAPIV1ArtifactsExchangeErrorResponseText413(resp.Content)
 		out.Text413 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		v := PostAPIV1ArtifactsExchangeErrorResponseText422(resp.Content)
+		out.Text422 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 426:
 		v := PostAPIV1ArtifactsExchangeErrorResponseText426(resp.Content)
 		out.Text426 = &v
@@ -18371,6 +18375,10 @@ func (c *Client) PostAPIV1RemoteSyncArchiveWithResponse(ctx context.Context, opt
 		v := PostAPIV1RemoteSyncArchiveErrorResponseText413(resp.Content)
 		out.Text413 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		v := PostAPIV1RemoteSyncArchiveErrorResponseText422(resp.Content)
+		out.Text422 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 426:
 		v := PostAPIV1RemoteSyncArchiveErrorResponseText426(resp.Content)
 		out.Text426 = &v
@@ -18466,6 +18474,10 @@ func (c *Client) PostAPIV1RemoteSyncManifestWithResponse(ctx context.Context, op
 		v := PostAPIV1RemoteSyncManifestErrorResponseText413(resp.Content)
 		out.Text413 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		v := PostAPIV1RemoteSyncManifestErrorResponseText422(resp.Content)
+		out.Text422 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 426:
 		v := PostAPIV1RemoteSyncManifestErrorResponseText426(resp.Content)
 		out.Text426 = &v
@@ -18560,6 +18572,10 @@ func (c *Client) PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx context.Conte
 	case 413:
 		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText413(resp.Content)
 		out.Text413 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText422(resp.Content)
+		out.Text422 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 426:
 		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText426(resp.Content)
@@ -28562,6 +28578,8 @@ type PostAPIV1ArtifactsExchangeErrorResponseText405 string
 
 type PostAPIV1ArtifactsExchangeErrorResponseText413 string
 
+type PostAPIV1ArtifactsExchangeErrorResponseText422 string
+
 type PostAPIV1ArtifactsExchangeErrorResponseText426 string
 
 type PostAPIV1ArtifactsExchangeErrorResponseText500 string
@@ -29655,6 +29673,8 @@ type PostAPIV1RemoteSyncArchiveErrorResponseText405 string
 
 type PostAPIV1RemoteSyncArchiveErrorResponseText413 string
 
+type PostAPIV1RemoteSyncArchiveErrorResponseText422 string
+
 type PostAPIV1RemoteSyncArchiveErrorResponseText426 string
 
 type PostAPIV1RemoteSyncArchiveErrorResponseText500 string
@@ -29683,6 +29703,8 @@ type PostAPIV1RemoteSyncManifestErrorResponseText405 string
 
 type PostAPIV1RemoteSyncManifestErrorResponseText413 string
 
+type PostAPIV1RemoteSyncManifestErrorResponseText422 string
+
 type PostAPIV1RemoteSyncManifestErrorResponseText426 string
 
 type PostAPIV1RemoteSyncManifestErrorResponseText500 string
@@ -29710,6 +29732,8 @@ type PostAPIV1RemoteSyncOriginMetadataErrorResponseText404 string
 type PostAPIV1RemoteSyncOriginMetadataErrorResponseText405 string
 
 type PostAPIV1RemoteSyncOriginMetadataErrorResponseText413 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText422 string
 
 type PostAPIV1RemoteSyncOriginMetadataErrorResponseText426 string
 
@@ -30635,6 +30659,7 @@ type PostAPIV1ArtifactsExchangeResp struct {
 	Text404      *PostAPIV1ArtifactsExchangeErrorResponseText404
 	Text405      *PostAPIV1ArtifactsExchangeErrorResponseText405
 	Text413      *PostAPIV1ArtifactsExchangeErrorResponseText413
+	Text422      *PostAPIV1ArtifactsExchangeErrorResponseText422
 	Text426      *PostAPIV1ArtifactsExchangeErrorResponseText426
 	Text500      *PostAPIV1ArtifactsExchangeErrorResponseText500
 	Text501      *PostAPIV1ArtifactsExchangeErrorResponseText501
@@ -31494,6 +31519,7 @@ type PostAPIV1RemoteSyncArchiveResp struct {
 	Text404      *PostAPIV1RemoteSyncArchiveErrorResponseText404
 	Text405      *PostAPIV1RemoteSyncArchiveErrorResponseText405
 	Text413      *PostAPIV1RemoteSyncArchiveErrorResponseText413
+	Text422      *PostAPIV1RemoteSyncArchiveErrorResponseText422
 	Text426      *PostAPIV1RemoteSyncArchiveErrorResponseText426
 	Text500      *PostAPIV1RemoteSyncArchiveErrorResponseText500
 	Text501      *PostAPIV1RemoteSyncArchiveErrorResponseText501
@@ -31517,6 +31543,7 @@ type PostAPIV1RemoteSyncManifestResp struct {
 	Text404      *PostAPIV1RemoteSyncManifestErrorResponseText404
 	Text405      *PostAPIV1RemoteSyncManifestErrorResponseText405
 	Text413      *PostAPIV1RemoteSyncManifestErrorResponseText413
+	Text422      *PostAPIV1RemoteSyncManifestErrorResponseText422
 	Text426      *PostAPIV1RemoteSyncManifestErrorResponseText426
 	Text500      *PostAPIV1RemoteSyncManifestErrorResponseText500
 	Text501      *PostAPIV1RemoteSyncManifestErrorResponseText501
@@ -31540,6 +31567,7 @@ type PostAPIV1RemoteSyncOriginMetadataResp struct {
 	Text404      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText404
 	Text405      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText405
 	Text413      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText413
+	Text422      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText422
 	Text426      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText426
 	Text500      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText500
 	Text501      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText501

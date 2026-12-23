@@ -52,7 +52,7 @@ func (s *Server) describeTransferRoutes() {
 			op.Parameters = []*huma.Param{{Name: remotesync.ProtocolHeader, In: "header", Required: true, Schema: &huma.Schema{Type: "string"}}}
 			success.Headers = map[string]*huma.Param{remotesync.ProtocolHeader: {Schema: &huma.Schema{Type: "string"}}}
 		}
-		for _, status := range []string{"400", "401", "403", "404", "405", "413", "426", "500", "501", "502", "503"} {
+		for _, status := range []string{"400", "401", "403", "404", "405", "413", "422", "426", "500", "501", "502", "503"} {
 			op.Responses[status] = &huma.Response{Description: "Request failed", Content: map[string]*huma.MediaType{"text/plain": {Schema: &huma.Schema{Type: "string"}}}}
 		}
 		s.api.OpenAPI().AddOperation(op)
