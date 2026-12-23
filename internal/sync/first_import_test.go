@@ -912,7 +912,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 		{"complete", false, false}, {"resume", true, true}, {"resume before the index is built", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
 			open := func() *db.DB {
