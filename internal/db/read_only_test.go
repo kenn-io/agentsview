@@ -394,7 +394,7 @@ func TestReadOnlyRequiredSchemaDerivedFromSchemaDDL(t *testing.T) {
 	conn, err := sql.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	_, err = conn.ExecContext(t.Context(), schemaSQL)
+	err = execSchemaBatches(t.Context(), conn.ExecContext)
 	require.NoError(t, err)
 
 	want := make(map[string][]string, len(readOnlyRequiredTables))
@@ -433,7 +433,7 @@ func openReadOnlySchemaProbe(t *testing.T) *sql.DB {
 	conn, err := sql.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	_, err = conn.ExecContext(t.Context(), schemaSQL)
+	err = execSchemaBatches(t.Context(), conn.ExecContext)
 	require.NoError(t, err)
 	return conn
 }
