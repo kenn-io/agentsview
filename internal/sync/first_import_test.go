@@ -464,11 +464,17 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitExcept}
 }
 
-func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
-	// A small wave needs few sessions to cross. Not parallel: other tests read it.
+// useSmallImportWave lets a few sessions cross a wave. The test must not run in
+// parallel, because other tests read the size.
+func useSmallImportWave(t *testing.T) {
+	t.Helper()
 	wave := firstImportWaveSize
 	firstImportWaveSize = 16
 	t.Cleanup(func() { firstImportWaveSize = wave })
+}
+
+func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
+	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -884,7 +890,7 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`
 
 func TestFirstImportToolIndex(t *testing.T) {
-	t.Parallel()
+	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.Mkdir(project, 0o700))
