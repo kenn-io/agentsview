@@ -5,11 +5,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestOpenTestDBFirstReadInSynctest(t *testing.T) {
+	t.Parallel()
+	d := OpenTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		_, err := d.GetSession(t.Context(), "missing")
+		require.NoError(t, err)
+	})
+}
 
 func TestOpenTestDBAtInitializesExistingEmptyFile(t *testing.T) {
 	t.Parallel()

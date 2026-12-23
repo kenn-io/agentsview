@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"testing"
@@ -28,6 +29,12 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 	}
 	db.analyticsKept.Hold = db.holdFill
 	reader := db.openReader(path)
+	// Start the pool cleaner before a test makes its first read inside synctest.
+	if err := reader.PingContext(context.Background()); err != nil {
+		writer.Close()
+		reader.Close()
+		return nil, fmt.Errorf("opening prepared test reader: %w", err)
+	}
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
