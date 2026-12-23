@@ -573,8 +573,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 func (db *DB) searchContentSubstring(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	pattern := f.Pattern
-	f, q, words := routeContentWords(f)
+	f, q, words := routeContentWords(f, true)
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -582,10 +581,9 @@ func (db *DB) searchContentSubstring(
 		}
 		defer release()
 	}
-	// A fully quoted query was unquoted by routeContentWords. Literal
-	// word matches don't depend on the message word index.
-	if !words && pattern == f.Pattern && hasSource(f, "messages") && containsCJK(pattern) && len(strings.Fields(pattern)) > 1 {
-		return db.searchContentWords(ctx, f, contentWords{terms: cjkContentTerms(pattern), literal: true}, true)
+	// Literal word matches don't depend on the message word index.
+	if q.literal {
+		return db.searchContentWords(ctx, f, q, true)
 	}
 	if words && db.messageFTSRepairPending.Load() {
 		return ContentSearchPage{}, ErrSearchRebuilding
@@ -1888,7 +1886,7 @@ func (db *DB) searchContentFTS(
 		}
 		defer release()
 	}
-	if _, q, words := routeContentWords(f); words {
+	if _, q, words := routeContentWords(f, false); words {
 		return db.searchContentWords(ctx, f, q, false)
 	}
 	ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)

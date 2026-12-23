@@ -68,7 +68,7 @@ func RouteContentWords(f ContentSearchFilter) (ContentSearchFilter, ContentWords
 	if f.Mode == "fts" && (hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`)) {
 		return f, ContentWords{}, false
 	}
-	f, q, ok := routeContentWords(f)
+	f, q, ok := routeContentWords(f, false)
 	return f, ContentWords{Terms: mirrorWordForms(q.forms), Phrases: q.phrases}, ok
 }
 
@@ -106,12 +106,15 @@ func hasFTSPrefix(pattern string) bool {
 	return false
 }
 
-func routeContentWords(f ContentSearchFilter) (ContentSearchFilter, contentWords, bool) {
+func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchFilter, contentWords, bool) {
 	words := f.Mode == "fts" && !explicitFTSExpression(f.Pattern)
 	if f.Mode != "fts" && hasSource(f, "messages") {
 		var quoted bool
 		f.Pattern, quoted = unquoteContentSearch(f.Pattern)
 		words = !quoted && len(strings.Fields(f.Pattern)) > 1
+		if words && allowLiteral && containsCJK(f.Pattern) {
+			return f, contentWords{terms: cjkContentTerms(f.Pattern), literal: true}, true
+		}
 	}
 	if !words {
 		return f, contentWords{}, false
@@ -2092,21 +2095,20 @@ func (db *DB) searchContentWords(
 func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, offset, need int) ([]ContentMatch, error) {
 	fts := messageFTSQuery{literals: q.terms}
 	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
-	if match := fts.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, tx) {
+	if match := fts.trigramQuery(); f.SessionID == "" && match != "" && db.hasSubstringIndex(ctx, tx) {
 		predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
 		args = append(args, match)
 	}
-	scope, scopeArgs := sessionScopeSubquery(f)
 	query := fmt.Sprintf(`SELECT m.session_id, s.project, s.agent, s.transcript_revision,
 		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
 		COALESCE(m.dialogue_text, m.content), '', ?
 		FROM messages m JOIN sessions s ON s.id = m.session_id
-		WHERE %s AND %s AND m.%s
+		WHERE %s AND %s AND m.session_id IN (SELECT id FROM sessions WHERE %s)
 		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
-		LIMIT ? OFFSET ?`, predicate, filter.where, scope)
+		LIMIT ? OFFSET ?`, predicate, filter.where, filter.sessionsWhere)
 	args = append([]any{q.wordCount()}, args...)
 	args = append(args, filter.args...)
-	args = append(args, scopeArgs...)
+	args = append(args, filter.sessionsArgs...)
 	args = append(args, need, offset)
 	return scanContentRows(ctx, tx, query, args, func(body, _ string) string {
 		return f.ftsSnippet(body, q.terms[0])
