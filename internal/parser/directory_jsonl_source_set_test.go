@@ -10,6 +10,7 @@ import (
 )
 
 func TestDirectoryJSONLSourceSetDiscoversProjectFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSourceFile(t, filepath.Join(root, "project-b", "session-b.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "project-a", "session-a.jsonl"), "{}\n")
@@ -36,6 +37,7 @@ func TestDirectoryJSONLSourceSetDiscoversProjectFiles(t *testing.T) {
 }
 
 func TestDirectoryJSONLSourceSetComposesPathFilters(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSourceFile(t, filepath.Join(root, "project", "session-keep.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "project", "ignore.jsonl"), "{}\n")
@@ -57,6 +59,7 @@ func TestDirectoryJSONLSourceSetComposesPathFilters(t *testing.T) {
 }
 
 func TestDirectoryJSONLSourceSetClassifiesDeletedProjectFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sources := NewDirectoryJSONLSourceSet(AgentCommandCode, []string{root})
 

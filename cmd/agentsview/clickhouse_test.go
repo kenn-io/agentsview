@@ -24,6 +24,7 @@ func TestClickHouseTargets_LegacyNamedLookup(t *testing.T) {
 }
 
 func TestClickHouseTargets_DefaultAndAll(t *testing.T) {
+	t.Parallel()
 	appCfg := config.Config{
 		DefaultClickHouse: "work",
 		ClickHouseTargets: map[string]config.ClickHouseConfig{

@@ -18,6 +18,7 @@ import (
 // UI, while exporting the same session to HTML still rendered its content
 // because the export path never marshals this field.
 func TestGetMessages_InvalidStoredTokenUsageDoesNotBreakResponse(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 3)
 	te.seedMessages(t, "s1", 3)

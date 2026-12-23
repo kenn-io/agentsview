@@ -74,6 +74,7 @@ func TestPrewarmAnalyticsWindowsFillsEachWindow(t *testing.T) {
 }
 
 func TestNoteAnalyticsTimezoneIgnoresLocal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	wakes := d.AnalyticsTimezoneWakes()
 	d.NoteAnalyticsTimezone("Local")

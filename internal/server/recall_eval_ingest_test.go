@@ -35,6 +35,7 @@ type evalIngestResponse struct {
 }
 
 func TestIngestEvalTrajectoryEndToEnd(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/eval/trajectories", `
@@ -81,6 +82,7 @@ func TestIngestEvalTrajectoryEndToEnd(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryIdempotent(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	body := `
 {"run_id":"run-b","trajectory_id":"traj-b","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"text":"hello there general"}}
@@ -95,6 +97,7 @@ func TestIngestEvalTrajectoryIdempotent(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T) {
+	t.Parallel()
 	var notifications atomic.Int32
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithRecallCorpusMutationNotifier(func() {
@@ -126,6 +129,7 @@ func TestIngestEvalTrajectoryNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T)
 }
 
 func TestIngestEvalTrajectoryVersionsExposeQueryableCorpusID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	first := decode[evalIngestResponse](t, te.post(
 		t,
@@ -162,6 +166,7 @@ func TestIngestEvalTrajectoryVersionsExposeQueryableCorpusID(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryRefusesDefaultDataDir(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -178,6 +183,7 @@ func TestIngestEvalTrajectoryRefusesDefaultDataDir(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryAllowsDefaultDataDirWithOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -193,6 +199,7 @@ func TestIngestEvalTrajectoryAllowsDefaultDataDirWithOverride(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryEmptyObjectIndexesNothing(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/recall/eval/trajectories",
 		`{"run_id":"r","trajectory_id":"t","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"n":1}}`)
@@ -201,6 +208,7 @@ func TestIngestEvalTrajectoryEmptyObjectIndexesNothing(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const path = "/api/v1/recall/eval/trajectories"
 	const validFields = `"extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1"`

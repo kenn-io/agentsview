@@ -152,6 +152,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 }
 
 func TestDBAdoptMachineRequiresExplicitSelection(t *testing.T) {
+	t.Parallel()
 	cmd := newDBAdoptMachineCommand()
 	cmd.SetArgs(nil)
 	require.ErrorContains(t, cmd.Execute(), "select one or more")

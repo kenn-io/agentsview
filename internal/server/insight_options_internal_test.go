@@ -14,6 +14,7 @@ import (
 )
 
 func TestDefaultInsightGenerateStreamUsesServerConfig(t *testing.T) {
+	t.Parallel()
 	endpoint := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
 	) {
@@ -36,6 +37,7 @@ func TestDefaultInsightGenerateStreamUsesServerConfig(t *testing.T) {
 }
 
 func TestCannedGenerationPassesSnapshotToGenerator(t *testing.T) {
+	t.Parallel()
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"model":"snapshot-model","choices":[{"message":{"role":"assistant","content":"{\"schema_version\":\"llm_insight.v1\",\"kind\":\"prompt_maturity_review\",\"summary\":\"ok\",\"confidence\":\"low\",\"recommendations\":[{\"title\":\"ok\",\"rationale\":\"ok\",\"actions\":[\"ok\"],\"evidence_refs\":[\"aggregate:empty\"],\"impact\":\"low\",\"effort\":\"low\"}],\"risks\":[],\"evidence_refs\":[\"aggregate:empty\"]}"}}]}`))

@@ -25,6 +25,7 @@ func depthLimitedTree(t *testing.T) string {
 }
 
 func TestFSNotifyBackendAddRecursiveStopsAtMaxDepth(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := depthLimitedTree(t)
 	backend.setWatchRootPlan([]WatchRoot{{
@@ -44,6 +45,7 @@ func TestFSNotifyBackendAddRecursiveStopsAtMaxDepth(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeCreateHonorsMaxDepth(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := depthLimitedTree(t)
 	backend.setWatchRootPlan([]WatchRoot{{
@@ -69,6 +71,7 @@ func TestFSNotifyBackendRuntimeCreateHonorsMaxDepth(t *testing.T) {
 }
 
 func TestFSNotifyBackendCreatedSubtreeFilterHonorsMaxDepth(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	backend.setWatchRootPlan([]WatchRoot{{
@@ -113,6 +116,7 @@ func TestFSNotifyBackendCreatedSubtreeFilterHonorsMaxDepth(t *testing.T) {
 }
 
 func TestFSNotifyBackendTranslateEventKeepsFilesAtMaxDepth(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	id := filepath.Join(root, "id")
@@ -149,6 +153,7 @@ func TestFSNotifyBackendTranslateEventKeepsFilesAtMaxDepth(t *testing.T) {
 }
 
 func TestFSNotifyBackendExtraDirectoriesWatchOnlyTheListedPath(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	id := filepath.Join(root, "id")
@@ -195,6 +200,7 @@ func TestFSNotifyBackendExtraDirectoriesWatchOnlyTheListedPath(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeCreateFollowsExtraDirectories(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	backend.setWatchRootPlan([]WatchRoot{{

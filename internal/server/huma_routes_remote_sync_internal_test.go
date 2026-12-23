@@ -385,6 +385,7 @@ func TestRemoteSyncRoutesRejectMissingProtocolHandshake(t *testing.T) {
 }
 
 func TestRemoteSyncTargetsRejectsMismatchedProtocol(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newRemoteSyncServer(t)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/remote-sync/targets", nil)
 	req.Header.Set("Authorization", "Bearer remote-token")
@@ -409,6 +410,7 @@ func TestRemoteSyncArchiveRejectsUnresolvedPath(t *testing.T) {
 }
 
 func TestRemoteSyncRoutesExportLocallyDisabledProvider(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "test.db"))
 	claudeDir := filepath.Join(dir, "claude")
@@ -993,6 +995,7 @@ func assertSanitizedWindsurfArchiveDB(t *testing.T, body []byte) {
 }
 
 func TestRemoteSyncArchiveDoesNotAppendErrorAfterStreamingStarts(t *testing.T) {
+	t.Parallel()
 	srv, _, sessionPath := newRemoteSyncServer(t)
 	targets := map[string]any{
 		"dirs": map[string][]string{

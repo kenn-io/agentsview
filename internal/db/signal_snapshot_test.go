@@ -7,6 +7,7 @@ import (
 )
 
 func TestReplaceSessionSignalsIfRevisionRejectsStaleSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "signal-race", "proj")
 

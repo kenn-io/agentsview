@@ -22,6 +22,7 @@ import (
 // fallback polling, and restoring changes no file. The restore route must make
 // the next polling pass read the transcript again.
 func TestRestoreRouteMakesPollingRereadTheSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	root := filepath.Join(dir, "projects")

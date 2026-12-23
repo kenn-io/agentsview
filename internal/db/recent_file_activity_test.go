@@ -69,6 +69,7 @@ func seedEditTrashed(
 }
 
 func TestRecentFileActivityGroupingAndOrdering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -91,6 +92,7 @@ func TestRecentFileActivityGroupingAndOrdering(t *testing.T) {
 }
 
 func TestRecentFileActivityExcludesTrash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -104,6 +106,7 @@ func TestRecentFileActivityExcludesTrash(t *testing.T) {
 }
 
 func TestRecentFileActivityProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -174,6 +177,7 @@ func TestRecentFileActivitySearchFilter(t *testing.T) {
 }
 
 func TestRecentFileActivityTruncationAndHasMore(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -204,6 +208,7 @@ func TestRecentFileActivityTruncationAndHasMore(t *testing.T) {
 }
 
 func TestRecentFileActivityNullTimestampsSortLast(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -221,6 +226,7 @@ func TestRecentFileActivityNullTimestampsSortLast(t *testing.T) {
 }
 
 func TestRecentFileActivityTieByCallIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -258,6 +264,7 @@ func TestRecentFileActivityTieByCallIndex(t *testing.T) {
 }
 
 func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -294,6 +301,7 @@ func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
 }
 
 func TestRecentFileActivityFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "proj", "s1", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "proj", "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")

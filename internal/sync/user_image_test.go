@@ -205,6 +205,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 }
 
 func TestDropPromptImageSyncAndParseDiff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const rawID = "9f8d3dfe-1c29-44c0-a94e-205aa932abb7"
 	const ts = "2026-01-07T12:00:00Z"

@@ -11,6 +11,7 @@ import (
 )
 
 func TestScanRecallEmbeddingUnitsIncludesCompleteServedCorpus(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	for _, entry := range []RecallEntry{
@@ -63,6 +64,7 @@ func TestScanRecallEmbeddingUnitsIncludesCompleteServedCorpus(t *testing.T) {
 }
 
 func TestScanRecallEmbeddingUnitsFullSupportsArchiveWithoutDeletionJournal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -111,6 +113,7 @@ func TestScanRecallEmbeddingUnitsFullSupportsArchiveWithoutDeletionJournal(t *te
 }
 
 func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -151,6 +154,7 @@ func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
 }
 
 func TestRecallCorpusRevisionIgnoresUnservedEntryMutations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -172,6 +176,7 @@ func TestRecallCorpusRevisionIgnoresUnservedEntryMutations(t *testing.T) {
 }
 
 func TestRecallCorpusRevisionTracksServedStatusBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -203,6 +208,7 @@ func TestRecallCorpusRevisionTracksServedStatusBoundary(t *testing.T) {
 }
 
 func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -288,6 +294,7 @@ func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.
 }
 
 func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	for _, id := range []string{"older", "newer"} {
@@ -323,6 +330,7 @@ func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 }
 
 func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	for _, entry := range []RecallEntry{
@@ -383,6 +391,7 @@ func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *
 }
 
 func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -417,6 +426,7 @@ func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing
 }
 
 func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{

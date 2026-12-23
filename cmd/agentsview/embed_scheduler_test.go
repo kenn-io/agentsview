@@ -111,6 +111,7 @@ func (f *fakeEmbedManager) callsSnapshot() []vector.BuildRequest {
 }
 
 func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakeEmbedManager{}
 		s := newEmbedScheduler(mgr, 30*time.Second, 0, false, nil)
@@ -127,6 +128,7 @@ func TestEmbedSchedulerContinuousNotificationsAreEmbedded(t *testing.T) {
 }
 
 func TestEmbedSchedulerFollowsOwnBuildImmediately(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &blockingEmbedManager{
 			started: make(chan struct{}),
@@ -248,6 +250,7 @@ func waitForSchedulerConditionWithin(
 }
 
 func TestEmbedSchedulerBurstOfNotifyProducesExactlyOneBuild(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fake := &fakeEmbedManager{}
 		s := newEmbedScheduler(fake, 20*time.Millisecond, 0, false, nil)
@@ -274,6 +277,7 @@ func TestEmbedSchedulerBurstOfNotifyProducesExactlyOneBuild(t *testing.T) {
 // backstop ticker -- so scheduled builds stay config-authoritative rather
 // than silently reverting to includeAutomated=false.
 func TestEmbedSchedulerIncludeAutomatedThreadsIntoBuildRequests(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbedManager{}
 	s := newEmbedScheduler(fake, 5*time.Millisecond, 20*time.Millisecond, true, nil)
 
@@ -322,6 +326,7 @@ func TestEmbedSchedulerCollisionRetryUsesPauseState(t *testing.T) {
 }
 
 func TestEmbedSchedulerBackstopTickIssuesBackstopBuild(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbedManager{}
 	// A very long debounce so only the backstop ticker can fire a build.
 	s := newEmbedScheduler(fake, time.Hour, 20*time.Millisecond, false, nil)
@@ -522,6 +527,7 @@ func TestEmbedSchedulerRepeatedBackstopFailuresReleaseIdleLease(
 }
 
 func TestEmbedSchedulerNotificationsDoNotRenewPendingRetry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fake := &fakeEmbedManager{results: []fakeTryBuildResult{{started: true, err: errors.New("embedding request rejected")}}}
 		s := newEmbedScheduler(fake, 30*time.Second, 0, false, nil)
@@ -615,6 +621,7 @@ func TestEmbedSchedulerUnapprovedLocalDownloadWaitsForNewWork(t *testing.T) {
 }
 
 func TestEmbedSchedulerLaterBackstopStartsFreshLifecycle(t *testing.T) {
+	t.Parallel()
 	buildErr := errors.New("embedding request rejected")
 	fake := &fakeEmbedManager{results: []fakeTryBuildResult{
 		{started: true, err: buildErr},
@@ -689,6 +696,7 @@ func TestEmbedSchedulerExhaustedBackstopCarriesIntoNextNotification(
 
 // A backstop that collides with another build retries with its full-reconciliation intent.
 func TestEmbedSchedulerDroppedBackstopRetriesAfterCollision(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fake := &fakeEmbedManager{
 			results: []fakeTryBuildResult{
@@ -732,6 +740,7 @@ func TestEmbedSchedulerDroppedBackstopRetriesAfterCollision(t *testing.T) {
 // very next debounced build rather than silently deferred to the next
 // backstop interval (24h in production).
 func TestEmbedSchedulerBackstopTickStartedButFailedKeepsPendingBackstop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		buildErr := errors.New("embeddings endpoint unreachable")
 		fake := &fakeEmbedManager{
@@ -774,6 +783,7 @@ func TestEmbedSchedulerBackstopTickStartedButFailedKeepsPendingBackstop(t *testi
 // regression test for the retry path: a retry that starts but fails must
 // keep the pending backstop until a later build succeeds.
 func TestEmbedSchedulerFollowUpBuildStartedButFailedKeepsPendingBackstop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		buildErr := errors.New("embeddings endpoint unreachable")
 		fake := &fakeEmbedManager{
@@ -804,6 +814,7 @@ func TestEmbedSchedulerFollowUpBuildStartedButFailedKeepsPendingBackstop(t *test
 }
 
 func TestEmbedSchedulerStopTerminatesRun(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbedManager{}
 	s := newEmbedScheduler(fake, time.Hour, 0, false, nil)
 
@@ -825,6 +836,7 @@ func TestEmbedSchedulerStopTerminatesRun(t *testing.T) {
 }
 
 func TestEmbedSchedulerNotifyNeverBlocksWithoutAReader(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbedManager{}
 	s := newEmbedScheduler(fake, time.Hour, 0, false, nil)
 
@@ -863,6 +875,7 @@ func (e *recordingEmitter) count() int {
 }
 
 func TestEmbeddingSyncEmitterForwardsThenNotifiesBothStores(t *testing.T) {
+	t.Parallel()
 	primary := &recordingEmitter{}
 	var notifications []bool
 	wrapEmbeddingSyncEmitter(primary, func(recall bool) {
@@ -2197,6 +2210,7 @@ func TestSetupVectorServingAcquiresAndReleasesWriteLock(t *testing.T) {
 }
 
 func TestSetupVectorServingDisabled(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
@@ -2210,6 +2224,7 @@ func TestSetupVectorServingDisabled(t *testing.T) {
 // --- installDirectVectorSearcher (direct, non-daemon CLI path) ---
 
 func TestInstallDirectVectorSearcherNoOpWhenVectorDisabled(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 
@@ -2220,6 +2235,7 @@ func TestInstallDirectVectorSearcherNoOpWhenVectorDisabled(t *testing.T) {
 }
 
 func TestInstallDirectVectorSearcherNoOpWhenVectorsDBMissing(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 
@@ -2256,6 +2272,7 @@ func TestInstallDirectVectorSearcherWiresSearcherWhenVectorsDBExists(t *testing.
 // error, leaving non-semantic reads unaffected and semantic search falling
 // back to the standard unavailable error.
 func TestInstallDirectVectorSearcherDegradesOnCorruptVectorsDB(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	cfg := vectorTestConfig(dataDir)

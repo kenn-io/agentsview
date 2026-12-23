@@ -396,6 +396,7 @@ func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
 // takes from session.json, and nothing else in session.json. A session
 // source is unaffected by its subagents.
 func TestKiroProviderSubagentFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root, testjsonl.KiroUserJSON("", "parent prompt"))
 	sidecar := filepath.Join(filepath.Dir(transcript), "session.json")
@@ -442,6 +443,7 @@ func TestKiroProviderSubagentFingerprint(t *testing.T) {
 // arbitrated like a session: an event on any copy refreshes the preferred
 // one, which here is in the first root.
 func TestKiroProviderSubagentChangedPathPrefersConfiguredRootOrder(t *testing.T) {
+	t.Parallel()
 	preferred, other := t.TempDir(), t.TempDir()
 	var copies []string
 	for _, root := range []string{preferred, other} {
@@ -464,6 +466,7 @@ func TestKiroProviderSubagentChangedPathPrefersConfiguredRootOrder(t *testing.T)
 // A subagent takes its working directory from its session's session.json,
 // so an event on that file refreshes the session and its subagents.
 func TestKiroProviderSessionMetadataEventRefreshesSubagents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root, testjsonl.KiroUserJSON("", "parent prompt"))
 	child := writeKiroTestSubExecution(t, transcript, kiroTestChildA, testjsonl.KiroAssistantJSON("", "child"))

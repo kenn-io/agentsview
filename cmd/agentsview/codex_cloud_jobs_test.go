@@ -87,6 +87,7 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 // sync run is active queue one more run, and a trigger already queued is
 // not an error.
 func TestCodexCloudTriggerCoalesces(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	release := make(chan struct{})

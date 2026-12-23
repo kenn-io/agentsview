@@ -199,6 +199,7 @@ func TestExportSessionsAllJSONEmitsOneDocument(t *testing.T) {
 }
 
 func TestExportSessionsAllVersion8(t *testing.T) {
+	t.Parallel()
 	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--schema-version", "8")
 	require.ErrorContains(t, err, "--all cannot be combined with --schema-version 8")
 	assert.Empty(t, stdout)
@@ -281,6 +282,7 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 }
 
 func TestBuildExportSessionsOutputMarksCrossPageProjectConflictAmbiguous(t *testing.T) {
+	t.Parallel()
 	const projectKey = "pl1:sha256:project"
 	page := func(identityKey string) db.SessionExportResult {
 		return db.SessionExportResult{Projects: map[string]export.ProjectMapEntry{
@@ -341,6 +343,7 @@ func TestMergeExportSessionsPricingTreatsOnlyComputedNoModelPagesAsNeutral(
 }
 
 func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T) {
+	t.Parallel()
 	base := &export.PricingBlock{
 		CostSource: export.CostSourceComputed,
 		Models: map[string]export.ModelPricingProvenance{
@@ -388,6 +391,7 @@ func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T
 }
 
 func TestMergeExportSessionsModelRateSumsPricingApplications(t *testing.T) {
+	t.Parallel()
 	base := export.EffectiveModelRate{
 		Bands: []export.PricingBand{{AboveInputTokens: 200_000}},
 		Application: export.PricingApplication{
@@ -1290,6 +1294,7 @@ func TestExportSessionsWaitReadyDoesNotStartDaemon(t *testing.T) {
 }
 
 func TestExportDaemonHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_EXPORT_HELPER") != "1" {
 		return
 	}
@@ -1823,6 +1828,7 @@ func TestExportLocalityCLI(t *testing.T) {
 }
 
 func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
+	t.Parallel()
 	const count = 12
 	rows := make([]db.SessionSummaryRow, count)
 	for i := range rows {
