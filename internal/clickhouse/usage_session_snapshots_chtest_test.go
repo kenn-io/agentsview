@@ -78,7 +78,7 @@ func TestUsageSessionSnapshotPublication(t *testing.T) {
 	require.NoError(t, local.SoftDeleteSession(ctx, fixtureAlphaID))
 	deleted, err := local.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, deleted)
+	require.EqualValues(t, 2, deleted, "the session and its subagent")
 	result, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.Errors)

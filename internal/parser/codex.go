@@ -1861,6 +1861,30 @@ func forEachPatchHeader(lines []string, visit func(index int, section bool, file
 	}
 }
 
+// PatchSection returns the sections of a patch that name path.
+func PatchSection(patch, path string) string {
+	var sections []string
+	var section []string
+	flush := func() {
+		if len(section) == 0 {
+			return
+		}
+		text := strings.Join(section, "\n")
+		if slices.Contains(extractPatchedFiles(text), path) {
+			sections = append(sections, text)
+		}
+	}
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
+			flush()
+			section = nil
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(sections, "\n")
+}
+
 func summarizePatchedFiles(files []string) string {
 	switch len(files) {
 	case 0:

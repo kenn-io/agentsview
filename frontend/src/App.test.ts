@@ -182,6 +182,30 @@ it("reveals the final ordinal for msg=last from a newest window with a saved fil
   expect(ui.linkedMessage).toEqual({ sessionId: "s1", ordinal: 5499 });
 });
 
+it("keeps a jump into another session until that session loads", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("previous");
+  sessions.activeSessionId = "previous";
+  messages.sessionId = "previous";
+  messages.messages = [msg({ session_id: "previous", ordinal: 1 })];
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  router.navigateToSession("s1");
+  ui.scrollToOrdinal(1, "s1");
+  await flushEffects();
+  expect(ui.pendingScrollOrdinal).toBe(1);
+
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.messages = [msg({ session_id: "s1", ordinal: 1 })];
+  await vi.waitFor(() => expect(ui.pendingScrollOrdinal).toBeNull());
+  expect(ui.selectedOrdinal).toBe(1);
+});
+
 it("cancels a pending last-message link when its URL parameter disappears", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();
@@ -293,6 +317,36 @@ afterEach(() => {
   sync.serverVersion = null;
   settings.saveError = null;
   dismissFlash();
+});
+
+it("keeps labeled sessions before the dashboard's first day for a date_to link", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  window.history.replaceState(null, "", "/sessions?label=bug&date_to=2026-12-10");
+  router.params = { label: "bug", date_to: "2026-12-10" };
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  sync.stats = {
+    session_count: 1,
+    message_count: 5,
+    project_count: 1,
+    machine_count: 1,
+    earliest_session: "2026-12-05T12:00:00Z",
+  };
+  await flushEffects();
+  sync.stats = null;
+  expect(sessions.filters.dateFrom).toBe("");
+  expect(sessions.filters.dateTo).toBe("2026-12-10");
+});
+
+it("loads startup stats with one-shot and automated sessions when both are included", async () => {
+  stubAppDependencies();
+  router.route = "settings";
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(sync.loadStats).toHaveBeenCalledWith({ include_one_shot: true, include_automated: true });
 });
 
 it("shows settings save errors through the app shell", async () => {

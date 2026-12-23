@@ -398,8 +398,11 @@ func TestClickHouseGetActivityReportSubagentFallsBackToParentTitle(t *testing.T)
 			Session: sess, Messages: msgs, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true,
 		}})
 		require.NoError(t, err)
+		if sess.ID == midDeleted.ID {
+			// Its own subagent syncs later, so it stays out of Trash.
+			require.NoError(t, local.SoftDeleteSession(ctx, midDeleted.ID))
+		}
 	}
-	require.NoError(t, local.SoftDeleteSession(ctx, midDeleted.ID))
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 

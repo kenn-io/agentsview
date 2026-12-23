@@ -1,9 +1,0 @@
-{
-  "version": 242,
-  "digest": "a51826b9d669a15d2cb44d047e7ed25c25c9d5b442e59f51ae9c3e2cd7a4b068",
-  "providers": {
-    "opencode": {
-      "opencode-tools.db#ses_1": "ae71d76c54f3fafb2d8bd08a64609b13140b87403121313f623995b17839750d"
-    }
-  }
-}
