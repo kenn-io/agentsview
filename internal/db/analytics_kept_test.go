@@ -19,6 +19,7 @@ import (
 )
 
 func TestAnalyticsKeptPreservesMalformedToolName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
 	message := asstMsgAt("session", 0, "read", "2024-06-01T09:00:00Z")
@@ -34,6 +35,7 @@ func TestAnalyticsKeptPreservesMalformedToolName(t *testing.T) {
 }
 
 func TestAnalyticsKeptAppendUsesTranscriptRevision(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -49,6 +51,7 @@ func TestAnalyticsKeptAppendUsesTranscriptRevision(t *testing.T) {
 }
 
 func TestAnalyticsKeptTracksWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project", func(s *Session) {
@@ -69,6 +72,7 @@ func TestAnalyticsKeptTracksWrites(t *testing.T) {
 }
 
 func TestAnalyticsKeptContentLengthReplacement(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project", func(s *Session) {
@@ -93,6 +97,7 @@ func TestAnalyticsKeptContentLengthReplacement(t *testing.T) {
 }
 
 func TestAnalyticsKeptToolFactsAfterDialogueRepair(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -161,6 +166,7 @@ func TestAnalyticsKeptSelectionAndArchiveIdentity(t *testing.T) {
 }
 
 func TestAnalyticsKeptReadOnlyBypass(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -184,6 +190,7 @@ func TestAnalyticsKeptReadOnlyBypass(t *testing.T) {
 }
 
 func TestAnalyticsKeptTriggerUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -207,6 +214,7 @@ func TestAnalyticsKeptTriggerUpgrade(t *testing.T) {
 }
 
 func TestAnalyticsKeptTerminationClock(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
@@ -230,6 +238,7 @@ func TestAnalyticsKeptTerminationClock(t *testing.T) {
 }
 
 func TestTrendsKeptTracksContentAndSelection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project", func(s *Session) { s.StartedAt = new("2024-06-01T00:30:00Z"); s.MessageCount = 1 })

@@ -114,6 +114,7 @@ func assertToolResultEvents(
 }
 
 func TestParseCodexSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/standard_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
@@ -125,6 +126,7 @@ func TestParseCodexSession_Basic(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
+	t.Parallel()
 	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit","commit_hash":"1188b85c","repository_url":"git@github.com:alice/my-api.git"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
 `
@@ -135,6 +137,7 @@ func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
+	t.Parallel()
 	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
 {"payload":{"cwd":"/Users/alice/scratch","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
@@ -169,6 +172,7 @@ func TestParseCodexSession_RecordedRepository(t *testing.T) {
 }
 
 func TestParseCodexSession_GuardianReviewIssue1644(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/guardian_review_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "guardian_review_session.jsonl", content, false)
 
@@ -182,6 +186,7 @@ func TestParseCodexSession_GuardianReviewIssue1644(t *testing.T) {
 }
 
 func TestParseCodexSession_TracksMalformedMiddleRecord(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/standard_session.jsonl")
 	lineEnd := strings.IndexByte(content, '\n')
 	require.Positive(t, lineEnd)
@@ -305,6 +310,7 @@ func TestParseCodexSession_SubagentLineage(t *testing.T) {
 }
 
 func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
+	t.Parallel()
 	const childID = "01900000-0000-7000-8000-000000000002"
 	activity := testjsonl.CodexSubagentActivityJSON(
 		"started", "call_spawn", childID,
@@ -341,6 +347,7 @@ func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
 }
 
 func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
+	t.Parallel()
 	const (
 		initialTask = "Inspect the parser and report the root cause."
 		followUp    = "Also identify the safest regression test."
@@ -385,6 +392,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 }
 
 func TestParseCodexSession_EncryptedAgentMessageUsesTaskName(t *testing.T) {
+	t.Parallel()
 	const encrypted = "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
@@ -443,6 +451,7 @@ func TestParseCodexSession_ExplicitBlankSubagentTitleSuppressesFallback(
 }
 
 func TestParseCodexSession_FernetPrefixPlaintextRemainsVisible(t *testing.T) {
+	t.Parallel()
 	const prompt = "gAAAAA is only a prefix here, not an encrypted token."
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
@@ -465,6 +474,7 @@ func TestParseCodexSession_FernetPrefixPlaintextRemainsVisible(t *testing.T) {
 }
 
 func TestParseCodexSession_UsesThreadNameFromSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -488,6 +498,7 @@ func TestParseCodexSession_UsesThreadNameFromSessionIndex(t *testing.T) {
 }
 
 func TestParseCodexSession_LeavesSessionNameEmptyWithoutThreadName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -510,6 +521,7 @@ func TestParseCodexSession_LeavesSessionNameEmptyWithoutThreadName(t *testing.T)
 }
 
 func TestParseCodexSessionIndexTitlesPreservesExplicitBlankTitle(t *testing.T) {
+	t.Parallel()
 	titles, err := ParseCodexSessionIndexTitles(strings.NewReader(
 		`{"id":"clear-me","thread_name":"   "}` + "\n" +
 			`{"id":"missing-field"}` + "\n",
@@ -524,6 +536,7 @@ func TestParseCodexSessionIndexTitlesPreservesExplicitBlankTitle(t *testing.T) {
 }
 
 func TestParseCodexSession_UsesThreadNameFromArchivedSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -543,6 +556,7 @@ func TestParseCodexSession_UsesThreadNameFromArchivedSessions(t *testing.T) {
 }
 
 func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -572,6 +586,7 @@ func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
 }
 
 func TestEvictCodexSessionIndexCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "session_index.jsonl")
 	index := `{"id":"abc-123","thread_name":"Cached title","updated_at":"2026-06-11T17:34:20Z"}` + "\n"
@@ -603,6 +618,7 @@ func TestEvictCodexSessionIndexCache(t *testing.T) {
 }
 
 func TestParseCodexSession_PreservesAssistantBlockquotes(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/blockquotes_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
@@ -655,6 +671,7 @@ func TestParseCodexSession_ExecOriginator(t *testing.T) {
 }
 
 func TestParseCodexSession_RoborevThreadSource(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		fmt.Sprintf(
 			`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":"/tmp","originator":"codex_exec","source":"exec","thread_source":"roborev"}}`,
@@ -723,6 +740,7 @@ func TestCodexBuilderCanUseLexicalProjectDiscovery(t *testing.T) {
 }
 
 func TestCodexInsertMessage_PreservesChronologyOnSameOrdinal(t *testing.T) {
+	t.Parallel()
 	s := NewCodexCollectingSink(0)
 	s.messages = []ParsedMessage{{
 		Ordinal:   2,
@@ -3019,6 +3037,7 @@ func TestParseCodexSession_TerminationStatus(t *testing.T) {
 }
 
 func TestCodexCursorWarmColdParity(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"cursor-parity", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -3083,6 +3102,7 @@ func TestCodexCursorWarmColdParity(t *testing.T) {
 }
 
 func TestCodexPromptReplayDigestParity(t *testing.T) {
+	t.Parallel()
 	const prompt = "Implement the bounded continuation cursor"
 	initialEnvelope := "<recommended_plugins>\nplugin list\n</recommended_plugins>\n" +
 		"<environment_context>\n<cwd>/workspace/project-a</cwd>\n</environment_context>\n" +
@@ -4065,6 +4085,7 @@ func TestSeedCodexIncrementalState_Model(t *testing.T) {
 }
 
 func TestSeedCodexIncrementalStatePropagatesReaderError(t *testing.T) {
+	t.Parallel()
 	wantErr := errors.New("prefix read failed")
 
 	_, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex,
@@ -4110,6 +4131,7 @@ func TestParseCodexSession_OrphanToolResultsAreNotPrompts(t *testing.T) {
 // was killed during shutdown gets UserMessageCount=2 and falls
 // through the IsAutomatedSession single-turn gate.
 func TestParseCodexSession_TurnAbortedNotCountedAsUser(t *testing.T) {
+	t.Parallel()
 	turnAborted := "<turn_aborted>\nThe user interrupted the previous turn on purpose. " +
 		"Any running unified exec processes may still be running in the background. " +
 		"If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"
@@ -4130,6 +4152,7 @@ func TestParseCodexSession_TurnAbortedNotCountedAsUser(t *testing.T) {
 }
 
 func TestCodexDuplicateCallIDsAttachOutputsToLatestCall(t *testing.T) {
+	t.Parallel()
 	const callID = "reused-call"
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -4161,6 +4184,7 @@ func TestCodexDuplicateCallIDsAttachOutputsToLatestCall(t *testing.T) {
 }
 
 func TestParseCodexSession_ArrayOutputKeepsRawJSON(t *testing.T) {
+	t.Parallel()
 	const output = `[{"type":"text","text":"Result"},{"type":"output_text","text":" text"}]`
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("array-output", "/workspace/project", "codex-tui", tsEarly),
@@ -4239,6 +4263,7 @@ func TestCodexServiceTierMessages(t *testing.T) {
 // so the seed must emit that row at the same ordinal as the full parse, or a
 // tool result in the tail targets the wrong message.
 func TestCodexUsageOnlyRowKeepsResumeOrdinals(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"usage-only-seed", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -4311,6 +4336,7 @@ func TestCodexUsageOnlyRowKeepsResumeOrdinals(t *testing.T) {
 // reasoning row and becomes a hidden row, so the pending call sits at ordinal
 // 4. Attaching that call to the reasoning row would put it at ordinal 3.
 func TestCodexUsageOnlyRowAfterReasoningKeepsResumeOrdinals(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"usage-only-reasoning-seed", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -4570,6 +4596,7 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 }
 
 func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("patch-usage", "/workspace", "codex-tui", tsEarly),
 		testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1),

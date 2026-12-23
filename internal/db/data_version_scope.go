@@ -154,7 +154,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	},
 	249: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentGemini, parser.AgentQwen, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 	250: {parser.AgentWorkBuddy},
-	251: {}, // older builds cannot maintain inherited project assignments
+	251: {parser.AgentReasonix},
+	252: {}, // older builds cannot maintain inherited project assignments
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

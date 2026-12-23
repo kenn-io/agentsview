@@ -43,6 +43,7 @@ func TestProjectRootMemoRepeatedCwdCost(t *testing.T) {
 }
 
 func TestProjectRootMemoAncestorScanKeepsCwdAssociation(t *testing.T) {
+	t.Parallel()
 	container, knownCwd, _ := projectRootMemoFixture(t)
 	otherCwd := filepath.Join(container, "unrelated-child")
 	ctx := WithProjectRootMemo(t.Context())
@@ -117,6 +118,7 @@ func TestProjectRootMemoConcurrentFill(t *testing.T) {
 }
 
 func TestProjectRootMemoAbsentContextValue(t *testing.T) {
+	t.Parallel()
 	cwd := filepath.Join(t.TempDir(), "missing-project", "src")
 	assert.Equal(t, "src", ExtractProjectFromCwd(cwd))
 	assert.Equal(t, "src",
@@ -167,6 +169,7 @@ func TestProjectRootMemoPolicyGates(t *testing.T) {
 }
 
 func TestProjectRootMemoStandaloneRefreshes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	container := filepath.Join(root, "container")
 	cwd := filepath.Join(container, "deleted-child", "src")

@@ -356,12 +356,14 @@ func TestRawSyncServerStatusConfig(t *testing.T) {
 }
 
 func TestValidateRawSyncConnection(t *testing.T) {
+	t.Parallel()
 	require.NoError(t, validateRawSyncConnection(
 		"http://[::ffff:127.0.0.1]:8080", "device-a", "credential", true,
 	))
 }
 
 func TestRawSyncServerStatusHelp(t *testing.T) {
+	t.Parallel()
 	help, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--help")
 	require.NoError(t, err)
 	for _, want := range []string{
@@ -374,6 +376,7 @@ func TestRawSyncServerStatusHelp(t *testing.T) {
 }
 
 func TestWriteRawSyncStatusWriterError(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("writer failed")
 	writer := failingRawSyncWriter{err: sentinel}
 	err := writeRawSyncStatus(&writer, rawsync.Status{})

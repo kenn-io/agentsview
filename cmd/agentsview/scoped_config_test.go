@@ -31,6 +31,7 @@ import (
 // Run the CLI in a child so serve's fatal startup errors and real stderr are
 // observable without starting a daemon in the test runner.
 func TestScopedConfigProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_TEST_SCOPED_CONFIG") != "1" {
 		return
 	}

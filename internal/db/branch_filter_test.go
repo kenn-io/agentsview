@@ -54,6 +54,7 @@ func seedBranchUsageFixture(t *testing.T, d *DB) {
 }
 
 func TestSanitizeDailyUsageProjectLabelsKeepsBranchIdentity(t *testing.T) {
+	t.Parallel()
 	first := "/Users/example/one/private/repo"
 	second := "/Users/example/two/private/repo"
 	result := DailyUsageResult{Daily: []DailyUsageEntry{{
@@ -78,6 +79,7 @@ func TestSanitizeDailyUsageProjectLabelsKeepsBranchIdentity(t *testing.T) {
 }
 
 func TestGetDailyUsageBranchBreakdowns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedBranchUsageFixture(t, d)
@@ -115,6 +117,7 @@ func TestGetDailyUsageBranchBreakdowns(t *testing.T) {
 }
 
 func TestGetDailyUsageGitBranchFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedBranchUsageFixture(t, d)
@@ -137,6 +140,7 @@ func TestGetDailyUsageGitBranchFilter(t *testing.T) {
 // selection have no overlap, so the disjoint filters must yield an
 // empty result rather than an error or unfiltered totals.
 func TestGetDailyUsageMalformedGitBranchTokenFailsClosed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedBranchUsageFixture(t, d)
@@ -230,6 +234,7 @@ func TestIntersectBranchFilterTokens(t *testing.T) {
 }
 
 func TestBranchFilterToken(t *testing.T) {
+	t.Parallel()
 	tok, err := BranchFilterToken("proj", "")
 	require.NoError(t, err)
 	assert.Empty(t, tok, "empty branch means no filter")
@@ -243,6 +248,7 @@ func TestBranchFilterToken(t *testing.T) {
 }
 
 func TestSearchBranchNames(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "alpha", func(s *Session) {
@@ -320,6 +326,7 @@ func TestSearchBranchNames(t *testing.T) {
 }
 
 func TestSearchBranchNamesProjectsSearchAndLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seed := func(id, project, branch, endedAt string) {
 		insertSession(t, d, id, project, func(s *Session) {
@@ -370,12 +377,14 @@ func TestSearchBranchNamesProjectsSearchAndLimit(t *testing.T) {
 }
 
 func TestNormalizeBranchQueryDefaultsAndCapsLimit(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, 100, NormalizeBranchQuery(BranchQuery{}).Limit)
 	assert.Equal(t, 100, NormalizeBranchQuery(BranchQuery{Limit: 101}).Limit)
 	assert.Equal(t, 1, NormalizeBranchQuery(BranchQuery{Limit: 1}).Limit)
 }
 
 func TestSessionFilterGitBranchComposite(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "alpha-main", "alpha", func(s *Session) {
@@ -420,6 +429,7 @@ func TestSessionFilterGitBranchComposite(t *testing.T) {
 // left-deep, one level per branch. The predicate must nest as a balanced
 // tree so a long branch list stays within the cap.
 func TestBranchPairPredicateNestsAsBalancedTree(t *testing.T) {
+	t.Parallel()
 	tokens := make([]BranchInfo, 0, 8)
 	for i := range 8 {
 		tokens = append(tokens, branchInfoForTest("proj-a", "branch-"+strconv.Itoa(i)))

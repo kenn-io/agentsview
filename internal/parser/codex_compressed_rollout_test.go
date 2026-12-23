@@ -56,6 +56,7 @@ func codexDayDir(root string) string {
 }
 
 func TestCodexFilenameHelpersAcceptCompressedRollouts(t *testing.T) {
+	t.Parallel()
 	plain := compressedDayPrefix + compressedThreadA + ".jsonl"
 	compressed := plain + ".zst"
 	page := compressedDayPrefix + compressedThreadC + "_" + compressedPageOfC + ".jsonl.zst"
@@ -84,6 +85,7 @@ func TestCodexFilenameHelpersAcceptCompressedRollouts(t *testing.T) {
 // and three compressed rollouts, one of them an undo page, yields four
 // sources with the keys the plain names would have had.
 func TestCodexDiscoverIncludesCompressedRollouts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := codexDayDir(root)
 	writeFileIn(t, day, compressedDayPrefix+compressedThreadA+".jsonl",
@@ -121,6 +123,7 @@ func TestCodexDiscoverIncludesCompressedRollouts(t *testing.T) {
 // plain file is the source, because Codex appends to it; once it is gone the
 // session's source moves to the compressed file.
 func TestCodexPlainRolloutWinsOverCompressedSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := codexDayDir(root)
 	content := codexRolloutContent(compressedThreadA, "both forms")
@@ -162,6 +165,7 @@ func TestCodexPlainRolloutWinsOverCompressedSibling(t *testing.T) {
 // the same session and messages as the plain file, records the compressed
 // file's own size, and never earns a resumable checkpoint.
 func TestCodexParseCompressedRolloutMatchesPlain(t *testing.T) {
+	t.Parallel()
 	plainRoot := t.TempDir()
 	compressedRoot := t.TempDir()
 	content := codexRolloutContent(compressedThreadA, "same bytes")
@@ -229,6 +233,7 @@ func TestCodexParseCompressedRolloutMatchesPlain(t *testing.T) {
 }
 
 func TestCodexS3PreferredFilesKeepsPlainOverCompressed(t *testing.T) {
+	t.Parallel()
 	plain := "s3://bucket/host/raw/codex/sessions/2026/06/11/" + compressedDayPrefix + compressedThreadA + ".jsonl"
 	archived := "s3://bucket/host/raw/codex/archived_sessions/" + compressedDayPrefix + compressedThreadA + ".jsonl"
 	files := []DiscoveredFile{
@@ -251,6 +256,7 @@ func TestCodexS3PreferredFilesKeepsPlainOverCompressed(t *testing.T) {
 }
 
 func TestCodexIncrementalParseRefusesCompressedRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := codexRolloutContent(compressedThreadA, "no offsets")
 	compressed := writeFileIn(t, codexDayDir(root),
@@ -277,6 +283,7 @@ func TestCodexIncrementalParseRefusesCompressedRollout(t *testing.T) {
 }
 
 func TestCodexParseTruncatedCompressedRolloutFails(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := codexRolloutContent(compressedThreadA, "cut short")
 	whole := zstdCompress(t, []byte(content))
@@ -295,6 +302,7 @@ func TestCodexParseTruncatedCompressedRolloutFails(t *testing.T) {
 }
 
 func TestCodexExecCheckReadsCompressedRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(compressedThreadA, "/home/user/code/api", "codex_exec", tsEarly),
@@ -309,6 +317,7 @@ func TestCodexExecCheckReadsCompressedRollout(t *testing.T) {
 // compressed still names its parent, so raw capture carries the parent's
 // rollout and the replayed parent turns can be recognised.
 func TestCodexCompressedForkChildFindsItsReplayParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := codexDayDir(root)
 	parent := writeFileIn(t, day, compressedDayPrefix+compressedThreadA+".jsonl.zst",
@@ -339,6 +348,7 @@ func TestCodexCompressedForkChildFindsItsReplayParent(t *testing.T) {
 // expansion must never offer the compressed copy of a rollout whose plain
 // file still exists, whatever their modification times.
 func TestCodexAllSourcePathsHideCompressedBesidePlain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := codexDayDir(root)
 	content := codexRolloutContent(compressedThreadA, "both forms")
@@ -356,6 +366,7 @@ func TestCodexAllSourcePathsHideCompressedBesidePlain(t *testing.T) {
 }
 
 func TestCodexCompressedSiblingHidden(t *testing.T) {
+	t.Parallel()
 	plain := compressedDayPrefix + compressedThreadA + ".jsonl"
 	listed := map[string]struct{}{plain: {}, plain + ".zst": {}}
 	assert.True(t, codexCompressedSiblingHidden(plain+".zst", listed),
@@ -437,6 +448,7 @@ func BenchmarkCodexKnownRolloutLookup(b *testing.B) {
 }
 
 func TestCodexCompressedChangedPathFindsDatedPlainByFilename(t *testing.T) {
+	t.Parallel()
 	flat, live := t.TempDir(), t.TempDir()
 	name := compressedDayPrefix + compressedThreadA + ".jsonl"
 	content := []byte(codexRolloutContent(compressedThreadA, "same rollout"))
@@ -453,6 +465,7 @@ func TestCodexCompressedChangedPathFindsDatedPlainByFilename(t *testing.T) {
 }
 
 func TestCodexPlainPathAfterCompression(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	name := compressedDayPrefix + compressedThreadA + ".jsonl"
 	content := codexRolloutContent(compressedThreadA, "rollover")

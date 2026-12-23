@@ -14,6 +14,7 @@ import (
 )
 
 func TestBranchPushLinksDisabled(t *testing.T) {
+	t.Parallel()
 	assert.Nil(t, branchPushLinksJob(config.Config{}, nil, nil))
 	assert.Nil(t, branchPushLinksJob(config.Config{ResolvePushLinks: true, NoSync: true}, nil, nil))
 }

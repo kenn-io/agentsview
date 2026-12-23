@@ -68,6 +68,7 @@ func parkedFactory(factory parser.ProviderFactory, started chan string, first, l
 }
 
 func TestHandoffPreservesPassAnomalies(t *testing.T) {
+	t.Parallel()
 	var engine Engine
 	engine.syncMu.Lock()
 	engine.anomalies.recordMalformedLines("claude", "outer", 2)
@@ -94,6 +95,7 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 }
 
 func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write := func(parent, stamp, message string) string {
 		path := filepath.Join(root, "project", parent, "subagents", "agent-worker.jsonl")
@@ -132,6 +134,7 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 }
 
 func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	dbPath := filepath.Join(root, "workspaceStorage", "workspace", "state.vscdb")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -227,6 +230,7 @@ func liveSyncDuringSyncAll(t *testing.T) {
 }
 
 func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	root := t.TempDir()
 	otherRoot := t.TempDir()
@@ -282,6 +286,7 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 }
 
 func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
+	t.Parallel()
 	preferred, older := t.TempDir(), t.TempDir()
 	openSource := func(root string) (*sql.DB, string) {
 		path := filepath.Join(root, "data.sqlite3")
@@ -419,6 +424,7 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 }
 
 func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
@@ -460,6 +466,7 @@ func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 }
 
 func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	root := t.TempDir()
 	for _, id := range []string{"secondary", "flushed"} {
@@ -517,6 +524,7 @@ func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
 }
 
 func TestFlushDrainReportsFailure(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
@@ -538,6 +546,7 @@ func TestFlushDrainReportsFailure(t *testing.T) {
 }
 
 func TestFlushDrainRetriesFailedPath(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	root := t.TempDir()
 	for _, id := range []string{"secondary", "flushed"} {
@@ -666,6 +675,7 @@ func (p turnTestPass) handOffOnce(t *testing.T) {
 }
 
 func TestPassKeepsItsTurnAfterLiveHandoff(t *testing.T) {
+	t.Parallel()
 	p := startTurnTestPass(t, time.Hour)
 	p.handOffOnce(t)
 	next := lockLiveOnce(p.engine)
@@ -685,6 +695,7 @@ func TestPassKeepsItsTurnAfterLiveHandoff(t *testing.T) {
 }
 
 func TestPassHandsOffWhenItsTurnEnds(t *testing.T) {
+	t.Parallel()
 	p := startTurnTestPass(t, time.Second)
 	p.handOffOnce(t)
 	// No result arrives, so only the end of the turn can wake the pass.
@@ -739,6 +750,7 @@ func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
 }
 
 func TestPassHandsOffAfterItsTurnWhenArrivalWasConsumed(t *testing.T) {
+	t.Parallel()
 	p := startTurnTestPass(t, time.Second)
 	holding, release := make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })

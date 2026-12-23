@@ -16,6 +16,7 @@ import (
 )
 
 func TestWindsurfProviderDiscoversAndParsesWorkspaceSQLiteChat(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"windsurf-session-1",
 		"How do I add support?",
@@ -60,6 +61,7 @@ func TestWindsurfProviderDiscoversAndParsesWorkspaceSQLiteChat(t *testing.T) {
 }
 
 func TestWindsurfProviderStreamingDiscoveryKeepsFirstDuplicateSession(t *testing.T) {
+	t.Parallel()
 	firstPayload := windsurfVSCodeSessionJSON(
 		"duplicate-session",
 		"Question from the first key",
@@ -113,6 +115,7 @@ func TestWindsurfProviderStreamingDiscoveryKeepsFirstDuplicateSession(t *testing
 }
 
 func TestWindsurfProviderRehydratesExactVirtualSourceWithoutContainerFanout(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"windsurf-exact", "Exact?", "Exact.",
 	))
@@ -137,6 +140,7 @@ func TestWindsurfProviderRehydratesExactVirtualSourceWithoutContainerFanout(t *t
 }
 
 func TestWindsurfProviderFingerprintHashIsContentBased(t *testing.T) {
+	t.Parallel()
 	payload := windsurfVSCodeSessionJSON(
 		"windsurf-session-hash",
 		"Hash this",
@@ -163,6 +167,7 @@ func TestWindsurfProviderFingerprintHashIsContentBased(t *testing.T) {
 }
 
 func TestWindsurfProviderFingerprintIgnoresSHM(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"windsurf-session-shm",
 		"Ignore SHM",
@@ -191,6 +196,7 @@ func TestWindsurfProviderFingerprintIgnoresSHM(t *testing.T) {
 }
 
 func TestWindsurfProviderParsesTabContainerChatData(t *testing.T) {
+	t.Parallel()
 	root, _ := windsurfProviderFixture(t, `{
 		"tabs": [{
 			"tabId": "tab-session",
@@ -220,6 +226,7 @@ func TestWindsurfProviderParsesTabContainerChatData(t *testing.T) {
 }
 
 func TestWindsurfProviderMalformedChatDataReturnsError(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, `{"tabs":`)
 	provider := newTestWindsurfProvider(root)
 
@@ -235,6 +242,7 @@ func TestWindsurfProviderMalformedChatDataReturnsError(t *testing.T) {
 }
 
 func TestWindsurfProviderParsesNumericTabBubbleTypes(t *testing.T) {
+	t.Parallel()
 	root, _ := windsurfProviderFixture(t, `{
 		"tabs": [{
 			"tabId": "numeric-tab-session",
@@ -265,6 +273,7 @@ func TestWindsurfProviderParsesNumericTabBubbleTypes(t *testing.T) {
 }
 
 func TestWindsurfProviderFallbackSessionIDUsesWorkspaceIdentity(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	dbA := filepath.Join(root, "workspaceStorage", "workspace-a", "state.vscdb")
 	dbB := filepath.Join(root, "workspaceStorage", "workspace-b", "state.vscdb")
@@ -307,6 +316,7 @@ func TestWindsurfProviderFallbackSessionIDUsesWorkspaceIdentity(t *testing.T) {
 }
 
 func TestWindsurfProviderFindSourceAndChangedPath(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"windsurf-session-lookup",
 		"Find me",
@@ -359,6 +369,7 @@ func TestWindsurfProviderFindSourceAndChangedPath(t *testing.T) {
 }
 
 func TestWindsurfProviderDeletedDBChangedPathPreservesStoredArchive(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"deleted-session",
 		"Question before delete",
@@ -397,6 +408,7 @@ func TestWindsurfProviderDeletedDBChangedPathPreservesStoredArchive(t *testing.T
 }
 
 func TestSplitWindsurfVirtualPathRequiresStateDB(t *testing.T) {
+	t.Parallel()
 	dbPath, sessionID, ok := SplitWindsurfVirtualPath(
 		filepath.Join("profile", "workspaceStorage", "hash", "state.vscdb") + "#session",
 	)
@@ -411,6 +423,7 @@ func TestSplitWindsurfVirtualPathRequiresStateDB(t *testing.T) {
 }
 
 func TestWindsurfProviderWatchPlan(t *testing.T) {
+	t.Parallel()
 	provider := newTestWindsurfProvider(filepath.Join(t.TempDir(), "Windsurf", "User"))
 
 	plan, err := provider.WatchPlan(t.Context())
@@ -427,6 +440,7 @@ func TestWindsurfProviderWatchPlan(t *testing.T) {
 }
 
 func TestWindsurfProviderAcceptsWorkspaceStorageRoot(t *testing.T) {
+	t.Parallel()
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"workspace-root-session",
 		"Root question",
@@ -446,6 +460,7 @@ func TestWindsurfProviderAcceptsWorkspaceStorageRoot(t *testing.T) {
 }
 
 func TestWriteWindsurfSessionJSONScopesVirtualSource(t *testing.T) {
+	t.Parallel()
 	_, dbPath := windsurfProviderFixture(t, `{
 		"tabs": [
 			{"tabId": "export-a", "bubbles": [{"type": "user", "text": "A only"}]},
@@ -463,6 +478,7 @@ func TestWriteWindsurfSessionJSONScopesVirtualSource(t *testing.T) {
 }
 
 func TestWriteSanitizedWindsurfStateDBCopiesOnlyChatKeys(t *testing.T) {
+	t.Parallel()
 	_, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"sanitized-export",
 		"Export chat",

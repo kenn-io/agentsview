@@ -18,6 +18,7 @@ import (
 // reporting Running: true and starts reporting a bounded duration, matching
 // what every other provider's live sessions already do.
 func TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 9, 8, 18, 0, 0, 0, time.UTC)
 	startedAt := "2026-09-08T14:39:23Z"
 	newestMessage := "2026-09-08T17:00:00Z"
@@ -251,6 +252,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 }
 
 func TestGetSessionTiming_LegacyPrefixAndChildPrecedence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	timingInsertSession(t, d, "prefix-child",
@@ -291,6 +293,7 @@ func TestGetSessionTiming_LegacyPrefixAndChildPrecedence(t *testing.T) {
 // gap cap against drifting apart: the velocity metric uses the seconds
 // form and the active-duration SQL uses the milliseconds form.
 func TestActiveGapCapConstantsAgree(t *testing.T) {
+	t.Parallel()
 	assert.Equal(
 		t, ActiveGapCapMs, int(ActiveGapCapSec*1000),
 		"ActiveGapCapMs must equal ActiveGapCapSec in milliseconds",

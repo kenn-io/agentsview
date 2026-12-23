@@ -16,6 +16,7 @@ import (
 )
 
 func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
@@ -66,6 +67,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 }
 
 func TestYieldedTombstoneDefersReplacementDiscovery(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	missing := filepath.Join(root, "old", "missing.jsonl")
@@ -119,6 +121,7 @@ func TestYieldedTombstoneDefersReplacementDiscovery(t *testing.T) {
 }
 
 func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := writeClaudeProjectSession(t, root, "project", "missing-session")
@@ -152,6 +155,7 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 }
 
 func TestYieldedTombstoneWithholdsMissingAggregateMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	database := openTestDB(t)

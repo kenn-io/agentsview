@@ -74,6 +74,7 @@ func writeUnreachableDaemonRuntime(t *testing.T, dir string, readOnly bool) int 
 }
 
 func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 	createTime, ok := processCreateTimeMillis(os.Getpid())
@@ -87,6 +88,7 @@ func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing
 }
 
 func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	holdExternalStartupLockForTest(t, dir)
 	host, port := testPingServer(t)
@@ -930,6 +932,7 @@ func TestAppendDaemonCompatibilityHintPicksDirection(t *testing.T) {
 }
 
 func TestShouldReplaceDaemonRuntimeReplacesMissingDaemonVersion(t *testing.T) {
+	t.Parallel()
 	rt := &DaemonRuntime{}
 
 	assert.True(t, shouldReplaceDaemonRuntime(rt, "1.1.0"))
@@ -1413,6 +1416,7 @@ func TestUrlFromDaemonRuntime_BindAllMapsToLoopback(t *testing.T) {
 }
 
 func TestDaemonOriginURLStripsPathQueryFragmentAndCredentials(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "https://viewer.example:8443",
 		daemonOriginURL("https://user:password@viewer.example:8443/viewer/?x=1#top"))
 }

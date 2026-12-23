@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorkBuddyProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "11111111-1111-4111-8111-111111111111"
 	subagentID := "agent-123"
@@ -103,6 +104,7 @@ func TestWorkBuddyProviderSourceMethods(t *testing.T) {
 }
 
 func TestWorkBuddyProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	sessionID := "11111111-1111-4111-8111-111111111111"
@@ -133,6 +135,7 @@ func TestWorkBuddyProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestWorkBuddyProviderParseMainAndSubagent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "11111111-1111-4111-8111-111111111111"
 	subagentID := "agent-123"

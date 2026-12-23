@@ -8,6 +8,7 @@ import (
 )
 
 func TestSessionTreeMarkerEncoding(t *testing.T) {
+	t.Parallel()
 	entries := []SessionTreeEntry{{ID: "parent<&>\u2028\u2029", State: &SessionTreeState{State: "resolved"}}}
 	marker, err := SessionTreeMarker(entries)
 	require.NoError(t, err)
@@ -15,6 +16,7 @@ func TestSessionTreeMarkerEncoding(t *testing.T) {
 }
 
 func TestSessionTreeMarkerMatchesSessionVersions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "parent", "project")
 	insertSession(t, d, "child", "project", func(s *Session) { s.ParentSessionID = new("parent") })

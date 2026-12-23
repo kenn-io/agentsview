@@ -215,6 +215,7 @@ func messageIDs(events []changeStreamChangesWire) []string {
 }
 
 func TestChangeStreamReplaysArchiveFromEmptyCursor(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	stream := openChangeStream(t, te, "")
 
@@ -280,6 +281,7 @@ func TestChangeStreamReplaysArchiveFromEmptyCursor(t *testing.T) {
 }
 
 func TestChangeStreamResumesAfterCursorWithoutRepeats(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	first := openChangeStream(t, te, "")
 	replay := first.changes(t, 1)[0]
@@ -338,6 +340,7 @@ func TestChangeStreamResetsForeignAndInvalidCursors(t *testing.T) {
 }
 
 func TestChangeStreamDeliversLiveChangesInOrder(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	stream := openChangeStream(t, te, "")
 	replay := stream.changes(t, 1)[0]
@@ -465,6 +468,7 @@ func TestChangeStreamResendsMessagesWhoseUsageChangesWithoutText(t *testing.T) {
 }
 
 func TestChangeStreamSendsATextAndUsageChangeOnce(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	msgs, stream, replay := seedLateUsageSession(t, te)
 	replyID := lateUsageMessageID(t, replay)
@@ -489,6 +493,7 @@ func TestChangeStreamSendsATextAndUsageChangeOnce(t *testing.T) {
 }
 
 func TestChangeStreamIgnoresRewritesThatKeepUsage(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	msgs, stream, replay := seedLateUsageSession(t, te)
 	lateUsageMessageID(t, replay)
@@ -511,6 +516,7 @@ func TestChangeStreamIgnoresRewritesThatKeepUsage(t *testing.T) {
 }
 
 func TestChangeStreamPagesLargeReplays(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	ctx := t.Context()
 	require.NoError(t, te.db.UpsertSession(ctx, db.Session{ID: "long", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -538,6 +544,7 @@ func TestChangeStreamPagesLargeReplays(t *testing.T) {
 }
 
 func TestChangeStreamQueryTokenAuth(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 	_, err := te.db.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
@@ -552,6 +559,7 @@ func TestChangeStreamQueryTokenAuth(t *testing.T) {
 }
 
 func TestChangeStreamReportsTrashedSessionsAsDeleted(t *testing.T) {
+	t.Parallel()
 	te := setupChangeStream(t)
 	stream := openChangeStream(t, te, "")
 	replay := stream.changes(t, 1)[0]
@@ -638,6 +646,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 }
 
 func TestChangeStreamWakesWithoutEventCoalescing(t *testing.T) {
+	t.Parallel()
 	// The data_changed events coalesce emits within an hour; the change
 	// stream must not wait for that window.
 	coalesced := server.NewBroadcaster(time.Hour)
@@ -674,6 +683,7 @@ func TestChangeStreamWakesWithoutEventCoalescing(t *testing.T) {
 }
 
 func TestChangeStreamShortensSyncIntervalWhileConnected(t *testing.T) {
+	t.Parallel()
 	override := &sync.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
@@ -705,6 +715,7 @@ func TestChangeStreamShortensSyncIntervalWhileConnected(t *testing.T) {
 }
 
 func TestChangeStreamNamesEachRecordsOriginMachine(t *testing.T) {
+	t.Parallel()
 	const (
 		localID  = "0123456789abcdef0123456789abcdef"
 		remoteID = "fedcba9876543210fedcba9876543210"

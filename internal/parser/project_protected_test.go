@@ -392,6 +392,7 @@ func TestGitFileTargetsProbeableVetsSubmoduleConfig(t *testing.T) {
 // the guard runs, but a gitfile target under the same namespace was never
 // autofs-vetted and must be refused so reading it cannot wake automountd.
 func TestDefaultProbeMetadataPathRefusesAutomount(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("the default guards only restrict paths on darwin")
 	}

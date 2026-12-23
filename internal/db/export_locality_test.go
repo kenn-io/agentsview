@@ -10,6 +10,7 @@ import (
 )
 
 func TestExportLocality(t *testing.T) {
+	t.Parallel()
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const foreign = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const reporting = "cccccccccccccccccccccccccccccccc"

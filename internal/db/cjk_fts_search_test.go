@@ -9,6 +9,7 @@ import (
 )
 
 func TestCJKFTSRenderedTranscript(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}

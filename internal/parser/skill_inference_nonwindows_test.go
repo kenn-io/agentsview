@@ -13,6 +13,7 @@ import (
 )
 
 func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	skillPath := writeTestSkill(t, "index", "data-analytics:index")
 
 	// A SKILL.md symlink pointing at the real skill must not have
@@ -27,6 +28,7 @@ func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
 }
 
 func TestSkillNameFromFrontmatterRejectsNonRegularFile(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "qa")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	fifo := filepath.Join(dir, "SKILL.md")
