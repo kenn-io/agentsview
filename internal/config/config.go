@@ -3010,6 +3010,9 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config: %w", err)
 	}
+	if data == nil {
+		data = []byte{}
+	}
 	var buf bytes.Buffer
 	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
 		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
