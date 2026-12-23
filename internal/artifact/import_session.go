@@ -297,6 +297,11 @@ func rewriteManifestForImport(
 ) db.SessionBatchWrite {
 	importedID := m.Origin + "~" + m.NativeSessionID
 	session := sessionFromManifest(m)
+	// Older publishers counted rows these parsers dropped.
+	switch parser.AgentType(session.Agent) {
+	case parser.AgentCrush, parser.AgentDeepSeekHarness:
+		session.MessageCount = len(messages)
+	}
 	session.ID = importedID
 	session.Machine = m.Origin
 	session.DeletedAt = nil
