@@ -248,26 +248,6 @@ func TestCaptureRejectsIncompletePackage(t *testing.T) {
 	}
 }
 
-func TestCapturePreflightManualProjects(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	for _, step := range []struct {
-		query string
-		want  int64
-	}{
-		{"CREATE TABLE session_project_assignments (id TEXT); INSERT INTO session_project_assignments VALUES ('parent'), ('child')", 2},
-		{"ALTER TABLE session_project_assignments ADD COLUMN inherited INTEGER DEFAULT 0; UPDATE session_project_assignments SET inherited = 1 WHERE id = 'child'", 1},
-	} {
-		conn, err := sql.Open("sqlite3", path)
-		require.NoError(t, err)
-		_, err = conn.ExecContext(t.Context(), step.query)
-		require.NoError(t, conn.Close())
-		require.NoError(t, err)
-		result, err := capturePreflight(t.Context(), path, "source")
-		require.NoError(t, err)
-		require.Equal(t, &step.want, result.Counts["manual_projects"])
-	}
-}
-
 func TestCapturePreflightBlocksUnknownAndDeletedProjection(t *testing.T) {
 	for _, condition := range []string{"absent", "trashed"} {
 		t.Run(condition, func(t *testing.T) {

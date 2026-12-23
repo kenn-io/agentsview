@@ -21,7 +21,7 @@ var captureCountQueries = map[string]string{
 	"artifact_imports": "SELECT count(*) FROM artifact_imported_sessions",
 	"qualified_ids":    "SELECT count(*) FROM sessions WHERE instr(id,'~')>0",
 	"insights":         "SELECT count(*) FROM insights",
-	"manual_projects":  "SELECT count(*) FROM session_project_assignments WHERE inherited = 0",
+	"manual_projects":  "SELECT count(*) FROM session_project_assignments",
 	"worktree_rules":   "SELECT count(*) FROM worktree_project_mappings",
 }
 
@@ -46,17 +46,7 @@ func capturePreflight(ctx context.Context, path, device string) (CapturePrefligh
 	defer conn.Close()
 	for key, query := range captureCountQueries {
 		var count int64
-		err := conn.QueryRowContext(ctx, query).Scan(&count)
-		// Captures read the source archive without running migrations.
-		if key == "manual_projects" && err != nil {
-			var legacy bool
-			const schema = `SELECT max(name = 'inherited' COLLATE NOCASE) = 0
-				FROM pragma_table_info('session_project_assignments')`
-			if conn.QueryRowContext(ctx, schema).Scan(&legacy) == nil && legacy {
-				err = conn.QueryRowContext(ctx, "SELECT count(*) FROM session_project_assignments").Scan(&count)
-			}
-		}
-		if err != nil {
+		if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil {
 			result.Counts[key] = nil
 			result.Unknown[key] = err.Error()
 		} else {

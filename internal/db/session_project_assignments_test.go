@@ -483,24 +483,3 @@ func TestSubagentSharedProjectEvidence(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
 	assert.Equal(t, 1, count)
 }
-
-func TestReplaceAssignedLauncherWithAutomaticParent(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "root", "shop")
-	insertSession(t, d, "other", "tools")
-	insertSession(t, d, "worker", "lib")
-	insertSession(t, d, "nested", "docs", func(s *Session) {
-		s.ParentSessionID = new("worker")
-		s.RelationshipType = "subagent"
-	})
-	_, err := d.AssignSessionProject(ctx, "root", "billing")
-	require.NoError(t, err)
-	_, err = d.SetSessionExternalParent(ctx, "worker", "root")
-	require.NoError(t, err)
-	assertSessionProject(t, d, "worker", "billing")
-	_, err = d.SetSessionExternalParent(ctx, "worker", "other")
-	require.NoError(t, err)
-	assertSessionProject(t, d, "worker", "lib")
-	assertSessionProject(t, d, "nested", "docs")
-}

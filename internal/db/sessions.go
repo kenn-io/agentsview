@@ -2328,7 +2328,7 @@ func upsertSessionExec(
 			return sessionUpsertResult{}, err
 		}
 	}
-	if s.RelationshipType == "subagent" || previousRelationship == "subagent" || s.spawnLinked {
+	if s.RelationshipType == "subagent" || s.spawnLinked {
 		if err := sweepSessionProjectTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}

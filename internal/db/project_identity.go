@@ -1229,7 +1229,7 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 // Aggregate-only legacy evidence has no session snapshot and remains untouched.
 func reconcileSessionProjectIdentityAggregatesTx(
 	ctx context.Context,
-	tx sessionWriter,
+	tx *sql.Tx,
 	sessionID string,
 	projects []string,
 ) error {
