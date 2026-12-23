@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -97,18 +96,22 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 ) error {
 	// Support both numbered shards (conversations-000.json)
 	// and a single conversations.json file.
-	matches, err := filepath.Glob(
-		filepath.Join(dir, "conversations-*.json"),
-	)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("globbing conversations: %w", err)
+		return fmt.Errorf("listing conversations: %w", err)
 	}
-
-	single := filepath.Join(dir, "conversations.json")
-	if len(matches) == 0 {
-		if _, err := os.Stat(single); err == nil {
-			matches = []string{single}
+	var matches []string
+	var single string
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "conversations.json" {
+			single = filepath.Join(dir, name)
+		} else if strings.HasPrefix(name, "conversations-") && strings.HasSuffix(name, ".json") {
+			matches = append(matches, filepath.Join(dir, name))
 		}
+	}
+	if len(matches) == 0 && single != "" {
+		matches = append(matches, single)
 	}
 
 	if len(matches) == 0 {
@@ -116,8 +119,6 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 			"no conversation files found in %s", dir,
 		)
 	}
-
-	sort.Strings(matches)
 
 	for _, path := range matches {
 		if err := parseChatGPTFile(

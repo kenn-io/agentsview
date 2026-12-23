@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -227,11 +226,18 @@ func doctorReadOnlyDSN(path string) string {
 }
 
 func listDoctorResyncTempFiles(dbPath string) []string {
-	matches, err := filepath.Glob(dbPath + "-resync*")
+	dir := filepath.Dir(dbPath)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	sort.Strings(matches)
+	prefix := filepath.Base(dbPath) + "-resync"
+	var matches []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			matches = append(matches, filepath.Join(dir, entry.Name()))
+		}
+	}
 	return matches
 }
 

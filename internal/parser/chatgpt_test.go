@@ -451,7 +451,8 @@ func TestParseChatGPTExport_EmptyDir(t *testing.T) {
 // Multiple conversation files should all be processed.
 func TestParseChatGPTExport_MultipleShards(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "ChatGPT [December]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 
 	shard := func(id, title string) string {
 		return `[{
