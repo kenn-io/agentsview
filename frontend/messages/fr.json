@@ -85,6 +85,8 @@
   "header_actions_toggle_sort": "Inverser l'ordre de tri (o)",
   "header_actions_download_html": "Télécharger l'export HTML",
   "header_actions_copy_markdown_link": "Copier le lien d'export markdown",
+  "header_actions_copy_markdown_link_visible": "Copier le lien markdown avec les filtres de blocs",
+  "header_actions_copy_as_markdown": "Copier en Markdown",
   "header_actions_copy_source_path": "Copier le chemin du fichier source",
   "header_actions_publish_public": "Publier un Gist public",
   "header_actions_publish_secret": "Publier un Gist secret",
