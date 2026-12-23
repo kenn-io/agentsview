@@ -126,21 +126,6 @@ func TestOpenFolderTransportRecoversPartialFinalWithCompleteTemporary(t *testing
 	require.NoError(t, root.Close())
 }
 
-func TestOpenFolderTransportRejectsMarkerTempLookalike(t *testing.T) {
-	t.Parallel()
-
-	target := t.TempDir()
-	lookalike := filepath.Join(target, folderMarkerTempPrefix+"not-generated")
-	require.NoError(t, os.WriteFile(lookalike, []byte("keep"), 0o600))
-
-	transport, err := OpenFolderTransport(target, FolderTransportOptions{})
-	require.Error(t, err)
-	assert.Nil(t, transport)
-	require.ErrorContains(t, err, "must be empty")
-	assert.FileExists(t, lookalike)
-	assert.NoFileExists(t, filepath.Join(target, folderMarkerName))
-}
-
 func TestCreateFolderMarkerExclusiveRemovesPartialFinal(t *testing.T) {
 	t.Parallel()
 
@@ -168,10 +153,18 @@ func TestCreateFolderMarkerExclusiveRemovesPartialFinal(t *testing.T) {
 func TestOpenFolderTransportRefusesUnmarkedNonemptyTarget(t *testing.T) {
 	t.Parallel()
 
-	for _, count := range []int{1, 4} {
-		t.Run(fmt.Sprintf("%d entries", count), func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		names []string
+	}{
+		{"one entry", []string{"keep.txt"}},
+		{"four entries", []string{"keep.txt", "notes", "other", "last"}},
+		{"marker temp lookalike", []string{folderMarkerTempPrefix + "not-generated"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			target := t.TempDir()
-			names := []string{"keep.txt", "notes", "other", "last"}[:count]
+			names := tc.names
+			count := len(names)
 			for _, name := range names {
 				require.NoError(t, os.WriteFile(filepath.Join(target, name), []byte("keep"), 0o600))
 			}
@@ -181,6 +174,8 @@ func TestOpenFolderTransportRefusesUnmarkedNonemptyTarget(t *testing.T) {
 			assert.Nil(t, transport)
 			var targetErr *TargetNotEmptyError
 			require.ErrorAs(t, err, &targetErr)
+			assert.ErrorContains(t, err, "must be empty")
+			assert.ErrorContains(t, err, "if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder")
 			assert.Len(t, targetErr.Names, min(count, 3))
 			for _, name := range targetErr.Names {
 				assert.Contains(t, names, name)
