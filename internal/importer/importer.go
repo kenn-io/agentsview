@@ -241,6 +241,36 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 	}
 }
 
+// Read the export title separately from a user's display name. Full reads
+// also return trashed rows, which GetSession hides from importers.
+func existingConversation(ctx context.Context, store db.Store, id string) (*db.Session, error) {
+	s, err := store.GetSessionFull(ctx, id)
+	if s != nil && s.DeletedAt != nil {
+		return nil, err
+	}
+	return s, err
+}
+
+func storedConversation(store db.Store, session db.Session) db.Session {
+	db.SanitizeSession(&session)
+	session, _ = db.ProjectSessionForStoragePolicy(session, nil, storeArchiveContent(store))
+	return session
+}
+
+// Count and end time were checked before comparing messages.
+func sameConversationMetadata(old *db.Session, next db.Session) bool {
+	return old.SourceMissingAt == nil &&
+		(old.ProjectAssigned || old.Project == next.Project) &&
+		old.Machine == next.Machine && old.Agent == next.Agent &&
+		old.AgentLabel == next.AgentLabel && old.Entrypoint == next.Entrypoint &&
+		old.SessionKind == next.SessionKind && old.ForkedFromSessionID == next.ForkedFromSessionID &&
+		slices.Equal(old.PRLinks, next.PRLinks) &&
+		old.UserMessageCount == next.UserMessageCount &&
+		ptrEqual(old.StartedAt, next.StartedAt) &&
+		ptrEqual(old.FirstMessage, next.FirstMessage) &&
+		ptrEqual(old.SessionName, next.SessionName)
+}
+
 // upsertConversation writes a conversation whose stored rows messages
 // converts, refusing exports shorter than the archive.
 func upsertConversation(
@@ -255,7 +285,7 @@ func upsertConversation(
 
 	msgs := messages(s.ID, result.Messages)
 
-	existing, err := store.GetSession(ctx, s.ID)
+	existing, err := existingConversation(ctx, store, s.ID)
 	if err != nil {
 		return importNew, fmt.Errorf("checking session: %w", err)
 	}
@@ -270,25 +300,15 @@ func upsertConversation(
 		))
 	}
 
-	sess := db.Session{
-		ID:               s.ID,
-		Project:          s.Project,
-		Machine:          s.Machine,
-		FirstMessage:     strPtr(s.FirstMessage),
-		SessionName:      db.ParsedSessionName(s),
-		StartedAt:        timeStr(s.StartedAt),
-		EndedAt:          timeStr(s.EndedAt),
-		MessageCount:     s.MessageCount,
-		UserMessageCount: s.UserMessageCount,
-	}
-	db.ApplyParsedSessionIdentity(&sess, s)
+	sess := importedSession(s)
 
 	// Skip expensive message replacement when the conversation
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
 	if !isNew && existing != nil {
-		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, sess.EndedAt)
+		stored := storedConversation(store, sess)
+		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, stored.EndedAt)
 		if unchanged || s.Agent == parser.AgentClaudeAI {
 			existingMsgs, err := store.GetAllMessages(ctx, s.ID)
 			if err != nil {
@@ -299,6 +319,9 @@ func upsertConversation(
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
 			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
+				if sameConversationMetadata(existing, stored) {
+					return importSkipped, nil
+				}
 				if err := store.UpsertSession(ctx, sess); err != nil {
 					if errors.Is(err, db.ErrSessionExcluded) {
 						return importSkipped, nil
@@ -442,7 +465,7 @@ func upsertChatGPTConversation(
 ) (importStatus, error) {
 	s := result.Session
 
-	existing, err := store.GetSession(ctx, s.ID)
+	existing, err := existingConversation(ctx, store, s.ID)
 	if err != nil {
 		return importNew, fmt.Errorf("checking session: %w", err)
 	}
@@ -515,9 +538,10 @@ func upsertChatGPTConversation(
 		// Refresh session_name without touching any other fields —
 		// a partial UpsertSession would overwrite first_message,
 		// timestamps, and counts with zero values.
-		if localDB, ok := store.(*db.DB); ok {
+		name := storedConversation(store, importedSession(s)).SessionName
+		if localDB, ok := store.(*db.DB); ok && !ptrEqual(existing.SessionName, name) {
 			if err := localDB.RefreshSessionName(
-				ctx, s.ID, db.ParsedSessionName(s),
+				ctx, s.ID, name,
 			); err != nil {
 				return importNew, fmt.Errorf(
 					"refreshing session_name: %w", err,

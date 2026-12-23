@@ -263,6 +263,14 @@ func TestImportClaudeAIReimportRefreshesAttachmentContent(t *testing.T) {
 	)
 }
 
+func rejectSessionUpdates(t *testing.T, d *db.DB) {
+	t.Helper()
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER reject_session_updates BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'unexpected session update'); END`)
+		return err
+	}))
+}
+
 func TestImportClaudeAI_ReimportSkipsUnchanged(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -272,6 +280,7 @@ func TestImportClaudeAI_ReimportSkipsUnchanged(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	rejectSessionUpdates(t, d)
 	// Re-importing the same file skips conversations whose
 	// message count has not changed.
 	stats, err := ImportClaudeAI(
@@ -672,6 +681,7 @@ func TestImportChatGPT_ReimportSkipsUnchanged(t *testing.T) {
 	_, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
 
+	rejectSessionUpdates(t, d)
 	stats, err := ImportChatGPT(
 		ctx, d, dir, assetsDir, nil,
 	)
