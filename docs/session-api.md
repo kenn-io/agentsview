@@ -773,15 +773,15 @@ agentsview session sync <path-or-id>
 ```
 
 To sync by path, pass an existing session transcript in a configured agent
-folder. The path can be absolute or relative to your current directory, but it
-must contain a path separator: `./session.jsonl` is a path, while
-`session.jsonl` is treated as a session ID. Any argument that isn't a path to an
-existing file is also treated as a session ID.
+folder. Without `--server`, the path can be absolute or relative to your current
+directory, but it must contain a path separator: `./session.jsonl` is a path,
+while `session.jsonl` is treated as a session ID. Any argument that isn't a path
+to an existing file is also treated as a session ID.
 
-When you pass `--server <url>`, path-shaped arguments such as
-`/var/log/agent/session.jsonl` or `./session.jsonl` are sent to the remote
-daemon as paths and resolved on that daemon host. Bare values without path
-separators are treated as session IDs.
+When you pass `--server <url>`, use the file's absolute path on the server, such
+as `/var/log/agent/session.jsonl`. The server rejects relative paths such as
+`./session.jsonl`. Bare values without path separators are treated as session
+IDs.
 
 If a single JSONL file maps to more than one session (for example, a Claude
 transcript with forked or resumed branches), `session sync <path>` refuses with

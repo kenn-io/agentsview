@@ -622,7 +622,7 @@ func parseGeminiAppsTimestamp(value, zone string, host *time.Location) (time.Tim
 		offset, ok = geminiAppsZoneOffset(zone)
 	}
 	if !ok {
-		return time.Time{}, fmt.Errorf("unsupported Gemini Apps timestamp zone %q; rerun the import with TZ set to the Google account's time zone", zone)
+		return time.Time{}, fmt.Errorf("unsupported Gemini Apps timestamp zone %q; stop any running server with `agentsview serve stop`, then rerun the import with TZ set to the Google account's time zone", zone)
 	}
 	return wall.Add(-time.Duration(offset) * time.Second).In(time.FixedZone(zone, offset)), nil
 }
