@@ -114,3 +114,62 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 		}
 	}
 }
+
+func TestVSCodeCopilotRewind(t *testing.T) {
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/rewind.jsonl")
+	require.NoError(t, err)
+	initial, _, _ := strings.Cut(string(data), "\n")
+	for _, agent := range []parser.AgentType{parser.AgentVSCodeCopilot, parser.AgentPositron} {
+		for _, mode := range []string{"live", "upgrade"} {
+			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				root := t.TempDir()
+				path := filepath.Join(root, "workspaceStorage", "abc123", "chatSessions", "rewind.jsonl")
+				dbtest.WriteTestFile(t, path, []byte(initial+"\n"))
+				database := dbtest.OpenTestDB(t)
+				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"}
+				engine := NewEngine(ctx, database, cfg)
+				t.Cleanup(engine.Close)
+				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+				id := string(agent) + ":rewind"
+				messages, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, messages, 3)
+				dbtest.WriteTestFile(t, path, data)
+				if mode == "live" {
+					require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+				} else {
+					// The previous parser kept removed messages even with an up-to-date file fingerprint.
+					hash, err := ComputeFileHash(path)
+					require.NoError(t, err)
+					info, err := os.Stat(path)
+					require.NoError(t, err)
+					require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+						if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 258 WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), id); err != nil {
+							return err
+						}
+						_, err := tx.ExecContext(ctx, "PRAGMA user_version = 258")
+						return err
+					}))
+					engine.Close()
+					dbPath := database.Path()
+					require.NoError(t, database.Close())
+					database, err = db.OpenIsolated(ctx, dbPath)
+					require.NoError(t, err)
+					t.Cleanup(func() { require.NoError(t, database.Close()) })
+					require.Equal(t, 258, database.GetSessionDataVersion(ctx, id))
+					engine = NewEngine(ctx, database, cfg)
+					t.Cleanup(engine.Close)
+					require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{root}, false))
+				}
+				messages, err = database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, messages, 2)
+				assert.Equal(t, "first", messages[0].Content)
+				assert.Equal(t, "new", messages[1].Content)
+				assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+			})
+		}
+	}
+}

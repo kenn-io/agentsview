@@ -1,0 +1,9 @@
+{
+  "version": 258,
+  "digest": "76f3b5aed8a79a2d4286bf378cd6cad4e33f202aee60355cd43cb3fae05a7c9f",
+  "providers": {
+    "vscode-copilot": {
+      "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "6d520870f6b67e6efe8e312d7a1363d474e31691031f19bf17530d811a2dd045"
+    }
+  }
+}
