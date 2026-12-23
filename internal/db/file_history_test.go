@@ -143,3 +143,18 @@ func TestFileHistoryLargePage(t *testing.T) {
 	}
 	assert.False(t, result.HasMore)
 }
+
+func TestFileHistoryIncrementalPatchFailure(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "patch", 1, 0, "/w/a", "2024-01-01T10:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET agent='codex' WHERE id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET tool_name='apply_patch', tool_use_id='p', observed_outcome='errored' WHERE session_id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, tool_use_id, category, file_path, call_index) SELECT message_id, session_id, tool_name, tool_use_id, category, '/w/b', 1 FROM tool_calls WHERE session_id='patch'`)
+	require.NoError(t, err)
+	history, err := d.FileHistory(t.Context(), FileHistoryParams{Path: "/w/b", WritesOnly: true, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, 1, history.Total)
+	assert.Empty(t, history.Calls)
+}

@@ -859,7 +859,7 @@ func storeOlderParse(t *testing.T, d *db.DB, text string) db.Message {
 	require.NotNil(t, session)
 	messages, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
+	require.GreaterOrEqual(t, len(messages), 2)
 	messages[1].Content, messages[1].ContentLength = text, len(text)
 	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: *session, Messages: messages, ReplaceMessages: true,

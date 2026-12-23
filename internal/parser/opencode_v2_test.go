@@ -257,6 +257,24 @@ func TestOpenCodeV2MixedDatabase(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2PatchFiles(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES ('msg_a', 'ses_a', 'assistant', 1, 1700000000000, 1700000001000, ?)`,
+		`{"content":[{"type":"tool","id":"call_a","name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Add File: a\n+hello\n*** Delete File: b\n*** End Patch"}}}]}`)
+	require.NoError(t, err)
+	_, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 2)
+	assert.Equal(t, "Edit", msgs[0].ToolCalls[0].Category)
+	assert.Equal(t, "a", msgs[0].ToolCalls[0].FilePath)
+	assert.Equal(t, "b", msgs[0].ToolCalls[1].FilePath)
+}
+
 func TestOpenCodeV2ToolStates(t *testing.T) {
 	for _, tc := range []struct{ name, tool, state, status, text string }{
 		{"structured", "custom", `{"status":"completed","input":{},"structured":{"content":[1,2],"exit":"other"},"content":[{"type":"text","text":"Done"}]}`, "completed", "Done"},
