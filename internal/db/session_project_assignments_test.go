@@ -313,3 +313,54 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 		})
 	}
 }
+
+func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	child := func(id, parent string) {
+		insertSession(t, d, id, "shop", func(s *Session) {
+			s.ParentSessionID = &parent
+			s.RelationshipType = "subagent"
+		})
+	}
+	check := func(id, project string, assigned bool) {
+		t.Helper()
+		s, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, project, s.Project, id)
+		assert.Equal(t, assigned, s.ProjectAssigned, id)
+	}
+	insertSession(t, d, "root", "shop")
+	child("child", "root")
+	child("nested", "child")
+	insertSession(t, d, "fork", "shop", func(s *Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "fork"
+	})
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	check("child", "billing", false)
+	check("nested", "billing", false)
+	check("fork", "shop", false)
+	child("late", "root")
+	check("late", "billing", false)
+	insertSession(t, d, "linked", "shop")
+	insertMessages(t, d, Message{
+		SessionID: "root", Role: "assistant", Content: "delegate", HasToolUse: true,
+		ToolCalls: []ToolCall{{ToolName: "subagent", Category: "Task", SubagentSessionID: "linked"}},
+	})
+	require.NoError(t, d.LinkSubagentSessions())
+	check("linked", "billing", false)
+	_, err = d.AssignSessionProject(ctx, "child", "other")
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	check("late", "shop", false)
+	check("child", "other", true)
+	check("nested", "other", false)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.NoError(t, err)
+	check("child", "shop", false)
+	check("nested", "shop", false)
+}

@@ -2332,6 +2332,19 @@ func upsertSessionExec(
 			return sessionUpsertResult{}, err
 		}
 	}
+	if s.RelationshipType == "subagent" || previousRelationship == "subagent" || s.spawnLinked {
+		var project string
+		err := queryRow(ctx, inheritedSessionProjectSQL, s.ID).Scan(&project)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return result, fmt.Errorf("looking up inherited session project: %w", err)
+		}
+		if err == nil {
+			if _, err := exec(ctx, `UPDATE sessions SET project = ? WHERE id = ? AND project != ?`, project, s.ID, project); err != nil {
+				return result, fmt.Errorf("applying inherited session project: %w", err)
+			}
+			result.currentProject = project
+		}
+	}
 	if _, err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
 	}
@@ -2670,13 +2683,9 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	// session after a mirror's cutoff would otherwise never re-push it
 	// (see updateSessionSignalsTx and ReplaceSessionUsageEvents for the
 	// same pattern).
-	res, err := tx.ExecContext(ctx, linkSubagentSessionsQuery)
+	linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsQuery)
 	if err != nil {
 		return 0, fmt.Errorf("linking subagent sessions: %w", err)
-	}
-	updated, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting linked subagent sessions: %w", err)
 	}
 	launched, err := applySessionExternalParents(ctx, tx)
 	if err != nil {
@@ -2685,7 +2694,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing subagent linking: %w", err)
 	}
-	return repaired + int(updated) + launched, nil
+	return repaired + len(linked) + launched, nil
 }
 
 // selfParentRepairStateKey marks the archive as having cleared the
@@ -2858,6 +2867,32 @@ func (db *DB) LinkSubagentSessionsForSessions(ctx context.Context, ids []string)
 	return updated, nil
 }
 
+// Spawn evidence can establish the parent only after both transcripts arrive.
+func linkSubagentsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query+" RETURNING id", args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		var project string
+		err := tx.QueryRowContext(ctx, inheritedSessionProjectSQL, id).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := moveSubagentTreeTx(ctx, tx, id, project); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) (int, error) {
 	updated := 0
 	seeds := append([]string{}, ids...)
@@ -2867,25 +2902,13 @@ func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []st
 	err := QueryChunkedSize(ids, maxSQLVars/2, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		allArgs := append(append([]any{}, args...), args...)
-		rows, err := tx.QueryContext(ctx,
-			linkSubagentSessionsForSessionsQuery(ph)+" RETURNING id", allArgs...,
-		)
+		linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsForSessionsQuery(ph), allArgs...)
 		if err != nil {
-			return fmt.Errorf(
-				"linking subagent sessions for %d changed sessions: %w",
-				len(chunk), err,
-			)
+			return fmt.Errorf("linking subagent sessions for %d changed sessions: %w", len(chunk), err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("reading scoped subagent link: %w", err)
-			}
-			seeds = append(seeds, id)
-			updated++
-		}
-		return rows.Err()
+		seeds = append(seeds, linked...)
+		updated += len(linked)
+		return nil
 	})
 	if err != nil {
 		return 0, err
@@ -3069,23 +3092,14 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 		chunk := ids
 		ph, args := InPlaceholders(chunk)
 		allArgs := append(append([]any{}, args...), args...)
-		res, err := tx.ExecContext(ctx,
-			linkSubagentSessionsForSessionsQuery(ph), allArgs...,
-		)
+		linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsForSessionsQuery(ph), allArgs...)
 		if err != nil {
-			return 0, fmt.Errorf(
-				"linking queued subagent parents for %d sessions: %w",
-				len(chunk), err,
-			)
+			return 0, fmt.Errorf("linking queued subagent parents for %d sessions: %w", len(chunk), err)
 		}
-		linked, err := res.RowsAffected()
-		if err != nil {
-			return 0, fmt.Errorf("counting queued subagent links: %w", err)
-		}
-		updated += int(linked)
+		updated += len(linked)
 		cleanupSeeds := `(SELECT session_id
 			FROM subagent_parent_cleanup_queue WHERE session_id IN ` + ph + `)`
-		res, err = tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			clearDanglingSubagentParentQuery(cleanupSeeds), args...,
 		)
 		if err != nil {
@@ -7223,12 +7237,16 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 
 // subagentTree follows only delegation edges. UNION stops malformed cycles.
 func subagentTree(roots string) string {
+	return filteredSubagentTree(roots, "")
+}
+
+func filteredSubagentTree(roots, childFilter string) string {
 	return `id IN (
 		WITH RECURSIVE tree(id) AS (
 			SELECT id FROM sessions WHERE ` + roots + `
 			UNION
 			SELECT s.id FROM sessions s JOIN tree ON s.parent_session_id = tree.id
-			WHERE s.relationship_type = 'subagent'
+			WHERE s.relationship_type = 'subagent' ` + childFilter + `
 		)
 		SELECT id FROM tree
 	)`

@@ -30,7 +30,7 @@ type ClearedSessionProjectAssignment struct {
 	Project   string `json:"project"`
 }
 
-// AssignSessionProject moves one session without creating reusable folder
+// AssignSessionProject moves a session and its subagents without creating folder
 // mapping evidence.
 func (db *DB) AssignSessionProject(
 	ctx context.Context,
@@ -105,6 +105,10 @@ func (db *DB) AssignSessionProject(
 		); err != nil {
 			return SessionProjectAssignment{}, err
 		}
+	}
+
+	if err := moveSubagentTreeTx(ctx, tx, sessionID, project); err != nil {
+		return SessionProjectAssignment{}, err
 	}
 
 	var assignment SessionProjectAssignment
@@ -209,7 +213,19 @@ func (db *DB) ClearSessionProjectAssignment(
 	if err := db.applyRecordedRepositoryProjectTx(ctx, tx, sessionID); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
+	// A separately moved subagent rejoins its parent at the parent's
+	// current project, even if the parent moved again in the meantime.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions AS child SET project = parent.project
+		FROM sessions AS parent
+		WHERE child.id = ? AND child.relationship_type = 'subagent'
+		  AND child.parent_session_id = parent.id AND child.project != parent.project`, sessionID); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
 	if err := tx.QueryRowContext(ctx, `SELECT project FROM sessions WHERE id = ?`, sessionID).Scan(&effectiveProject); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	if err := moveSubagentTreeTx(ctx, tx, sessionID, effectiveProject); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
 	if assignedProject != effectiveProject {
@@ -228,4 +244,48 @@ func (db *DB) ClearSessionProjectAssignment(
 		SessionID: sessionID,
 		Project:   effectiveProject,
 	}, nil
+}
+
+// Stop at the nearest explicit assignment. UNION bounds malformed cycles.
+const inheritedSessionProjectSQL = `
+	WITH RECURSIVE lineage(id) AS (
+		SELECT ?
+		UNION
+		SELECT s.parent_session_id FROM sessions s JOIN lineage ON s.id = lineage.id
+		WHERE s.relationship_type = 'subagent' AND s.parent_session_id IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
+	)
+	SELECT a.project FROM lineage JOIN session_project_assignments a ON a.session_id = lineage.id`
+
+func moveSubagentTreeTx(ctx context.Context, tx *sql.Tx, id, project string) error {
+	tree := filteredSubagentTree("id = ?1", `AND NOT EXISTS (
+		SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id
+	)`)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, machine, cwd, project FROM sessions
+		WHERE project != ?2 AND deleted_at IS NULL AND `+tree, id, project)
+	if err != nil {
+		return fmt.Errorf("listing subagents for project move: %w", err)
+	}
+	defer rows.Close()
+	var updates []worktreeMappingSessionUpdate
+	for rows.Next() {
+		u := worktreeMappingSessionUpdate{nextProject: project}
+		if err := rows.Scan(&u.id, &u.machine, &u.cwd, &u.currentProject); err != nil {
+			return err
+		}
+		updates = append(updates, u)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range updates {
+		if _, err := updateSessionProjectTx(ctx, tx, u, true); err != nil {
+			return err
+		}
+		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, u.id, []string{u.currentProject, project}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
