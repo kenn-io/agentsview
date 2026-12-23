@@ -25,7 +25,7 @@ func BuildAssetIndex(exportDir string) AssetIndex {
 	scanAssetDir(dalleDir, idx.entries)
 
 	// User uploads in user-*/ subdirectories.
-	matches, _ := fs.Glob(os.DirFS(exportDir), "user-*")
+	matches, _ := fs.Glob(os.DirFS(filepath.Clean(exportDir)), "user-*")
 	for _, name := range matches {
 		path := filepath.Join(exportDir, name)
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
@@ -34,7 +34,7 @@ func BuildAssetIndex(exportDir string) AssetIndex {
 	}
 
 	// User uploads as loose file-* in the root directory.
-	scanAssetFiles(exportDir, idx.entries)
+	scanAssetFiles(filepath.Clean(exportDir), idx.entries)
 
 	return idx
 }

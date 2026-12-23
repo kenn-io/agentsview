@@ -97,7 +97,7 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 ) error {
 	// Support both numbered shards (conversations-000.json)
 	// and a single conversations.json file.
-	matches, _ := fs.Glob(os.DirFS(dir), "conversations-*.json")
+	matches, _ := fs.Glob(os.DirFS(filepath.Clean(dir)), "conversations-*.json")
 	if len(matches) == 0 {
 		if _, err := os.Stat(filepath.Join(dir, "conversations.json")); err == nil {
 			matches = []string{"conversations.json"}
