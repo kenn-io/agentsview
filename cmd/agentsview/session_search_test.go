@@ -903,7 +903,7 @@ func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 func TestSessionSearchRebuilding(t *testing.T) {
 	newAgentDataDir(t)
 	const rebuilding = "AgentsView is rebuilding its search index, which can take several minutes"
-	const embeddingsHint = "retry the command, check the embeddings server, or use --fts for keyword search (without --scope)"
+	const embeddingsHint = "check the embeddings server, or use --fts for keyword search (without --scope)"
 	refused := db.ErrSemanticTransient.Error() + ": dial tcp: connection refused"
 	starting := db.ErrSemanticTransient.Error() + ": search by meaning is still starting; try again in a few seconds"
 	for _, tc := range []struct{ mode, message, display, hint string }{
