@@ -89,10 +89,7 @@ const archiveBusyCode = "archive_busy"
 
 func syncErrorPayload(err error) map[string]string {
 	payload := map[string]string{"error": err.Error()}
-	_, fileError := errors.AsType[syncpkg.RebuildFileError](err)
 	switch {
-	case fileError:
-		payload["code"] = "rebuild_file_error"
 	case errors.Is(err, syncpkg.ErrSyncInProgress):
 		payload["code"] = "sync_running"
 	case errors.Is(err, db.ErrWALCheckpointBusy):

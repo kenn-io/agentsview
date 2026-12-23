@@ -512,18 +512,13 @@ func (s *SyncStats) RecordFailed() {
 	s.Failed++
 }
 
-// RebuildFileError identifies a partial rebuild after the archive swap.
-type RebuildFileError string
-
-func (e RebuildFileError) Error() string { return string(e) }
-
 // ProcessingError describes a pass whose processing check failed.
 func (s *SyncStats) ProcessingError() error {
 	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
 		if s.Failed > 1 {
-			return RebuildFileError(fmt.Sprintf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure))
+			return fmt.Errorf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure)
 		}
-		return RebuildFileError("the archive was rebuilt with 1 failure: " + s.FileFailure)
+		return errors.New("the archive was rebuilt with 1 failure: " + s.FileFailure)
 	}
 	return errors.New("local sync processing incomplete")
 }

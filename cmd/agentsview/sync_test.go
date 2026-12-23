@@ -2776,8 +2776,8 @@ func TestFullResyncNamesUnreadableFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
 	_, stats, err := runLocalSyncResult(t.Context(), cfg, database, true)
 	require.ErrorContains(t, err, "the archive was rebuilt with 1 failure: ")
-	assert.ErrorContains(t, err, path)
-	assert.ErrorContains(t, err, "invalid Gemini session")
+	require.ErrorContains(t, err, path)
+	require.ErrorContains(t, err, "invalid Gemini session")
 	require.True(t, stats.ArchiveRebuilt)
 	session, lookupErr := database.GetSession(t.Context(), "session")
 	require.NoError(t, lookupErr)
@@ -2804,10 +2804,12 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	}))
 	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
 	require.ErrorContains(t, err, detail)
-	assert.ErrorContains(t, err, "the archive was rebuilt with 3 failures, including "+detail)
-	var diagnostic cliDiagnosticError
-	applyCLIRecovery(nil, err, &diagnostic)
-	assert.Equal(t, "resolve the reported error, then run the same command again", diagnostic.hint)
+	require.ErrorContains(t, err, "the archive was rebuilt with 3 failures, including "+detail)
+	cmd, _, findErr := newRootCommand().Find([]string{"source", "sync"})
+	require.NoError(t, findErr)
+	var diagnostic *cliDiagnosticError
+	require.ErrorAs(t, contextualizeCLIError(cmd, err, false), &diagnostic)
+	assert.Equal(t, "run `agentsview source sync --help` for flags and examples", diagnostic.hint)
 }
 
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {

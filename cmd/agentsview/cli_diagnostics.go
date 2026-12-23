@@ -17,7 +17,6 @@ import (
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/servicehttp"
-	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // cliDiagnosticError adds presentation without changing Error or the cause.
@@ -266,7 +265,7 @@ func commandRecoveryHint(cmd *cobra.Command) string {
 		return "check AGENTSVIEW_CLICKHOUSE_URL or [clickhouse].url in config.toml (named targets use default_clickhouse); " + hint
 	case name == "raw" || name == "raw-sync":
 		return "set --server or AGENTSVIEW_RAW_SYNC_URL, --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID, and AGENTSVIEW_RAW_SYNC_CREDENTIAL; " + hint
-	case name == "sync":
+	case name == "sync" && cmd.Flags().Changed("host"):
 		return "check the named host in [[remote_hosts]] in config.toml, or omit --host to sync all configured sources; " + hint
 	}
 	return hint
@@ -300,10 +299,6 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
 		d.hint = configRecoveryHint
-		return
-	}
-	if _, ok := errors.AsType[agentsync.RebuildFileError](err); ok {
-		d.hint = "resolve the reported error, then run the same command again"
 		return
 	}
 	if errors.Is(err, db.ErrWALCheckpointBusy) {
