@@ -443,11 +443,6 @@ Adding stars and pins never edits or removes ones already on the dashboard:
   there stays edited, even after `--full`.
 - Removing a star or pin locally, or changing its note, after it was pushed isn't
   sent. Make the same change on the dashboard.
-- If a session is deleted from PostgreSQL and pushed again, its local stars and
-  pins are added again.
-
-A pin is added only once its message in PostgreSQL matches the local one. Until
-then, each push tries again.
 
 Stars are keyed by session ID. When a push rewrites a transcript, pins are
 reconciled by `source_uuid`, a stable identifier derived from the underlying

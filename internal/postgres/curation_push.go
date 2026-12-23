@@ -121,7 +121,7 @@ func unofferedPins(pins []db.PinnedMessage, offered []string) map[string]db.Pinn
 	for _, pin := range pins {
 		key := fmt.Sprintf("%s#%d", pin.CreatedAt, place[pin.CreatedAt])
 		place[pin.CreatedAt]++
-		if !pin.Unresolved && left[pin.CreatedAt] > 0 && !slices.Contains(offered, key) {
+		if left[pin.CreatedAt] > 0 && !slices.Contains(offered, key) {
 			unoffered[key] = pin
 		}
 	}
