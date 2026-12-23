@@ -54,6 +54,8 @@ func s3HTTPClient() *awshttp.BuildableClient {
 		WithTransportOptions(func(tr *http.Transport) {
 			tr.Protocols = new(http.Protocols)
 			tr.Protocols.SetHTTP1(true)
+			// Cloning the SDK transport has already added h2 to this list.
+			tr.TLSClientConfig.NextProtos = nil
 		})
 }
 
