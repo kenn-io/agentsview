@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/website/favicon.svg" width="160" height="160" alt="agentsview logo">
+  <img src="https://agentsview.io/favicon.svg" width="160" height="160" alt="agentsview logo">
 </p>
 
 <h1 align="center">agentsview</h1>
 
 <p align="center">
   <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://github.com/kenn-io/agentsview/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://agentsview.io/docs/"><img src="https://img.shields.io/badge/Docs-agentsview.io-blue" alt="Docs"></a>
   <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
