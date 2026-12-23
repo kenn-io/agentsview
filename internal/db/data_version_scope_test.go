@@ -184,6 +184,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,
 	}, ScopedDataVersionProviders(243, 244))
+	assert.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, ScopedDataVersionProviders(249, 250))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -284,7 +285,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	const completedVersion = 145
-	// Isolate the dialogue upgrade. Version 250 reparses Vibe for shell exit codes.
+	// Isolate the dialogue upgrade. Version 251 reparses Vibe for shell exit codes.
 	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")

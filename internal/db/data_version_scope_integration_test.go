@@ -4258,7 +4258,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(250))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(251))
 	ctx := t.Context()
 	root := t.TempDir()
 	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
@@ -4275,7 +4275,7 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=249; PRAGMA user_version=249")
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=250; PRAGMA user_version=250")
 		return err
 	}))
 	path := database.Path()
