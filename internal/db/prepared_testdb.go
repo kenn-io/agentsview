@@ -3,12 +3,16 @@ package db
 import (
 	"crypto/rand"
 	"fmt"
+	"testing"
 )
 
 // OpenPreparedTestDB opens a private test database file that has already been
 // initialized with the current schema and data version. It is intentionally
 // test-only so production code cannot bypass the normal open/migration path.
 func OpenPreparedTestDB(path string) (*DB, error) {
+	if !testing.Testing() {
+		return nil, fmt.Errorf("prepared databases require a test binary")
+	}
 	writer := openArchiveWriter(path)
 	if err := installCJKFTSTriggers(writer, false); err != nil {
 		writer.Close()

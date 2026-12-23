@@ -74,8 +74,13 @@ func OpenTestDB(tb testing.TB) *db.DB {
 // database is automatically closed when the test completes.
 func OpenTestDBAt(tb testing.TB, path string) *db.DB {
 	tb.Helper()
-	EnsureTestDBAt(tb, path)
-	d, err := db.Open(tb.Context(), path)
+	var d *db.DB
+	var err error
+	if ensureTestDBAt(tb, path) {
+		d, err = db.OpenPreparedTestDB(path)
+	} else {
+		d, err = db.Open(tb.Context(), path)
+	}
 	require.NoError(tb, err, "opening test db")
 	tb.Cleanup(func() { d.Close() })
 	return d
@@ -86,18 +91,24 @@ func OpenTestDBAt(tb testing.TB, path string) *db.DB {
 // and add more fixture rows without losing earlier writes.
 func EnsureTestDBAt(tb testing.TB, path string) {
 	tb.Helper()
-	ensureTestDBAtWith(tb, path, func(path string) error {
+	ensureTestDBAt(tb, path)
+}
+
+// Only a fresh template copy can skip migrations on its first open.
+func ensureTestDBAt(tb testing.TB, path string) bool {
+	tb.Helper()
+	return ensureTestDBAtWith(tb, path, func(path string) error {
 		return copyTestDBTemplate(tb.Context(), path)
 	})
 }
 
 func ensureTestDBAtWith(
 	tb testing.TB, path string, copyTemplate func(string) error,
-) {
+) bool {
 	tb.Helper()
 	_, err := os.Stat(path)
 	if err == nil {
-		return
+		return false
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		require.NoError(tb, err, "checking test db %s", path)
@@ -116,7 +127,9 @@ func ensureTestDBAtWith(
 		if closeErr := d.Close(); closeErr != nil {
 			require.NoError(tb, closeErr, "closing scratch test db")
 		}
+		return false
 	}
+	return true
 }
 
 var (
