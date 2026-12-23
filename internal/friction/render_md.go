@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // DigestSnapshot holds one day's findings in detector order.
@@ -193,7 +195,8 @@ func code(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = SanitizeDisplay(s)
+	// Masked before line breaks go, because a private key block needs them.
+	s = SanitizeDisplay(secrets.Redact(s))
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {

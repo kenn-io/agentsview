@@ -319,7 +319,7 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),
 			Title:       secrets.Redact(sig.Title()), Fingerprint: sig.Fingerprint(), Text: secrets.Redact(sig.Text),
-			ToolName: sig.ToolName, Label: sig.Label, Evidence: secrets.Redact(sig.Evidence),
+			ToolName: sig.ToolName, Label: secrets.Redact(sig.Label), Evidence: secrets.Redact(sig.Evidence),
 			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex,
 			Seat: sig.Dims.Seat, Agent: sig.Dims.Agent, Machine: sig.Dims.Machine,
 			Persona: sig.Dims.Persona, Channel: sig.Dims.Channel,
@@ -512,6 +512,7 @@ func (s *Server) humaGetFrictionDigest(
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
 	}
 	for i := range resp.Diagnostics {
+		resp.Diagnostics[i].Source = secrets.Redact(resp.Diagnostics[i].Source)
 		resp.Diagnostics[i].Message = secrets.Redact(resp.Diagnostics[i].Message)
 	}
 	resp.Sessions, err = s.frictionSessions(ctx, snap.DigestSnapshot)
@@ -524,8 +525,8 @@ func (s *Server) humaGetFrictionDigest(
 	return &jsonOutput[frictionDigestResponse]{Body: resp}, nil
 }
 
-// maskedFrictionMarkdown is the digest text that readers get. The stored text
-// is unmasked, so a rebuild can compare it.
+// maskedFrictionMarkdown is the digest text that readers get. Rendering masks
+// each text; this also covers digests saved before it did.
 func maskedFrictionMarkdown(d *db.FrictionDigest) []byte {
 	return []byte(secrets.Redact(string(d.Markdown)))
 }
