@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -118,20 +117,14 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 		{name: "checkpointed database", want: 1},
 		{name: "commit left in the WAL is an error", left: "-wal"},
 		{name: "unfinished transaction is an error", left: "-journal"},
+		{name: "commit left in the WAL beside the link is an error", left: "-wal", besideLink: true},
 		{name: "unfinished transaction beside the link is an error", left: "-journal", besideLink: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			copied, link := filepath.Join(t.TempDir(), "copy.db"), filepath.Join(t.TempDir(), "link.db")
-			leftTo, opened := copied+tc.left, link
+			leftTo := copied + tc.left
 			if tc.besideLink {
 				leftTo = link + tc.left
-			}
-			if runtime.GOOS == "windows" {
-				// SQLite would keep its files beside the link, where nothing blocks them.
-				if tc.besideLink {
-					t.Skip("the shared memory file beside the link is not blocked")
-				}
-				opened = copied
 			}
 			for from, to := range map[string]string{live: copied, live + tc.left: leftTo} {
 				data, err := os.ReadFile(from)
@@ -140,7 +133,9 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 			}
 			blockSQLiteSharedMemory(t, copied)
 			require.NoError(t, os.Symlink(copied, link))
-			db, err := openSQLiteReadOnly(opened, sqliteReadOptions{})
+			// Windows looks for the shared memory file beside the link.
+			blockSQLiteSharedMemory(t, link)
+			db, err := openSQLiteReadOnly(link, sqliteReadOptions{})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			var count int
