@@ -246,7 +246,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 9 excludes Codex patch presentation rows from compaction windows.
 // Version 10 stops session commands and ticket lookups from counting as short
 // task starts.
-const CurrentQualitySignalVersion = 10
+// Version 11 counts each multi-file patch once in health and tool observations.
+const CurrentQualitySignalVersion = 11
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation

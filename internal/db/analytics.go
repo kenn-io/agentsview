@@ -3033,7 +3033,7 @@ func analyticsToolsQuery(
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), COUNT(*)`
+			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id")
 	if includeMessageMeta {
 		query += `, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	}
@@ -3446,6 +3446,14 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
+// Preserve the parser's byte total, which may exclude display markup.
+// Correct separate reasoning only when its bytes contributed to that total.
+const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - (octet_length(content) - length(content)) -
+	CASE WHEN content_length = octet_length(content) + octet_length(thinking_text)
+		THEN octet_length(thinking_text) - length(thinking_text) ELSE 0 END
+	ELSE content_length END`
+
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
 func (db *DB) queryVelocityMsgs(
@@ -3463,9 +3471,10 @@ func (db *DB) queryVelocityMsgs(
 	// crashing the analytics endpoint. This matches the NULL-safe
 	// PostgreSQL and ClickHouse velocity twins.
 	query := `SELECT session_id, ordinal, role,
-		COALESCE(timestamp, ''), content_length
-		FROM messages
+		COALESCE(timestamp, ''), ` + VelocityCharsSQL + `
+		FROM messages INDEXED BY idx_messages_velocity
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -3516,7 +3525,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeVelocity)
 	if err != nil {
 		return nil, err
 	}
@@ -5827,7 +5836,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			sessionIDs = append(sessionIDs, session.ID)
 		}
 		if needsGoSort {
-			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeDuration)
 			if err != nil {
 				return TopSessionsResponse{}, err
 			}

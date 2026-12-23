@@ -5779,3 +5779,101 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
 	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }
+
+func TestGetAnalyticsVelocityCountsCharacters(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "unicode", "proj", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.EndedAt = new("2024-06-01T09:01:00Z")
+		s.MessageCount = 2
+		s.Agent = "chatgpt"
+	})
+	const reply = "本日は晴天だ"
+	insertMessages(t, d,
+		Message{SessionID: "unicode", Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+		Message{SessionID: "unicode", Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: reply, ContentLength: len(reply)},
+	)
+	for _, model := range []string{"", "gpt"} {
+		f := baseFilter()
+		f.Model = model
+		v, err := d.GetAnalyticsVelocity(t.Context(), f)
+		require.NoError(t, err)
+		assert.InDelta(t, 6, v.Overall.CharsPerActiveMin, 0)
+	}
+}
+
+func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
+	for _, hidden := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hidden=%t", hidden), func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "turn", "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 3
+			})
+			progress := Message{SessionID: "turn", Ordinal: 1, Role: "assistant", Model: "flash", Timestamp: "2024-06-01T09:00:02Z", IsSystem: hidden, HasOutputTokens: true, OutputTokens: 7}
+			delay, flashCount := 60, 1
+			if !hidden {
+				progress.Content = "Checking."
+				progress.ContentLength = len(progress.Content)
+				delay, flashCount = 2, 2
+			}
+			insertMessages(t, d,
+				userMsgAt("turn", 0, "What's new?", "2024-06-01T09:00:00Z"),
+				progress,
+				Message{SessionID: "turn", Ordinal: 2, Role: "assistant", Model: "pro", Timestamp: "2024-06-01T09:01:00Z", Content: "Ready.", ContentLength: 6},
+			)
+			f := baseFilter()
+			for _, model := range []string{"", "flash,pro"} {
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, delay, v.Overall.FirstResponseSec.P50, 0)
+				assert.InDelta(t, delay, v.Overall.TurnCycleSec.P50, 0)
+			}
+			for model, count := range map[string]int{"flash": flashCount, "pro": 3 - flashCount} {
+				f.Model = model
+				scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"turn"}, f, false)
+				require.NoError(t, err)
+				stats := scope.StatsBySession(nil)["turn"]
+				assert.Equal(t, count, stats.Messages)
+				if model == "flash" {
+					assert.Equal(t, 7, stats.OutputTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestVelocityThinkingCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		agent, content, thinking string
+		bytes, chars             int
+	}{
+		{"codebuddy", "[Thinking]考晴天", "考", 19, 13},
+		{"forge", "[Thinking]\nabc\n[/Thinking]\nReady.", "abc", 9, 9},
+		{"piebald", "[Thinking]晴天", "考", 19, 13},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			id := "origin~" + tc.agent + ":demo"
+			insertSession(t, d, id, "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 2
+				s.Agent = tc.agent
+			})
+			insertMessages(t, d,
+				Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+				Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: tc.content, ThinkingText: tc.thinking, ContentLength: tc.bytes},
+			)
+			for _, model := range []string{"", "gpt"} {
+				f := baseFilter()
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, tc.chars, v.Overall.CharsPerActiveMin, 1e-9)
+			}
+		})
+	}
+}
