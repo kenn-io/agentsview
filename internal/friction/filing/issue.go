@@ -1,6 +1,7 @@
 package filing
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -47,8 +48,13 @@ func buildIssue(sig friction.Signal, ic issueContext) kata.CreateIssue {
 	}
 	shown := sig
 	shown.Text = shareableText(sig.Kind, sig.Text)
-	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label, &shown.Evidence} {
+	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label} {
 		*f = redact(*f)
+	}
+	if sig.Kind == friction.KindWorkaround {
+		shown.Evidence = shareableText(sig.Kind, sig.Evidence)
+	} else {
+		shown.Evidence = redact(sig.Evidence)
 	}
 	return kata.CreateIssue{
 		Title:    shown.Title(),
@@ -101,7 +107,7 @@ func detail(sig friction.Signal) string {
 	case friction.KindError:
 		return "Tool `" + oneLine(sig.ToolName) + "` failed:\n\n" + quote(sig.Text)
 	case friction.KindWorkaround:
-		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(sig.Text)
+		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(cmp.Or(sig.Evidence, sig.Text))
 	case friction.KindDeferral:
 		return "The agent put work off: \"" + oneLine(sig.Label) + "\"."
 	case friction.KindPattern:
@@ -136,9 +142,13 @@ func shareableText(k friction.Kind, text string) string {
 	if i := strings.LastIndex(head, "-----BEGIN "); i >= 0 && !pemFooterRe.MatchString(head[i:]) {
 		head = head[:i]
 	} else {
-		head = head[:max(strings.LastIndexFunc(head, unicode.IsSpace), 0)]
+		head = strings.TrimRightFunc(head, partialTokenRune)
 	}
 	return strings.TrimRightFunc(head, unicode.IsSpace) + friction.TruncatedMarker
+}
+
+func partialTokenRune(r rune) bool {
+	return !unicode.IsSpace(r) && (r <= unicode.MaxASCII || !unicode.Is(unicode.STerm, r))
 }
 
 var homePathRe = regexp.MustCompile(`(?:/Users|/home)/[^/\s'"` + "`" + `]+|[A-Za-z]:\\Users\\[^\\\s'"]+`)

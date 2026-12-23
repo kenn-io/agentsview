@@ -314,7 +314,7 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 		{name: "list", response: `<ul><li>first <a href="https://example.invalid">link</a></li><li><span>second</span> item</li></ul>`, want: "first link\nsecond item"},
 		{name: "table rows", response: `<table><tr><th>City</th><th>Temp</th></tr><tr><td>Paris</td><td>12</td></tr></table>`, want: "City\tTemp\nParis\t12"},
 		{name: "table cell keeps trailing code tab", response: "<table><tr><td><pre><code>x\t</code></pre></td></tr></table>", want: "x\t"},
-		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\nquote\nkey\tvalue"},
+		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\n> quote\nkey\tvalue"},
 		{name: "table with blank top-left cell", response: `<p>intro</p><table><tr><th> </th><th>Temp</th></tr><tr><td>Paris</td><td>12</td></tr></table>`, want: "intro\n\n\u200b\tTemp\nParis\t12"},
 		{name: "br inside paragraph", response: `<p>line one<br>line two</p><p>next</p>`, want: "line one\nline two\n\nnext"},
 		{name: "inline code", response: `<p>Use <code>go test</code> now</p>`, want: "Use go test now"},

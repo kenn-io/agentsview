@@ -1113,11 +1113,13 @@ agentsview session prune [flags]
 | `--dry-run`       | `false` | Show what would be pruned without deleting          |
 | `--yes`           | `false` | Skip confirmation prompt                            |
 
-Filters combine with AND, and a single prune removes matching parents along
-with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
-descendant keeps its ancestors; with either flag, prune includes matching
-sessions in trash and shows in the summary how many matches came from trash.
+Filters combine with AND, and a single prune removes matching parents along with
+their descendants. Any descendant that fails a filter keeps all of its
+ancestors. A session that prune keeps also keeps its subagents, even when they
+match, unless you name them with `--id`. Without `--agent` or `--id`, prune
+skips trash, so a trashed descendant keeps its ancestors; with either flag,
+prune includes matching sessions in trash and shows in the summary how many
+matches came from trash.
 
 With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
@@ -2690,6 +2692,9 @@ Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
 [labels](/docs/session-api/#agentsview-session-label),
 [pull request links](/docs/session-api/#pull-request-links), exact model name,
 and Git branch (`session search` also accepts `--branch` with `--project`).
+
+`session list` and `session search` count `--date`, `--date-from`, and
+`--date-to` days in your computer's local time zone.
 
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports

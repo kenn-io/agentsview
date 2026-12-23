@@ -238,7 +238,7 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 	f.poll(t, group)
 
-	const added = pollScanPageSize + 5
+	added := pollScanPageSize + 5
 	for i := range added {
 		writeClaudePollSession(t, filepath.Join(root, "project", fmt.Sprintf("added-%03d.jsonl", i)), "added")
 	}
@@ -441,7 +441,7 @@ func TestPollProviderRootsGroupedSyncsLaterPagesPastAFailure(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 	f.poll(t, group)
 
-	const added = pollScanPageSize + 5
+	added := pollScanPageSize + 5
 	for i := range added {
 		writeClaudePollSession(t, filepath.Join(root, "project", fmt.Sprintf("added-%03d.jsonl", i)), "added")
 	}

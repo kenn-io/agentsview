@@ -367,7 +367,7 @@ func stagedCodexParseOutcome(
 	// Return the parse phase's transient arenas before the publish builds
 	// its own transient working set, so the process RSS high-water mark
 	// reflects the publish rather than the sum of both phases' slack.
-	debug.FreeOSMemory()
+	releaseMemory()
 	result := parser.ParseResultOutcome{
 		Result: parser.ParseResult{
 			Session:                *sess,

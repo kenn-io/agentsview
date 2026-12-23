@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -251,7 +252,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 10 stops session commands and ticket lookups from counting as short
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
-const CurrentQualitySignalVersion = 11
+// Version 12 counts a failed agent in a mixed Codex wait reply.
+const CurrentQualitySignalVersion = 12
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -347,8 +349,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
-	activityAt      string
-	RecordedProject bool `json:"-"`
+	BumpLocalModifiedAt bool `json:"-"`
+	activityAt          string
+	RecordedProject     bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
 	ID      string `json:"id"`
@@ -2195,10 +2198,10 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 		return sessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(ctx, tx,
-		s,
-		reviveSourceMissing,
-	)
+	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	if err == nil && s.BumpLocalModifiedAt {
+		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -3326,17 +3329,16 @@ func (db *DB) GetSessionFilePath(ctx context.Context, id string) string {
 	return fp.String
 }
 
+const bumpLocalModifiedAtSQL = `UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+	WHERE id = ? AND deleted_at IS NULL`
+
 // BumpLocalModifiedAt stamps the current time as local_modified_at so
 // incremental PG push picks up metadata changes (e.g. session_name updates
 // on the importer skip path) that don't go through the file-based sync path.
 func (db *DB) BumpLocalModifiedAt(ctx context.Context, id string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NULL`,
-		id,
-	)
+	_, err := db.getWriter().Exec(ctx, bumpLocalModifiedAtSQL, id)
 	return err
 }
 
@@ -5335,8 +5337,9 @@ type StoredSourcePathHintScope struct {
 
 // WatchReconcileSourcePageSize bounds each watcher reconciliation ownership
 // page. The engine releases every page before requesting the next one, so its
-// live Go memory does not scale with the number of archived sessions.
-const WatchReconcileSourcePageSize = 128
+// live Go memory does not scale with the number of archived sessions. It is a
+// variable so tests can span several pages with a few sessions.
+var WatchReconcileSourcePageSize = 128
 
 // watchReconcileOwnershipScopeBatchSize bounds the SQL expression and bind
 // parameter count independently of the number of configured provider roots.
@@ -7055,10 +7058,14 @@ func escapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
-// FindPruneCandidates returns matching sessions that have no kept descendants.
+// FindPruneCandidates excludes ancestors of kept sessions and, unless
+// selected by ID, their subagents.
 func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, error) {
 	if !f.HasFilters() {
 		return nil, errors.New("at least one filter is required")
+	}
+	if f.Before != "" && !timeutil.IsValidDate(f.Before) {
+		return nil, fmt.Errorf("invalid --before %q: use a valid calendar date as YYYY-MM-DD", f.Before)
 	}
 
 	where := "deleted_at IS NULL"
@@ -7110,6 +7117,11 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			JOIN protected AS p ON s.id = p.id
 			WHERE s.parent_session_id IS NOT NULL
 			UNION
+			SELECT s.id FROM protected AS p
+			CROSS JOIN sessions AS s ON s.parent_session_id = p.id
+			WHERE s.relationship_type = 'subagent' AND ?
+			  AND EXISTS (SELECT 1 FROM sessions WHERE id = p.id)
+			UNION
 			SELECT a.id FROM sessions AS p
 			JOIN protected ON p.id = protected.id
 			JOIN sessions AS a ON a.id = substr(p.id, 1, length(p.id) - 37)
@@ -7117,6 +7129,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			  AND a.deleted_at IS NOT NULL
 			  AND a.trash_includes_codex_pages = 1
 		) `
+	args = append(args, len(f.IDs) == 0)
 	query := prefix + "SELECT " + sessionPruneCols +
 		" FROM sessions WHERE id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)" + `
 		ORDER BY COALESCE(
@@ -7409,7 +7422,7 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 }
 
 // TrashedWithParentSQL marks subagents trashed along with their parent. Trash
-// lists them last, so its row limit never hides the session that restores them.
+// lists them after the session that restores them.
 const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
 	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
 	  AND sessions.relationship_type = 'subagent')`
@@ -7420,7 +7433,7 @@ func (db *DB) ListTrashedSessions(
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

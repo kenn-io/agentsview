@@ -221,7 +221,7 @@ WITH ranked AS (
          m.timestamp AS timestamp, ` + callKey + ` AS call_key,
          ` + rowNumber + ` OVER (
            PARTITION BY s.project, tc.file_path
-           ORDER BY m.timestamp DESC NULLS LAST, tc.session_id DESC,
+           ORDER BY ` + b.dialect.instant("m.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
                     m.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
          ` + countExpr + ` AS call_count
   FROM tool_calls tc
@@ -247,7 +247,7 @@ file_page AS (
   FROM ranked latest
   JOIN session_counts sc ON sc.project = latest.project AND sc.file_path = latest.file_path
   WHERE latest.rn = 1
-  ORDER BY last_activity_at DESC NULLS LAST, last_session_id DESC,
+  ORDER BY ` + b.dialect.instant("last_activity_at") + ` DESC NULLS LAST, last_session_id DESC,
            last_ordinal DESC, last_call_index DESC, file_path DESC
   LIMIT ` + limitPH + ` OFFSET ` + offsetPH + `
 )
@@ -258,7 +258,7 @@ FROM file_page fp
 JOIN ranked r ON r.project = fp.project AND r.file_path = fp.file_path
 JOIN tool_calls input_tc ON ` + callJoin + `
 WHERE r.rn <= ` + capPH + `
-ORDER BY fp.last_activity_at DESC NULLS LAST, fp.last_session_id DESC,
+ORDER BY ` + b.dialect.instant("fp.last_activity_at") + ` DESC NULLS LAST, fp.last_session_id DESC,
          fp.last_ordinal DESC, fp.last_call_index DESC, fp.file_path DESC,
          r.rn`
 	return query

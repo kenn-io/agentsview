@@ -780,8 +780,11 @@ fixtures retain this field; missing identities remain source-local.
   background flag leave lineage unresolved when their complete UUID sets
   differ. Identical sets elect the smallest stem, retaining one copy across
   three background transcripts. An interactive original still wins a tie with
-  a background sibling. Reverified 2026-09-11 against the local lineage
-  fixtures: replacing the background marker or root UUID in a same-size
+  a background sibling. A background sibling holding any UUID outside the
+  fork's replayed leading run, such as another fork of the same original whose
+  original transcript is gone, elects by stem like an equal twin: the larger
+  stem trims against the smaller, so the shared opening is stored once. Reverified 2026-09-11 against the local
+  lineage fixtures: replacing the background marker or root UUID in a same-size
   transcript updates the parsed lineage after its file-change timestamp
   advances, even when its modification time is restored. Also reverified
   2026-09-11 with same-size sibling rewrites that restore mtime: filesystem
@@ -5172,10 +5175,11 @@ schemas keep their existing ordering behavior.
     and the
     [Kimi provider usage mapping](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/chat_provider/kimi.py).
 
-- **Usage and cost:** Native usage distinguishes uncached/other input, output,
-  cache read, and cache creation. The aggregate fallback exposes only output
-  and is therefore a lower bound. Agentsview catalog-prices usage with a
-  model.
+- **Usage and cost:** When no message carries its own usage, Agentsview sums
+  [StatusUpdate.token_usage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  across the session and prices the total. [TokenUsage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/packages/kosong/src/kosong/chat_provider/__init__.py)
+  counts `input_other`, `input_cache_read`, `input_cache_creation`, and `output`
+  separately, so no tokens are counted twice.
 
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [\_generate.py](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/_generate.py#L81-L96)

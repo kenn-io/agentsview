@@ -21,6 +21,9 @@ func newSessionCompactionsCommand() *cobra.Command {
 			if (len(args) == 0) == (since == "") {
 				return cliUsageError(errors.New("provide exactly one session ID or --active-since"), "")
 			}
+			if err := validateSessionDates("", "", "", since); err != nil {
+				return err
+			}
 			limit, _ := cmd.Flags().GetInt("limit")
 			if limit < 0 {
 				return cliUsageError(errors.New("--limit must be 0 or more"), "")

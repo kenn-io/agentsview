@@ -300,6 +300,17 @@ func testDB(tb testing.TB) *DB {
 	return d
 }
 
+func TestPreparedDBSignalsSearchRepair(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	d.queueToolIndexRepair()
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "queued repair did not signal the worker")
+	}
+}
+
 // routeBenchmarkLogs sends the package's global log output through the
 // benchmark's own output for its duration. go test prints a benchmark's
 // name before the timed loop and its numbers after, so a log line
@@ -335,6 +346,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Backfill tests seed a few batches of sessions, so keep batches small.
+	usageCacheBackfillBatchSize = 16
+	// Keep the limits that tests cross with real rows and bytes small as well.
+	conversationPruneRowidBatch = 40
+	walJournalSizeLimitBytes = 4 << 20
 	var err error
 	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
 	if err != nil {
@@ -3021,6 +3037,50 @@ func collectIDs(sessions []Session) []string {
 	return ids
 }
 
+func TestFindPruneCandidatesSubagents(t *testing.T) {
+	d := testDB(t)
+	for _, s := range []Session{
+		{ID: "parent"},
+		{ID: "child", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		{ID: "nested", ParentSessionID: new("child"), RelationshipType: "subagent"},
+		{ID: "short"},
+	} {
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(s.ID, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("parent", 1, "follow-up"))
+
+	for _, tt := range []struct {
+		name   string
+		filter PruneFilter
+		want   []string
+	}{
+		{"keep nested subagents", PruneFilter{MaxMessages: new(1)}, []string{"short"}},
+		{"explicit leaf", PruneFilter{IDs: []string{"nested"}}, []string{"nested"}},
+		{"complete tree", PruneFilter{MaxMessages: new(2)}, []string{"parent", "child", "nested", "short"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, collectIDs(got))
+		})
+	}
+}
+
+func TestFindPruneCandidatesMissingParent(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"short", "long"} {
+		s := Session{ID: id, ParentSessionID: new("missing"), RelationshipType: "subagent"}
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(id, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("long", 1, "follow-up"))
+
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(1)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"short"}, collectIDs(got))
+}
+
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -5125,7 +5185,7 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
 	require.NoError(t, err)
-	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 403*1024*1024)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 2*walJournalSizeLimitBytes)
 	require.NoError(t, err)
 	info, err := os.Stat(path + "-wal")
 	require.NoError(t, err)
@@ -10806,7 +10866,7 @@ func TestTrashSubagentTree(t *testing.T) {
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
 }
 
-func TestTrashListsParentBeforeSubagents(t *testing.T) {
+func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
@@ -10817,7 +10877,7 @@ func TestTrashListsParentBeforeSubagents(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
 	trashed, err := d.ListTrashedSessions(ctx)
 	require.NoError(t, err)
-	require.Len(t, trashed, 500)
+	require.Len(t, trashed, 511)
 	assert.Equal(t, "root", trashed[0].ID)
 }
 

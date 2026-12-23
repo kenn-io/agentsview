@@ -897,19 +897,11 @@ func parsePiCompactionMessage(
 ) *ParsedMessage {
 	summary := gjson.Get(line, "summary").Str
 	ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
-	return &ParsedMessage{
-		Ordinal:           ordinal,
-		Role:              RoleAssistant,
-		Content:           summary,
-		Timestamp:         ts,
-		IsSystem:          true,
-		ContentLength:     len(summary),
-		SourceType:        "system",
-		SourceSubtype:     "compact_boundary",
-		SourceUUID:        sourceUUID,
-		SourceParentUUID:  sourceParentUUID,
-		IsCompactBoundary: true,
-	}
+	boundary := compactBoundary(summary, ts)
+	boundary.Ordinal = ordinal
+	boundary.SourceUUID = sourceUUID
+	boundary.SourceParentUUID = sourceParentUUID
+	return &boundary
 }
 
 // formatPiToolUse constructs a synthetic block with "input" mapped from

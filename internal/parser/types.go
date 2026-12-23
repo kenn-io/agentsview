@@ -2396,3 +2396,16 @@ func (s *ParsedSession) AggregateTokenPresenceKnown() bool { return s.aggregateT
 func (s *ParsedSession) RestoreAggregateTokenPresenceKnown(known bool) {
 	s.aggregateTokenPresenceKnown = known
 }
+
+func compactBoundary(summary string, timestamp time.Time) ParsedMessage {
+	return ParsedMessage{
+		Role:              RoleAssistant,
+		Content:           summary,
+		ContentLength:     len(summary),
+		Timestamp:         timestamp,
+		IsSystem:          true,
+		SourceType:        "system",
+		SourceSubtype:     "compact_boundary",
+		IsCompactBoundary: true,
+	}
+}

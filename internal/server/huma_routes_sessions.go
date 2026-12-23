@@ -278,7 +278,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	if err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	return db.SessionFilter{
+	filter := db.SessionFilter{
 		Project:            in.Project,
 		ExcludeProject:     in.ExcludeProject,
 		Machine:            in.Machine,
@@ -303,7 +303,21 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 		Starred:            in.Starred,
 		Labels:             labels,
 		PR:                 pr,
-	}, nil
+	}
+	if in.Outcome != "" {
+		filter.Outcome = strings.Split(in.Outcome, ",")
+	}
+	if in.HealthGrade != "" {
+		filter.HealthGrade = strings.Split(in.HealthGrade, ",")
+	}
+	if in.MinToolFailures.IsSet {
+		filter.MinToolFailures = &in.MinToolFailures.Value
+	}
+	if in.HasSecret {
+		filter.HasSecret = true
+		filter.SecretsRulesVersions = secrets.ActiveRulesVersions()
+	}
+	return filter, nil
 }
 
 func (s *Server) humaListSessions(

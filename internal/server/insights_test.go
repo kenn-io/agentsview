@@ -452,6 +452,53 @@ func TestGenerateInsight_SessionValidation(t *testing.T) {
 	}
 }
 
+func TestGenerateInsight_RejectsInvalidTimezone(t *testing.T) {
+	for _, zone := range []string{"Asia/Tokoyo", "Local"} {
+		t.Run(zone, func(t *testing.T) {
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(func(_ context.Context, agent, _ string) (insight.Result, error) {
+					assert.Fail(t, "generator called with invalid timezone")
+					return insight.Result{Agent: agent, Content: "daily report"}, nil
+				}),
+			})
+			te.seedSession(t, "today", "my-app", 3, func(s *db.Session) {
+				at := "2025-11-02T12:00:00Z"
+				s.StartedAt, s.EndedAt = &at, &at
+			})
+
+			w := te.post(t, "/api/v1/insights/generate", fmt.Sprintf(
+				`{"type":"daily_activity","date_from":"2025-11-02","date_to":"2025-11-02","timezone":%q}`, zone))
+			assertStatus(t, w, http.StatusBadRequest)
+		})
+	}
+}
+
+func TestGenerateInsight_LocalDay(t *testing.T) {
+	var prompt string
+	te := setupWithServerOpts(t, []server.Option{
+		server.WithGenerateFunc(func(_ context.Context, agent, input string) (insight.Result, error) {
+			prompt = input
+			return insight.Result{Agent: agent, Content: "daily report"}, nil
+		}),
+	})
+	for id, at := range map[string]string{
+		"tokyo-today":    "2025-11-01T20:00:00Z",
+		"tokyo-tomorrow": "2025-11-02T20:00:00Z",
+	} {
+		te.seedSession(t, id, "my-app", 3, func(s *db.Session) {
+			s.StartedAt = &at
+			s.EndedAt = &at
+		})
+	}
+
+	w := te.post(t, "/api/v1/insights/generate",
+		`{"type":"daily_activity","date_from":"2025-11-02","date_to":"2025-11-02","timezone":"Asia/Tokyo"}`)
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, prompt, "## Date: 2025-11-02\n\nDates are in the Asia/Tokyo timezone. Session timestamps are in UTC.\n")
+	assert.Contains(t, prompt, "tokyo-today")
+	assert.NotContains(t, prompt, "tokyo-tomorrow")
+}
+
 func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
 	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{

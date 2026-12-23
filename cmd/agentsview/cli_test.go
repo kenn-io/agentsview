@@ -136,6 +136,35 @@ func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
 	}
 }
 
+func TestPruneCommandRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		before string
+	}{
+		{"relative duration", []string{"--before", "30d", "--yes"}, "30d"},
+		{"slash date", []string{"--before", "6/1/2025", "--yes"}, "6/1/2025"},
+		{"nonsense dry run", []string{"--before", "nonsense", "--dry-run"}, "nonsense"},
+		{"non-leap feb 29", []string{"--before", "2026-02-29", "--yes"}, "2026-02-29"},
+		{"timestamp", []string{"--before", "2025-06-01T00:00:00Z"}, "2025-06-01T00:00:00Z"},
+		{"empty before alone", []string{"--before="}, ""},
+		{"empty before with project", []string{"--before=", "--project", "project-a", "--yes"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			called := false
+			cmd := newPruneCommandWithRunner(func(context.Context, PruneConfig) {
+				called = true
+			})
+			_, err := executeCommand(cmd, tt.args...)
+			require.EqualError(t, err, fmt.Sprintf("invalid --before %q", tt.before))
+			assert.False(t, called, "runner must not be called")
+			assert.Equal(t, cliValidationExitCode, exitCodeFromError(err))
+		})
+	}
+}
+
 func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
 	help, err := executeCommand(newRootCommand(), "raw-sync", "watch", "--help")
 	require.NoError(t, err)

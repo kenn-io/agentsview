@@ -95,9 +95,14 @@ type Capturer struct {
 
 // New constructs a capturer over one durable checkpoint store.
 func New(store *rawcheckpoint.Store) *Capturer {
+	return NewWithLimits(store, rawsync.DefaultManifestLimits())
+}
+
+// NewWithLimits constructs a capturer for custody with other manifest limits.
+func NewWithLimits(store *rawcheckpoint.Store, limits rawsync.ManifestLimits) *Capturer {
 	return &Capturer{
 		store: store, files: defaultFileOperations(),
-		manifestLimits: rawsync.DefaultManifestLimits(),
+		manifestLimits: limits,
 		sqliteBackup:   sqliteOnlineBackup,
 		discardObjects: store.DiscardUnreferencedObjects,
 	}

@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
     spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
     received_by_push   BOOLEAN NOT NULL DEFAULT FALSE,
+    offered_curation   TEXT[] NOT NULL DEFAULT '{}',
     relationship_type  TEXT NOT NULL DEFAULT '',
     total_output_tokens INT NOT NULL DEFAULT 0,
     peak_context_tokens INT NOT NULL DEFAULT 0,
@@ -2805,7 +2806,7 @@ func CheckSchemaCompat(
 // display labels from it.
 func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx,
-		`SELECT prompt_evidence_discarded FROM sessions LIMIT 0`)
+		`SELECT prompt_evidence_discarded, offered_curation FROM sessions LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
 			"sessions table missing push columns: %w", err)

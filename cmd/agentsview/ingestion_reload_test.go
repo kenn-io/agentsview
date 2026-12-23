@@ -221,9 +221,12 @@ func newIngestionLifecycleFixture(t *testing.T) ingestionLifecycleFixture {
 func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
+	f.ingestion.mu.Lock()
+	f.ingestion.catchupBudget = 300 * time.Millisecond //nolint:kennlint // deadlinetest: the held engine keeps catch-up blocked, so the budget always runs out
+	f.ingestion.mu.Unlock()
 	f.ingestion.OpenWatcherDispatch()
 	suspended := make(chan bool, 4)
-	f.tracker.SetSyncIdle(time.Second, func() {
+	f.tracker.SetSyncIdle(200*time.Millisecond, func() { //nolint:kennlint // deadlinetest: the test waits for each suspension and checks its state, not its timing
 		f.ingestion.Suspend()
 		suspended <- f.ingestion.Active()
 	})

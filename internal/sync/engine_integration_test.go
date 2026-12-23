@@ -3171,7 +3171,7 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
-	const rows = 300
+	const rows = 40
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	shadowPath := storage.addSession(
@@ -3220,7 +3220,7 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
 		"an unchanged trusted shared container must gate every row before parse")
-	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, 256)
+	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 }
 
 func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
@@ -3252,7 +3252,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		wantProviderBuffer int
 	}{
 		{count: 3, wantMaxPage: 3, wantProviderBuffer: 3},
-		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
+		{count: 80, wantMaxPage: sync.PageSizeForTest, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
 			t.Parallel()
@@ -3309,7 +3309,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 		coldFiles int
 	}{
 		{name: "small", coldFiles: 3},
-		{name: "large", coldFiles: 300},
+		{name: "large", coldFiles: 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3386,9 +3386,9 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			result := env.engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
-			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 			assert.LessOrEqual(t, result.Metrics.MaxProviderBuffered, 64)
-			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, sync.PageSizeForTest)
 			// Up to 8 senders, 16 buffered results, and one received result
 			// awaiting the collector's metric decrement can be counted at once.
 			assert.LessOrEqual(t, result.Metrics.MaxWorkerResults, 25)
