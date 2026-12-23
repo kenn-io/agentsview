@@ -552,6 +552,49 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	require.NoError(t, reopened.Close())
 }
 
+func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
+	const line = `{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
+	isolateServeTestHome(t)
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_folders_secret")
+	write := func(root, id string) {
+		path := filepath.Join(root, "-tmp-project", id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
+	}
+	removed, kept := filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projects")
+	write(removed, "removed-1")
+	hubServer, hub := newStubRawSyncHub(t, "laptop-folders", "avdc_folders_secret")
+	startup := config.Config{
+		DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1",
+		ArchiveContent: config.ArchiveContentFull,
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentClaude: {removed}},
+		RawSync: config.RawSyncConfig{
+			Upload: true, Server: hubServer.URL, DeviceID: "laptop-folders",
+			CredentialFile: credPath, AllowInsecureHTTP: true,
+		},
+	}
+	saved := startup
+	saved.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {kept}}
+	base := startRestartServe(t, startup, serveOptions{ReloadConfig: func() (config.Config, error) { return saved, nil }})
+	first := <-hub.committed
+
+	write(kept, "kept-1")
+	body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"claude": {kept}}})
+	require.NoError(t, err)
+	restartTestSend(t, http.MethodPut, base+"/api/v1/settings", string(body), "", http.StatusOK)
+
+	// Only a capture that watches the saved folder uploads from a new root.
+	for {
+		manifest := <-hub.committed
+		if manifest.ConfiguredRootID != first.ConfiguredRootID {
+			return
+		}
+	}
+}
+
 func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 	t.Run("no-sync keeps raw capture off and reports state", func(t *testing.T) {
 		isolateServeTestHome(t)
