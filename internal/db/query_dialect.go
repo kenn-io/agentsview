@@ -997,11 +997,11 @@ func sessionFilterPredicates(
 	if f.ProjectLabels != nil {
 		preds = append(preds,
 			inPredicate(q("project"), f.ProjectLabels, b))
-	} else if values := projectFilterValues(f.Project); len(values) > 0 {
-		preds = append(preds, b.ValuesPredicate(q("project"), values, true))
+	} else if pred := b.projectPredicate(q("project"), f.Project, true); pred != "" {
+		preds = append(preds, pred)
 	}
-	if values := projectFilterValues(f.ExcludeProject); len(values) > 0 {
-		preds = append(preds, b.ValuesPredicate(q("project"), values, false))
+	if pred := b.projectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
+		preds = append(preds, pred)
 	}
 	if f.Machine != "" {
 		preds = append(preds,
@@ -1263,6 +1263,33 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 		return "1 = 0"
 	}
 	return b.ValuesPredicate(col, values, true)
+}
+
+// Prefer a stored project name to a comma-separated list. The session
+// picker appends unknown independently of the named exclusions.
+func (b *QueryBuilder) projectPredicate(col, raw string, include bool) string {
+	if !include && strings.HasSuffix(raw, ",unknown") {
+		raw = strings.TrimSuffix(raw, ",unknown")
+		if strings.TrimSpace(raw) != "" {
+			return "(" + b.namedProjectPredicate(col, raw, false) + " AND " + col + " != " + b.Add("unknown") + ")"
+		}
+		raw = "unknown"
+	}
+	return b.namedProjectPredicate(col, raw, include)
+}
+
+func (b *QueryBuilder) namedProjectPredicate(col, raw string, include bool) string {
+	values := CSVFilterValues(raw)
+	if !strings.Contains(raw, ",") || len(values) == 0 {
+		return b.ValuesPredicate(col, values, include)
+	}
+	exact := col + " = " + b.Add(raw)
+	members := b.ValuesPredicate(col, values, true)
+	pred := "(" + exact + " OR (" + members + " AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = " + b.Add(raw) + " AND deleted_at IS NULL)))"
+	if !include {
+		return "NOT " + pred
+	}
+	return pred
 }
 
 // ValuesPredicate renders membership and ignores empty optional filters.

@@ -1115,10 +1115,22 @@ class SessionsStore {
     }
   }
 
+  get excludedProjects(): string[] {
+    const names = this.filters.excludeProjects;
+    if (names.length < 2) return names;
+    const whole = names.join(",");
+    return this.projects.some((p) => p.name === whole) ? [whole] : names;
+  }
+
   setProjectFilter(project: string) {
     const prev = this.filters;
     this.resetMachineResolution();
-    this.filters = { ...defaultFilters(), project, agent: prev.agent };
+    this.filters = {
+      ...defaultFilters(),
+      project,
+      agent: prev.agent,
+      excludeProjects: this.excludedProjects.filter((name) => name !== project),
+    };
     this.dateFiltersWindowDays = null;
     this.setActiveSession(null);
     if (
@@ -1308,8 +1320,8 @@ class SessionsStore {
   }
 
   removeExcludedProject(project: string) {
-    const next = this.filters.excludeProjects.filter((name) => name !== project);
-    if (next.length === this.filters.excludeProjects.length) return;
+    const next = this.excludedProjects.filter((name) => name !== project);
+    if (next.length === this.excludedProjects.length) return;
     this.filters.excludeProjects = next;
     this.setActiveSession(null);
     void this.load();

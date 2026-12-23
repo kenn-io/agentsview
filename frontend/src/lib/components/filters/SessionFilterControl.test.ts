@@ -17,6 +17,7 @@ afterEach(() => {
   component = undefined;
   document.body.innerHTML = "";
   sessions.agents = [];
+  sessions.projects = [];
   sessions.filters.agent = "";
   sessions.machines = [];
   sessions.machineLabels = {};
@@ -69,13 +70,18 @@ it("lists each excluded project and removes one from its row", async () => {
   expect(screen.queryByRole("button", { name: "Hide gamma" })).toBeNull();
 });
 
-it("searches branches in every project of a comma-separated filter", async () => {
+it.each([
+  { known: [], projects: ["alpha", "beta"], excluded: ["team", "core"] },
+  { known: ["alpha,beta", "team,core"], projects: ["alpha,beta"], excluded: ["team,core"] },
+])("searches branches in every project of a comma-separated filter with $known", async ({ known, projects, excluded }) => {
   vi.spyOn(sessions, "loadAgents").mockResolvedValue();
   vi.spyOn(sessions, "loadMachines").mockResolvedValue();
   const search = vi
     .spyOn(MetadataService, "getApiV1BranchNames")
     .mockResolvedValue({ branches: [], has_more: false });
   sessions.filters.project = "alpha,beta";
+  sessions.projects = known.map((name) => ({ name, session_count: 1 }));
+  sessions.filters.excludeProjects = ["team", "core"];
 
   component = mount(SessionFilterControl, { target: document.body });
   await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -83,7 +89,7 @@ it("searches branches in every project of a comma-separated filter", async () =>
 
   await vi.waitFor(() =>
     expect(search).toHaveBeenCalledWith(
-      expect.objectContaining({ projects: ["alpha", "beta", "alpha,beta"] }),
+      expect.objectContaining({ projects, exclude_projects: excluded }),
     ),
   );
 });

@@ -2495,6 +2495,13 @@ describe("SessionsStore", () => {
   });
 
   describe("setProjectFilter", () => {
+    it("drops only the picked project from exclusions", async () => {
+      sessions.initFromParams({ exclude_project: "alpha,beta" });
+      sessions.setProjectFilter("beta");
+      await vi.waitFor(() => expectSidebarIndexCalledWith({ project: "beta", exclude_project: "alpha" }));
+      expect(sessions.filters.excludeProjects).toEqual(["alpha"]);
+    });
+
     it("should reset non-project/date filters, preserve agent, and reset pagination", async () => {
       sessions.filters.agent = "codex";
       sessions.filters.date = "2024-06-15";

@@ -18,9 +18,9 @@ type filterMatrixDialect struct {
 }
 
 var filterMatrixDialects = []filterMatrixDialect{
-	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
-	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
-	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
+	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant(sqliteLastActivity(func(col string) string { return "s." + col })) + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
+	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, (SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id AND m.timestamp IS NOT NULL), s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
+	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.last_message_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
 }
 
 func matrixSQL(d filterMatrixDialect, sql string, offset int) string {
@@ -55,7 +55,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 				{"clean", AnalyticsFilter{Termination: "clean"}, base + " AND " + clean, []any{}},
 				{"machine", AnalyticsFilter{Machine: " laptop, server, "}, base + " AND s.machine IN (?,?)", []any{"laptop", "server"}},
 				{"blank-csv", AnalyticsFilter{Machine: " , ", Agent: " , ", Model: " , "}, base, []any{}},
-				{"project", AnalyticsFilter{Project: "team,tools"}, base + " AND s.project IN (?,?,?)", []any{"team", "tools", "team,tools"}},
+				{"project", AnalyticsFilter{Project: "team,tools"}, base + " AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL)))", []any{"team,tools", "team", "tools", "team,tools"}},
 				{"branch", AnalyticsFilter{GitBranch: EncodeBranchFilterToken("team,tools", "topic")}, base + " AND (s.project = ? AND s.git_branch = ?)", []any{"team,tools", "topic"}},
 				{"empty-branch", AnalyticsFilter{GitBranch: EncodeBranchFilterToken("alpha", "") + branchListSep + EncodeBranchFilterToken("alpha", "unknown")}, base + " AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?))", []any{"alpha", "", "alpha", "unknown"}},
 				{"agent", AnalyticsFilter{Agent: "codex"}, base + " AND s.agent = ?", []any{"codex"}},
@@ -93,9 +93,9 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 			if d.name == "clickhouse" {
 				modelSQL = "s.id IN (SELECT m.session_id FROM messages m WHERE m.model IN (?,?))"
 			}
-			want := "s.message_count > 0 AND 1=1 AND s.deleted_at IS NULL AND s.started_at >= ? AND s.started_at <= ? AND s.machine IN (?,?) AND s.project IN (?,?,?) AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?)) AND s.agent IN (?,?) AND " + modelSQL + " AND s.user_message_count >= ? AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent') AND " + d.activity + " AND " + term
+			want := "s.message_count > 0 AND 1=1 AND s.deleted_at IS NULL AND s.started_at >= ? AND s.started_at <= ? AND s.machine IN (?,?) AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL))) AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?)) AND s.agent IN (?,?) AND " + modelSQL + " AND s.user_message_count >= ? AND ((s.user_message_count > 1 OR s.is_automated = " + d.trueSQL + ") OR s.relationship_type = 'subagent') AND " + d.activity + " AND " + term
 			assert.Equal(t, matrixSQL(d, want, 2), BuildAnalyticsWhere(f, b, "s.", "", dates))
-			assert.Equal(t, []any{"from", "to", "laptop", "server", "team", "tools", "team,tools", "team,tools", "main", "other", "topic", "codex", "claude", "model-a", "model-b", 2, f.ActiveSince}, b.Args())
+			assert.Equal(t, []any{"from", "to", "laptop", "server", "team,tools", "team", "tools", "team,tools", "team,tools", "main", "other", "topic", "codex", "claude", "model-a", "model-b", 2, f.ActiveSince}, b.Args())
 		})
 	}
 }
@@ -237,7 +237,12 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 func TestActiveSinceInstant(t *testing.T) {
 	d := testDB(t)
 	ts := "2026-06-01T11:00:00.123Z"
-	insertSession(t, d, "s", "demo", func(s *Session) { s.StartedAt = &ts; s.EndedAt = &ts; s.MessageCount = 2; s.UserMessageCount = 2 })
+	insertSession(t, d, "s", "demo", func(s *Session) {
+		s.StartedAt = new("2026-06-01T10:00:00Z")
+		s.EndedAt = nil
+		s.MessageCount = 2
+		s.UserMessageCount = 2
+	})
 	insertMessages(t, d, Message{SessionID: "s", Role: "assistant", Timestamp: ts, Model: "claude-sonnet", TokenUsage: []byte(`{"input_tokens":100}`)})
 	for _, tc := range []struct {
 		cutoff string

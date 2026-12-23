@@ -332,15 +332,6 @@ func CSVFilterValues(raw string) []string {
 	return out
 }
 
-// A comma can separate projects or be part of a project's name.
-func projectFilterValues(raw string) []string {
-	values := CSVFilterValues(raw)
-	if strings.Contains(raw, ",") {
-		values = append(values, raw)
-	}
-	return values
-}
-
 func sqliteAnalyticsCSVPredicate(col, raw string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	pred := b.ValuesPredicate(col, CSVFilterValues(raw), true)

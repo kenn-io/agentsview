@@ -172,13 +172,10 @@
     sessions.load();
   }
 
-  // A comma can separate projects or be part of a project's name, so the
-  // branch search gets each name and the whole value.
   const branchProjects = $derived.by(() => {
     const project = sessions.filters.project;
-    if (!project.includes(",")) return project ? [project] : [];
-    const names = project.split(",").map((name) => name.trim()).filter(Boolean);
-    return [...names, project];
+    if (sessions.projects.some((p) => p.name === project)) return [project];
+    return project.split(",").map((name) => name.trim()).filter(Boolean);
   });
   const selectedBranchNames = $derived(
     branchPickerValues(sessions.selectedBranches),
@@ -207,6 +204,7 @@
   }) {
     return searchBranches({
       ...params,
+      excludeProjects: showLabelFilters ? sessions.excludedProjects : undefined,
       includeOneShot: sessions.filters.includeOneShot,
       includeAutomated: sessions.filters.includeAutomated,
       scope: "roots",
@@ -348,7 +346,7 @@
         <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
       </button>
       {#if showLabelFilters}
-        {#each sessions.filters.excludeProjects as project (project)}
+        {#each sessions.excludedProjects as project (project)}
           <button
             class="filter-toggle active"
             title={m.sidebar_filters_hide_project({ project })}

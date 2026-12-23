@@ -4,16 +4,21 @@ import "strings"
 
 // BuildAnalyticsWhere shares filter decisions; callers append their date and time predicates in query order.
 func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID string, datePreds []string) string {
-	q := func(col string) string { return prefix + col }
 	if sessionID == "" {
-		sessionID = q("id")
+		sessionID = prefix + "id"
+	}
+	q := func(col string) string {
+		if col == "id" {
+			return sessionID
+		}
+		return prefix + col
 	}
 	preds := append([]string{q("message_count") + " > 0", RelationshipExclusionSQL(f.IncludeSubagents, f.IncludeForks, prefix), q("deleted_at") + " IS NULL"}, datePreds...)
 	if values := CSVFilterValues(f.Machine); len(values) > 0 {
 		preds = append(preds, b.MachinePredicate(sessionID, q("machine"), values))
 	}
-	if values := projectFilterValues(f.Project); len(values) > 0 {
-		preds = append(preds, b.ValuesPredicate(q("project"), values, true))
+	if pred := b.projectPredicate(q("project"), f.Project, true); pred != "" {
+		preds = append(preds, pred)
 	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(q("project"), q("git_branch"), f.GitBranch, func(v string) string { return b.Add(v) }))
@@ -48,20 +53,12 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, q("is_automated")+" = "+b.dialect.trueLiteral)
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.activityGTE(prefix, f.ActiveSince))
+		preds = append(preds, b.dateEndGTEPredicate(q, f.ActiveSince))
 	}
 	if pred := b.reportTerminationPredicate(f.Termination, prefix); pred != "" {
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND ")
-}
-
-func (b *QueryBuilder) activityGTE(prefix, ts string) string {
-	expr := b.activityExpr(prefix)
-	if b.dialect.name == "sqlite" {
-		return sqliteActivityGTE(expr, b, ts)
-	}
-	return expr + " >= " + b.dialect.activityParam(b.Add(ts))
 }
 
 func (b *QueryBuilder) activityExpr(prefix string) string {
