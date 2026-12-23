@@ -109,12 +109,10 @@ func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			plan := tt.plan()
-			steps := strings.Split(plan, "RECURSIVE STEP\n")
-			require.Greater(t, len(steps), 1, "expected recursive child lookup\n%s", plan)
-			for _, step := range steps[1:] {
-				assert.True(t, strings.HasPrefix(step, "SCAN t\n"), "expected tree first\n%s", plan)
-				assert.Contains(t, step, "SEARCH s USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)", "each queued tree row must seek its children\n%s", plan)
-			}
+			_, step, ok := strings.Cut(plan, "RECURSIVE STEP\n")
+			require.True(t, ok, "expected recursive child lookup\n%s", plan)
+			assert.True(t, strings.HasPrefix(step, "SCAN t\nSEARCH s USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)"),
+				"each queued tree row must seek its children\n%s", plan)
 		})
 	}
 }

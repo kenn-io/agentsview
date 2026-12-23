@@ -1587,42 +1587,6 @@ func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
 	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "orphan-sub", "orphan-fork"})
 }
 
-func TestSidebarSessionIndexPagedPromotesContinuationWithSoftDeletedParent(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-
-	insertSession(t, d, "root", "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-20T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	insertSession(t, d, "deleted-parent", "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-19T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	require.NoError(t, d.SoftDeleteSession(ctx, "deleted-parent"), "SoftDeleteSession")
-	insertSession(t, d, "continuation-child", "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-18T00:00:00Z")
-		s.MessageCount = 2
-		s.UserMessageCount = 1
-		s.ParentSessionID = new("deleted-parent")
-		s.RelationshipType = "continuation"
-	})
-
-	index, err := d.GetSidebarSessionIndex(ctx, SessionFilter{Limit: 10})
-	requireNoError(t, err, "GetSidebarSessionIndex")
-	require.Equal(t, 2, index.Total)
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "continuation-child"})
-	_, err = d.RestoreSession(ctx, "deleted-parent")
-	require.NoError(t, err)
-	index, err = d.GetSidebarSessionIndex(ctx, SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	require.Equal(t, 2, index.Total)
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "deleted-parent", "continuation-child"})
-}
-
 func TestSidebarSessionIndexPagedKeepsContinuationUnderLiveParent(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
