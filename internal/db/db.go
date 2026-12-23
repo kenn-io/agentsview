@@ -830,7 +830,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 // (245: classify Gemini and Qwen read_many_files results as Read.)
 // (246: distinguish Aider prompts from assistant headings and decode empty turns.)
-// (247: retain Copilot terminal output and exit status.)
+// (247: retain Copilot terminal results and decode CLI workspace titles.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 247

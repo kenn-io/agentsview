@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.yaml.in/yaml/v4"
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -730,16 +731,16 @@ func readCopilotWorkspaceName(eventsPath string) string {
 	if err != nil {
 		return ""
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		after, ok := strings.CutPrefix(line, "name: ")
-		if !ok {
-			continue
-		}
-		if name := strings.TrimSpace(after); name != "" {
-			return truncate(name, 300)
-		}
+	var workspace struct {
+		Name string `yaml:"name"`
 	}
-	return ""
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(workspace.Name)
+	name = strings.ReplaceAll(name, "\r\n", "\n")
+	name = strings.ReplaceAll(name, "\r", " ")
+	return truncate(strings.ReplaceAll(name, "\n", " "), 300)
 }
 
 func (p *copilotProvider) parseSessions(ctx context.Context,

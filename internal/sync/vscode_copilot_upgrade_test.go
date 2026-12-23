@@ -126,19 +126,21 @@ func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
 	assert.Equal(t, before.FilePath, after.FilePath)
 }
 
-func TestCopilotTerminalUpgrade(t *testing.T) {
+func TestCopilotTerminalAndTitleUpgrade(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	const terminal = "workspaceStorage/workspace-hash/chatSessions/terminal.json"
 	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/" + terminal)
 	require.NoError(t, err)
 	dbtest.WriteTestFile(t, filepath.Join(root, terminal), data)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}}, Machine: "local"}
+	const named = "session-state/named"
+	require.NoError(t, os.CopyFS(filepath.Join(root, named), os.DirFS("../parser/testdata/data-version-corpus/copilot/"+named)))
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}, parser.AgentCopilot: {root}}, Machine: "local"}
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(ctx, database, cfg)
 	stats := engine.SyncAll(ctx, nil)
 	engine.Close()
-	require.Equal(t, 1, stats.Synced)
+	require.Equal(t, 2, stats.Synced)
 	const sid = "vscode-copilot:terminal"
 	before, err := database.GetSessionFull(ctx, sid)
 	require.NoError(t, err)
@@ -147,6 +149,7 @@ func TestCopilotTerminalUpgrade(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `DELETE FROM tool_result_events;
  UPDATE tool_calls SET result_content='', result_content_length=0;
  UPDATE sessions SET data_version=246,tool_failure_signal_count=0;
+ UPDATE sessions SET session_name='"Fix: the login bug"' WHERE agent='copilot';
  PRAGMA user_version=246`)
 		return err
 	}))
@@ -157,7 +160,7 @@ func TestCopilotTerminalUpgrade(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := NewEngine(ctx, reopened, cfg)
 	t.Cleanup(upgraded.Close)
-	require.Equal(t, 1, upgraded.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 2, upgraded.SyncAll(ctx, nil).Synced)
 	after, err := reopened.GetSessionFull(ctx, sid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
@@ -167,4 +170,8 @@ func TestCopilotTerminalUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
 	assert.Contains(t, page.Matches[0].Snippet, "test   failed")
+	cli, err := reopened.GetSessionFull(ctx, "copilot:named")
+	require.NoError(t, err)
+	require.NotNil(t, cli)
+	assert.Equal(t, new("Fix: the login bug"), cli.SessionName)
 }
