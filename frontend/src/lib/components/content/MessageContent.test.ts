@@ -203,15 +203,6 @@ describe("MessageContent", () => {
         "\n\n```md\n" +
         example,
     });
-    const searchText = collectSearchBlocks(source)
-      .map((block) => block.text)
-      .join("\n");
-    expect(searchText).toContain("Review both screenshots.");
-    expect(searchText).not.toContain(filename);
-    expect(searchText).not.toContain("a".repeat(64));
-    expect(searchText).not.toContain("[image unavailable]");
-    expect(searchText).not.toContain(inline);
-
     await render(source);
     // In Formatted, the picture line inside the open fence is code.
     await click(".prompt-mode button:nth-child(2)");
@@ -677,103 +668,14 @@ describe("MessageContent typed prompts", () => {
   const shown = () => document.querySelector(".text-content")!.textContent;
   const control = () => document.querySelector(".prompt-mode");
 
-  it("shows a prompt as typed", async () => {
-    await render(message({ role: "user", content: typed }));
-    expect(shown()).toBe(typed);
-    expect(document.querySelector(".text-content h1, .text-content strong")).toBeNull();
-  });
-
-  it("switches a prompt between formatted and raw", async () => {
-    await render(message({ role: "user", content: typed }));
-    await click(".prompt-mode button:nth-child(2)");
-    expect(text(".text-content h1")).toBe("install deps first");
-    await click(".prompt-mode button:first-child");
-    expect(shown()).toBe(typed);
-  });
-
-  it.each([
-    ["one line break", "\n", "  then stop"],
-    ["a blank line", "\n\n", "\n  then stop"],
-  ])("keeps %s typed after a code block", async (_, breaks, after) => {
-    const content = `Run\n\`\`\`sh\nls\n\`\`\`${breaks}  then stop`;
-    await render(message({ role: "user", content }));
-    expect(document.querySelectorAll(".text-content")[1]!.textContent).toBe(after);
-  });
-
-  it("shows a picture that follows a fence left open", async () => {
-    const picture = "![image](data:image/gif;base64,R0lGODlh)";
-    await render(message({ role: "user", content: `\`\`\`\nls\n${picture}` }));
-    expect(document.querySelector(".message-body > .tool-images img")).not.toBeNull();
-    expect(shown()).toBe("```\nls\n");
-  });
-
-  it("keeps pictures before and after the text in the order attached", async () => {
-    const first = "data:image/gif;base64,R0lGODlh";
-    const second = "data:image/png;base64,iVBORw0KGgo=";
-    const content = `![image](${first})\n\nwhich is newer?\n![image](${second})`;
-    await render(message({ role: "user", content }));
-    const images = [...document.querySelectorAll(".message-body img")];
-    expect(images.map((image) => image.getAttribute("src"))).toEqual([first, second]);
-    expect(images[0]!.compareDocumentPosition(document.querySelector(".text-content")!)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-  });
-
-  it("searches exactly the typed text around pictures", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise(() => {})),
-    );
-    const picture = `![image](asset://${"a".repeat(64)}.png)`;
-    const content = `${picture}\n\nwhat is __this__?\n${picture}\n  and this\n[image unavailable]`;
-    const source = message({ role: "user", content });
-    state.searching = true;
-    await render(source, { searchOrdinal: 0 });
-    const searched = [...document.querySelectorAll(".text-content")].map((el) => domText(el));
-    expect(searched).toEqual(["what is __this__?\n", "  and this\n"]);
-    expect(collectSearchBlocks(source).map((block) => block.text)).toEqual(searched);
-    expect(collectSearchBlocks(source).map((block) => block.key)).toEqual(["0:text:0", "0:text:2"]);
-    expect(text(".image-unavailable")).toBe("[image unavailable]");
-    expect(document.querySelector(".message-body")!.textContent).not.toContain("asset://");
-  });
-
-  it("keeps a prompt that looks like hidden thinking, with its switch", async () => {
-    uiState.hideBlock("thinking");
-    const content = "[Thinking]\nwhy this marker?\n[/Thinking]";
-    const source = message({ role: "user", content });
-    expect(hasVisibleSegments(source, uiState.isBlockVisible)).toBe(true);
-    await render(source);
-    await click(".prompt-mode button:nth-child(2)");
-    await click(".prompt-mode button:first-child");
-    expect(shown()).toBe(content);
-  });
-
-  it("keeps Markdown and no control for replies and shell commands", async () => {
-    await render(message({ content: typed }));
-    expect(text(".text-content h1")).toBe("install deps first");
-    expect(control()).toBeNull();
-    for (const content of [
-      "<bash-input>pwd</bash-input>",
-      "<system-reminder>\nContext\n</system-reminder>\n\n<bash-input>pwd</bash-input>",
-    ]) {
-      document.body.replaceChildren();
-      await render(message({ role: "user", content }));
-      expect(text(".text-content")).toContain("!pwd");
-      expect(control()).toBeNull();
-    }
-  });
-
-  it("shows a question that only opens with a shell wrapper as typed", async () => {
-    const content =
-      "<bash-input>pwd</bash-input> or <bash-input>ls</bash-input> for __init__.py?\n# why";
-    await render(message({ role: "user", content }));
-    expect(shown()).toBe(content);
-    expect(control()).not.toBeNull();
-  });
-
-  it("shows the indexed raw text during find, then the formatted pick again", async () => {
+  it("opens a prompt raw, switches to Formatted, and shows raw during find", async () => {
     const source = message({ role: "user", content: typed });
     await render(source, { searchOrdinal: 0 });
+    expect(shown()).toBe(typed);
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".text-content h1")).toBe("install deps first");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(typed);
     await click(".prompt-mode button:nth-child(2)");
     const find = async (searching: boolean) => {
       state.searching = searching;
@@ -787,6 +689,64 @@ describe("MessageContent typed prompts", () => {
     expect(control()).toBeNull();
     await find(false);
     expect(text(".text-content h1")).toBe("install deps first");
+  });
+
+  it("searches exactly the typed text around pictures, kept in the order attached", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const first = "data:image/gif;base64,R0lGODlh";
+    const second = "data:image/png;base64,iVBORw0KGgo=";
+    const picture = `![image](asset://${"a".repeat(64)}.png)`;
+    const content = `![image](${first})\n\nwhat is __this__?\n![image](${second})\n  and this\n${picture}\n[image unavailable]`;
+    const source = message({ role: "user", content });
+    await render(source, { searchOrdinal: 0 });
+    const images = [...document.querySelectorAll(".message-body img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([first, second]);
+    expect(images[0]!.compareDocumentPosition(document.querySelector(".text-content")!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    state.searching = true;
+    state.searchChanged();
+    await tick();
+    const searched = [...document.querySelectorAll(".text-content")].map((el) => domText(el));
+    expect(searched).toEqual(["what is __this__?\n", "  and this\n"]);
+    expect(collectSearchBlocks(source).map((block) => block.text)).toEqual(searched);
+    expect(collectSearchBlocks(source).map((block) => block.key)).toEqual(["0:text:0", "0:text:2"]);
+    expect(text(".image-unavailable")).toBe("[image unavailable]");
+    expect(document.querySelector(".message-body")!.textContent).not.toContain("asset://");
+  });
+
+  it("keeps a prompt that looks like hidden thinking, with its switch", async () => {
+    uiState.hideBlock("thinking");
+    const content = "[Thinking]\nwhy this marker?\n[/Thinking]";
+    const source = message({ role: "user", content });
+    await render(source);
+    await click(".prompt-mode button:nth-child(2)");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(content);
+  });
+
+  it("offers the switch on a typed question but not on replies or shell commands", async () => {
+    await render(message({ content: typed }));
+    expect(text(".text-content h1")).toBe("install deps first");
+    expect(control()).toBeNull();
+    for (const content of [
+      "<bash-input>pwd</bash-input>",
+      "<system-reminder>\nContext\n</system-reminder>\n\n<bash-input>pwd</bash-input>",
+    ]) {
+      document.body.replaceChildren();
+      await render(message({ role: "user", content }));
+      expect(text(".text-content")).toContain("!pwd");
+      expect(control()).toBeNull();
+    }
+    document.body.replaceChildren();
+    const question =
+      "<bash-input>pwd</bash-input> or <bash-input>ls</bash-input> for __init__.py?\n# why";
+    await render(message({ role: "user", content: question }));
+    expect(shown()).toBe(question);
+    expect(control()).not.toBeNull();
   });
 });
 

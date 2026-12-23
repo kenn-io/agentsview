@@ -1408,6 +1408,9 @@ describe("hasVisibleSegments", () => {
     expect(hasVisibleSegments(m, onlyThinking)).toBe(true);
     const onlyTool = visibilityFrom(new Set(["tool"]));
     expect(hasVisibleSegments(m, onlyTool)).toBe(true);
+    // In a typed prompt the same marker is the person's own text.
+    const prompt = makeMsg({ role: "user", content: "[Thinking]\nwhy this marker?\n[/Thinking]" });
+    expect(hasVisibleSegments(prompt, visibilityFrom(new Set(["user"])))).toBe(true);
   });
 
   it("message with thinking + tool hidden when neither is visible", () => {
@@ -1541,10 +1544,10 @@ describe("parseTypedPrompt", () => {
   });
 
   it("keeps blank lines typed around a fence and drops the fence's own breaks", () => {
-    expect(typed(`a\n\n  ${fence}\n\nb`)).toEqual([
+    expect(typed(`a\n\n  ${fence}\n\n  b`)).toEqual([
       ["text", "a\n\n"],
       ["code", "ls\n"],
-      ["text", "\nb"],
+      ["text", "\n  b"],
     ]);
   });
 
@@ -1562,5 +1565,9 @@ describe("parseTypedPrompt", () => {
       ["images", picture],
     ]);
     expect(typed(`\`\`\`\n${picture}\n\`\`\``)).toEqual([["code", `${picture}\n`]]);
+    expect(typed(`\`\`\`\nls\n${picture}`)).toEqual([
+      ["text", "```\nls\n"],
+      ["images", picture],
+    ]);
   });
 });

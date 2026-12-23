@@ -173,35 +173,13 @@ it("badges pinned attached output as tool output", async () => {
   }
 });
 
-it("keeps the first line's indent in a collapsed pin", async () => {
-  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
-  pins.pins = [
-    {
-      id: 1,
-      session_id: "session-1",
-      message_id: 10,
-      ordinal: 0,
-      created_at: "2026-01-01T00:00:00Z",
-      role: "user",
-      content: "\n    if path:\n        return path\n",
-    },
-  ];
-  const component = mount(PinnedPage, { target: document.body });
-  try {
-    await tick();
-    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(
-      "    if path:\n        return path",
-    );
-  } finally {
-    await unmount(component);
-    pins.pins = [];
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
-  }
-});
+async function expandPin() {
+  document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+  await tick();
+}
 
-/** Mounts the page with one user pin, expands it, and runs the assertions. */
-async function withExpandedPin(content: string, check: () => Promise<void> | void) {
+/** Mounts the page with one user pin and runs the assertions. */
+async function withUserPin(content: string, check: () => Promise<void> | void) {
   vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
   pins.pins = [
     {
@@ -216,8 +194,6 @@ async function withExpandedPin(content: string, check: () => Promise<void> | voi
   ];
   const component = mount(PinnedPage, { target: document.body });
   try {
-    await tick();
-    document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
     await tick();
     await check();
   } finally {
@@ -228,8 +204,16 @@ async function withExpandedPin(content: string, check: () => Promise<void> | voi
   }
 }
 
+it("keeps the indent and typed markers in a collapsed pin", async () => {
+  await withUserPin("\n    if path:\n        [tool_use: example]\n", () => {
+    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(
+      "    if path:\n        [tool_use: example]",
+    );
+  });
+});
+
 it("shows an expanded prompt pin as typed, with Formatted on request", async () => {
-  const content = `Why __init__.py?\n\n    return path\n# first\n${"x".repeat(300)}`;
+  const content = "Why __init__.py?\n\n    return path\n# first\n[tool_use: example]";
   const body = () => document.querySelector(".pin-content-full")!;
   const shown = () => document.querySelector(".pin-prompt-text")!.textContent;
   const pick = async (label: string) => {
@@ -238,7 +222,8 @@ it("shows an expanded prompt pin as typed, with Formatted on request", async () 
       .click();
     await tick();
   };
-  await withExpandedPin(content, async () => {
+  await withUserPin(content, async () => {
+    await expandPin();
     expect(shown()).toBe(content);
     expect(body().querySelector("h1")).toBeNull();
     await pick("Formatted");
@@ -248,39 +233,10 @@ it("shows an expanded prompt pin as typed, with Formatted on request", async () 
   });
 });
 
-it("offers the switch on a short prompt pin and keeps its markers in the preview", async () => {
-  const content = "[tool_use: example]";
-  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
-  pins.pins = [
-    {
-      id: 1,
-      session_id: "session-1",
-      message_id: 10,
-      ordinal: 0,
-      created_at: "2026-01-01T00:00:00Z",
-      content,
-      role: "user",
-    },
-  ];
-  const component = mount(PinnedPage, { target: document.body });
-  try {
-    await tick();
-    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(content);
-    document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
-    await tick();
-    expect(document.querySelector(".prompt-mode")).not.toBeNull();
-    expect(document.querySelector(".pin-prompt-text")?.textContent).toBe(content);
-  } finally {
-    await unmount(component);
-    pins.pins = [];
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
-  }
-});
-
 it("renders an expanded skill pin as Markdown with no switch", async () => {
   const content = `[Skill: review]\n# Steps\n\n${"x".repeat(300)}\n[/Skill]`;
-  await withExpandedPin(content, () => {
+  await withUserPin(content, async () => {
+    await expandPin();
     expect(document.querySelector(".pin-content-full h1")?.textContent).toBe("Steps");
     expect(document.querySelector(".prompt-mode")).toBeNull();
   });

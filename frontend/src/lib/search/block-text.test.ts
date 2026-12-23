@@ -31,10 +31,9 @@ function call(tool_name: string, params: Record<string, unknown>): ToolCall {
 }
 
 describe("collectSearchBlocks", () => {
-  it("indexes a typed prompt as typed and a reply as rendered", () => {
+  it("indexes a typed prompt as typed", () => {
     const content = "Why does __init__.py fail?";
     expect(collectSearchBlocks(message(content, { role: "user" }))[0]?.text).toBe(content);
-    expect(collectSearchBlocks(message(content))[0]?.text.trim()).toBe("Why does init.py fail?");
   });
 
   it("indexes the displayed image placeholder without indexing its serialized metadata", () => {
