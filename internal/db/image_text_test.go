@@ -822,10 +822,10 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 	sources, err := d.ImageTextSources(ctx, pending[0])
 	require.NoError(t, err)
 	require.Len(t, sources, 2)
-	content, err := d.ImageTextContent(ctx, sources[0])
+	source, err := d.ImageTextSource(ctx, pending[0], sources[0])
 	require.NoError(t, err)
-	require.Equal(t, "text\n"+image, content)
-	_, err = ReadPromptImage(ctx, content, 0, "", 1)
+	require.Equal(t, "text\n"+image, source.Content)
+	_, err = ReadPromptImage(ctx, source.Content, 0, "", 1)
 	require.ErrorIs(t, err, ErrImageTooLarge)
 }
 
@@ -854,23 +854,41 @@ func TestImageTextSourcesOrder(t *testing.T) {
 	sources, err := d.ImageTextSources(ctx, pending[0])
 	require.NoError(t, err)
 	var got []string
-	for _, source := range sources {
-		content, err := d.ImageTextContent(ctx, source)
+	for _, id := range sources {
+		source, err := d.ImageTextSource(ctx, pending[0], id)
 		require.NoError(t, err)
-		got = append(got, content)
+		got = append(got, source.Content)
 	}
 	require.Equal(t, []string{
 		"a prompt\n" + prompt, result("a event"), result("a call"),
 		"b prompt\n" + prompt, result("b event"), result("b call"),
 	}, got)
+}
 
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM tool_result_events WHERE session_id='a'`)
-		return err
-	}))
-	content, err := d.ImageTextContent(ctx, sources[1])
+func TestImageTextSourceSkipsReplacedImage(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	prompt := func(name string) string {
+		return "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\n"+name)) + ")"
+	}
+	for _, id := range []string{"kept", "replaced"} {
+		insertSession(t, d, id, "demo")
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: prompt("original")}}))
+	}
+	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
 	require.NoError(t, err)
-	require.Empty(t, content)
+	require.Len(t, pending, 1)
+	sources, err := d.ImageTextSources(ctx, pending[0])
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "replaced", []Message{{SessionID: "replaced", Role: "user", Content: prompt("other")}}))
+	kept, err := d.ImageTextSource(ctx, pending[0], sources[0])
+	require.NoError(t, err)
+	require.Equal(t, prompt("original"), kept.Content)
+	_, err = d.ImageTextSource(ctx, pending[0], sources[1])
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 func TestPromptImagesAfterText(t *testing.T) {
