@@ -337,7 +337,7 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		return
 	}
 	status, message, ok := servicehttp.HTTPErrorDetails(err)
-	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, db.ErrSemanticTransient.Error()) {
+	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, db.SemanticTransientReason) {
 		d.kind, d.code = "unavailable", cliUnavailableExitCode
 		d.display = message
 		d.hint = "retry the command, check the embeddings server, or use --fts for keyword search (without --scope)"
