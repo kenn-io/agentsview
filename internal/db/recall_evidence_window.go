@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -501,7 +502,8 @@ func recallEvidenceAuthorizationDigest(
 
 func digestRecallEvidenceCanonical(value any) (string, error) {
 	digest := sha256.New()
-	if err := json.MarshalWrite(digest, value); err != nil {
+	// Tool names and IDs come from transcripts and can hold broken characters.
+	if err := json.MarshalWrite(digest, value, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return "", fmt.Errorf("encoding canonical recall evidence: %w", err)
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil

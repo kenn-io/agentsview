@@ -233,6 +233,10 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if previous != nil && m.Ordinal < len(previous.Messages) {
 			if key == previous.Messages[m.Ordinal].Digest {
 				old = previous.Messages[m.Ordinal]
+				if previous.ParentID != info.ParentID {
+					// The number counts the turns of the former parent.
+					old.TurnContext = 0
+				}
 			}
 		}
 		// Archive order can combine several snapshots. Classify each record
