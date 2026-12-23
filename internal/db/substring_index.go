@@ -1068,3 +1068,37 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 	}
 	return indexed, nil
 }
+
+// DropToolIndex lets the first import defer indexing tool text until all sessions are visible.
+func (db *DB) DropToolIndex(ctx context.Context) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+		return err
+	}
+	var state sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
+		return err
+	}
+	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		return nil
+	}
+	for _, stmt := range dropToolSubstringSQL() {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.toolSubstringRepairPending.Store(false)
+	return nil
+}

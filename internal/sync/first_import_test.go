@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -869,4 +870,100 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	require.GreaterOrEqual(t, len(commits), 2)
 	assert.LessOrEqual(t, commits[1]-commits[0], firstImportWaveSize)
 	assert.LessOrEqual(t, len(commits), 3)
+}
+
+func TestFirstImportToolIndex(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		interrupt, newer bool
+	}{
+		{"complete", false, false}, {"resume", true, false}, {"newer", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			require.NoError(t, os.Mkdir(project, 0700))
+			const count = 250
+			const session = `{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"findmessage"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"pwd"}}]}}
+{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"findoutput"}]}}
+`
+			for i := range count {
+				require.NoError(t, os.WriteFile(filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i)), []byte(session), 0600))
+			}
+			path := filepath.Join(t.TempDir(), "archive.db")
+			open := func() *db.DB {
+				archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				return archive
+			}
+			archive := open()
+			defer func() { require.NoError(t, archive.Close()) }()
+			raw, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			defer raw.Close()
+			search := func(source, pattern string) int {
+				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{source}, Pattern: pattern, Limit: count, IncludeOneShot: true})
+				assert.NoError(t, err)
+				return len(page.Matches)
+			}
+			run := func(c context.Context, progress ProgressFunc) error {
+				engine := NewEngine(c, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
+				defer engine.Close()
+				engine.workerCountOverride = 1
+				_, _, err := engine.RunFirstImport(c, progress)
+				return err
+			}
+			c, cancel := context.WithCancel(ctx)
+			defer cancel()
+			paused := false
+			err = run(c, func(p Progress) {
+				if paused || p.Phase != PhaseSyncing || p.SessionsDone != 200 {
+					return
+				}
+				paused = true
+				var tables int
+				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='tool_result_trigram_fts'").Scan(&tables))
+				assert.Zero(t, tables)
+				assert.Positive(t, search("messages", "findmessage"))
+				assert.Positive(t, search("tool_result", "findoutput"))
+				if tc.interrupt {
+					cancel()
+				}
+			})
+			require.True(t, paused)
+			if tc.interrupt {
+				require.ErrorIs(t, err, context.Canceled)
+				require.NoError(t, archive.Close())
+				if tc.newer {
+					_, err = raw.ExecContext(ctx, "UPDATE stats SET value='2:ready' WHERE key='tool_substring_index_ready'")
+					require.NoError(t, err)
+				}
+				archive = open()
+				repaired := make(chan error, 1)
+				go func() { repaired <- archive.RepairMessageFTS(ctx) }()
+				err = run(ctx, nil)
+				require.NoError(t, <-repaired)
+			} else {
+				assert.True(t, archive.SearchRepairPending())
+			}
+			require.NoError(t, err)
+			require.NoError(t, archive.RepairMessageFTS(ctx))
+			assert.False(t, archive.SearchRepairPending())
+			var state string
+			require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+			if tc.newer {
+				assert.Equal(t, "2:ready", state)
+				var objects int
+				require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`).Scan(&objects))
+				assert.Equal(t, 12, objects)
+			} else {
+				assert.Equal(t, "1:ready", state)
+				assert.Equal(t, count, search("tool_result", "findoutput"))
+			}
+		})
+	}
 }
