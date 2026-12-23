@@ -213,8 +213,8 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 				got := normalize(BuildRecentFileActivityQuery(p, b, d.join, "tc.session_id", "input_tc.session_id = r.session_id"))
 				filters, wantArgs := "", []any{}
 				if raw.Project != "" {
-					filters += " AND s.project = ?"
-					wantArgs = append(wantArgs, raw.Project)
+					filters += " AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL)))"
+					wantArgs = append(wantArgs, raw.Project, "team", "tools", raw.Project)
 				}
 				if raw.Search != "" {
 					filters += " AND " + d.search
