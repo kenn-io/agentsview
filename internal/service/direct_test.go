@@ -1005,6 +1005,7 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 		mode string
 	}{
 		{"configured duplicate path", "duplicate"},
+		{"trashed duplicate path", "trashed"},
 		{"unstored Codex ID", "unstored"},
 		{"ID whose source was removed", "removed"},
 	} {
@@ -1023,7 +1024,7 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 				dbtest.WriteTestFile(t, path, []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", content, "2026-10-08T12:00:01Z")+"\n"))
 			}
 			switch tc.mode {
-			case "duplicate":
+			case "duplicate", "trashed":
 				write(paths[0], "ordinary")
 				write(paths[1], "b")
 			case "unstored", "removed":
@@ -1032,10 +1033,16 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local", DisableFilesystemProjectDiscovery: true, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots}})
 			t.Cleanup(engine.Close)
-			if tc.mode == "duplicate" || tc.mode == "removed" {
+			if tc.mode != "unstored" {
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))
 			}
 			input := service.SyncInput{Path: paths[0]}
+			if tc.mode == "trashed" {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), "codex:"+id))
+				_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+				require.ErrorIs(t, err, db.ErrSessionTrashed)
+				return
+			}
 			if tc.mode == "unstored" || tc.mode == "removed" {
 				input = service.SyncInput{ID: "codex:" + id}
 			}

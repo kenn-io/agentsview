@@ -976,7 +976,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 		return noSession()
 	}
 	id := parser.CodexSourceKey(parser.AgentCodex, uuid)
-	session, err := b.db.GetSession(ctx, id)
+	session, err := b.db.GetSessionFull(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("sync: resolving Codex session for path %q: %w", path, err)
 	}
