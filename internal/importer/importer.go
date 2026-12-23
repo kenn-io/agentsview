@@ -474,6 +474,11 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
+	if result.ChatGPTUnvoiced != nil {
+		// Recovering voice replies replaces the stored rows, so carry over
+		// images this export no longer includes.
+		keepChatGPTResultImages(result, archived)
+	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
 	msgs := identityMessages(s.ID, aligned.Messages)
@@ -481,6 +486,12 @@ func upsertChatGPTConversation(
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
+	// Sync replaces rows that diverge itself.
+	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
+		restored := identityMessages(s.ID, result.Messages)
+		keepArchivedChatGPTModels(restored, archived)
+		return replaceSyncedConversation(ctx, store, result, restored, true)
+	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(
 			"export has %d messages, archive has %d",
@@ -540,6 +551,27 @@ func upsertChatGPTConversation(
 	return importUpdated, nil
 }
 
+// restoresChatGPTVoice reports whether the archive holds what imports saved
+// before voice transcripts were read, and the transcripts change those rows.
+func restoresChatGPTVoice(store db.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
+	if result.ChatGPTUnvoiced == nil || startsWithArchived(archived, incoming) {
+		return false
+	}
+	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
+	msgs := identityMessages(old.Session.ID, old.Messages)
+	return startsWithArchived(archived, canonicalChatGPTMessages(
+		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+	))
+}
+
+func startsWithArchived(archived, incoming []db.Message) bool {
+	if len(incoming) < len(archived) {
+		return false
+	}
+	_, ok := compareSyncedPrefix(archived, incoming[:len(archived)], true) //nolint:nilaway // A nil incoming only passes the length check when archived is empty.
+	return ok
+}
+
 // alignChatGPTLegacyReplies restores omitted rows that match the archive.
 // The normal prefix comparison still verifies the resulting history before
 // it can be appended. Usage-only archives have sparse ordinals and only
@@ -552,10 +584,8 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// In usage-only storage, an empty answer can otherwise be mistaken for an
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
-	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
-			return result
-		}
+	if startsWithArchived(archived, filtered) {
+		return result
 	}
 	usageOnly := storeArchiveContent(store).UsageOnly()
 	aligned := make([]parser.ParsedMessage, 0, len(result.Messages))
@@ -737,6 +767,10 @@ func syncedFillRows(
 		if !sync {
 			row.Model, row.SourceUUID, row.SourceParentUUID = "", "", ""
 		}
+		if missingCodeCall(archived[i], row) {
+			rows = append(rows, row)
+			continue
+		}
 		row.ToolCalls = slices.Clone(row.ToolCalls[:len(archived[i].ToolCalls)])
 		for j := range row.ToolCalls {
 			if !emptyToolResult(archived[i].ToolCalls[j]) {
@@ -896,11 +930,17 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := false
+		fill := missingCodeCall(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
+			}
+			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.InputJSON != "" {
+					return nil, false
+				}
+				fill = true
 			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
@@ -911,6 +951,12 @@ func compareSyncedPrefix(
 		}
 	}
 	return completed, true
+}
+
+// Older ChatGPT imports kept assistant code as fenced text without a call.
+func missingCodeCall(a, b db.Message) bool {
+	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
+		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

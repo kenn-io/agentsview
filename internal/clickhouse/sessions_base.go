@@ -169,8 +169,8 @@ func (s sessionsSQL) SessionColumns(source bool) string {
 	return sessionCols
 }
 
-func (s sessionsSQL) ScanSessions(rows *sql.Rows, source bool) ([]db.Session, error) {
-	return scanSessionRowsWithSource(rows, source)
+func (s sessionsSQL) ScanSessions(rows *sql.Rows, source, activity bool) ([]db.Session, error) {
+	return db.ScanSessionRows(rows, source, activity, scanSessionWithSource)
 }
 
 func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {

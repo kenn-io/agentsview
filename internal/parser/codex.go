@@ -1784,7 +1784,7 @@ func formatCodexApplyPatchCall(
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in
-// patch order. Codex carries the patch either as a JSON "patch" argument
+// patch order. Codex carries the patch either as a JSON "patch" or "input" argument
 // or, for custom_tool_call items, as raw patch text in "input"; the paths
 // appear only inside the patch body.
 func codexApplyPatchFiles(payload gjson.Result) []string {
@@ -1797,6 +1797,9 @@ func codexApplyPatchFiles(payload gjson.Result) []string {
 // itself patch text.
 func codexApplyPatchText(args gjson.Result, rawArgs string) string {
 	patch := codexArgString(args, "patch")
+	if patch == "" {
+		patch = args.Get("input").Str
+	}
 	if patch == "" && strings.Contains(rawArgs, "*** Begin Patch") {
 		patch = rawArgs
 	}
@@ -1875,6 +1878,30 @@ func forEachPatchHeader(lines []string, visit func(index int, section bool, file
 			break
 		}
 	}
+}
+
+// PatchSection returns the sections of a patch that name path.
+func PatchSection(patch, path string) string {
+	var sections []string
+	var section []string
+	flush := func() {
+		if len(section) == 0 {
+			return
+		}
+		text := strings.Join(section, "\n")
+		if slices.Contains(extractPatchedFiles(text), path) {
+			sections = append(sections, text)
+		}
+	}
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
+			flush()
+			section = nil
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(sections, "\n")
 }
 
 func summarizePatchedFiles(files []string) string {

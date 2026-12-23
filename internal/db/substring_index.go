@@ -665,6 +665,17 @@ func substringIndexQuery(literals ...string) (string, bool) {
 	return strings.Join(terms, " AND "), len(terms) > 0
 }
 
+// literalEscapedQuery widens query to rows holding LiteralEscapedText.
+func literalEscapedQuery(query string) string {
+	var b strings.Builder
+	b.WriteString("(" + query + ")")
+	for _, alt := range LiteralEscapedText {
+		alternate, _ := substringIndexQuery(alt)
+		b.WriteString(" OR (" + alternate + ")")
+	}
+	return b.String()
+}
+
 func substringIndexGroupsQuery(groups [][]string) (string, bool) {
 	if len(groups) == 1 {
 		return substringIndexQuery(groups[0]...)
@@ -772,6 +783,9 @@ func (db *DB) substringCandidates(
 		}
 	}
 	if hasToolSubstringIndex(ctx, tx) {
+		if f.Mode == "literal" {
+			query = literalEscapedQuery(query)
+		}
 		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
 			field               toolSubstringField
@@ -798,6 +812,10 @@ func (db *DB) substringCandidates(
 			}
 			if n == 0 {
 				branch.filter.empty = true
+				continue
+			}
+			// Common operation matches fill a page faster by scanning than by growing the candidate list.
+			if f.Operation != "" && n > initialLimit {
 				continue
 			}
 			candidateLimit := initialLimit
@@ -846,7 +864,9 @@ func (db *DB) substringCandidates(
 			}
 		}
 	}
-	out.narrow = out.sessionNarrower(f, groups, db.readAhead)
+	if f.Mode != "literal" {
+		out.narrow = out.sessionNarrower(f, groups, db.readAhead)
+	}
 	return out, nil
 }
 

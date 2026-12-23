@@ -181,7 +181,7 @@ carry no header and count as typed.
   counts and first messages. The command stays a prompt, and so does a message
   that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
   parser, but their transcripts were not checked for this record. Data version
-  246 reparses their sources in place. `TestTypedPrompt` covers full and
+  249 reparses their sources in place. `TestTypedPrompt` covers full and
   incremental parsing.
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
@@ -929,7 +929,7 @@ fixtures retain this field; missing identities remain source-local.
   outside prompt counts and first messages. A message that only quotes an
   opening tag stays a prompt. Shapes come from the producer source and
   synthetic fixtures; no local rollout with either record was found. TraeX,
-  Augure Code, and Open Interpreter share the parser. Data version 246
+  Augure Code, and Open Interpreter share the parser. Data version 249
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
@@ -1734,6 +1734,9 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+  Older rollouts and gpt-oss models send a function call whose JSON arguments
+  hold the patch under `input`
+  ([#4345](https://github.com/kenn-io/agentsview/issues/4345)).
 
 - **apply_patch outcomes (rechecked 2026-12-08):** A Codex CLI
   `0.174.0-alpha.17` rollout from synthetic local patch attempts recorded
@@ -2488,7 +2491,7 @@ fixtures retain this field; missing identities remain source-local.
   without `displayContent` keep their full `content` as the prompt. Reported
   in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 246 reparses Gemini
+  sessions; no real recording was checked. Data version 249 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
@@ -3057,9 +3060,15 @@ and the file text goes to the attached row. Other v2 attachments keep their
 the hidden and attached rows. Reported in
 [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
 [#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
-ICodeMate share this decoder. Data version 246 reparses all four in place.
+ICodeMate share this decoder. Data version 249 reparses all four in place.
 `TestTypedPrompt` covers both layouts with the synthetic corpus input
 `opencode-typed.db`.
+
+**Patch file paths (2026-12-22, issue #4345):** The v1 `apply_patch` tool
+[takes the patch in `patchText`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/services/site/src/docs/v1/content/tools.mdx#L194).
+V2
+[names the tool `patch`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/tool/plugin/patch.ts#L20)
+with the same field. AgentsView records every file named in either version’s patch.
 
 **V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
 `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
@@ -3672,6 +3681,9 @@ schemas keep their existing ordering behavior.
 
 ## Cline CLI (`cline`)
 
+- **Patch file paths (2026-12-22):** `apply_patch`
+  [takes the patch in `input`](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/core/src/extensions/tools/schemas.ts#L229-L237).
+  Agentsview emits one tool call per file named in it.
 - **Tool-result images (2026-09-28):** Rechecked the parser with synthetic
   image-only and mixed text/image results through ingestion and SQLite.
   Decoded result events retain an `[image]` marker for each image block,
@@ -4159,7 +4171,7 @@ schemas keep their existing ordering behavior.
   row, outside prompt counts and first messages. The reply and its usage stay.
   Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
   a synthetic session; no real artifact was checked. Positron and Windsurf
-  share this decoding, but neither was checked for the flag. Data version 246
+  share this decoding, but neither was checked for the flag. Data version 249
   reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
@@ -4746,7 +4758,7 @@ schemas keep their existing ordering behavior.
   messages skip the hidden and attached rows. Reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
-  sessions; no real recording was checked. Data version 246 reparses Qwen
+  sessions; no real recording was checked. Data version 249 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
@@ -5468,6 +5480,11 @@ schemas keep their existing ordering behavior.
   [ChatGPT data export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)
   were checked 2026-07-19. The help page does not publish a versioned JSON
   schema.
+- **Python programs:** [The export report](https://github.com/kenn-io/agentsview/issues/4348)
+  describes an assistant message with `recipient: "python"` and
+  `content.content_type: "code"`, followed by a tool message with
+  `content.content_type: "execution_output"`. The parser also accepts
+  `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data.
@@ -6517,6 +6534,14 @@ schemas keep their existing ordering behavior.
   resolve to their conversation or title refresh.
 
 ## Antigravity CLI (`antigravity-cli`)
+
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
+  and `implicit/*.pb` with their parser companions, without a decryption key.
+  Each capture carries `history.jsonl`, `cache/last_conversations.json`,
+  `conversation_summaries.db`, and `conversation_summaries.db-wal` whole. A
+  damaged conversation database is logged and skipped. The hosted parser child
+  runs without `ANTIGRAVITY_KEY`, so it never adds the decrypted `.pb`
+  preview; an `implicit/*.pb` source with no other content yields no session.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.

@@ -2319,6 +2319,9 @@ type ParseResult struct {
 	// ChatGPTOmittedReplies retain original ordinals so re-import can align
 	// with empty replies that earlier parsers stored.
 	ChatGPTOmittedReplies []ParsedMessage `json:"-"`
+	// ChatGPTUnvoiced holds what imports saved before voice transcripts
+	// were read; nil when the chat has none.
+	ChatGPTUnvoiced *ParseResult `json:"-"`
 	// Checkpoint is opaque provider continuation state (a parser
 	// checkpoint) that the sync engine persists after this result's
 	// session rows commit, so later appends can resume without rescanning
