@@ -4332,6 +4332,31 @@ func newOpenCodeTaskArchive(t *testing.T) (*db.DB, *sync.Engine, string) {
 	return database, engine, path
 }
 
+func TestOpenCodeTaskReferencesIndependentSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, engine, path := newOpenCodeTaskArchive(t)
+	source, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { source.Close() })
+	_, err = source.ExecContext(ctx, "UPDATE session SET parent_id = NULL WHERE id = 'ses_child'")
+	require.NoError(t, err)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	msgs, err := database.GetAllMessages(ctx, "opencode:ses_parent")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "opencode:ses_child", msgs[1].ToolCalls[0].SubagentSessionID)
+	usage, err := service.SessionUsageWithSubagents(ctx, database, "opencode:ses_parent", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Zero(t, usage.SubagentCount)
+	assert.EqualValues(t, 9000, usage.Cost.Microdollars)
+	updated, err := database.LinkSubagentSessionsContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, updated)
+}
+
 func TestOpenCodeForkKeepsLinkWithoutSubagentCost(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"before first import", "after first import"} {

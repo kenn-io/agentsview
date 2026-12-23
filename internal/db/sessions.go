@@ -2576,7 +2576,7 @@ const activeSubagentSpawnerSQL = `NOT EXISTS (
 )`
 
 const subagentSpawnerExpr = `
-		SELECT CASE WHEN s.parser_parent_session_id <> '' AND ` + openCodeSessionSQL + `
+		SELECT CASE WHEN ` + openCodeSessionSQL + `
 			THEN s.parser_parent_session_id ELSE tc.session_id END
 		FROM tool_calls tc
 		LEFT JOIN sessions ps ON ps.id = tc.session_id
@@ -2635,6 +2635,10 @@ const linkSubagentSessionsQuery = `
 		AND tc.session_id IS NOT tc.subagent_session_id
 		AND ` + activeSubagentSpawnerSQL + `
 	)
+	` + subagentLinkConditions
+
+// An OpenCode task can resume an independent session without spawning it.
+const subagentLinkConditions = `AND NOT (` + openCodeSessionSQL + ` AND COALESCE(s.parser_parent_session_id, '') = '')
 	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
 	AND (
 		relationship_type != 'subagent'
@@ -2820,12 +2824,7 @@ func linkSubagentSessionsForSessionsQuery(ph string) string {
 		AND tc.session_id IS NOT tc.subagent_session_id
 		AND ` + activeSubagentSpawnerSQL + `
 	)
-	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
-	AND (
-		relationship_type != 'subagent'
-		OR parent_session_id IS NOT (` + subagentSpawnerExpr + `
-		)
-	)`
+	` + subagentLinkConditions
 }
 
 // clearDanglingSubagentParentQuery repairs a captured former child whose LAST spawn
