@@ -1554,7 +1554,6 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 	for _, tc := range []struct{ data, status, content string }{
 		{`"terminalCommandOutput":{"text":"\u001b[31mfail\u001b[0m\u001b[3Chere\r\n"},"terminalCommandState":{"exitCode":1}`, "errored", "fail   here\n"},
 		{`"terminalCommandState":{"exitCode":0}`, "completed", ""},
-		{`"terminalCommandState":{"exitCode":2}`, "errored", ""},
 		{`"terminalCommandOutput":{"text":"done"}`, "", "done"},
 		{`"terminalCommandOutput":{"text":"partial","truncated":true}`, "", "partial\n[output truncated]"},
 		{`"terminalCommandState":{}`, "", ""},

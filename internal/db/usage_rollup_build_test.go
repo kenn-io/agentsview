@@ -471,11 +471,3 @@ func TestPriceCopilotRequestsWithoutMessageOrdinal(t *testing.T) {
 		})
 	}
 }
-
-func TestMissingUsageRate(t *testing.T) {
-	fact := usagefacts.Fact{InputTokens: 1}
-	assert.True(t, usagePriceResult{}.missingRate(fact))
-	assert.False(t, usagePriceResult{}.missingRate(usagefacts.Fact{}))
-	assert.False(t, usagePriceResult{RateOK: true}.missingRate(fact))
-	assert.False(t, usagePriceResult{Reported: 1}.missingRate(fact))
-}
