@@ -61,13 +61,12 @@ func (f *reportingExportFlags) validate() (time.Duration, error) {
 		return 0, cliValidationError(fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion), "")
 	}
 	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
-		return 0, cliValidationError(err, "")
+		return 0, err
 	}
 	if err := export.ValidateReportingStartFolders(f.schemaVersion, f.byMachine, f.startFolders); err != nil {
-		return 0, cliValidationError(err, "")
+		return 0, err
 	}
-	bucket, err := export.ParseReportingBucket(f.schemaVersion, f.bucket)
-	return bucket, cliValidationError(err, "")
+	return export.ParseReportingBucket(f.schemaVersion, f.bucket)
 }
 
 func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
@@ -187,7 +186,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid calendar date as YYYY-MM-DD")
 			}
 			if from.After(to) {
-				return cliUsageError(errors.New("--from must not be after --to"), "")
+				return cliValidationError(errors.New("--from must not be after --to"), "")
 			}
 			dayCount := int(to.Sub(from)/(24*time.Hour)) + 1
 			if dayCount > maxReportingDigestDays {
