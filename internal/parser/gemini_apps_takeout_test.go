@@ -204,6 +204,16 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 	assert.Equal(t, ids, repeated)
 }
 
+func TestParseGeminiAppsImageOnlyPromptKeepsLaterID(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	image := geminiAppsPromptedCellHTML(timestamp, `<img alt="diagram">`, "")
+	later := geminiAppsPromptedCellHTML(timestamp, "later", "answer")
+	want := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(later))
+	got := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(image, later))
+	assert.Equal(t, want, got)
+}
+
 func TestParseGeminiAppsImageAltTimestampKeepsBothChatIDs(t *testing.T) {
 	t.Parallel()
 	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
