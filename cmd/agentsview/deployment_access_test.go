@@ -34,7 +34,10 @@ func TestCheckDeploymentSessionAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDeploymentEnv(t)
 			t.Setenv("AGENTSVIEW_MODE", tc.mode)
-			root := filepath.Join(t.TempDir(), "claude")
+			// macOS reaches its temporary directory through a link, which the config resolves.
+			temp, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			root := filepath.Join(temp, "claude")
 			t.Setenv("CLAUDE_PROJECTS_DIR", root)
 			for _, file := range []string{"a/one.jsonl", "b/two.jsonl"} {
 				path := filepath.Join(root, filepath.FromSlash(file))
