@@ -14,6 +14,7 @@ import (
 )
 
 const clineCostID = "cline:cost"
+const clineCostModel = "cline-test-model"
 
 func clineCostFixture(t *testing.T) sync.EngineConfig {
 	t.Helper()
@@ -22,7 +23,7 @@ func clineCostFixture(t *testing.T) sync.EngineConfig {
 	tokens := map[string]int{"inputTokens": 1000, "outputTokens": 3500}
 	meta := map[string]any{"usage": tokens, "totalCost": 0.08}
 	writeJSONFile(t, filepath.Join(dir, "cost.json"), map[string]any{
-		"session_id": "cost", "cwd": "/workspace/project", "model": "unknown-cline-model", "metadata": meta,
+		"session_id": "cost", "cwd": "/workspace/project", "model": clineCostModel, "metadata": meta,
 	})
 	reply := map[string]any{
 		"id": "2", "role": "assistant", "ts": 1789034402000,
@@ -46,6 +47,11 @@ func syncClineCost(t *testing.T, path string, cfg sync.EngineConfig) *db.DB {
 	database, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	require.False(t, database.NeedsResync())
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern:  clineCostModel,
+		InputPerMTok:  money.MustParseDollars("1"),
+		OutputPerMTok: money.MustParseDollars("10"),
+	}}))
 	engine := sync.NewEngine(t.Context(), database, cfg)
 	defer engine.Close()
 	stats := engine.SyncAll(t.Context(), nil)
