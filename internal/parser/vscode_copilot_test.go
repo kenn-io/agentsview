@@ -275,6 +275,69 @@ func TestParseVSCodeCopilotSession_TerminalToolData(t *testing.T) {
 		"content should contain command, got: %s", assistant.Content)
 }
 
+func TestVSCodeCopilotInlineReferences(t *testing.T) {
+	path := "testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/links.json"
+	sess, msgs, err := parseVSCodeCopilotTestSession(t, path, "project", "machine")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Call `load_config` before `config.py` is read.", msgs[1].Content)
+}
+
+func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
+	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte("{\"value\":\"```py\\n\"}"),
+		ref,
+		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
+		ref,
+		[]byte("{\"value\":\"()` or \"}"),
+		ref,
+	})
+	assert.Equal(t, "```py\nload_config()\n```\nCall `load_config()` or `load_config`", text)
+}
+
+func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/src/__init__.py"}}`),
+	})
+	assert.Equal(t, "Press the ` key.\n\nOpen `/src/__init__.py`", text)
+}
+
+func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
+		[]byte(`{"value":" in "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
+	})
+	assert.Equal(t, "`config.py` in `c:\\src\\config.py`", text)
+}
+
+func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
+	text, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"value":"Read ","name":42}`),
+		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
+		[]byte(`{"value":" and "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"name":{},"path":"/src/b.py"}}`),
+		[]byte(`{"kind":"toolInvocationSerialized","name":42,"toolId":"copilot_readFile","toolCallId":"read"}`),
+	})
+	assert.Equal(t, "Read `/src/a.py` and `/src/b.py`", text)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "copilot_readFile", calls[0].ToolName)
+}
+
+func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
+		[]byte(`{"value":" in "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
+		[]byte(`{"value":" and "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/test/config.py"}}`),
+	})
+	assert.Equal(t, "`alias` in `/src/config.py` and `/test/config.py`", text)
+}
+
 func TestParseVSCodeCopilotSession_VSCode132ResponseItems(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

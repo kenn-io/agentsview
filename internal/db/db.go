@@ -838,9 +838,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (252: distinguish copied Command Code and Pi fork messages.)
 // (253: distinguish local Claude commands from unanswered prompts.)
 // (254: count visible replies using existing archive rows.)
+// (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 254
+	dataVersion                         = 255
 )
 
 const archiveOnlyVersionBase = 1 << 20
