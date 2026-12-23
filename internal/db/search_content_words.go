@@ -23,6 +23,14 @@ type contentWords struct {
 	forms   [][]string // each word's regular forms, for the other backends
 }
 
+func (q contentWords) wordCount() int {
+	if !q.literal {
+		return len(q.terms)
+	}
+	// A quoted phrase matches as one literal but contributes each distinct word.
+	return len(ParseContentSearchTerms(strings.Join(q.terms, " ")))
+}
+
 // ContentWords is a natural query for backends without FTS5: each word's
 // regular forms and the quoted phrases a match must hold.
 type ContentWords struct {
@@ -2044,7 +2052,7 @@ func (db *DB) searchContentWords(
 		total := 0
 		filter := lexicalMessageFilter(f)
 		if exact {
-			if matches, total, err = exactContentRows(ctx, tx, f, candidates, len(q.terms)); err != nil {
+			if matches, total, err = exactContentRows(ctx, tx, f, candidates, q.wordCount()); err != nil {
 				return nil, err
 			}
 			filter.where += ` AND COALESCE(m.dialogue_text, m.content) NOT LIKE ? ESCAPE '\'`
@@ -2096,7 +2104,7 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		WHERE %s AND %s AND m.%s
 		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
 		LIMIT ? OFFSET ?`, predicate, filter.where, scope)
-	args = append([]any{len(q.terms)}, args...)
+	args = append([]any{q.wordCount()}, args...)
 	args = append(args, filter.args...)
 	args = append(args, scopeArgs...)
 	args = append(args, need, offset)

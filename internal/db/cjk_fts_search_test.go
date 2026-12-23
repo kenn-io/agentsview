@@ -252,8 +252,19 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, []wordHit{{"both", "message", 3}}, wordHits(page), pattern)
+		assert.Equal(t, []wordHit{{"both", "message", 4}}, wordHits(page), pattern)
 	}
+}
+
+func TestSearchContentCJKPhraseWordCount(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const pattern = `修复 "login page"`
+	seedSearchSession(t, d, "exact", "proj", [][2]string{{"user", pattern}})
+	seedSearchSession(t, d, "fallback", "proj", [][2]string{{"user", "login page 已修复"}})
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Sources: []string{"messages"}, Limit: 10})
+	require.NoError(t, err)
+	assert.Equal(t, []wordHit{{"exact", "message", 3}, {"fallback", "message", 3}}, wordHits(page))
 }
 
 func TestSearchContentCJKExactFirst(t *testing.T) {
