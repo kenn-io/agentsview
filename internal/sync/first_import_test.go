@@ -896,10 +896,10 @@ func TestFirstImportToolIndex(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		interrupt bool
+		name             string
+		interrupt, built bool
 	}{
-		{"complete", false}, {"resume", true},
+		{"complete", false, false}, {"resume", true, true}, {"resume before the index is built", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -956,17 +956,28 @@ func TestFirstImportToolIndex(t *testing.T) {
 				require.ErrorIs(t, err, context.Canceled)
 				require.NoError(t, archive.Close())
 				archive = open()
-				require.NoError(t, archive.RepairMessageFTS(ctx))
+				if tc.built {
+					require.NoError(t, archive.RepairMessageFTS(ctx))
+				}
 				marker, err := archive.GetSyncState(ctx, FirstImportPendingKey)
 				require.NoError(t, err)
 				require.Equal(t, "1", marker)
-				require.NoError(t, run(ctx, nil))
-				assert.False(t, archive.SearchRepairPending())
+				deferred := false
+				require.NoError(t, run(ctx, func(p Progress) {
+					if p.Phase != PhaseSyncing {
+						return
+					}
+					var tables int
+					require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+					deferred = deferred || tables == 0
+				}))
+				assert.Equal(t, !tc.built, deferred)
+				assert.Equal(t, !tc.built, archive.SearchRepairPending())
 			} else {
 				require.NoError(t, err)
 				assert.True(t, archive.SearchRepairPending())
-				require.NoError(t, archive.RepairMessageFTS(ctx))
 			}
+			require.NoError(t, archive.RepairMessageFTS(ctx))
 			var objects int
 			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
 			assert.Equal(t, 12, objects)

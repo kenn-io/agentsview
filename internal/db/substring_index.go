@@ -1086,6 +1086,11 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 	return indexed, nil
 }
 
+// ToolIndexReady reports whether the tool text index is built and readable.
+func (db *DB) ToolIndexReady(ctx context.Context) bool {
+	return hasToolSubstringIndex(ctx, db.getReader())
+}
+
 // DropToolIndex lets the first import defer indexing tool text until all sessions are visible.
 func (db *DB) DropToolIndex(ctx context.Context) error {
 	db.mu.Lock()

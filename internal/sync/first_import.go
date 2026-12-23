@@ -45,8 +45,8 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 	if err != nil {
 		return SyncStats{}, false, err
 	}
-	// Incomplete discovery can keep the marker set after repair finishes.
-	if pending == "" {
+	// The marker can outlive the index build, so a built index is never dropped.
+	if pending == "" || !e.db.ToolIndexReady(ctx) {
 		if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
 			return SyncStats{}, false, err
 		}
