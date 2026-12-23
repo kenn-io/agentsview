@@ -6679,6 +6679,10 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		db.dashboardFlights.Stop(ctx),
 		db.usageFlights.Stop(ctx),
 	)
+	// A detached fill can reach the cache after its last query. Finish or
+	// prevent lazy initialization before disabling disk access.
+	db.trendsDiskOnce.Do(func() {})
+	db.trendsDisk.Close()
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()
