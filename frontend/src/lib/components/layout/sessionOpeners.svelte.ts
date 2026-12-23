@@ -74,9 +74,7 @@ export class SessionOpeners {
 
   // A Claude subagent can't be resumed; the server resumes its main conversation.
   readonly canResumeParent = $derived(
-    this.session
-      ? this.isLocal && isClaudeSubagent(this.session) && !!this.session.parent_session_id
-      : false,
+    this.session ? isClaudeSubagent(this.session) && !!this.session.parent_session_id : false,
   );
 
   readonly codexLink = $derived(

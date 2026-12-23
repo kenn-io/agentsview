@@ -721,6 +721,7 @@ describe("SessionBreadcrumb", () => {
   it.each([
     [
       "resumes",
+      "",
       false,
       {},
       { launched: true, terminal: "kitty", command: "claude --resume main" },
@@ -728,44 +729,60 @@ describe("SessionBreadcrumb", () => {
     ],
     [
       "copies the command for",
+      "",
       true,
       { command_only: true },
       { launched: false, command: "claude --resume main" },
       "Command copied!",
     ],
-  ])("%s a Claude subagent's main conversation", async (_, readOnly, body, response, feedback) => {
-    vi.spyOn(sync, "readOnly", "get").mockReturnValue(readOnly);
-    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
-    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue(response);
+    [
+      "copies the command for a remote session's",
+      "devbox1~",
+      false,
+      { command_only: true },
+      { launched: false, command: "claude --resume main" },
+      "Command copied!",
+    ],
+  ])(
+    "%s a Claude subagent's main conversation",
+    async (_, host, readOnly, body, response, feedback) => {
+      const readOnlySpy = vi.spyOn(sync, "readOnly", "get").mockReturnValue(readOnly);
+      onTestFinished(() => readOnlySpy.mockRestore());
+      sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+      sessionsService.postApiV1SessionsByIdResume.mockResolvedValue(response);
 
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("claude", {
-          id: "agent-a1b2c3",
-          parent_session_id: "main",
-          file_path: "/work/project/agent-a1b2c3.jsonl",
-        }),
-        onBack: () => {},
-      },
-    });
-    await flushPromises();
-    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
-    trigger.click();
-    await tick();
-    expect(
-      Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
-    ).toEqual(["Resume parent session", "Copy directory path"]);
-    document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", {
+            id: `${host}agent-a1b2c3`,
+            parent_session_id: `${host}main`,
+            file_path: "/work/project/agent-a1b2c3.jsonl",
+          }),
+          onBack: () => {},
+        },
+      });
+      await flushPromises();
+      const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
+      trigger.click();
+      await tick();
+      expect(
+        Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
+      ).toEqual(
+        host ? ["Resume parent session"] : ["Resume parent session", "Copy directory path"],
+      );
+      expect(document.querySelectorAll(".open-menu-divider")).toHaveLength(host ? 0 : 1);
+      document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();
 
-    await vi.waitFor(() => expect(trigger.textContent).toContain(feedback));
-    expect(sessionsService.postApiV1SessionsByIdResume).toHaveBeenCalledExactlyOnceWith(
-      { id: "agent-a1b2c3" },
-      body,
-    );
+      await vi.waitFor(() => expect(trigger.textContent).toContain(feedback));
+      expect(sessionsService.postApiV1SessionsByIdResume).toHaveBeenCalledExactlyOnceWith(
+        { id: `${host}agent-a1b2c3` },
+        body,
+      );
 
-    await unmount(component);
-  });
+      await unmount(component);
+    },
+  );
 
   it("keeps whole-session resume request bodies unchanged", async () => {
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({

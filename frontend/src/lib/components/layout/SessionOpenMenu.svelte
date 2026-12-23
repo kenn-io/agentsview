@@ -76,14 +76,17 @@
         {#if openers.canResumeParent}
           <button
             class="open-menu-item"
-            onclick={() => sync.readOnly ? openers.copyResumeCommand() : openers.resumeDefault()}
+            onclick={() =>
+              sync.readOnly || !openers.isLocal
+                ? openers.copyResumeCommand()
+                : openers.resumeDefault()}
           >
             <span class="open-menu-num">
               <SquareTerminalIcon size="14" aria-hidden="true" />
             </span>
             <span class="open-menu-name">{m.session_breadcrumb_resume_parent_session()}</span>
           </button>
-          <div class="open-menu-divider"></div>
+          {#if openers.isLocal}<div class="open-menu-divider"></div>{/if}
         {/if}
         {#if openers.canLaunch}
           {#each openers.terminalOpeners as opener, i (opener.id)}
