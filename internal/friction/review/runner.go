@@ -130,8 +130,7 @@ func signalFromFinding(f db.FrictionFinding, s db.FrictionSubject) friction.Sign
 	return sig
 }
 
-// patternUpdates emits one update per (fingerprint, subject), skipping
-// pairs already counted by an earlier build of the same date.
+// Already counted pairs refresh the example without adding occurrences.
 func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubject]bool) []db.FrictionPatternUpdate {
 	idx := map[patternSubject]int{}
 	latest := map[string]friction.Signal{}
@@ -144,18 +143,17 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 		if best := latest[k.Fingerprint]; !s.OccurredAt.Before(best.OccurredAt) {
 			latest[k.Fingerprint] = s
 		}
-		if counted[k] {
-			continue
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, db.FrictionPatternUpdate{
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
+			})
 		}
-		if i, ok := idx[k]; ok {
+		if !counted[k] {
 			out[i].Occurrences++
-			continue
 		}
-		idx[k] = len(out)
-		out = append(out, db.FrictionPatternUpdate{
-			Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
-			Occurrences: 1,
-		})
 	}
 	for k := range idx {
 		counted[k] = true
@@ -397,9 +395,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		// Older snapshots only recorded the signals still present at the last build.
 		if prior.counted == nil {
 			for _, s := range prior.Signals {
-				if s.SubjectKind != friction.SubjectDiagnostic {
-					counted[patternSubject{s.Fingerprint(), s.SubjectID}] = true
-				}
+				counted[patternSubject{s.Fingerprint(), s.SubjectID}] = true
 			}
 		}
 	}

@@ -172,19 +172,19 @@ func (s *Store) FrictionPendingDates(ctx context.Context, first, last string, lo
 
 const frictionSubjectsSQL = `
  WITH candidates AS (
-  SELECT s.id, '' AS digest_date
+  SELECT s.id
   FROM sessions s
   WHERE s.deleted_at IS NULL
    AND COALESCE(s.ended_at, s.started_at) >= $1
    AND COALESCE(s.ended_at, s.started_at) < $2
    AND NOT EXISTS (SELECT 1 FROM friction_digest_sessions ds WHERE ds.subject_id = s.id)
   UNION ALL
-  SELECT subject_id, date FROM friction_digest_sessions WHERE $3 AND date = $4
+  SELECT subject_id FROM friction_digest_sessions WHERE $3 AND date = $4
  )
  SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
   (s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent'),
   COALESCE(s.ended_at, s.started_at), s.friction_rules_version,
-  c.digest_date, s.%s::text
+  s.%s::text
  FROM candidates c JOIN sessions s ON s.id = c.id
  WHERE s.deleted_at IS NULL`
 
@@ -212,13 +212,12 @@ func (s *Store) FrictionSubjectsForDate(
 	out := []db.FrictionSubject{}
 	for rows.Next() {
 		var (
-			sub        db.FrictionSubject
-			machine    string
-			last       sql.NullTime
-			digestDate string
+			sub     db.FrictionSubject
+			machine string
+			last    sql.NullTime
 		)
 		if err := rows.Scan(&sub.SubjectID, &machine, &sub.FilePath, &sub.Agent,
-			&sub.IsSubAgent, &last, &sub.RulesVersion, &digestDate, &sub.SessionVersion); err != nil {
+			&sub.IsSubAgent, &last, &sub.RulesVersion, &sub.SessionVersion); err != nil {
 			return nil, fmt.Errorf("scanning friction subject: %w", err)
 		}
 		if last.Valid {
@@ -389,12 +388,13 @@ func (s *Store) SaveFrictionDigest(
 			INSERT INTO friction_patterns (fingerprint, kind, title,
 				first_seen_date, last_seen_date, occurrence_count, session_count,
 				last_subject_id, last_ordinal)
-			VALUES ($1, $2, $3, $4, $4, $5, 1, $6, $7)
+			SELECT $1, $2, $3, $4, $4, $5, 1, $6, $7
+			WHERE $5 > 0 OR EXISTS (SELECT 1 FROM friction_patterns WHERE fingerprint = $1)
 			ON CONFLICT (fingerprint) DO UPDATE SET
 				kind = EXCLUDED.kind,
 				title = EXCLUDED.title,
 				occurrence_count = friction_patterns.occurrence_count + EXCLUDED.occurrence_count,
-				session_count = friction_patterns.session_count + 1,
+				session_count = friction_patterns.session_count + LEAST(EXCLUDED.occurrence_count, 1),
 				first_seen_date = LEAST(friction_patterns.first_seen_date, EXCLUDED.first_seen_date),
 				last_subject_id = CASE WHEN EXCLUDED.last_seen_date >= friction_patterns.last_seen_date
 					THEN EXCLUDED.last_subject_id ELSE friction_patterns.last_subject_id END,

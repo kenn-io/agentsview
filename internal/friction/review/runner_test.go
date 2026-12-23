@@ -594,3 +594,31 @@ func TestRebuildPatternCounts(t *testing.T) {
 		})
 	}
 }
+
+func TestRebuildRefreshesPatternExample(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	errorAt := func(id string, hour, ordinal int) db.FrictionFinding {
+		f := finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", ordinal, 0)
+		f.OccurredAt = new(time.Date(2026, 9, 15, hour, 0, 0, 0, time.UTC))
+		return f
+	}
+	first := errorAt("a", 8, 3)
+	seed(t, d, subject{id: "a", ended: day + "T18:00:00Z", findings: []db.FrictionFinding{first}},
+		subject{id: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errorAt("b", 12, 5)}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "a", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		Findings: []db.FrictionFinding{first, errorAt("a", 18, 11)}, RulesVersion: friction.RulesVersion, Hash: "updated",
+	}}))
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+	rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "a", rows[0].LastSubjectID)
+	assert.Equal(t, new(11), rows[0].LastOrdinal)
+	assert.Equal(t, 2, rows[0].SessionCount)
+	assert.Equal(t, 2, rows[0].OccurrenceCount)
+}

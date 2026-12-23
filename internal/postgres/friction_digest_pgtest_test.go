@@ -74,6 +74,7 @@ func TestFrictionSessionVersionPreventsStaleSave(t *testing.T) {
 }
 
 type frictionReviewStore interface {
+	ListFrictionPatterns(context.Context, db.FrictionPatternFilter) ([]db.FrictionPattern, string, error)
 	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error)
 	FrictionFindingsForSubjects(ctx context.Context, ids []string) ([]db.FrictionFinding, error)
 	SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, s []db.FrictionDigestSubject, p []db.FrictionPatternUpdate) error
@@ -223,6 +224,17 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			missing, err := s.GetFrictionDigest(ctx, "2020-01-01")
 			require.NoError(t, err)
 			assert.Nil(t, missing)
+
+			d.Revision = 3
+			pats[0].Occurrences, pats[0].Ordinal = 0, new(11)
+			require.NoError(t, s.SaveFrictionDigest(ctx, d,
+				[]db.FrictionDigestSubject{{SubjectID: "a", Date: d.Date, SubjectKind: friction.SubjectSession}}, pats))
+			rows, _, err := s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{})
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, new(11), rows[0].LastOrdinal)
+			assert.Equal(t, 1, rows[0].SessionCount)
+			assert.Equal(t, 1, rows[0].OccurrenceCount)
 		})
 	}
 }
