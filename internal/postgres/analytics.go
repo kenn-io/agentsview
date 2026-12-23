@@ -253,7 +253,23 @@ func (s *Store) getAnalyticsFilteredMessageStats(
 	if scope == nil {
 		return map[string]db.MessageStats{}, nil
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
+}
+
+func (s *Store) summaryMessageStats(
+	ctx context.Context,
+	sessionIDs []string,
+	f db.AnalyticsFilter,
+) (map[string]db.MessageStats, error) {
+	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	if err != nil {
+		return nil, err
+	}
+	output, err := s.analyticsUsageOutput(ctx, scope, f)
+	if err != nil {
+		return nil, err
+	}
+	return scope.StatsBySession(output), nil
 }
 
 // analyticsLocation loads the timezone from the filter.
@@ -790,7 +806,7 @@ func (s *Store) GetAnalyticsSummary(
 		for _, r := range all {
 			sessionIDs = append(sessionIDs, r.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(
+		stats, err := s.summaryMessageStats(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
@@ -1184,7 +1200,11 @@ func (s *Store) GetAnalyticsHeatmap(
 		for _, row := range heatmapRows {
 			ids = append(ids, row.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		messageStats := s.getAnalyticsFilteredMessageStats
+		if metric == "output_tokens" {
+			messageStats = s.summaryMessageStats
+		}
+		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}
@@ -2424,8 +2444,9 @@ func (s *Store) GetAnalyticsTopSessions(
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhere(f, pgDateCol, pb, s.sessionDialect())
 
+	scoped := strings.TrimSpace(f.Model) != ""
 	var timeIDs map[string]bool
-	if f.HasTimeFilter() {
+	if f.HasTimeFilter() && !scoped {
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
@@ -2434,12 +2455,10 @@ func (s *Store) GetAnalyticsTopSessions(
 	}
 
 	needsGoSort := metric == "duration"
-	needsFilteredMessageSort := strings.TrimSpace(f.Model) != "" &&
-		(metric == "messages" || metric == "output_tokens")
 	orderExpr := "message_count DESC, id ASC"
 	switch metric {
 	case "output_tokens":
-		if strings.TrimSpace(f.Model) == "" {
+		if !scoped {
 			where += " AND has_total_output_tokens = TRUE"
 		}
 		orderExpr = "total_output_tokens DESC, id ASC"
@@ -2452,10 +2471,12 @@ func (s *Store) GetAnalyticsTopSessions(
 	}
 
 	limitClause := " LIMIT 1000"
-	if f.HasTimeFilter() || needsGoSort || needsFilteredMessageSort {
+	if f.HasTimeFilter() || needsGoSort || scoped {
 		limitClause = ""
 	}
-	activeDurationSelectExpr := fmt.Sprintf(`COALESCE(
+	activeDurationSelectExpr := "0.0"
+	if !scoped {
+		activeDurationSelectExpr = fmt.Sprintf(`COALESCE(
 		  (
 			SELECT COALESCE(SUM(
 				CASE
@@ -2475,6 +2496,7 @@ func (s *Store) GetAnalyticsTopSessions(
 					AND %[2]s
 			) inner2
 		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
+	}
 
 	query := `SELECT id, ` + pgDateCol + `, project,
 		first_message,
@@ -2556,42 +2578,23 @@ func (s *Store) GetAnalyticsTopSessions(
 			)
 	}
 
-	if needsFilteredMessageSort {
+	if scoped {
 		sessionIDs := make([]string, 0, len(sessions))
 		for _, session := range sessions {
 			sessionIDs = append(sessionIDs, session.ID)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(ctx, sessionIDs, f)
+		scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		filtered := sessions[:0]
-		for i := range sessions {
-			stat := stats[sessions[i].ID]
-			sessions[i].MessageCount = stat.Messages
-			sessions[i].OutputTokens = stat.OutputTokens
-			if metric == "output_tokens" && !stat.HasOutputTokens {
-				continue
-			}
-			filtered = append(filtered, sessions[i])
+		output, err := s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return db.TopSessionsResponse{}, err
 		}
-		sessions = filtered
-		sort.SliceStable(sessions, func(i, j int) bool {
-			if metric == "output_tokens" {
-				if sessions[i].OutputTokens != sessions[j].OutputTokens {
-					return sessions[i].OutputTokens >
-						sessions[j].OutputTokens
-				}
-			} else if sessions[i].MessageCount != sessions[j].MessageCount {
-				return sessions[i].MessageCount >
-					sessions[j].MessageCount
-			}
-			return sessions[i].ID < sessions[j].ID
-		})
+		sessions = scope.RankTopSessions(sessions, metric, output)
+	} else {
+		sessions = rankTopSessions(sessions, needsGoSort)
 	}
-
-	sessions = rankTopSessions(sessions, needsGoSort)
-
 	return db.TopSessionsResponse{
 		Metric:   metric,
 		Sessions: sessions,

@@ -18,6 +18,8 @@ type CodeModeCall struct {
 	Tool string
 	// Arg is the first argument when it resolves to a string.
 	Arg string
+	// ArgName is the variable name of a resolved string argument.
+	ArgName string
 	// Fields holds the string fields of an object first argument that
 	// resolve without running the script.
 	Fields map[string]string
@@ -332,7 +334,12 @@ func readCodeModeCall(call *js.CallExpr, consts map[*js.Var]string) (CodeModeCal
 		return read, true
 	}
 	arg := unwrapJSGroup(call.Args.List[0].Value)
-	read.Arg, _ = resolveJSStringExpr(arg, consts)
+	if value, ok := resolveJSStringExpr(arg, consts); ok {
+		read.Arg = value
+		if variable, ok := arg.(*js.Var); ok {
+			read.ArgName = string(variable.Data)
+		}
+	}
 	if obj, ok := arg.(*js.ObjectExpr); ok {
 		read.Fields = parseJSObjectExpr(obj, consts)
 	}

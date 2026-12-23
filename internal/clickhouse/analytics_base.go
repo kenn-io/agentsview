@@ -452,9 +452,9 @@ func (s analyticsSQL) ToolSessionWindow(f db.AnalyticsFilter) (string, []any) {
 	return chAnalyticsToolSessionWindow(f)
 }
 
-func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string, includeTime bool) (string, []any) {
+func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string) (string, []any) {
 	where, args := chBuildAnalyticsWhere(
-		f, "COALESCE(s.started_at, s.created_at)", "s.", true, includeTime)
+		f, "COALESCE(s.started_at, s.created_at)", "s.", true, true)
 	durationSelectExpr := `COALESCE((toUnixTimestamp64Micro(s.ended_at) - toUnixTimestamp64Micro(s.started_at)) / 60000000.0, 0)`
 	activeDurationSelectExpr := "ad.active_duration_min"
 	orderExpr := "s.message_count DESC, s.id ASC"

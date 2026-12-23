@@ -65,3 +65,36 @@ func TestEnsureSchemaRepairsLegacySourceMissingDeletion(t *testing.T) {
 		assert.NotNil(t, deletedAt)
 	}
 }
+
+func TestPGTrashSubagentTree(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := testPGStoreURL(t)
+	ensureStoreSchema(t, url)
+	store, err := NewStore(ctx, url, testSchema, true)
+	require.NoError(t, err)
+	defer store.Close()
+
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, parent_session_id, relationship_type, deleted_at) VALUES
+			('root', 'machine', 'proj', 'claude', NULL, '', NULL),
+			('child', 'machine', 'proj', 'claude', 'root', 'subagent', NULL),
+			('leaf', 'machine', 'proj', 'claude', 'child', 'subagent', NULL),
+			('prior', 'machine', 'proj', 'claude', 'root', 'subagent', '2020-01-01'),
+			('fork', 'machine', 'proj', 'claude', 'root', 'fork', NULL)`)
+	require.NoError(t, err)
+	require.NoError(t, store.SoftDeleteSession(ctx, "root"))
+	n, err := store.RestoreSession(ctx, "root")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n)
+	count, err := store.SoftDeleteSessions(ctx, []string{"child", "root"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	n, err = store.DeleteSessionIfTrashed(ctx, "root")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n)
+	var remaining int
+	require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(*) FROM sessions
+		WHERE (id = 'prior' AND deleted_at IS NOT NULL) OR (id = 'fork' AND deleted_at IS NULL)`).Scan(&remaining))
+	assert.Equal(t, 2, remaining)
+}

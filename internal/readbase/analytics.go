@@ -30,7 +30,7 @@ type AnalyticsBackend interface {
 	VisitSkills(ctx context.Context, f db.AnalyticsFilter, ids []string, emit func(sessionID, name, timestamp string, count int)) error
 	ToolSessionWindow(db.AnalyticsFilter) (string, []any)
 	// TopSessionsSQL returns an ordered query without LIMIT or a trailing semicolon.
-	TopSessionsSQL(f db.AnalyticsFilter, metric string, includeTime bool) (string, []any)
+	TopSessionsSQL(f db.AnalyticsFilter, metric string) (string, []any)
 	ScanTopSession(*sql.Rows) (db.TopSession, error)
 	// TrendsSQL returns AnalyticsTrendsSQL for f, limited to the sessions
 	// sessionFilter selects. ordered asks for rows in session and ordinal
@@ -139,11 +139,11 @@ func (s *Analytics) getAnalyticsFilteredMessageStats(
 	if err != nil {
 		return nil, err
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
 }
 
 func (s *Analytics) analyticsSessionsWithModelMessageCounts(
-	ctx context.Context, f db.AnalyticsFilter,
+	ctx context.Context, f db.AnalyticsFilter, includeOutput bool,
 ) ([]AnalyticsSession, error) {
 	sessions, err := s.analyticsSessions(ctx, f)
 	if err != nil || strings.TrimSpace(f.Model) == "" || len(sessions) == 0 {
@@ -154,12 +154,18 @@ func (s *Analytics) analyticsSessionsWithModelMessageCounts(
 	for _, session := range sessions {
 		sessionIDs = append(sessionIDs, session.ID)
 	}
-	stats, err := s.getAnalyticsFilteredMessageStats(
-		ctx, sessionIDs, f,
-	)
+	scope, err := s.ResolveMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
+	var output db.UsageOutput
+	if includeOutput {
+		output, err = s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return nil, err
+		}
+	}
+	stats := scope.StatsBySession(output)
 	for i := range sessions {
 		stat := stats[sessions[i].ID]
 		sessions[i].MessageCount = stat.Messages
@@ -172,7 +178,7 @@ func (s *Analytics) analyticsSessionsWithModelMessageCounts(
 func (s *Analytics) getAnalyticsSummaryWithModelCounts(
 	ctx context.Context, f db.AnalyticsFilter,
 ) (db.AnalyticsSummary, error) {
-	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, true)
 	if err != nil {
 		return db.AnalyticsSummary{}, err
 	}
@@ -344,7 +350,7 @@ func (s *Analytics) GetAnalyticsProjects(
 ) (db.ProjectsAnalyticsResponse, error) {
 	// Per-project aggregate: count subagent sessions (mirrors SQLite).
 	f.IncludeSubagents = true
-	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, false)
 	if err != nil {
 		return db.ProjectsAnalyticsResponse{}, err
 	}
@@ -684,7 +690,7 @@ func (s *Analytics) GetAnalyticsHeatmap(
 	if strings.TrimSpace(f.Model) != "" &&
 		(metric == "messages" || metric == "output_tokens" ||
 			metric == "sessions") {
-		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, metric == "output_tokens")
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}
@@ -853,73 +859,42 @@ func (s *Analytics) GetAnalyticsTopSessions(
 		metric = "messages"
 	}
 
-	if strings.TrimSpace(f.Model) != "" &&
-		(metric == "messages" || metric == "output_tokens") {
-		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+	if strings.TrimSpace(f.Model) != "" {
+		sessions, err := s.analyticsSessionsFiltered(ctx, f, true, false, "", nil)
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		sort.SliceStable(sessions, func(i, j int) bool {
-			if metric == "output_tokens" {
-				if sessions[i].TotalOutputTokens != sessions[j].TotalOutputTokens {
-					return sessions[i].TotalOutputTokens >
-						sessions[j].TotalOutputTokens
-				}
-			} else if sessions[i].MessageCount != sessions[j].MessageCount {
-				return sessions[i].MessageCount >
-					sessions[j].MessageCount
-			}
-			return sessions[i].ID < sessions[j].ID
-		})
-
-		out := db.TopSessionsResponse{Metric: metric}
-		for i := range sessions {
-			if metric == "output_tokens" &&
-				!sessions[i].HasTotalOutputTokens {
+		ids := make([]string, 0, len(sessions))
+		candidates := make([]db.TopSession, 0, len(sessions))
+		for _, session := range sessions {
+			duration, valid := sessionDurationMinutes(session)
+			if metric == "duration" && !valid {
 				continue
 			}
-			if len(out.Sessions) >= topSessionsLimit {
-				break
-			}
-			startedAt := sessions[i].StartedAt
-			endedAt := sessions[i].EndedAt
-			out.Sessions = append(out.Sessions, db.TopSession{
-				ID:                sessions[i].ID,
-				Project:           sessions[i].Project,
-				FirstMessage:      sessions[i].FirstMessage,
-				DisplayName:       sessions[i].DisplayName,
-				MessageCount:      sessions[i].MessageCount,
-				OutputTokens:      sessions[i].TotalOutputTokens,
-				DurationMin:       sessionDurationMinutes(sessions[i]),
-				StartedAt:         &startedAt,
-				EndedAt:           &endedAt,
-				TerminationStatus: sessions[i].TerminationStatus,
+			ids = append(ids, session.ID)
+			candidates = append(candidates, db.TopSession{
+				ID:                session.ID,
+				Project:           session.Project,
+				FirstMessage:      session.FirstMessage,
+				DisplayName:       session.DisplayName,
+				DurationMin:       duration,
+				StartedAt:         &session.StartedAt,
+				EndedAt:           &session.EndedAt,
+				TerminationStatus: session.TerminationStatus,
 			})
 		}
-		return out, nil
-	}
-
-	includeTime := true
-	var pairedSet map[string]bool
-	if f.HasTimeFilter() && strings.TrimSpace(f.Model) != "" {
-		// Filtering paired IDs after the query avoids unbounded SQL parameter lists.
-		paired, err := s.analyticsSessionsModelTimeFiltered(ctx, f, true)
+		scope, err := s.ResolveMessageScope(ctx, ids, f, false)
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		if len(paired) == 0 {
-			return db.TopSessionsResponse{Metric: metric}, nil
+		output, err := s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return db.TopSessionsResponse{}, err
 		}
-		pairedSet = make(map[string]bool, len(paired))
-		for _, session := range paired {
-			pairedSet[session.ID] = true
-		}
-		includeTime = false
+		return db.TopSessionsResponse{Metric: metric, Sessions: scope.RankTopSessions(candidates, metric, output)}, nil
 	}
-	query, args := s.backend.TopSessionsSQL(f, metric, includeTime)
-	if pairedSet == nil {
-		query += fmt.Sprintf("\n\t\tLIMIT %d", topSessionsLimit)
-	}
+	query, args := s.backend.TopSessionsSQL(f, metric)
+	query += fmt.Sprintf("\n\t\tLIMIT %d", topSessionsLimit)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
 		return db.TopSessionsResponse{}, fmt.Errorf("querying %s analytics top sessions: %w", s.name, err)
@@ -931,15 +906,9 @@ func (s *Analytics) GetAnalyticsTopSessions(
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		if pairedSet != nil && !pairedSet[row.ID] {
-			continue
-		}
 		row.DurationMin = db.Round1(row.DurationMin)
 		row.ActiveDurationMin = db.Round1(row.ActiveDurationMin)
 		out.Sessions = append(out.Sessions, row)
-		if pairedSet != nil && len(out.Sessions) >= topSessionsLimit {
-			break
-		}
 	}
 	if err := rows.Err(); err != nil {
 		return db.TopSessionsResponse{}, fmt.Errorf("iterating %s analytics top sessions: %w", s.name, err)
@@ -1071,13 +1040,13 @@ func ParseAnalyticsTime(ts string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func sessionDurationMinutes(session AnalyticsSession) float64 {
+func sessionDurationMinutes(session AnalyticsSession) (float64, bool) {
 	startedAt, okStart := ParseAnalyticsTime(session.StartedAt)
 	endedAt, okEnd := ParseAnalyticsTime(session.EndedAt)
 	if !okStart || !okEnd || endedAt.Before(startedAt) {
-		return 0
+		return 0, false
 	}
-	return db.Round1(endedAt.Sub(startedAt).Minutes())
+	return endedAt.Sub(startedAt).Minutes(), true
 }
 
 func signalRowsFromSessions(

@@ -1596,6 +1596,8 @@ components:
           type:
             - string
             - "null"
+        file_path:
+          type: string
         is_sidechain:
           type: boolean
         is_system:
@@ -1619,6 +1621,8 @@ components:
           maxItems: 2
           minItems: 2
           type: array
+        outcome:
+          type: string
         parent_session_id:
           type: string
         project:
@@ -21903,6 +21907,16 @@ paths:
     get:
       operationId: get-api-v1-search-content
       parameters:
+        - description: Search recorded file operations in tool input
+          explode: false
+          in: query
+          name: operation
+          schema:
+            description: Search recorded file operations in tool input
+            enum:
+              - read
+              - write
+            type: string
         - description: Pattern to search for; mutually exclusive with concepts
           explode: false
           in: query
@@ -21928,6 +21942,7 @@ paths:
             enum:
               - substring
               - regex
+              - literal
               - fts
               - terms
               - semantic
@@ -24581,6 +24596,30 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-md
       parameters:
+        - description: Apply transcript row visibility even when no block types are hidden
+          explode: false
+          in: query
+          name: visible
+          schema:
+            description: Apply transcript row visibility even when no block types are hidden
+            type: boolean
+        - description: Block types to leave out, matching the transcript View menu
+          explode: true
+          in: query
+          name: hide
+          schema:
+            description: Block types to leave out, matching the transcript View menu
+            items:
+              enum:
+                - user
+                - assistant
+                - thinking
+                - tool
+                - code
+                - system
+                - hook
+              type: string
+            type: array
         - description: Session ID
           in: path
           name: id

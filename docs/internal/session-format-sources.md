@@ -5344,6 +5344,11 @@ schemas keep their existing ordering behavior.
   [ChatGPT data export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)
   were checked 2026-07-19. The help page does not publish a versioned JSON
   schema.
+- **Python programs:** [The export report](https://github.com/kenn-io/agentsview/issues/4348)
+  describes an assistant message with `recipient: "python"` and
+  `content.content_type: "code"`, followed by a tool message with
+  `content.content_type: "execution_output"`. The parser also accepts
+  `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data.
@@ -6382,6 +6387,14 @@ schemas keep their existing ordering behavior.
   resolve to their conversation or title refresh.
 
 ## Antigravity CLI (`antigravity-cli`)
+
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
+  and `implicit/*.pb` with their parser companions, without a decryption key.
+  Each capture carries `history.jsonl`, `cache/last_conversations.json`,
+  `conversation_summaries.db`, and `conversation_summaries.db-wal` whole. A
+  damaged conversation database is logged and skipped. The hosted parser child
+  runs without `ANTIGRAVITY_KEY`, so it never adds the decrypted `.pb`
+  preview; an `implicit/*.pb` source with no other content yields no session.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.

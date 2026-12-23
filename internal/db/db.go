@@ -829,9 +829,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (243: recover OpenHands tool errors and rejection reasons.)
 // (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 // (245: classify Gemini and Qwen read_many_files results as Read.)
+// (246: distinguish Aider prompts from assistant headings and decode empty turns.)
+// (247: attribute gptme tool output to the active model.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 245
+	dataVersion                         = 247
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -5570,6 +5572,8 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
@@ -6656,7 +6660,12 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
-	db.cancelHeldFills()
+	flightErr := errors.Join(
+		db.analyticsKept.Stop(ctx),
+		db.searchKept.Stop(ctx),
+		db.dashboardFlights.Stop(ctx),
+		db.usageFlights.Stop(ctx),
+	)
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()
@@ -6676,7 +6685,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 	// Close the writer last: SQLite checkpoints and removes the WAL when
 	// the final connection closes, and the reader pool is mode=ro so its
 	// close cannot perform that checkpoint.
-	errs := []error{cacheErr}
+	errs := []error{cacheErr, flightErr}
 	closed := make([]*sql.DB, 0, len(retired)+len(undrained)+2)
 	for _, p := range retired {
 		errs = append(errs, p.Close())

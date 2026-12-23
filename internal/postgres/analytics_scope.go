@@ -118,3 +118,36 @@ func (s *Store) resolveAnalyticsMessageScope(
 
 	return bySession, nil
 }
+
+func (s *Store) analyticsUsageOutput(ctx context.Context, scope db.MessageScope, f db.AnalyticsFilter) (db.UsageOutput, error) {
+	output := make(db.UsageOutput)
+	flt := f.MessageScopeFilter()
+	loc := analyticsLocation(f)
+	if err := pgQueryChunked(db.SortedKeys(scope), func(chunk []string) error {
+		pb := &paramBuilder{}
+		ph := pgInPlaceholders(chunk, pb)
+		rows, err := s.pg.QueryContext(ctx, `
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL(ph), pb.args...)
+		if err != nil {
+			return fmt.Errorf("querying analytics usage output: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, model, source string
+			var tokens int
+			var ts *time.Time
+			if err := rows.Scan(&id, &model, &source, &tokens, &ts); err != nil {
+				return fmt.Errorf("scanning analytics usage output: %w", err)
+			}
+			at, valid := time.Time{}, ts != nil
+			if valid {
+				at = ts.In(loc)
+			}
+			output.Add(flt, source, id, model, tokens, at, valid)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	return output, nil
+}

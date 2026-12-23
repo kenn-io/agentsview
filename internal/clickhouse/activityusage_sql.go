@@ -127,8 +127,7 @@ func (s *Store) keptActivityUsageSums(
 // unused raw-order columns, and tie hashing for unkeyed rows.
 type activityUsagePresence struct {
 	kind0             bool
-	kind1Plain        bool
-	kind1Colon        bool
+	kind1             bool
 	kind2             bool
 	kind3             bool
 	sessionCost       bool
@@ -136,7 +135,7 @@ type activityUsagePresence struct {
 }
 
 func (p activityUsagePresence) any() bool {
-	return p.kind0 || p.kind1Plain || p.kind1Colon || p.kind2 || p.kind3
+	return p.kind0 || p.kind1 || p.kind2 || p.kind3
 }
 
 func (s *Store) readActivityUsageSums(
@@ -177,8 +176,7 @@ func (s *Store) activityUsageRateKeys(
 		SELECT model, provider_id,
 			min(if(ts IS NOT NULL AND ts_us >= ?, ts_us, toInt64(` + strconv.FormatInt(math.MaxInt64, 10) + `))),
 			max(toUInt8(in_range AND NOT is_claude AND NOT is_kind2 AND usage_dedup_key = '')),
-			max(toUInt8(in_range AND is_claude AND NOT is_colon)),
-			max(toUInt8(in_range AND is_claude AND is_colon)),
+			max(toUInt8(in_range AND is_claude)),
 			max(toUInt8(in_range AND NOT is_claude AND is_kind2)),
 			max(toUInt8(in_range AND NOT is_claude AND NOT is_kind2 AND usage_dedup_key != '')),
 			max(toUInt8(in_range AND is_session_cost)),
@@ -187,7 +185,6 @@ func (s *Store) activityUsageRateKeys(
 			SELECT model, provider_id, ts,
 				toUnixTimestamp64Micro(assumeNotNull(ts)) AS ts_us,
 				claude_message_id != '' AS is_claude,
-				claude_message_id != '' AND (position(claude_message_id, ':') > 0 OR position(claude_request_id, ':') > 0) AS is_colon,
 				agent != '' AND source_uuid != '' AS is_kind2,
 				usage_dedup_key,
 				cost_source = ` + copilot + ` AND cost_microdollars IS NOT NULL AS is_session_cost,
@@ -209,15 +206,14 @@ func (s *Store) activityUsageRateKeys(
 	for rows.Next() {
 		var key readbase.UsageRateKey
 		var next int64
-		var k0, k1Plain, k1Colon, k2, k3, sessCost, claudeSessCost uint8
-		if err := rows.Scan(&key.Model, &key.ProviderID, &next, &k0, &k1Plain, &k1Colon, &k2, &k3, &sessCost, &claudeSessCost); err != nil {
+		var k0, k1, k2, k3, sessCost, claudeSessCost uint8
+		if err := rows.Scan(&key.Model, &key.ProviderID, &next, &k0, &k1, &k2, &k3, &sessCost, &claudeSessCost); err != nil {
 			return nil, 0, activityUsagePresence{}, fmt.Errorf("scanning clickhouse activity usage models: %w", err)
 		}
 		keys = append(keys, key)
 		nextUS = min(nextUS, next)
 		presence.kind0 = presence.kind0 || k0 != 0
-		presence.kind1Plain = presence.kind1Plain || k1Plain != 0
-		presence.kind1Colon = presence.kind1Colon || k1Colon != 0
+		presence.kind1 = presence.kind1 || k1 != 0
 		presence.kind2 = presence.kind2 || k2 != 0
 		presence.kind3 = presence.kind3 || k3 != 0
 		presence.sessionCost = presence.sessionCost || sessCost != 0
@@ -388,9 +384,6 @@ func clickActivityUsageSQL(
 		wide("cache_read") + " * " + pick("band_cr", "rate_cr") + " + 500000, 1000000)"
 	webFee := wide("web_billed") + " * " + strconv.FormatInt(export.WebSearchRequestMicrodollars, 10)
 	sourceSessionCostRow := "cost_source = " + copilot + " AND cost_microdollars IS NOT NULL"
-	// A pair whose IDs hold no colon joins into a dedup token no other pair
-	// shares, so only pairs with one need deduplicating by token.
-	colon := "(position(claude_message_id, ':') > 0 OR position(claude_request_id, ':') > 0)"
 	bestKey := "(output_tokens_norm, ts_us, session_id, -ord, -tie)"
 	const maxInt64, minInt64 = "toInt128(9223372036854775807)", "toInt128(-9223372036854775808)"
 	overflows := "max(row_cost) > " + maxInt64 + " OR min(row_cost) < " + minInt64 +
@@ -455,13 +448,9 @@ func clickActivityUsageSQL(
 	// instead of sorting every row for a window function. Each pair keeps the
 	// snapshot maximizing bestKey, attributed to the earliest row's session and
 	// carrying the maximum web_search_requests across the pair.
-	snapshotsHash := func(extraWhere string, withRaw, includePairIDs bool) string {
+	snapshotsHash := func(extraWhere string, withRaw bool) string {
 		cols := survivorCols(withRaw)
-		pairCols := ""
-		if includePairIDs {
-			pairCols = ", claude_message_id, claude_request_id"
-		}
-		return `SELECT ` + tupleUnpack("best", cols) + pairCols + `, account_session, web_billed
+		return `SELECT ` + tupleUnpack("best", cols) + `, account_session, web_billed
 			FROM (
 				SELECT claude_message_id, claude_request_id,
 					argMax(` + tuplePack(cols) + `, ` + bestKey + `) AS best,
@@ -479,11 +468,7 @@ func clickActivityUsageSQL(
 	}
 
 	hasKind23 := presence.kind2 || presence.kind3
-	hasDedupKind := presence.kind1Plain || hasKind23
-	plainClaudeCond := "claude_message_id != ''"
-	if presence.kind1Colon {
-		plainClaudeCond = "claude_message_id != '' AND NOT " + colon
-	}
+	hasDedupKind := presence.kind1 || hasKind23
 	var kind23Where, kind23GroupBy, keyedHashExpr string
 	switch {
 	case presence.kind2 && presence.kind3:
@@ -502,9 +487,9 @@ func clickActivityUsageSQL(
 	const claudeHashExpr = "cityHash64(toUInt8(1), claude_message_id, claude_request_id)"
 	var unifiedHashExpr string
 	switch {
-	case presence.kind1Plain && hasKind23:
+	case presence.kind1 && hasKind23:
 		unifiedHashExpr = "if(claude_message_id != '', " + claudeHashExpr + ", " + keyedHashExpr + ")"
-	case presence.kind1Plain:
+	case presence.kind1:
 		unifiedHashExpr = claudeHashExpr
 	case hasKind23:
 		unifiedHashExpr = keyedHashExpr
@@ -520,8 +505,8 @@ func clickActivityUsageSQL(
 	var dupHashesCTE, dedupWhere string
 	if hasDedupKind {
 		var dupParts []string
-		if presence.kind1Plain {
-			dupParts = append(dupParts, "("+plainClaudeCond+")")
+		if presence.kind1 {
+			dupParts = append(dupParts, "(claude_message_id != '')")
 		}
 		if hasKind23 {
 			dupParts = append(dupParts, "(claude_message_id = '' AND "+kind23Where+")")
@@ -577,7 +562,7 @@ func clickActivityUsageSQL(
 			WHERE session_id IN (SELECT id FROM activity_usage_candidates)
 				AND (`+strings.Join(passConds, " OR ")+`)`)
 	}
-	if presence.kind1Plain && hasKind23 {
+	if presence.kind1 && hasKind23 {
 		// Deduplicate duplicate Claude pairs and duplicate keyed rows in one
 		// scan using conditional aggregates so prepared_usage is read once for
 		// both duplicate sets.
@@ -638,37 +623,10 @@ func clickActivityUsageSQL(
 				)
 				GROUP BY `+kind23GroupBy+`
 			)`)
-	} else if presence.kind1Plain {
+	} else if presence.kind1 {
 		extraWhere := " AND " + claudeHashExpr + " IN (SELECT h FROM activity_usage_dup_hashes)"
-		if presence.kind1Colon {
-			extraWhere = " AND NOT " + colon + extraWhere
-		}
-		branches = append(branches, snapshotsHash(extraWhere, presence.sessionCost, false))
+		branches = append(branches, snapshotsHash(extraWhere, presence.sessionCost))
 	}
-	if presence.kind1Colon {
-		extraWhere := ""
-		if presence.kind1Plain {
-			extraWhere = " AND " + colon
-		}
-		// Stage 2 needs (ts_us, session_id, ord, tie) from stage 1 even when
-		// downstream does not need raw-order columns.
-		stage1 := snapshotsHash(extraWhere, true, true)
-		var stage2Cols []colSpec
-		for _, c := range survivorCols(presence.sessionCost) {
-			stage2Cols = append(stage2Cols, colSpec{c.name, c.name})
-		}
-		stage2Cols = append(stage2Cols,
-			colSpec{"account_session", "account_session"},
-			colSpec{"web_billed", "web_billed"},
-		)
-		branches = append(branches, `SELECT `+tupleUnpack("best", stage2Cols)+`
-			FROM (
-				SELECT argMin(`+tuplePack(stage2Cols)+`, (ts_us, session_id, ord, tie)) AS best
-				FROM (`+stage1+`)
-				GROUP BY concat(claude_message_id, ':', claude_request_id)
-			)`)
-	}
-
 	var rawSessionsCTE string
 	var rawFlagExpr, rawSelectCols, rawGroupByCols, sessionCostSelect, sessionCostMaxSelect string
 	if presence.sessionCost {
