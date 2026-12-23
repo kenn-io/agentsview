@@ -506,6 +506,11 @@ returns the `timezone` it used, and an unknown name returns an error.
 For example, work done at 8:30 pm on December 20 in New York counts toward
 December 20 in `America/New_York` and December 21 in `UTC`.
 
+`get_friction_digest` and `list_friction_patterns` take no `timezone` because
+their dates are Friction Log days, set by
+[`[friction] timezone`](/docs/configuration/#friction-log) when each digest is
+built. `get_friction_digest` returns that zone as `timezone`.
+
 ### Session details, reports, and guides
 
 `get_tool_calls` lists one session's tool calls in order, returning up to 50 per
