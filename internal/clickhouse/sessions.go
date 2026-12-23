@@ -120,18 +120,6 @@ func scanSessionProjection(
 	return s, nil
 }
 
-func scanSessionRowsWithSource(rows *sql.Rows, includeSource bool) ([]db.Session, error) {
-	sessions := []db.Session{}
-	for rows.Next() {
-		s, err := scanSessionWithSource(rows, includeSource)
-		if err != nil {
-			return nil, fmt.Errorf("scanning clickhouse session: %w", err)
-		}
-		sessions = append(sessions, s)
-	}
-	return sessions, rows.Err()
-}
-
 func (s *Store) FindSessionIDsByPartial(ctx context.Context, partial string, limit int) ([]string, error) {
 	if partial == "" {
 		return nil, nil

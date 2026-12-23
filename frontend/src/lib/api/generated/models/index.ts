@@ -346,6 +346,7 @@ export * from "./getApiV1RecallEntriesParams.ts";
 export * from "./getApiV1RecallExtractionProgressParams.ts";
 export * from "./getApiV1RecentEditsParams.ts";
 export * from "./getApiV1SearchContentMode.ts";
+export * from "./getApiV1SearchContentOperation.ts";
 export * from "./getApiV1SearchContentParams.ts";
 export * from "./getApiV1SearchContentScope.ts";
 export * from "./getApiV1SearchParams.ts";

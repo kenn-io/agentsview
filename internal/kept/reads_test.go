@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -31,6 +32,42 @@ func TestReadsRetention(t *testing.T) {
 	_, err = reads.Do(t.Context(), "selection", "v2", load)
 	require.NoError(t, err)
 	require.Equal(t, 3, loads)
+}
+
+func TestReadsStopWaitsForSavingMemoryHit(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	var disk kept.Disk
+	require.NoError(t, disk.Open("reports", "test", 1024, 4096))
+	var reads kept.Reads[string]
+	reads.Put("selection", "version", "result")
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+		result := make(chan error, 1)
+		go func() {
+			_, err := reads.DoSaved(t.Context(), &disk, "selection", "version", "saved", func(value string) ([]byte, error) {
+				close(entered)
+				<-release
+				return []byte(value), nil
+			}, func(data []byte) (string, error) { return string(data), nil }, func(context.Context) (string, error) { return "", nil })
+			result <- err
+		}()
+		<-entered
+		stopped := make(chan error, 1)
+		go func() { stopped <- reads.Stop(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			require.FailNow(t, "Stop returned while the cached result was being saved")
+		default:
+		}
+		_, err := reads.Do(t.Context(), "new", "version", func(context.Context) (string, error) { return "", nil })
+		require.ErrorIs(t, err, kept.ErrStopped)
+		releaseOnce.Do(func() { close(release) })
+		require.NoError(t, <-result)
+		require.NoError(t, <-stopped)
+	})
 }
 
 func TestReadsExplicitSizeIncludesHiddenFields(t *testing.T) {

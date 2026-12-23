@@ -357,7 +357,8 @@ export class MessagesStore {
     const byOrdinal = new Map<number, Message>();
     const { from, direction, limit } = query;
     const eligible = held.filter(
-      (row) => from === undefined || (direction === "asc" ? row.ordinal >= from : row.ordinal <= from),
+      (row) =>
+        from === undefined || (direction === "asc" ? row.ordinal >= from : row.ordinal <= from),
     );
     const page = direction === "asc" ? eligible.slice(0, limit) : eligible.slice(-limit);
     for (const row of page) {

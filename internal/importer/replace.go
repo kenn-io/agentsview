@@ -95,11 +95,19 @@ func (ci conversationImport) importConversation(
 	if !ok {
 		return importNew, fmt.Errorf("replace needs a local archive: %w", refused)
 	}
+	msgs := ci.messages(result.Session.ID, result.Messages)
+	if ci.agent == parser.AgentClaudeAI {
+		archived, err := store.GetAllMessages(ctx, result.Session.ID)
+		if err != nil {
+			return importNew, err
+		}
+		matchClaudeAIMessages(archived, msgs, result.Messages)
+	}
 	fts.suspend(ctx)
 	// importedSession builds the same row both upserts write.
 	_, err = r.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
 		Session:  importedSession(result.Session),
-		Messages: ci.messages(result.Session.ID, result.Messages),
+		Messages: msgs,
 	})
 	switch {
 	// A trashed ChatGPT conversation is a skip and a trashed Claude.ai one a refusal, as on the default path.
@@ -123,6 +131,7 @@ func claudeAIMessages(
 		msgs[i] = db.Message{
 			SessionID:     sessionID,
 			Ordinal:       m.Ordinal,
+			SourceUUID:    m.SourceUUID,
 			Role:          string(m.Role),
 			Content:       m.Content,
 			Timestamp:     m.Timestamp.UTC().Format(time.RFC3339Nano),
@@ -156,4 +165,18 @@ func claudeAIToolCalls(
 		}
 	}
 	return calls
+}
+
+// Link legacy pins to incoming IDs when the turn and send time match.
+func matchClaudeAIMessages(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
+	for i := range min(len(archived), len(msgs)) {
+		old, row := archived[i], msgs[i]
+		if old.SourceUUID != "" || row.SourceUUID == "" {
+			continue
+		}
+		if !parsed[i].Timestamp.IsZero() && sameTurn(old, row) {
+			msgs[i].PriorContent = old.Content
+			db.SetLegacyPinOrdinal(&msgs[i], old.Ordinal)
+		}
+	}
 }

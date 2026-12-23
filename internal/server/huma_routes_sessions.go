@@ -1342,7 +1342,15 @@ func (s *Server) humaBatchDeleteSessions(ctx context.Context,
 func (s *Server) humaRestoreSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.RestoreSession(ctx, in.ID)
+	var n int64
+	var err error
+	ids := []string{in.ID}
+	if local, ok := s.db.(*db.DB); ok {
+		ids, err = local.RestoreSessionIDs(ctx, in.ID)
+		n = int64(len(ids))
+	} else {
+		n, err = s.db.RestoreSession(ctx, in.ID)
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1358,7 +1366,9 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 		s.engine.ForgetPollScans()
 	}
 	if s.ingestionFreshness != nil {
-		s.ingestionFreshness.QueueRestoredSession(ctx, in.ID)
+		for _, id := range ids {
+			s.ingestionFreshness.QueueRestoredSession(ctx, id)
+		}
 	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")

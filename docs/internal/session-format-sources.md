@@ -5170,8 +5170,8 @@ schemas keep their existing ordering behavior.
   updates and send session refresh notifications. Reverified 2026-10-11 with
   reconstructed fixtures in `TestSyncClaudeAIZipTitleFreshness` and
   `TestClaudeAISyncMutationNotifications`. Sync stores messages in the same
-  shape as zip import, without source UUIDs. Pins match by role, text, and
-  occurrence rank. Reverified 2026-10-08 against the reconstructed list and
+  shape as zip import, with source UUIDs. Pins match by UUID, or on older rows
+  by turn or text. Reverified 2026-10-08 against the reconstructed list and
   detail fixtures and `TestSyncClaudeAIResyncRestoresTranscript`,
   `TestSyncClaudeAIZipFreshness`, `TestSyncClaudeAIZipSameCountFreshness`, and
   `TestSyncClaudeAIBranchSwitch`. Usage-only message and user-turn counts
@@ -6382,6 +6382,14 @@ schemas keep their existing ordering behavior.
   resolve to their conversation or title refresh.
 
 ## Antigravity CLI (`antigravity-cli`)
+
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
+  and `implicit/*.pb` with their parser companions, without a decryption key.
+  Each capture carries `history.jsonl`, `cache/last_conversations.json`,
+  `conversation_summaries.db`, and `conversation_summaries.db-wal` whole. A
+  damaged conversation database is logged and skipped. The hosted parser child
+  runs without `ANTIGRAVITY_KEY`, so it never adds the decrypted `.pb`
+  preview; an `implicit/*.pb` source with no other content yields no session.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.
