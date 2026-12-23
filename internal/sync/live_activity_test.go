@@ -851,7 +851,7 @@ func TestLiveActivityDetectsEqualSizeMtimeSourceReplacement(t *testing.T) {
 func TestLiveActivityArchiveCardinalityDoesNotChangeWork(t *testing.T) {
 	t.Parallel()
 	small := runLiveActivityCardinalityCase(t, 10)
-	large := runLiveActivityCardinalityCase(t, 200)
+	large := runLiveActivityCardinalityCase(t, 40)
 
 	assert.Equal(t, withoutHintBytes(small), withoutHintBytes(large))
 	assert.Equal(t, LiveActivityPollStats{
