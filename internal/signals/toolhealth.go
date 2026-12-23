@@ -229,9 +229,7 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
 		}
 		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
-			if kept := &provider[len(provider)-1]; (kept.EventStatus == "" && kept.ResultContent == "") || IsFailure(call) {
-				*kept = call
-			}
+			mergePatchRow(&provider[len(provider)-1], call)
 			continue
 		}
 		provider = append(provider, call)
@@ -241,6 +239,20 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 }
 
 var patchPathSuffix = regexp.MustCompile(`#[0-9]+$`)
+
+// mergePatchRow folds another file's row into its patch call. The row with
+// the result wins; InputJSON joins each distinct input so retries compare
+// the whole patch.
+func mergePatchRow(kept *ToolCallRow, row ToolCallRow) {
+	input := kept.InputJSON
+	if !strings.Contains("\n"+input+"\n", "\n"+row.InputJSON+"\n") {
+		input += "\n" + row.InputJSON
+	}
+	if (kept.EventStatus == "" && kept.ResultContent == "") || IsFailure(row) {
+		*kept = row
+	}
+	kept.InputJSON = input
+}
 
 // sameRetryInput reports whether b repeats a. A call without retained
 // input, such as one stored under archive_content = "transcripts", cannot
