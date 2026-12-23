@@ -837,10 +837,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (251: replay Reasonix event logs and import message times.)
 // (252: distinguish copied Command Code and Pi fork messages.)
 // (253: distinguish local Claude commands from unanswered prompts.)
-// (254: protect inherited project assignments from older writers.)
+// (254: count visible replies using existing archive rows.)
+// (255: protect inherited project assignments from older writers.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 254
+	dataVersion                         = 255
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4970,7 +4971,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype", "source_type",
+	"model", "is_system", "source_subtype", "source_type", "has_thinking",
 }
 
 var usageSessionCoveringIndexColumns = []string{
@@ -5587,6 +5588,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
@@ -5595,7 +5597,11 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	if needed {
 		return true, nil
 	}
-	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err := indexHasColumns(ctx, w, "idx_messages_velocity", messageVelocityIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}

@@ -81,6 +81,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		"missing cursor index",
 		"missing cursor cache index",
 		"missing session activity index",
+		"missing pending signals index",
 		"narrow message count index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
@@ -106,6 +107,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
 			case "missing session activity index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_activity`)
+			case "missing pending signals index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_signals_pending`)
 			case "narrow message count index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_message_count; CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 			}

@@ -157,7 +157,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	251: {parser.AgentReasonix},
 	252: {parser.AgentCommandCode, parser.AgentPi},
 	253: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
-	254: {}, // older builds cannot maintain inherited project assignments
+	254: {}, // Reply analytics use existing archive rows.
+	255: {}, // older builds cannot maintain inherited project assignments
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
