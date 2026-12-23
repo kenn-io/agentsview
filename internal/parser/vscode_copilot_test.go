@@ -470,7 +470,8 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var inv, past, td jsontext.Value
+			var inv, past jsontext.Value
+			var td vscodeCopilotToolData
 			if tt.invMsg != "" {
 				inv = jsontext.Value(tt.invMsg)
 			}
@@ -478,7 +479,7 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 				past = jsontext.Value(tt.pastMsg)
 			}
 			if tt.toolData != "" {
-				td = jsontext.Value(tt.toolData)
+				require.NoError(t, json.Unmarshal([]byte(tt.toolData), &td))
 			}
 			got := extractVSCopilotInputJSON(inv, past, td)
 
@@ -1547,4 +1548,35 @@ func TestVSCodeCopilotRequestSourceIdentity(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestVSCodeCopilotTerminalResults(t *testing.T) {
+	for _, tc := range []struct{ data, status, content string }{
+		{`"terminalCommandOutput":{"text":"\u001b[31mfail\u001b[0m\u001b[3Chere\r\n"},"terminalCommandState":{"exitCode":1}`, "errored", "fail   here\n"},
+		{`"terminalCommandState":{"exitCode":0}`, "completed", ""},
+		{`"terminalCommandState":{"exitCode":2}`, "errored", ""},
+		{`"terminalCommandOutput":{"text":"done"}`, "", "done"},
+		{`"terminalCommandState":{}`, "", ""},
+	} {
+		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)
+		_, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		require.Len(t, calls, 1)
+		if tc.status == "" && tc.content == "" {
+			assert.Empty(t, calls[0].ResultEvents)
+			continue
+		}
+		require.Len(t, calls[0].ResultEvents, 1)
+		event := calls[0].ResultEvents[0]
+		assert.Equal(t, tc.status, event.Status)
+		assert.Equal(t, tc.content, event.Content)
+	}
+}
+
+func TestPositronTerminalResult(t *testing.T) {
+	_, msgs, err := (&positronProvider{}).parseSession("testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/terminal.json", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "errored", msgs[1].ToolCalls[0].ResultEvents[0].Status)
 }

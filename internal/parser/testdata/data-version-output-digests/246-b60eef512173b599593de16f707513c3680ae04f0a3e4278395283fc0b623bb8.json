@@ -1,0 +1,12 @@
+{
+  "version": 246,
+  "digest": "b60eef512173b599593de16f707513c3680ae04f0a3e4278395283fc0b623bb8",
+  "providers": {
+    "copilot": {
+      "session-state/named/events.jsonl": "8e24f70dda8d4ae4e1176c91e9dd1d120f0d8ce7b0c0c83d7cc14351c6dfcf15"
+    },
+    "vscode-copilot": {
+      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "e77eedaaceba80fdb071b5ebe1598aaea733e7deab55754aee8b82b8446e47da"
+    }
+  }
+}

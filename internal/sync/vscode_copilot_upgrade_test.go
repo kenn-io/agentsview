@@ -3,6 +3,7 @@ package sync
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -123,4 +124,47 @@ func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
 	require.NotNil(t, after)
 	assert.Equal(t, "My Project", after.Project)
 	assert.Equal(t, before.FilePath, after.FilePath)
+}
+
+func TestCopilotTerminalUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const terminal = "workspaceStorage/workspace-hash/chatSessions/terminal.json"
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/" + terminal)
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, terminal), data)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}}, Machine: "local"}
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 1, stats.Synced)
+	const sid = "vscode-copilot:terminal"
+	before, err := database.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM tool_result_events;
+ UPDATE tool_calls SET result_content='', result_content_length=0;
+ UPDATE sessions SET data_version=246,tool_failure_signal_count=0;
+ PRAGMA user_version=246`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	reopened, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	require.Equal(t, 1, upgraded.SyncAll(ctx, nil).Synced)
+	after, err := reopened.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.FilePath, after.FilePath)
+	assert.Equal(t, 1, after.ToolFailureSignalCount)
+	page, err := reopened.SearchContent(ctx, db.ContentSearchFilter{Pattern: "failed", IncludeOneShot: true, FailedOnly: true, Sources: []string{"tool_result"}})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "test   failed")
 }
