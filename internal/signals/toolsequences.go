@@ -115,9 +115,8 @@ type ToolSequenceProgress struct {
 
 // ToolSequenceContinuation resumes immediately before the retained call window.
 type ToolSequenceContinuation struct {
-	RecoveredInMessage bool                  `json:"recovered_in_message,omitempty"`
-	Active             *ToolSequenceProgress `json:"active,omitempty"`
-	Previous           ToolSequenceFact      `json:"previous"`
+	Active   *ToolSequenceProgress `json:"active,omitempty"`
+	Previous ToolSequenceFact      `json:"previous"`
 }
 
 func SequenceFactFor(call ToolCallRow) ToolSequenceFact {
@@ -135,7 +134,6 @@ func SequenceFactFor(call ToolCallRow) ToolSequenceFact {
 func (s *ToolSequenceContinuation) Step(call ToolSequenceFact) (ToolCallOutcome, *ToolSequenceProgress) {
 	observed := ToolCallOutcome{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, ToolName: call.ToolName, Outcome: call.Outcome, Repeat: ToolRepeatNone}
 	if call.MessageOrdinal > s.Previous.MessageOrdinal {
-		s.RecoveredInMessage = false
 		observed.Repeat = compareSequenceInputs(s.Previous, call)
 	}
 	followup := s.Active != nil && call.MessageOrdinal > s.Previous.MessageOrdinal
@@ -151,13 +149,11 @@ func (s *ToolSequenceContinuation) Step(call ToolSequenceFact) (ToolCallOutcome,
 		s.Active.ToolChanged = s.Active.ToolChanged || observed.ToolChanged
 	}
 	if s.Active == nil {
-		// A peer of the recovering call belongs to the same retry.
-		if !s.RecoveredInMessage && startsToolSequence(call.Outcome) {
+		if startsToolSequence(call.Outcome) {
 			s.Active = &ToolSequenceProgress{Start: call.CallPos}
 		}
 	} else if call.MessageOrdinal > s.Active.Start.MessageOrdinal && call.Outcome == ToolOutcomeContent {
 		recovered = s.Active
-		s.RecoveredInMessage = true
 		s.Active = nil
 	}
 	s.Previous = call

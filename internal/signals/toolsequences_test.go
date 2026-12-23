@@ -432,6 +432,18 @@ func TestExtractToolSequences_UnknownTail(t *testing.T) {
 	assert.Equal(t, []ToolSequence{{Start: 0, End: 2, ToolChanged: true, Ending: ToolSequenceEndingUnknown}}, got.Sequences)
 }
 
+func TestExtractToolSequencesFailureAfterRecovery(t *testing.T) {
+	got := ExtractToolSequences([]ToolCallRow{
+		{MessageOrdinal: 3, ToolName: "Read", EventStatus: "errored"},
+		{MessageOrdinal: 5, ToolName: "Read", ResultContent: "region=west"},
+		{MessageOrdinal: 5, CallIndex: 1, ToolName: "Bash", EventStatus: "errored"},
+	}, true)
+	assert.Equal(t, []ToolSequence{
+		{Start: 0, End: 2, Ending: ToolSequenceEndingRecovered},
+		{Start: 2, End: 3, Ending: ToolSequenceEndingAbandoned},
+	}, got.Sequences)
+}
+
 func TestExtractToolSequencesParallelRecovery(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -461,7 +473,12 @@ func TestExtractToolSequencesParallelRecovery(t *testing.T) {
 				calls = append(calls, call)
 			}
 			got := ExtractToolSequences(calls, true)
-			require.Len(t, got.Sequences, 1)
+			if tt.success == 1 {
+				require.Len(t, got.Sequences, 2)
+				assert.Equal(t, ToolSequence{Start: 2, End: 3, Ending: ToolSequenceEndingAbandoned}, got.Sequences[1])
+			} else {
+				require.Len(t, got.Sequences, 1)
+			}
 			assert.Zero(t, got.Sequences[0].Start)
 			assert.Equal(t, tt.want, got.Sequences[0].Ending)
 		})
