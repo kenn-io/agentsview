@@ -365,7 +365,11 @@ func (c *compactByteCounter) Write(p []byte) (int, error) {
 func (op *compactOperation) sha256CompactFile(ctx context.Context, path, phase string, total int64) (string, int64, error) {
 	var read compactByteCounter
 	stop := op.watchCompactProgress(phase, total, read.Load)
-	defer stop()
+	defer func() {
+		stop()
+		// Report the final count even when hashing finishes before the first tick.
+		op.report(phase, read.Load(), total)
+	}()
 	return sha256FileContext(ctx, path, &read)
 }
 

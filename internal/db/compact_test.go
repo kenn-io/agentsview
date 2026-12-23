@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -992,34 +993,16 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 }
 
 func TestCompactReportsProgress(t *testing.T) {
-	for _, checksum := range []bool{false, true} {
-		name := "phases"
-		if checksum {
-			name = "checksum"
-		}
-		t.Run(name, func(t *testing.T) {
-			database := testDB(t)
-			if checksum {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
-					return err
-				}))
-				restore := compactProgressInterval
-				compactProgressInterval = time.Millisecond
-				defer func() { compactProgressInterval = restore }()
-			}
-			var phases []string
-			var checked bool
-			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-				phases = append(phases, p.Phase)
-				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
-			}})
-			require.NoError(t, err)
-			if checksum {
-				require.True(t, checked, "hashing the compacted copy reports bytes read")
-			} else {
-				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
-			}
-		})
-	}
+	t.Parallel()
+	database := testDB(t)
+	var phases []string
+	var checked bool
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+		phases = append(phases, p.Phase)
+		checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+	}})
+	require.NoError(t, err)
+	// A phase can report periodic updates and a final byte count.
+	require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, slices.Compact(phases))
+	require.True(t, checked, "hashing the compacted copy reports bytes read")
 }
