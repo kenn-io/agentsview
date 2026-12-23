@@ -340,7 +340,8 @@ cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
 active days. When Copilot-family sessions have priced usage, an extra
 **Copilot AI Credits** card shows the same spend converted at 100 credits per
-dollar.
+dollar. The card says when that number is
+[missing models with no known rate](#copilot-ai-credits).
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -883,6 +884,15 @@ otherwise they derive from the catalog estimate. The Usage dashboard displays
 this as an optional summary card, `agentsview session usage` prints an
 `AI Credits` line for priced Copilot-family sessions, and usage report totals
 expose the `copilotAICredits` field.
+
+When a selected Copilot model has no known rate, the credit total leaves out
+its usage. The dashboard card then names the model, for example
+`Partial: no rate for demo-preview`, and usage report totals list every such
+model in `copilotUnpricedModels`. To include that usage, add a
+[custom model price](#custom-model-pricing). A model priced at zero counts as
+priced, and a session with a Copilot-reported total is never partial. If no
+Copilot usage in the date range has a price, the card stays hidden. If only
+the selected project has none, the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 
