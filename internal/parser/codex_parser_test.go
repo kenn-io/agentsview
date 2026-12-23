@@ -4712,3 +4712,47 @@ func TestCodexLocalShellSkillRead(t *testing.T) {
 func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
 	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
 }
+
+func TestCodexDirectSkillDeduplication(t *testing.T) {
+	meta := testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly)
+	prompt := testjsonl.CodexMsgJSON("user", "$review", tsEarlyS1)
+	expansion := testjsonl.CodexMsgJSON("user", "<skill>\n<name>review</name>\n<path>/skills/review/SKILL.md</path>\nInstructions</skill>", tsEarlyS1)
+	read := testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/review/SKILL.md"}, tsEarlyS5)
+
+	t.Run("plugin name", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta,
+			testjsonl.CodexMsgJSON("user", "$tools:review", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "<skill><name>tools:review</name><path>/skills/review/SKILL.md</path></skill>", tsEarlyS1),
+			read)
+		_, msgs := runCodexParserTest(t, "plugin.jsonl", content, false)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	})
+
+	t.Run("interrupted replay", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta, prompt, expansion,
+			testjsonl.CodexMsgJSON("user", "<turn_aborted>\ninterrupted", tsEarlyS5), prompt, expansion)
+		_, msgs := runCodexParserTest(t, "replay.jsonl", content, false)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+	})
+
+	t.Run("another prompt in the same turn", func(t *testing.T) {
+		prefix := testjsonl.JoinJSONL(meta, `{"type":"turn_context","payload":{"turn_id":"first"}}`, prompt, expansion)
+		content := prefix + testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "Focus on tests", tsEarlyS5), read,
+			`{"type":"turn_context","payload":{"turn_id":"second"}}`, read)
+		_, msgs := runCodexParserTest(t, "turn.jsonl", content, false)
+		require.Len(t, msgs, 4)
+		require.Len(t, msgs[2].ToolCalls, 1)
+		require.Len(t, msgs[3].ToolCalls, 1)
+		assert.Empty(t, msgs[2].ToolCalls[0].SkillName)
+		assert.Equal(t, "review", msgs[3].ToolCalls[0].SkillName)
+
+		path := createTestFile(t, "tail.jsonl", content)
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	})
+}

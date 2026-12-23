@@ -619,11 +619,15 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
-		content, skills = preprocessCodexUserTextBlocks(textBlocks, !b.firstUserSeen)
+		content, skills = b.preprocessCodexUserTextBlocks(ctx, textBlocks)
 		if len(skills) != 0 && content == "" && images.empty() {
 			// Codex normally sends expansions just after the visible prompt.
 			if prompt := b.skillPrompt(); prompt != nil {
-				prompt.DirectSkills = append(prompt.DirectSkills, skills...)
+				for _, skill := range skills {
+					if !hasCodexDirectSkill(prompt, skill.SkillName) {
+						prompt.DirectSkills = append(prompt.DirectSkills, skill)
+					}
+				}
 			}
 			return
 		}
@@ -1202,16 +1206,8 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		return
 	}
 	skillName := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
-	if skillName != "" {
-		// A read of the expanded skill isn't a second invocation.
-		if prompt := b.skillPrompt(); prompt != nil {
-			for _, skill := range prompt.DirectSkills {
-				if skill.SkillName == skillName {
-					skillName = ""
-					break
-				}
-			}
-		}
+	if skillName != "" && b.turnInvokedSkill(skillName) {
+		skillName = ""
 	}
 	waitAgentIDs := []string(nil)
 	outputName := name
@@ -2339,21 +2335,52 @@ func (b *codexSessionBuilder) skillPrompt() *ParsedMessage {
 	return nil
 }
 
-var codexSkillHeader = regexp.MustCompile(`^<skill>\s*<name>([^<]+)</name>\s*<path>[^<]+</path>`)
+func hasCodexDirectSkill(prompt *ParsedMessage, name string) bool {
+	return slices.ContainsFunc(prompt.DirectSkills, func(skill SkillInvocation) bool { return skill.SkillName == name })
+}
+
+// A steering prompt can separate the expansion from its read in the same turn.
+func (b *codexSessionBuilder) turnInvokedSkill(name string) bool {
+	msgs := b.sink.Messages()
+	for i := b.promptIndex - 1; i >= 0; i-- {
+		if b.sourceTurnID != "" && msgs[i].CodexOrigin.TurnID != b.sourceTurnID {
+			return false
+		}
+		if hasCodexDirectSkill(&msgs[i], name) {
+			return true
+		}
+		if b.sourceTurnID == "" {
+			// Without a turn ID only the latest prompt counts. A tail with no
+			// turn_context at all may still belong to the archived turn.
+			if !b.incremental || len(b.sourceTurnContexts) != 0 {
+				return false
+			}
+			break
+		}
+	}
+	b.skillNeedsPrompt = b.incremental && b.firstUserSeen
+	return false
+}
+
+var codexSkillHeader = regexp.MustCompile(`^<skill>\s*<name>([^<]+)</name>\s*<path>([^<]+)</path>`)
 
 // preprocessCodexUserTextBlocks removes recognized injected context from each
 // block before display and prompt classification. Plugin
 // discovery remains initial-only so later user quotations are preserved.
-func preprocessCodexUserTextBlocks(texts []string, initial bool) (string, []SkillInvocation) {
+func (b *codexSessionBuilder) preprocessCodexUserTextBlocks(ctx context.Context, texts []string) (string, []SkillInvocation) {
 	var skills []SkillInvocation
-	if initial && len(texts) > 0 {
+	if !b.firstUserSeen && len(texts) > 0 {
 		texts[0] = stripCodexRecommendedPlugins(texts[0])
 	}
 	kept := texts[:0]
 	for _, text := range texts {
 		text = stripCodexSystemPrefix(text)
 		if match := codexSkillHeader.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
-			if name := validSkillName(strings.TrimSpace(match[1])); name != "" {
+			name := skillNameFromPath(ctx, match[2], b.cwd)
+			if name == "" {
+				name = validSkillName(strings.TrimSpace(match[1]))
+			}
+			if name != "" {
 				skills = append(skills, SkillInvocation{SkillName: name})
 			}
 		}
