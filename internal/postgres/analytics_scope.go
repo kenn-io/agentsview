@@ -127,7 +127,7 @@ func (s *Store) analyticsUsageOutput(ctx context.Context, scope db.MessageScope,
 		pb := &paramBuilder{}
 		ph := pgInPlaceholders(chunk, pb)
 		rows, err := s.pg.QueryContext(ctx, `
-			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL+ph, pb.args...)
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL(ph), pb.args...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)
 		}

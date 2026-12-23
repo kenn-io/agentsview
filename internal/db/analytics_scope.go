@@ -51,12 +51,15 @@ func (s MessageScope) stats(id string, output UsageOutput) MessageStats {
 
 // UsageOutputSQL uses events only when no message measures output for
 // the session and model, even outside the selected hours or weekdays.
-const UsageOutputSQL = `
+func UsageOutputSQL(idSet string) string {
+	return `
 			FROM usage_events u JOIN sessions s ON s.id = u.session_id
-			WHERE u.output_tokens > 0 AND NOT EXISTS (
-				SELECT 1 FROM messages m
-				WHERE m.session_id = u.session_id AND m.model = u.model AND m.has_output_tokens
-			) AND u.session_id IN `
+			WHERE u.output_tokens > 0 AND u.session_id IN ` + idSet + `
+			AND (u.session_id, u.model) NOT IN (
+				SELECT m.session_id, m.model FROM messages m
+				WHERE m.has_output_tokens AND m.session_id IN ` + idSet + `
+			)`
+}
 
 // UniqueAnalyticsIDs returns IDs in first-seen order, including a non-nil empty result.
 func UniqueAnalyticsIDs(ids []string) []string {
@@ -230,7 +233,7 @@ func (db *DB) analyticsUsageOutput(ctx context.Context, scope MessageScope, f An
 	if err := queryChunked(SortedKeys(scope), func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL+ph, args...)
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL(ph), append(args, args...)...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)
 		}
