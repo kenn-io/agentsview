@@ -91,6 +91,30 @@ func TestRunnerStopsSilentRemoteCommand(t *testing.T) {
 	}
 }
 
+// slowReader is a long upload: each read takes less than the idle limit, and all
+// of them together take more.
+type slowReader struct{ left int }
+
+func (r *slowReader) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	r.left--
+	time.Sleep(400 * time.Millisecond)
+	p[0] = 'x'
+	return 1, nil
+}
+
+func TestRunnerCountsUploadAsActivity(t *testing.T) {
+	t.Parallel()
+	runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, "exec wc -c"), idle: time.Second}
+
+	out, err := runner.Output(t.Context(), "true", &slowReader{left: 5})
+
+	require.NoError(t, err)
+	assert.Equal(t, "5", strings.TrimSpace(string(out)))
+}
+
 func TestRunnerStreamReportsSilenceToReader(t *testing.T) {
 	t.Parallel()
 	runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, "echo started; exec sleep 600"), idle: time.Second}

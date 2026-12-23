@@ -25,6 +25,11 @@ import (
 	"github.com/aws/smithy-go"
 )
 
+// s3ReadTimeout bounds how long a connection may deliver nothing. It does not
+// limit a transfer that keeps making progress. A sync pass holds the sync lock
+// while it reads objects, and the SDK sets no such limit by default.
+const s3ReadTimeout = time.Minute
+
 // S3Object carries the durable source metadata needed for sync skip checks.
 type S3Object struct {
 	URI          string
@@ -75,7 +80,8 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	}
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
-		Region: region, Credentials: s3Credentials(), HTTPClient: newS3HTTPClient(),
+		Region: region, Credentials: s3Credentials(),
+		HTTPClient: awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.

@@ -406,7 +406,7 @@ stops answering for about a minute, `ssh` exits with
 `Timeout, server ... not responding.` Because the sync had already started,
 AgentsView reports that as a failure instead of skipping the host. AgentsView
 also stops `ssh` when the remote command neither sends output nor reads input
-for three minutes.
+for 15 minutes.
 
 ### Limits
 

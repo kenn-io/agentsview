@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// remoteIdleTimeout bounds silence from the remote command, matching the HTTP
-// transport. ssh's own keepalive only notices a dead connection; a remote
-// command that hangs keeps the connection alive and would hold the sync lock.
-const remoteIdleTimeout = 3 * time.Minute
+// remoteIdleTimeout bounds silence from the remote command. ssh's own keepalive
+// only notices a dead connection; a remote command that hangs keeps the
+// connection alive and would hold the sync lock. The remote is also silent while
+// it lists files or copies a database, so the limit leaves room for a large home.
+const remoteIdleTimeout = 15 * time.Minute
 
 type idleError struct{ idle time.Duration }
 
