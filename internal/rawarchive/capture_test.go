@@ -121,7 +121,10 @@ func TestCaptureOmitsSettingsCopiesAndShellSnapshots(t *testing.T) {
 		}
 		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("synthetic setting"))
 	}
-	kept := []string{"config.toml-notes.md", "settings.jsonl", "projects/p/session.jsonl"}
+	kept := []string{
+		"config.toml-notes.md", "projects/p/session.jsonl", "projects/p/credentials.jsonl",
+		"projects/credentials.dev/session.jsonl", "projects/shell-snapshots/session.jsonl",
+	}
 	for _, name := range kept {
 		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("retained"))
 	}
