@@ -1,0 +1,13 @@
+{
+  "version": 247,
+  "bump": false,
+  "digest": "2073e061e99b98e874b5980349806b2615efa3570c320723a62caf9f9a07a620",
+  "providers": {
+    "copilot": {
+      "session-state/cwd.jsonl": "2b5da0cf33487b04bbdf8ad893e19e3a10a0df2da8b6865113f50b7c156c81f2"
+    },
+    "gemini": {
+      "tmp/mapped/chats/session-2026-06-19T12-00-mapped.json": "43c0ce76102d3f1c3d650d8dbc0310f0a0789969e12d06b769a54ddcfad23efa"
+    }
+  }
+}

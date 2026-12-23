@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	gosync "sync"
@@ -58,17 +57,9 @@ func (f cwdPrefixFilter) allows(cwd string) bool {
 	if cwd == "" {
 		return false
 	}
-	cwd = filepath.Clean(cwd)
-	sep := string(os.PathSeparator)
-	for _, p := range f.prefixes {
-		if cwd == p {
-			return true
-		}
-		prefix := p
-		if !strings.HasSuffix(prefix, sep) {
-			prefix += sep
-		}
-		if strings.HasPrefix(cwd, prefix) {
+	for _, prefix := range f.prefixes {
+		rel, err := filepath.Rel(prefix, cwd)
+		if err == nil && filepath.IsLocal(rel) {
 			return true
 		}
 	}

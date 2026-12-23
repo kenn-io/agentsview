@@ -2959,7 +2959,7 @@ working directory matches one of the prefixes or sits beneath one. Prefixes and
 session directories are lexically cleaned before matching: trailing separators
 are ignored and `..` components are resolved, so `/home/me/oss/../other` does
 not match `/home/me/oss`. Matching is path-boundary aware (`/home/me/oss` matches
-`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive, and uses your
+`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive except on Windows, and uses your
 operating system's path separator (on Linux and macOS, a backslash is an
 ordinary filename character rather than a directory boundary). Use absolute
 paths or `~/` paths in the config file. AgentsView expands `~/` to the home

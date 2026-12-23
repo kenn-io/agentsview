@@ -148,6 +148,9 @@ func (p *geminiProvider) Parse(
 			SkipReason:        SkipNoSession,
 		}, nil
 	}
+	if req.Source.CwdResolution.State == SourceCwdResolved {
+		sess.Cwd = req.Source.CwdResolution.Path
+	}
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
@@ -161,6 +164,21 @@ func (p *geminiProvider) Parse(
 		}},
 		ResultSetComplete: true,
 	}, nil
+}
+
+func (p *geminiProvider) ReconciliationSourceState(_ context.Context, source SourceRef) (ReconciliationSourceState, bool) {
+	if source.CwdResolution.State != SourceCwdResolved {
+		return ReconciliationSourceState{}, false
+	}
+	return ReconciliationSourceState{Version: 1, Payload: []byte(source.CwdResolution.Path)}, true
+}
+
+func (p *geminiProvider) ApplyReconciliationSourceState(_ context.Context, source *SourceRef, state ReconciliationSourceState) error {
+	if state.Version != 1 {
+		return fmt.Errorf("unsupported Gemini reconciliation state version %d", state.Version)
+	}
+	source.CwdResolution = SourceCwdResolution{State: SourceCwdResolved, Path: string(state.Payload)}
+	return nil
 }
 
 type geminiSource struct {
@@ -198,31 +216,27 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 			return err
 		}
 		var projects *discoveryDiskMap
-		resolveProject := func(projectDir string) (string, error) {
+		resolveProject := func(projectDir string) (GeminiProject, error) {
 			if projects == nil {
 				var err error
 				projects, err = newGeminiDiscoveryMap(ctx)
 				if err != nil {
-					return "", err
+					return GeminiProject{}, err
 				}
 				if err := projects.loadGeminiConfig(ctx, root); err != nil {
 					closeErr := projects.close()
 					projects = nil
-					return "", errors.Join(err, closeErr)
+					return GeminiProject{}, errors.Join(err, closeErr)
 				}
 			}
-			project, _, err := projects.get(ctx, projectDir)
+			cwd, found, err := projects.get(ctx, projectDir)
 			if err != nil {
-				return "", err
+				return GeminiProject{}, err
 			}
-			if project == "" {
-				if isHexHash(projectDir) {
-					project = "unknown"
-				} else {
-					project = NormalizeName(projectDir)
-				}
+			if !found {
+				return ResolveGeminiProject(projectDir, nil), nil
 			}
-			return project, nil
+			return mappedGeminiProject(ctx, cwd), nil
 		}
 		tmpDir := filepath.Join(root, "tmp")
 		err := streamDirectoryEntries(ctx, tmpDir, func(projectDir os.DirEntry) error {
@@ -235,7 +249,7 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 			if !isProjectDir {
 				return nil
 			}
-			project := ""
+			var project GeminiProject
 			projectResolved := false
 			chatDir := filepath.Join(tmpDir, projectDir.Name(), geminiChatsDir)
 			return streamDirectoryEntries(ctx, chatDir, func(entry os.DirEntry) error {
@@ -252,7 +266,7 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 				}
 				path := filepath.Join(chatDir, entry.Name())
 				source, ok := s.sourceRefForPathWithProjectMap(
-					root, path, true, map[string]string{projectDir.Name(): project},
+					root, path, true, map[string]GeminiProject{projectDir.Name(): project},
 				)
 				if ok {
 					return yield(source)
@@ -536,7 +550,7 @@ func (s geminiSourceSet) resolvedProjectForFingerprint(
 	if !ok {
 		return ""
 	}
-	return ResolveGeminiProject(dirHash, buildGeminiProjectMap(root))
+	return ResolveGeminiProject(dirHash, buildGeminiProjectMap(root)).Project
 }
 
 func (s geminiSourceSet) pathFromSource(source SourceRef) (string, bool) {
@@ -579,7 +593,7 @@ func (s geminiSourceSet) SourceForReconciliation(
 	}
 	for _, root := range s.roots {
 		source, ok := s.sourceRefForPathWithProjectMap(
-			root, path, true, map[string]string{},
+			root, path, true, map[string]GeminiProject{},
 		)
 		if !ok {
 			continue
@@ -605,7 +619,7 @@ func (s geminiSourceSet) sourceRefForPath(
 func (s geminiSourceSet) sourceRefForPathWithProjectMap(
 	root, path string,
 	requireRegular bool,
-	projectMap map[string]string,
+	projectMap map[string]GeminiProject,
 ) (SourceRef, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -621,12 +635,17 @@ func (s geminiSourceSet) sourceRefForPathWithProjectMap(
 		projectMap = buildGeminiProjectMap(root)
 	}
 	project := ResolveGeminiProject(sepParts[1], projectMap)
+	resolution := SourceCwdResolution{State: SourceCwdUnavailable}
+	if project.Cwd != "" {
+		resolution = SourceCwdResolution{State: SourceCwdResolved, Path: project.Cwd}
+	}
 	return SourceRef{
 		Provider:       AgentGemini,
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,
-		ProjectHint:    project,
+		ProjectHint:    project.Project,
+		CwdResolution:  resolution,
 		Opaque: geminiSource{
 			Root: root,
 			Path: path,
@@ -711,6 +730,7 @@ func geminiProviderCapabilities() Capabilities {
 			SharedSessionIDs:     CapabilitySupported,
 		},
 		Content: ContentCapabilities{
+			Cwd:                  CapabilitySupported,
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Thinking:             CapabilitySupported,

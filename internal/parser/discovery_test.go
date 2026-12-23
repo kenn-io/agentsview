@@ -664,7 +664,7 @@ func TestDiscoverGeminiBuildsProjectMapOncePerRoot(t *testing.T) {
 
 	var calls int
 	orig := buildGeminiProjectMap
-	buildGeminiProjectMap = func(root string) map[string]string {
+	buildGeminiProjectMap = func(root string) map[string]GeminiProject {
 		calls++
 		return orig(root)
 	}
@@ -749,8 +749,8 @@ func TestBuildGeminiProjectMap(t *testing.T) {
 	m := BuildGeminiProjectMap(dir)
 
 	hash := geminiPathHash("/Users/alice/code/my-app")
-	assert.Equal(t, "my_app", m[hash], "project for hash")
-	assert.Equal(t, "my_app", m["my-app"], "project for name")
+	assert.Equal(t, "my_app", m[hash].Project, "project for hash")
+	assert.Equal(t, "my_app", m["my-app"].Project, "project for name")
 }
 
 // Gemini keeps project paths long after their worktrees are deleted, so the
@@ -778,7 +778,7 @@ func TestBuildGeminiProjectMapScansSharedContainerOnce(t *testing.T) {
 	m := BuildGeminiProjectMap(dir)
 
 	for _, p := range deleted {
-		assert.Equal(t, "my_project", m[geminiPathHash(p)], p)
+		assert.Equal(t, "my_project", m[geminiPathHash(p)].Project, p)
 	}
 	assert.Equal(t, oneScan, probes.Load(),
 		"three deleted paths in one container need one scan")
@@ -790,10 +790,10 @@ func TestBuildGeminiProjectMapMissingFile(t *testing.T) {
 }
 
 func TestResolveGeminiProject(t *testing.T) {
-	projectMap := map[string]string{
-		geminiPathHash("/Users/alice/code/my-app"): "my_app",
-		"my-app":    "my_app",
-		"worktree1": "main_repo",
+	projectMap := map[string]GeminiProject{
+		geminiPathHash("/Users/alice/code/my-app"): {Project: "my_app"},
+		"my-app":    {Project: "my_app"},
+		"worktree1": {Project: "main_repo"},
 	}
 
 	tests := []struct {
@@ -833,7 +833,7 @@ func TestResolveGeminiProject(t *testing.T) {
 			got := ResolveGeminiProject(
 				tt.dirName, projectMap,
 			)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, got.Project)
 		})
 	}
 }
@@ -850,9 +850,9 @@ func TestBuildGeminiProjectMapTrustedFolders(t *testing.T) {
 	m := BuildGeminiProjectMap(dir)
 
 	hash1 := geminiPathHash("/Users/alice/code/my-app")
-	assert.Equal(t, "my_app", m[hash1], "hash for my-app")
+	assert.Equal(t, "my_app", m[hash1].Project, "hash for my-app")
 	hash2 := geminiPathHash("/Users/alice/code/other")
-	assert.Equal(t, "other", m[hash2], "hash for other")
+	assert.Equal(t, "other", m[hash2].Project, "hash for other")
 }
 
 func TestBuildGeminiProjectMapBothFiles(t *testing.T) {
@@ -873,9 +873,9 @@ func TestBuildGeminiProjectMapBothFiles(t *testing.T) {
 	m := BuildGeminiProjectMap(dir)
 
 	hashA := geminiPathHash("/Users/alice/code/proj-a")
-	assert.Equal(t, "proj_a", m[hashA], "proj-a hash")
+	assert.Equal(t, "proj_a", m[hashA].Project, "proj-a hash")
 	hashB := geminiPathHash("/Users/alice/code/proj-b")
-	assert.Equal(t, "proj_b", m[hashB], "proj-b hash")
+	assert.Equal(t, "proj_b", m[hashB].Project, "proj-b hash")
 }
 
 func TestBuildGeminiProjectMapProjectsWin(t *testing.T) {
@@ -896,8 +896,8 @@ func TestBuildGeminiProjectMapProjectsWin(t *testing.T) {
 	m := BuildGeminiProjectMap(dir)
 
 	hash := geminiPathHash("/Users/alice/code/my-app")
-	assert.Equal(t, "my_app", m[hash], "hash")
-	assert.Equal(t, "my_app", m["my-app"], "name key")
+	assert.Equal(t, "my_app", m[hash].Project, "hash")
+	assert.Equal(t, "my_app", m["my-app"].Project, "name key")
 }
 
 // --- Copilot discovery tests ---

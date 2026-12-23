@@ -6502,6 +6502,40 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 	)
 }
 
+func TestSyncAllGeminiRefreshesCwdWithSameProjectName(t *testing.T) {
+	t.Parallel()
+	env := setupTestEnv(t)
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory"),
+		}),
+	)
+
+	// The folder becomes known and then moves, without any edits to the chat.
+	for _, cwd := range []string{"", "/projects/shop", "/work/shop"} {
+		if cwd != "" {
+			data := fmt.Appendf(nil, `{"projects":{%q:"shop"}}`, cwd)
+			require.NoError(t, os.WriteFile(filepath.Join(env.geminiDir, "projects.json"), data, 0o600))
+		}
+		env.engine.SyncAll(t.Context(), nil)
+		assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+			assert.Equal(t, "shop", sess.Project)
+			assert.Equal(t, cwd, sess.Cwd)
+		})
+	}
+	require.NoError(t, os.Remove(filepath.Join(env.geminiDir, "projects.json")))
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory again"),
+		}),
+	)
+	env.engine.SyncAll(t.Context(), nil)
+	assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+		assert.Equal(t, "/work/shop", sess.Cwd)
+		assert.Equal(t, "Check inventory again", *sess.FirstMessage)
+	})
+}
+
 // TestSyncAllGeminiProjectMetadataChangeReparsesProject guards that a scheduled
 // SyncAll is not fooled by the pre-fingerprint fast skip when only Gemini's
 // projects.json changed. The session transcript's own size and mtime are left
