@@ -155,7 +155,7 @@ const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCre
 // Legacy headers allow space-separated arguments like [Read file.go].
 // Match newer markers only in the form parsers emit, so links and prose stay text.
 func exportToolHeader(names string) string {
-	return `\[(?:(` + names + `)([^\]]*)\]|((?:List|Find|Web|Undo|FileEditor|TaskTracker): [^\]\n]*|TaskTracker)\](?m:\r?$))`
+	return `(?:\[(` + names + `)([^\]]*)\]|(?m:^)\[((?:List|Find|Web|Undo|FileEditor|TaskTracker): [^\n]*|TaskTracker)\](?m:\r?$))`
 }
 
 var (
@@ -843,6 +843,10 @@ func extractLegacyToolMatches(
 		}
 		var name, args string
 		if loc[6] >= 0 {
+			if start > 0 && text[start-1] != '\n' {
+				search = start + 1
+				continue
+			}
 			name, args, _ = strings.Cut(text[start+loc[6]:start+loc[7]], ": ")
 		} else {
 			name = text[start+loc[2] : start+loc[3]]

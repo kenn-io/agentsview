@@ -246,3 +246,9 @@ func TestParseOpenHandsToolFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatOpenHandsUnknownAction(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "[Tool: lookup: Find docs]", formatOpenHandsAction("lookup", gjson.Result{}, "Find docs"))
+	assert.Equal(t, "[Tool: lookup]", formatOpenHandsAction("lookup", gjson.Result{}, ""))
+}
