@@ -14291,7 +14291,7 @@ func (c *Client) PostAPIV1FrictionRunWithResponse(ctx context.Context, options *
 	}
 }
 
-// PostAPIV1ImportPath Import a local chat export
+// PostAPIV1ImportPath Import a chat export from a local path
 func (c *Client) PostAPIV1ImportPathWithResponse(ctx context.Context, options *PostAPIV1ImportPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ImportPathResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

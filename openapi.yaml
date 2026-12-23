@@ -18252,7 +18252,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: Import a local chat export
+      summary: Import a chat export from a local path
       tags:
         - Import
   /api/v1/import/{platform}/sync:

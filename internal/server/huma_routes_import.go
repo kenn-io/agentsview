@@ -39,7 +39,7 @@ func (s *Server) registerImportRoutes() {
 		if !isLocalhostRequest(r) {
 			message := "Chrome Sync requires a local connection"
 			if r.URL.Path == "/api/v1/import/path" {
-				message = "Importing a path requires a local connection"
+				message = "Importing by path only works from the computer running AgentsView"
 			}
 			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, message)
 			return
@@ -87,7 +87,7 @@ func (s *Server) registerImportRoutes() {
 			return &struct{}{}, nil
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
-	s.stream(group, http.MethodPost, "/path", "Import a local chat export", s.humaImportPath,
+	s.stream(group, http.MethodPost, "/path", "Import a chat export from a local path", s.humaImportPath,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
@@ -587,7 +587,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 	}
 	store, ok := s.db.(*db.DB)
 	if !ok {
-		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
+		return nil, apiError(http.StatusNotImplemented, "import requires a local archive")
 	}
 
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {

@@ -294,7 +294,7 @@ export const getPostApiV1ImportPathUrl = () => {
 };
 
 /**
- * @summary Import a local chat export
+ * @summary Import a chat export from a local path
  */
 export const postApiV1ImportPath = async (
   importPathRequest: ImportPathRequest,

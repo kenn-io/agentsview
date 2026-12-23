@@ -941,5 +941,5 @@ func TestImportPathRequiresLocalConnection(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.mux.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Contains(t, rec.Body.String(), "local connection")
+	assert.Contains(t, rec.Body.String(), "computer running AgentsView")
 }

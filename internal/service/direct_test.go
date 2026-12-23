@@ -1924,5 +1924,5 @@ func TestDirectBackendSyncPathFailures(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
-	assert.ErrorContains(t, err, "restore it first")
+	assert.ErrorContains(t, err, "from Trash, then sync again")
 }

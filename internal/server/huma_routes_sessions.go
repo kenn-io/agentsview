@@ -1998,7 +1998,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	if session.Agent == "claude" && strings.HasPrefix(rawID, "agent-") {
-		return nil, apiError(http.StatusBadRequest, "Claude Code cannot resume a subagent directly")
+		return nil, apiError(http.StatusBadRequest, "Claude Code cannot resume a subagent; resume the session that started it")
 	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err

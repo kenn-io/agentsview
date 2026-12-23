@@ -759,7 +759,7 @@ func (b *directBackend) Sync(
 		}
 		detail, err := b.Get(ctx, resolved)
 		if err == nil && detail == nil {
-			return nil, fmt.Errorf("sync: %w: %q is in Trash; restore it first", db.ErrSessionTrashed, resolved)
+			return nil, fmt.Errorf("sync: %w: restore %q from Trash, then sync again", db.ErrSessionTrashed, resolved)
 		}
 		return detail, err
 	}
@@ -918,7 +918,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("sync: %w for path %q; give an absolute path on the server", ErrSessionNotFound, path)
+		return "", fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
 	}
 	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
 	if err != nil {

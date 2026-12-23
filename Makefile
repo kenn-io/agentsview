@@ -154,7 +154,7 @@ install: build-release
 		mkdir -p "$$INSTALL_DIR"; \
 	fi; \
 	if [ -d "$$INSTALL_DIR/agentsview" ]; then \
-		echo "$$INSTALL_DIR/agentsview is a directory" >&2; exit 1; \
+		echo "Cannot install: $$INSTALL_DIR/agentsview is a directory. Move or delete it, then try again." >&2; exit 1; \
 	fi; \
 	echo "Installing to $$INSTALL_DIR/agentsview"; \
 	tmp="$$(mktemp "$$INSTALL_DIR/agentsview.tmp.XXXXXX")" || exit $$?; \
