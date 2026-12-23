@@ -257,7 +257,7 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 	// consult its immediate parent. A direct move always takes precedence.
 	var assigned sql.NullString
 	if err := tx.QueryRowContext(ctx, `
-		SELECT CASE WHEN own.inherited = 0 THEN own.project ELSE COALESCE(parent.project, own.project) END
+		SELECT CASE WHEN own.inherited = 0 OR s.relationship_type != 'subagent' OR COALESCE(s.parent_session_id, '') = '' THEN own.project ELSE parent.project END
 		FROM sessions s
 		LEFT JOIN session_project_assignments own ON own.session_id = s.id
 		LEFT JOIN session_project_assignments parent ON parent.session_id = s.parent_session_id AND s.relationship_type = 'subagent'
@@ -265,7 +265,7 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 		return err
 	}
 	if !assigned.Valid {
-		return nil
+		return expireFollowedProjectsTx(ctx, tx, id)
 	}
 	project := assigned.String
 	if _, err := tx.ExecContext(ctx, `
@@ -300,6 +300,43 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 	}
 	for _, change := range changes {
 		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, change.machine, change.root, change.remote, []string{change.previous, project}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// expireFollowedProjectsTx ends a followed move after the session gets a parent
+// with no assignment: it and its followers return to their automatic projects.
+func expireFollowedProjectsTx(ctx context.Context, tx sessionWriter, id string) error {
+	rows, err := tx.QueryContext(ctx, `
+		DELETE FROM session_project_assignments
+		WHERE EXISTS (SELECT 1 FROM session_project_assignments WHERE session_id = ?1 AND inherited = 1)
+			AND session_id IN (SELECT id FROM sessions WHERE `+assignmentTree+`)
+		RETURNING session_id, project, original_project`, id)
+	if err != nil {
+		return fmt.Errorf("expiring inherited projects: %w", err)
+	}
+	defer rows.Close()
+	type expired struct{ id, assigned, original string }
+	var followers []expired
+	for rows.Next() {
+		var f expired
+		if err := rows.Scan(&f.id, &f.assigned, &f.original); err != nil {
+			return err
+		}
+		followers = append(followers, f)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, f := range followers {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions SET project = ?, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE id = ?`, f.original, f.id); err != nil {
+			return err
+		}
+		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, f.id, []string{f.assigned, f.original}); err != nil {
 			return err
 		}
 	}
