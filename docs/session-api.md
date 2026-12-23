@@ -776,8 +776,8 @@ If the argument points to an existing filesystem path, `session sync` parses it
 as a raw JSONL file. Otherwise, it treats the argument as a session ID to
 re-parse.
 
-`session sync` refuses sessions collected over SSH or HTTP. To refresh them,
-run `agentsview source sync --host <host>`.
+`session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
+refresh that session, run `agentsview source sync --host <host>`.
 
 When you pass `--server <url>`, path-shaped arguments such as
 `/var/log/agent/session.jsonl` or `./session.jsonl` are sent to the remote
