@@ -1658,6 +1658,7 @@
   "recall_generated_export": "Exportar",
   "recall_generated_publish": "Publicar",
   "recall_generated_publish_secret": "Secreto",
+  "recall_generated_single_turn_human_hidden": "Sesiones humanas de un solo turno ocultas",
   "recall_generated_group_sessions": "Sesiones",
   "recall_generated_group_report": "Informe",
   "recall_generated_read_only_reason": "Este archivo es de solo lectura, así que aquí no se pueden generar informes nuevos.",

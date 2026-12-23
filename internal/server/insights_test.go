@@ -686,7 +686,7 @@ func TestGenerateCannedInsight_AcceptsPartialSessionFilterPayload(t *testing.T) 
 	assert.Contains(t, generatedPrompt, `"agent":"claude"`)
 	assert.Contains(t, generatedPrompt, `"timezone":"America/New_York"`)
 	assert.Contains(t, generatedPrompt, `"automated_scope":"human"`)
-	assert.Contains(t, generatedPrompt, `"include_one_shot":false`)
+	assert.Contains(t, generatedPrompt, `"include_one_shot":true`)
 }
 
 func TestGenerateCannedInsight_RejectsInvalidFilterTimezone(t *testing.T) {

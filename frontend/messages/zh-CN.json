@@ -1567,6 +1567,7 @@
   "recall_generated_export": "导出",
   "recall_generated_publish": "发布",
   "recall_generated_publish_secret": "私密",
+  "recall_generated_single_turn_human_hidden": "已隐藏单轮人工会话",
   "recall_generated_group_sessions": "会话",
   "recall_generated_group_report": "报告",
   "recall_generated_read_only_reason": "此归档为只读，无法在此生成新报告。",
