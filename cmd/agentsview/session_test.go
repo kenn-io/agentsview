@@ -3625,3 +3625,11 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 		require.FailNow(t, "server did not observe refresh cancellation")
 	}
 }
+
+func TestSessionSyncLocalRelativePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("session.jsonl", []byte("{}"), 0644))
+	want, err := filepath.Abs("session.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, want, classifySyncArg("./session.jsonl").Path)
+}

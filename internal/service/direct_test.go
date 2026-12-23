@@ -1046,7 +1046,7 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			}
 			detail, err := service.NewDirectBackend(d, engine, opts...).Sync(t.Context(), input)
 			if tc.mode == "unconfigured" {
-				require.ErrorContains(t, err, "no session found")
+				require.ErrorIs(t, err, service.ErrSessionNotFound)
 				assert.Nil(t, detail)
 				return
 			}
@@ -1905,4 +1905,24 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 		require.ErrorContains(t, err, "was not found after sync")
 		assert.Nil(t, detail)
 	})
+}
+
+func TestDirectBackendSyncPathFailures(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}"))
+	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	assert.ErrorContains(t, err, "configured agent folder")
+	_, err = svc.Sync(t.Context(), service.SyncInput{Path: "./session.jsonl"})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	assert.ErrorContains(t, err, "absolute path on the server")
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "proj", FilePath: &path}))
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
+	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.ErrorContains(t, err, "restore it first")
 }

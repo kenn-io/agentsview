@@ -743,7 +743,7 @@ func (b *httpBackend) Sync(
 		if response.StatusCode == http.StatusNotImplemented || response.StatusCode == http.StatusForbidden {
 			return nil, fmt.Errorf("%w: %w", db.ErrReadOnly, err)
 		}
-		if response.StatusCode == http.StatusConflict {
+		if response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusNotFound {
 			var body struct {
 				Code string `json:"code"`
 			}

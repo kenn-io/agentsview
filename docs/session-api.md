@@ -772,9 +772,8 @@ while human output prints one line: `synced: <id>`.
 agentsview session sync <path-or-id>
 ```
 
-If the argument points to an existing filesystem path, `session sync` parses it
-as a raw JSONL file. Otherwise, it treats the argument as a session ID to
-re-parse.
+To sync by path, point to a session transcript in a configured agent folder.
+Use an absolute path or a relative path such as `./session.jsonl` from your current directory.
 
 When you pass `--server <url>`, path-shaped arguments such as
 `/var/log/agent/session.jsonl` or `./session.jsonl` are sent to the remote

@@ -757,8 +757,11 @@ func (b *directBackend) Sync(
 		if err != nil {
 			return nil, err
 		}
-		id = resolved
-		return b.Get(ctx, id)
+		detail, err := b.Get(ctx, resolved)
+		if err == nil && detail == nil {
+			return nil, fmt.Errorf("sync: %w: %q is in Trash; restore it first", db.ErrSessionTrashed, resolved)
+		}
+		return detail, err
 	}
 
 	detail, err := b.Get(ctx, id)
@@ -914,16 +917,22 @@ func (b *directBackend) resolveSessionIDByPath(
 func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
-	noSession := func() (string, error) {
-		return "", fmt.Errorf("sync: no session found for path %q", path)
-	}
-	uuid := parser.CodexSessionUUIDFromPath(path)
-	if uuid == "" {
-		return noSession()
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("sync: %w for path %q; give an absolute path on the server", ErrSessionNotFound, path)
 	}
 	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
 	if err != nil {
 		return "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+	}
+	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+		return "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+	}
+	noSession := func() (string, error) {
+		return "", fmt.Errorf("sync: %w for path %q", ErrSessionNotFound, path)
+	}
+	uuid := parser.CodexSessionUUIDFromPath(path)
+	if uuid == "" {
+		return noSession()
 	}
 	codexSource := false
 	for _, file := range plan.Files {

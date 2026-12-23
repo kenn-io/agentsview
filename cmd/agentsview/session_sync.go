@@ -114,6 +114,9 @@ func classifySyncArg(arg string) service.SyncInput {
 	if err != nil || !fi.Mode().IsRegular() {
 		return service.SyncInput{ID: arg}
 	}
+	if abs, err := filepath.Abs(arg); err == nil {
+		arg = abs
+	}
 	return service.SyncInput{Path: arg}
 }
 
