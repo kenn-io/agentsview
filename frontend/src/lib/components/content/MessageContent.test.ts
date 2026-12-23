@@ -677,6 +677,12 @@ describe("MessageContent typed prompts", () => {
     expect(text(".mermaid-block pre.mermaid")).toContain("A-->B");
   });
 
+  it("offers the switch on a prompt that is only a mermaid block", async () => {
+    await render(message({ role: "user", content: "```mermaid\ngraph TD\nA-->B\n```" }));
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".mermaid-block pre.mermaid")).toContain("A-->B");
+  });
+
   it("opens a prompt raw, switches to Formatted, and shows raw during find", async () => {
     const source = message({ role: "user", content: typed });
     await render(source, { searchOrdinal: 0 });

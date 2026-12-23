@@ -67,7 +67,6 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // dropping the pick.
   let promptMode: OutputMode = $state("raw");
   let typedSegments = $derived(isTypedPrompt(message) ? parseTypedPrompt(promptText) : null);
-  let typedText = $derived(typedSegments?.some((s) => s.type === "text" && s.content.trim()) ?? false);
   // Embedded subagents have their own ordinal namespace and are never searched here.
   let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
@@ -291,7 +290,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <CirclePlayIcon size="14" strokeWidth="1.8" aria-hidden="true" />
       </button>
     {/if}
-    {#if typedText && showText && !hasSearchQuery}
+    {#if typedSegments && showText && !hasSearchQuery}
       <PromptModeControl value={promptMode} onchange={(next) => (promptMode = next)} />
     {/if}
     {#if pinFeedback}<span class="pin-feedback" role={pinFailed ? "alert" : undefined}>{pinFeedback}</span>{/if}
