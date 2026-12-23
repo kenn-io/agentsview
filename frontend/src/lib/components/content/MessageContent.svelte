@@ -86,6 +86,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
   let isUser = $derived(message.role === "user");
+  // Text the agent program attached to a prompt, such as an @-mentioned file.
+  let isToolOutput = $derived(message.role === "tool");
   let mainModel = $derived(!isSubagentContext && messagesStore.sessionId === message.session_id
     ? messagesStore.displayMainModel : "");
   // Compare and show group names, so two gateway keys for one model do not
@@ -118,6 +120,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // drops the user label, icon, and colors.
   let isSkillInvocation = $derived(isSkillInvocationMessage(message));
   let roleLabel = $derived.by(() => {
+    if (isToolOutput) return m.message_content_role_tool();
     if (!isUser) return m.message_content_role_assistant();
     if (isSubagentContext || sessionKind === "subagent") return m.message_content_role_agent();
     if (sessionKind === "teammate" || hasInlineTeammateMessage) return m.message_content_role_teammate();
@@ -125,6 +128,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   });
   let roleIcon = $derived.by(() => {
     if (isSkillInvocation) return "S";
+    if (isToolOutput) return "T";
     if (!isUser) return "A";
     if (isSubagentContext || sessionKind === "subagent") return "S";
     if (sessionKind === "teammate" || hasInlineTeammateMessage) return "T";
@@ -155,7 +159,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
 
   function blockVisible(type: BlockType): boolean { return revealed || ui.isBlockVisible(type); }
-  let showText = $derived(blockVisible(isSkillInvocation ? "system" : isUser ? "user" : "assistant"));
+  let showText = $derived(blockVisible(
+    isSkillInvocation ? "system" : isUser ? "user" : isToolOutput ? "tool" : "assistant",
+  ));
   let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
   let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");
   let roleInk = $derived(isSkillInvocation ? "var(--accent-teal-ink)" : isUser ? "var(--role-user-ink)" : "var(--role-assistant-ink)");
