@@ -4668,6 +4668,8 @@ func TestCodexRewindTurns(t *testing.T) {
 	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
 	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
 	for name, item := range map[string]string{
+		"missing":   user("second"),
+		"malformed": testjsonl.JoinJSONL(user("second"), "{"),
 		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
 		"paginated": testjsonl.JoinJSONL(user("second"), completed),
 		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),

@@ -4109,7 +4109,7 @@ func resolvePinnedMessageTarget(
 
 	// Match UUID-less pins by occurrence rank across ordinal shifts.
 	// Rewinds retain withdrawn messages in order, so a retry can grow the
-	// group without changing the withdrawn message's rank.
+	// group without changing the original message's rank.
 	target, sourceUUID, ok, err := scanPinnedMessageTarget(
 		tx.QueryRowContext(ctx, `
 			WITH matches AS (
@@ -4122,8 +4122,8 @@ func resolvePinnedMessageTarget(
 			)
 			SELECT ordinal, source_uuid FROM matches
 			WHERE occurrence = $5 AND (total = $4 OR (
-				total > $4 AND source_subtype = 'withdrawn'
-				AND EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND agent IN ('codex', 'gemini', 'qwen'))
+				total > $4
+				AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = $1 AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')
 			))`,
 			sessionID, pin.role, pin.content,
 			pin.legacyIdentityCount, pin.legacyIdentityRank,

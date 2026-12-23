@@ -87,6 +87,7 @@ type codexSessionBuilder struct {
 	turnStarts                  []int
 	userItemOrdinal             int
 	userItemPending             bool
+	userItemCounted             bool
 	userEventPending            bool
 	startedAt                   time.Time
 	endedAt                     time.Time
@@ -613,6 +614,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	textBlocks := extractCodexTextBlocks(payload)
 	// A filtered prompt still starts a turn when Codex reports it.
 	if msgRole == RoleUser {
+		b.userItemCounted = false
 		b.userItemOrdinal, b.userItemPending = b.sink.NextOrdinal(), true
 		if b.userEventPending {
 			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
@@ -671,6 +673,12 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 				return
 			}
 			b.observeFirstMessage(content)
+			// A rollout can lose the companion event. Count a visible prompt
+			// here and let a later event confirm it without counting it twice.
+			if b.userItemPending && shellRecord == "" && !strings.HasPrefix(content, "<hook_prompt") && !isHarnessMessage(content) {
+				b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+				b.userItemCounted = true
+			}
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
@@ -882,7 +890,9 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		// Imported rollouts can write the event before the response item.
 		if b.userItemPending && !b.importedTurn {
 			b.userItemPending = false
-			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+			if !b.userItemCounted {
+				b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+			}
 		} else {
 			b.userEventPending = true
 		}

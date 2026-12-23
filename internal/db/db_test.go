@@ -10737,3 +10737,22 @@ func TestRewoundPromptPin(t *testing.T) {
 		})
 	}
 }
+
+func TestRewoundRetryKeepsVisiblePin(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "codex" })
+	first, second := userMsg("s", 0, "continue"), userMsg("s", 1, "discard")
+	insertMessages(t, d, first, second)
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("original"))
+	require.NoError(t, err)
+	second.IsSystem, second.SourceSubtype = true, "withdrawn"
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{first, second, userMsg("s", 2, "continue")}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Zero(t, pins[0].Ordinal)
+	assert.Equal(t, new("original"), pins[0].Note)
+}

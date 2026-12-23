@@ -438,6 +438,7 @@ func TestQwenRewind(t *testing.T) {
 	} {
 		t.Run(tc.parent, func(t *testing.T) {
 			content := strings.Replace(string(data), `"parentUuid":"first"`, `"parentUuid":`+tc.parent, 1)
+			content += "\n" + `{"type":"system","subtype":"rewind","parentUuid":"second"}`
 			sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
 			require.NoError(t, err)
 			require.Len(t, msgs, 4)

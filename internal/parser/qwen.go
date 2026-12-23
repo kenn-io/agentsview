@@ -56,6 +56,7 @@ func parseQwenSession(
 		userCount    int
 		messages     []ParsedMessage
 		pending      qwenAssistantBuffer
+		branch       []string
 		after        = make(map[string]qwenCut)
 		lastID       string
 	)
@@ -79,6 +80,7 @@ func parseQwenSession(
 		root := gjson.Parse(line)
 		// Record the previous entry after processing it, including entries that emitted no row.
 		if lastID != "" {
+			branch = append(branch, lastID)
 			after[lastID] = qwenCutAt(len(messages), &pending)
 		}
 		lastID = strings.Clone(root.Get("uuid").Str)
@@ -106,6 +108,10 @@ func parseQwenSession(
 				cut, known := after[parent.Str]
 				if !known && (!parent.Exists() || parent.Type != gjson.Null) {
 					continue
+				}
+				for len(branch) > 0 && branch[len(branch)-1] != parent.Str {
+					delete(after, branch[len(branch)-1])
+					branch = branch[:len(branch)-1]
 				}
 				flushPending()
 				for i := cut.start(messages); i < len(messages); i++ {

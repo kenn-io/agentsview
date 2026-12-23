@@ -62,7 +62,7 @@ func testPushRewind(t *testing.T, agent string) {
 	rewrite("rewind")
 	messages[0].Content = "intro, edited"
 	rewrite("rewrite after rewind")
-	messages[2].IsSystem, messages[2].SourceSubtype = true, "withdrawn"
+	// The second pinned prompt stays visible when the retry arrives.
 	messages = append(messages, db.Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "use port 8080"})
 	rewrite("rewind and retry before push")
 }

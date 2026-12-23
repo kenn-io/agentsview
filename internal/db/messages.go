@@ -3349,7 +3349,7 @@ func restorePinBySourceUUIDTx(
 // the saved ordinal instead could attach the pin to an earlier equal
 // message that shifted into its place. Rewinds retain withdrawn rows
 // in order, so identical retries can grow the group without changing
-// a withdrawn row's rank. Match prompts without attachments by text.
+// an earlier row's rank. Match prompts without attachments by text.
 // Splitting out an attachment can change both the path and the text.
 // Qwen stored typed and attached text joined; else use the timestamp.
 func restoreLegacyPinByRankTx(
@@ -3375,8 +3375,8 @@ func restoreLegacyPinByRankTx(
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching
-			WHERE rank = ? AND (size = ? OR (size > ? AND source_subtype = 'withdrawn'
-				AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND agent IN ('codex', 'gemini', 'qwen'))))
+			WHERE rank = ? AND (size = ? OR (size > ?
+				AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = ? AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')))
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
 			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
@@ -3396,8 +3396,8 @@ func restoreLegacyPinByRankTx(
 		)
 		INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 		SELECT ?, id, ordinal, ?, ? FROM matching
-		WHERE rank = ? AND (size = ? OR (size > ? AND source_subtype = 'withdrawn'
-			AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND agent IN ('codex', 'gemini', 'qwen'))))`,
+		WHERE rank = ? AND (size = ? OR (size > ?
+			AND EXISTS (SELECT 1 FROM sessions s JOIN messages m ON m.session_id = s.id WHERE s.id = ? AND s.agent IN ('codex', 'gemini', 'qwen') AND m.source_subtype = 'withdrawn')))`,
 		sessionID, sp.role, sp.content, sessionID, sp.note, sp.createdAt,
 		sp.legacyIdentityRank, sp.legacyIdentityCount, sp.legacyIdentityCount, sessionID,
 	)
