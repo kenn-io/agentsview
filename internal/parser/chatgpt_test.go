@@ -621,6 +621,19 @@ func TestAssembleContent(t *testing.T) {
 	}
 }
 
+func TestAssembleContent_Voice(t *testing.T) {
+	c := chatGPTContent{
+		ContentType: "multimodal_text",
+		Parts: []jsontext.Value{
+			jsontext.Value(`{"content_type":"audio_transcription","text":"Hello"}`),
+			jsontext.Value(`{"content_type":"audio_asset_pointer","asset_pointer":"sediment://file_0000"}`),
+		},
+	}
+	got, prior := assembleContent(c, nil, false, true, nil)
+	assert.Equal(t, "Hello", got)
+	assert.Empty(t, prior)
+}
+
 // Verify image asset resolution with a mock resolver.
 func TestAssembleContent_ImageAsset(t *testing.T) {
 	c := chatGPTContent{
