@@ -1929,6 +1929,115 @@ func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
 		"saving matches usage daily")
 }
 
+func TestGetSessionStats_BillableResponses(t *testing.T) {
+	const ts = "2026-08-10T09:00:00Z"
+	const model = "claude-sonnet-4-5"
+	for _, tc := range []struct {
+		name, agent string
+		cost        string
+		output      int64
+	}{
+		{"mixed", "gptme", "0.0132", 400},
+		{"event only", "gptme", "0.0066", 200},
+		{"claude", "claude", "0.056", 200},
+		{"copilot", "copilot", "0.40", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			d.SetEffectivePricing(map[string]export.ModelRates{model: {
+				InputPerMTok: money.MustParseDollars("3"), OutputPerMTok: money.MustParseDollars("15"), CacheReadPerMTok: money.MustParseDollars("0.30"), Source: export.PricingRowSourceFetched,
+			}})
+			insertSessionFixture(t, d, sessionFixture{id: "s", agent: tc.agent, userMsgs: 3, startedAt: ts})
+			msg := Message{SessionID: "s", Role: "assistant", Timestamp: ts, Model: model, OutputTokens: 200, TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":2000}`)}
+			var events []UsageEvent
+			switch tc.agent {
+			case "gptme":
+				events = []UsageEvent{{
+					SessionID: "s", MessageOrdinal: Ptr(0), Source: "provider_event", OccurredAt: ts, Model: model, DedupKey: "0",
+					InputTokens: 1000, OutputTokens: 200, CacheReadInputTokens: 2000, Cost: Ptr(money.MustParseDollars("0.0066")),
+				}}
+				eventMsg := msg
+				eventMsg.TokenUsage = nil
+				insertMessages(t, d, eventMsg)
+				if tc.name == "mixed" {
+					msg.Ordinal = 1
+					insertMessages(t, d, msg)
+				}
+			case "claude":
+				msg.ClaudeMessageID = "response"
+				msg.ClaudeRequestID = "request"
+				msg.TokenUsage = jsontext.Value(`{"input_tokens":1000,"output_tokens":200,"server_tool_use":{"web_search_requests":5}}`)
+				second := msg
+				second.Ordinal = 1
+				insertMessages(t, d, msg, second)
+			case "copilot":
+				insertMessages(t, d, msg)
+				events = []UsageEvent{{SessionID: "s", Source: "copilot_usage", OccurredAt: ts, Model: model, CostSource: CopilotReportedCostSource, Cost: Ptr(money.MustParseDollars("0.40"))}}
+			}
+			require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s", events))
+			stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC"})
+			require.NoError(t, err)
+			require.NotNil(t, stats.CacheEconomics)
+			daily, err := d.GetDailyUsage(ctx, UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"})
+			require.NoError(t, err)
+			assert.Equal(t, money.MustParseDollars(tc.cost), stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.TotalCost, stats.CacheEconomics.DollarsSpent)
+			assert.Equal(t, daily.Totals.CacheSavings, stats.CacheEconomics.DollarsSavedVsUncached)
+			assert.Equal(t, tc.output, stats.ModelMix.ByTokens[model])
+			if tc.agent == "gptme" {
+				assert.InDelta(t, 2.0/3, stats.CacheEconomics.CacheHitRatio.Overall, 1e-9)
+			}
+		})
+	}
+}
+
+func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
+	for _, tc := range []struct {
+		agent      string
+		ids, since []string
+	}{
+		{"pi", []string{"original", "fork"}, []string{"2026-08-10"}},
+		{"claude", []string{"first", "child", "resume"}, []string{"2026-08-10", "2026-08-11", "2026-08-12", "2026-08-10"}},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			d.SetEffectivePricing(map[string]export.ModelRates{"test-model": {OutputPerMTok: money.MustParseDollars("15"), Source: export.PricingRowSourceFetched}})
+			for i, id := range tc.ids {
+				ts := fmt.Sprintf("2026-08-%02dT09:00:00Z", 10+i)
+				f := sessionFixture{id: id, agent: tc.agent, userMsgs: 3, startedAt: ts}
+				if id == "child" {
+					f.relationshipType = "subagent"
+				}
+				insertSessionFixture(t, d, f)
+				msg := Message{SessionID: id, Role: "assistant", Timestamp: ts, Model: "test-model", OutputTokens: 200, TokenUsage: jsontext.Value(`{"output_tokens":200}`)}
+				if tc.agent == "pi" {
+					msg.SourceUUID = "reply"
+					if id == "fork" {
+						msg.OutputTokens = 300
+						msg.TokenUsage = jsontext.Value(`{"output_tokens":300}`)
+					}
+				} else {
+					msg.TokenUsage = jsontext.Value(`{"input_tokens":10,"output_tokens":200}`)
+					msg.ClaudeMessageID = "response"
+					msg.ClaudeRequestID = "request"
+				}
+				insertMessages(t, d, msg)
+			}
+			for _, since := range tc.since {
+				stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: since, Until: "2026-08-13", Timezone: "UTC"})
+				require.NoError(t, err)
+				require.NotNil(t, stats.CacheEconomics)
+				assert.Equal(t, money.MustParseDollars("0.003"), stats.CacheEconomics.DollarsSpent)
+				assert.Equal(t, int64(200), stats.ModelMix.ByTokens["test-model"])
+				if tc.agent == "claude" {
+					assert.Equal(t, 1, stats.CacheEconomics.CacheHitRatio.Buckets[0].Count)
+				}
+			}
+		})
+	}
+}
+
 // TestGetSessionStats_CacheEconomics_NoTokenUsage verifies that the
 // pointer remains nil when no session in the window records per-message
 // token usage. A zero-valued *StatsCacheEconomics would emit
@@ -3223,14 +3332,23 @@ func TestOutcomeStatsNamesRepoWithoutAuthorEmail(t *testing.T) {
 
 func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 	skipIfNoGit(t)
-	for _, linked := range []bool{false, true} {
-		t.Run(fmt.Sprintf("linked=%t", linked), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		linked, noOrigin bool
+		active           int
+	}{
+		{name: "clones", active: 1},
+		{name: "distinct origins", noOrigin: true, active: 2},
+		{name: "linked", linked: true, active: 1},
+		{name: "linked without origin", linked: true, noOrigin: true, active: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			main := filepath.Join(t.TempDir(), "main")
 			statsInitRepoAt(t, main)
 			statsCommitFile(t, main, "base.txt", "base\n", "base")
 			other := filepath.Join(t.TempDir(), "feature")
-			if linked {
+			if tc.linked {
 				statsRunGit(t, main, nil, "worktree", "add", "-b", "feature", other)
 			} else {
 				statsRunGit(t, main, nil, "clone", "--quiet", main, other)
@@ -3240,7 +3358,9 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 			statsCommitFile(t, main, "main.txt", "one\ntwo\n", "main work")
 			statsCommitFile(t, other, "feature.txt", "feature\n", "feature work")
 			for i, repo := range []string{main, other} {
-				statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				if !tc.noOrigin {
+					statsRunGit(t, repo, nil, "config", "remote.origin.url", "https://example.com/team/repo.git")
+				}
 				insertSessionFixture(t, d, sessionFixture{
 					id: fmt.Sprintf("checkout-%d", i), agent: "claude", userMsgs: 1,
 					startedAt: hoursAgo(1), cwd: repo,
@@ -3255,8 +3375,15 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				stats, err := d.GetSessionStats(t.Context(), filter)
 				require.NoError(t, err)
 				require.NotNil(t, stats.OutcomeStats)
-				assert.Equal(t, &StatsOutcomeStats{ReposActive: 1, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
+				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
+			var entries int
+			require.NoError(t, d.rawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
+			wantLogs := 2
+			if tc.linked {
+				wantLogs = 1
+			}
+			assert.Equal(t, wantLogs, entries, "one branch log per clone")
 		})
 	}
 }
@@ -3278,4 +3405,42 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Nil(t, archived.OutcomeStats)
+}
+
+func TestStatsUsageCrossSessionKeys(t *testing.T) {
+	d := testDB(t)
+	const ts = "2026-08-10T09:00:00Z"
+	insertSessionFixture(t, d, sessionFixture{id: "s", agent: "claude", userMsgs: 3, startedAt: ts})
+	for i := range 2 {
+		insertMessages(t, d, Message{SessionID: "s", Ordinal: i, Role: "assistant", Timestamp: ts, Model: "test", ClaudeMessageID: "reply", ClaudeRequestID: "request", TokenUsage: jsontext.Value(`{"output_tokens":200}`), OutputTokens: 200})
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "s", []UsageEvent{{SessionID: "s", Source: "provider_event", OccurredAt: ts, Model: "test", DedupKey: "local", OutputTokens: 100}}))
+	from, err := time.Parse(time.RFC3339, ts)
+	require.NoError(t, err)
+	_, _, facts, err := d.readSessionStatsFacts(t.Context(), StatsFilter{Timezone: "UTC"}, from.Add(-time.Hour), from.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, facts.session("s").usageKeys, 1)
+}
+
+func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
+	d := testDB(t)
+	const model = "claude-test-subagent"
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"),
+		CacheReadPerMTok: money.MustParseDollars("1"),
+	}}))
+	insertSessionFixture(t, d, sessionFixture{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)})
+	insertSessionFixture(t, d, sessionFixture{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"})
+	seedCacheEconomicsMessage(t, d, "parent", 1, model, cacheTokenBreakdown{input: 10})
+	seedCacheEconomicsMessage(t, d, "child", 1, model, cacheTokenBreakdown{input: 990, cacheRead: 9000})
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce)
+	assert.Equal(t, int64(19000), ce.DollarsSpent.Microdollars)
+	assert.Equal(t, int64(81000), ce.DollarsSavedVsUncached.Microdollars)
+	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
+	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
+	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
 }

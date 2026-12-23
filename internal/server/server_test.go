@@ -846,7 +846,7 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 			path:   "/api/v1/search/content",
 			method: "get",
 			name:   "mode",
-			want:   []any{"substring", "regex", "fts", "terms", "semantic", "hybrid"},
+			want:   []any{"substring", "regex", "literal", "fts", "terms", "semantic", "hybrid"},
 		},
 		{
 			path:   "/api/v1/search/content",
@@ -6749,4 +6749,27 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 			assert.Equal(t, 1, hit.Ordinal)
 		})
 	}
+}
+
+func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "visible-demo", "demo", 3)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "visible-demo", Ordinal: 0, Role: "user", Content: "visible prompt"},
+		{SessionID: "visible-demo", Ordinal: 1, Role: "user", IsSystem: true, Content: "internal reminder"},
+		{SessionID: "visible-demo", Ordinal: 2, Role: "assistant", Content: "visible reply"},
+	}))
+	visible := te.get(t, "/api/v1/sessions/visible-demo/md?visible=true")
+	assertStatus(t, visible, http.StatusOK)
+	assert.Contains(t, visible.Body.String(), "visible prompt")
+	assert.NotContains(t, visible.Body.String(), "internal reminder")
+	full := te.get(t, "/api/v1/sessions/visible-demo/md")
+	assertStatus(t, full, http.StatusOK)
+	assert.Contains(t, full.Body.String(), "visible prompt")
+	assert.Contains(t, full.Body.String(), "internal reminder")
+	hidden := te.get(t, "/api/v1/sessions/visible-demo/md?hide=user&hide=assistant")
+	assertStatus(t, hidden, http.StatusOK)
+	assert.NotContains(t, hidden.Body.String(), "<message")
+	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
+	assertStatus(t, invalid, http.StatusBadRequest)
 }

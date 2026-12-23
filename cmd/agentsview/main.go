@@ -56,12 +56,15 @@ var (
 )
 
 const (
-	periodicSyncInterval           = 15 * time.Minute
-	telemetryDailyCheckInterval    = time.Hour
-	unwatchedPollInterval          = 2 * time.Minute
-	watcherBatchDelay              = 500 * time.Millisecond
-	deferredStartupSyncGracePeriod = 30 * time.Second
+	periodicSyncInterval        = 15 * time.Minute
+	telemetryDailyCheckInterval = time.Hour
+	unwatchedPollInterval       = 2 * time.Minute
+	watcherBatchDelay           = 500 * time.Millisecond
 )
+
+// deferredStartupSyncGracePeriod is how long a daemon that skipped its initial
+// sync waits for a foreground request before syncing anyway.
+var deferredStartupSyncGracePeriod = 30 * time.Second
 
 const (
 	// archiveAuditInterval is the daily cadence for the full-archive audit: a

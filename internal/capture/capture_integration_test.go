@@ -41,16 +41,14 @@ func TestMain(m *testing.M) {
 		captureTestHelper()
 		os.Exit(0)
 	}
-	dir, err := os.MkdirTemp("", "agentsview-capture-helper-")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create capture test helper directory: %v\n", err)
-		os.Exit(1)
-	}
-	captureHelperDir = dir
 	code := m.Run()
-	if err := os.RemoveAll(dir); err != nil && code == 0 {
-		fmt.Fprintf(os.Stderr, "remove capture test helper directory: %v\n", err)
-		code = 1
+	// copyCaptureHelper creates the directory on first use, so a child test
+	// process that exits early never makes one it cannot remove.
+	if captureHelperDir != "" {
+		if err := os.RemoveAll(captureHelperDir); err != nil && code == 0 {
+			fmt.Fprintf(os.Stderr, "remove capture test helper directory: %v\n", err)
+			code = 1
+		}
 	}
 	os.Exit(code)
 }
@@ -2352,6 +2350,11 @@ func copyCaptureHelper(t *testing.T, name string) string {
 	defer captureHelperMu.Unlock()
 	if path := captureHelperPaths[name]; path != "" {
 		return path
+	}
+	if captureHelperDir == "" {
+		dir, err := os.MkdirTemp("", "agentsview-capture-helper-") //nolint:usetesting // Helpers are shared by every test and removed by TestMain.
+		require.NoError(t, err)
+		captureHelperDir = dir
 	}
 	source, err := os.Executable()
 	require.NoError(t, err)

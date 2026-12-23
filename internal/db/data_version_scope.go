@@ -140,6 +140,18 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	240: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	241: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},
 	242: {parser.AgentKimi, parser.AgentKimiWork},
+	243: {parser.AgentOpenHands},
+	244: {parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands},
+	245: {parser.AgentGemini, parser.AgentQwen},
+	246: {parser.AgentAider},
+	247: {parser.AgentGptme},
+	248: {
+		parser.AgentOpenClaude, parser.AgentAmp, parser.AgentCursor, parser.AgentFactory, parser.AgentIflow,
+		parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands,
+		parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
+		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline, parser.AgentGoose,
+	},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -155,6 +167,7 @@ var dataVersionSessionScopes = map[int]string{
 	228: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
+	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

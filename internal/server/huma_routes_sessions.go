@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -67,7 +68,8 @@ func (s *Server) registerSessionRoutes() {
 	s.get(group, "/sessions/{id}/directory", "Get session directory", s.humaGetSessionDir)
 	s.get(group, "/sessions/{id}/search", "Search within a session", s.humaSearchSession)
 	s.post(group, "/sessions/{id}/open", "Open session directory", s.humaOpenSession)
-	s.post(group, "/sessions/upload", "Upload a session export", s.humaUploadSession)
+	registerRoute(group, http.MethodPost, "/sessions/upload", "Upload a session export",
+		s.humaUploadSession, s.humaTimeout(), removeMultipartFiles)
 	s.patch(group, "/sessions/{id}/rename", "Rename session", s.humaRenameSession)
 	s.post(group, "/sessions/batch-delete", "Batch delete sessions", s.humaBatchDeleteSessions)
 	s.deleteRoute(group, "/sessions/{id}", "Delete session", s.humaDeleteSession)
@@ -1293,7 +1295,15 @@ func (s *Server) humaBatchDeleteSessions(ctx context.Context,
 func (s *Server) humaRestoreSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.RestoreSession(ctx, in.ID)
+	var n int64
+	var err error
+	ids := []string{in.ID}
+	if local, ok := s.db.(*db.DB); ok {
+		ids, err = local.RestoreSessionIDs(ctx, in.ID)
+		n = int64(len(ids))
+	} else {
+		n, err = s.db.RestoreSession(ctx, in.ID)
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1309,7 +1319,9 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 		s.engine.ForgetPollScans()
 	}
 	if s.ingestionFreshness != nil {
-		s.ingestionFreshness.QueueRestoredSession(ctx, in.ID)
+		for _, id := range ids {
+			s.ingestionFreshness.QueueRestoredSession(ctx, id)
+		}
 	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
@@ -1379,10 +1391,14 @@ type uploadSessionResponse struct {
 	Sessions  int    `json:"sessions"`
 }
 
+type markdownBlock string
+
 type markdownInput struct {
-	ID     string        `path:"id" required:"true" doc:"Session ID"`
-	Depth  markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
-	Reveal bool          `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+	Visible bool            `query:"visible" doc:"Apply transcript row visibility even when no block types are hidden"`
+	Hide    []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
+	ID      string          `path:"id" required:"true" doc:"Session ID"`
+	Depth   markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal  bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
 type exportSessionInput struct {
@@ -1469,7 +1485,11 @@ func (s *Server) humaMarkdownSession(
 	if tree == nil || tree.Session == nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth})
+	hide := map[string]bool{}
+	for _, block := range in.Hide {
+		hide[string(block)] = true
+	}
+	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
 	filename := sanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
@@ -1984,6 +2004,10 @@ func (s *Server) humaResumeSession(
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
 	}
+	if s.transcriptGone(ctx, session, host) {
+		return nil, apiErrorWithCode(http.StatusConflict,
+			"transcript_missing", "original transcript is gone")
+	}
 	model := ""
 	if resumeAgentNeedsModel(session.Agent) {
 		counts, err := s.db.GetResumeModelCounts(ctx, session.ID)
@@ -2118,6 +2142,26 @@ func (s *Server) humaResumeSession(
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+// transcriptGone reports whether Claude Code's transcript for a local session
+// has been deleted. A transcript that can't be read doesn't count, and neither
+// does a source that lives elsewhere: remote sessions and mirrored or hosted
+// archives.
+func (s *Server) transcriptGone(
+	ctx context.Context, session *db.Session, host string,
+) bool {
+	local, ok := s.db.(*db.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
+		session.Agent != "claude" ||
+		session.FilePath == nil || *session.FilePath == "" {
+		return false
+	}
+	if s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) != "" {
+		return false
+	}
+	_, err := os.Stat(*session.FilePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {

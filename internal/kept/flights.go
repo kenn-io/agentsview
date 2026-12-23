@@ -17,6 +17,9 @@ type sharedFlight[T any] struct {
 
 type noHoldKey struct{}
 
+// ErrStopped means the owner no longer accepts new shared loads.
+var ErrStopped = errors.New("shared loads stopped")
+
 // NoHold marks a waiter whose deadline must not keep a load running, such as
 // one whose selection no later request can match.
 func NoHold(ctx context.Context) context.Context {
@@ -34,6 +37,8 @@ type Flights[T any] struct {
 
 	mu      sync.Mutex
 	flights map[string]*sharedFlight[T]
+	active  map[*sharedFlight[T]]struct{}
+	stopped bool
 }
 
 func (group *Flights[T]) Do(
@@ -42,8 +47,14 @@ func (group *Flights[T]) Do(
 	build func(context.Context) (T, error),
 ) (T, error) {
 	group.mu.Lock()
+	if group.stopped {
+		group.mu.Unlock()
+		var zero T
+		return zero, ErrStopped
+	}
 	if group.flights == nil {
 		group.flights = make(map[string]*sharedFlight[T])
+		group.active = make(map[*sharedFlight[T]]struct{})
 	}
 	flight := group.flights[key]
 	if flight == nil {
@@ -55,6 +66,7 @@ func (group *Flights[T]) Do(
 			cancel: cancel, done: make(chan struct{}), waiters: 1,
 		}
 		group.flights[key] = flight
+		group.active[flight] = struct{}{}
 		go func(active *sharedFlight[T]) {
 			defer cancel()
 			active.artifacts, active.err = build(buildCtx)
@@ -65,6 +77,7 @@ func (group *Flights[T]) Do(
 			if active.unhold != nil {
 				active.unhold()
 			}
+			delete(group.active, active)
 			close(active.done)
 			group.mu.Unlock()
 		}(flight)
@@ -82,6 +95,27 @@ func (group *Flights[T]) Do(
 		var zero T
 		return zero, ctx.Err()
 	}
+}
+
+// Stop cancels all loads, including abandoned ones, and waits for them to exit.
+// Future loads are rejected because the owner is closing.
+func (group *Flights[T]) Stop(ctx context.Context) error {
+	group.mu.Lock()
+	group.stopped = true
+	done := make([]<-chan struct{}, 0, len(group.active))
+	for flight := range group.active {
+		flight.cancel()
+		done = append(done, flight.done)
+	}
+	group.mu.Unlock()
+	for _, ch := range done {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // release drops one waiter. canceled is the context of a waiter that gave up,

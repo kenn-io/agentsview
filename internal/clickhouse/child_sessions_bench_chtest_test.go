@@ -57,7 +57,7 @@ func (s *legacyChildWalkOnly) GetChildSessions(
 		return nil, err
 	}
 	defer rows.Close()
-	return scanSessionRowsWithSource(rows, false)
+	return db.ScanSessionRows(rows, false, false, scanSessionWithSource)
 }
 
 func (s *legacyChildWalkOnly) GetSessionTreeMarker(

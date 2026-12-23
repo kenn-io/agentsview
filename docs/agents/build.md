@@ -11,6 +11,12 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
+Windows lint checks only what the Linux lint job cannot: files that build on
+Windows but not on Linux, and the lint setup. A pull request runs it when
+`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
+the Go jobs always run it, which also catches a Windows-only file that a change
+elsewhere made unused.
+
 ## Merge queue checks
 
 Every PR runs the full CI suite before it can join the merge queue, and every
@@ -118,6 +124,12 @@ ancestor permissions satisfy their checks.
   import them. A cache owner whose tests use the flag must also build with the
   default flags before saving, as the Linux Other packages and Windows test
   shards do, or jobs that restore its cache rebuild SQLite.
+- Jobs that restore the Linux test cache must compile with the exact flags its
+  owner used: the `fts5` tag, `-trimpath`, and `CGO_CFLAGS` from the
+  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys
+  its cache on these strings, so a missing tag or a repeated flag recompiles
+  SQLite and most of the module. The Makefile leaves `CGO_CFLAGS` alone when
+  it already holds these flags.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs
