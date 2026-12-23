@@ -1555,15 +1555,16 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	messages := map[string]int64{}
-	for _, id := range []string{"local", "dashboard", "foreign", "retry"} {
-		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "proj", Cwd: "/work/" + id, Machine: "local", Agent: "codex", MessageCount: 2}))
-		require.NoError(t, local.InsertMessages(ctx, []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "question", SourceUUID: "question"},
-			{SessionID: id, Ordinal: 1, Role: "assistant", Content: "answer", SourceUUID: "answer"},
-		}))
+	for _, id := range []string{"local", "dashboard", "foreign", "retry", "ties"} {
+		msgs := []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "question", SourceUUID: "question"}}
+		if id == "ties" {
+			msgs = append(msgs, db.Message{SessionID: id, Ordinal: 1, Role: "assistant", Content: "answer"})
+		}
+		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "proj", Cwd: "/work/" + id, Machine: "local", Agent: "codex", MessageCount: len(msgs)}))
+		require.NoError(t, local.InsertMessages(ctx, msgs))
 		rows, err := local.GetAllMessages(ctx, id)
 		require.NoError(t, err)
-		require.Len(t, rows, 2)
+		require.Len(t, rows, len(msgs))
 		messages[id] = rows[0].ID
 	}
 	push := func(full bool) storage.PushResult {
@@ -1593,11 +1594,27 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 			assert.Equal(t, &note, rows[i].Note)
 		}
 	}
+	checkTiedPin := func(want int) {
+		t.Helper()
+		rows, err := store.ListPinnedMessages(ctx, "ties", "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, want, rows[0].Ordinal)
+	}
 	push(false)
+	raw, err := sql.Open("sqlite3", local.Path())
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(ctx, `INSERT INTO pinned_messages(session_id, message_id, ordinal, created_at)
+		SELECT session_id, id, ordinal, '2026-01-01T00:00:00.000Z' FROM messages WHERE session_id='ties'`)
+	require.NoError(t, err)
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='stale' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
 	_, err = local.StarSession(ctx, "local")
 	require.NoError(t, err)
 	pin("local", "root cause")
 	assert.Zero(t, push(false).SessionsPushed)
+	checkTiedPin(0)
 	stars("local")
 	times, err := local.StarTimesForScope(ctx, nil, nil)
 	require.NoError(t, err)
@@ -1606,6 +1623,9 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	assert.True(t, preserved, "push must preserve the local star time")
 	checkPin("local", "root cause")
 
+	require.NoError(t, store.UnpinMessage(ctx, "ties", 0))
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='answer' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
 	require.NoError(t, store.UnstarSession(ctx, "local"))
 	require.NoError(t, store.UnpinMessage(ctx, "local", 0))
 	_, err = store.PinMessage(ctx, "dashboard", 0, new("dashboard note"))
@@ -1616,6 +1636,7 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 		stars()
 		checkPin("local")
 		checkPin("dashboard", "dashboard note")
+		checkTiedPin(1)
 	}
 
 	_, err = ps.pg.ExecContext(ctx, `UPDATE sessions SET owner_marker='another-machine' WHERE id='foreign'`)
@@ -1663,42 +1684,4 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	applyMapping()
 	stars("local")
 	checkPin("local", "root cause")
-}
-
-func TestPushTiedPinsRetriesOnlyUnmatchedMessage(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	local := testDB(t)
-	ps, err := New(ctx, testPGSchemaURL(t, "agentsview"), "agentsview", local, "curation-machine", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	defer ps.Close()
-	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "ties", Project: "proj", Machine: "local", Agent: "codex", MessageCount: 2}))
-	require.NoError(t, local.InsertMessages(ctx, []db.Message{
-		{SessionID: "ties", Ordinal: 0, Role: "user", Content: "question"},
-		{SessionID: "ties", Ordinal: 1, Role: "assistant", Content: "answer"},
-	}))
-	push := func() {
-		t.Helper()
-		result, err := ps.Push(ctx, false, nil)
-		require.NoError(t, err)
-		require.Zero(t, result.Errors)
-	}
-	push()
-	raw, err := sql.Open("sqlite3", local.Path())
-	require.NoError(t, err)
-	defer raw.Close()
-	_, err = raw.ExecContext(ctx, `INSERT INTO pinned_messages(session_id, message_id, ordinal, created_at)
-		SELECT session_id, id, ordinal, '2026-01-01T00:00:00.000Z' FROM messages WHERE session_id='ties'`)
-	require.NoError(t, err)
-	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='stale' WHERE session_id='ties' AND ordinal=1`)
-	require.NoError(t, err)
-	push()
-	var ordinal int
-	require.NoError(t, ps.pg.QueryRowContext(ctx, `DELETE FROM pinned_messages WHERE session_id='ties' RETURNING ordinal`).Scan(&ordinal))
-	require.Zero(t, ordinal)
-	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='answer' WHERE session_id='ties' AND ordinal=1`)
-	require.NoError(t, err)
-	push()
-	require.NoError(t, ps.pg.QueryRowContext(ctx, `SELECT ordinal FROM pinned_messages WHERE session_id='ties'`).Scan(&ordinal))
-	assert.Equal(t, 1, ordinal)
 }
