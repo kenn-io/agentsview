@@ -451,8 +451,10 @@ func TestCountMidTaskCompactions(t *testing.T) {
 
 func TestContextWindowsMatchShippedPrices(t *testing.T) {
 	for _, price := range pricing.FallbackPricing() {
-		if strings.HasPrefix(price.ModelPattern, "claude-") {
-			assert.Positive(t, lookupWindowSize(price.ModelPattern), price.ModelPattern)
+		name, _, _ := strings.Cut(price.ModelPattern, "@")
+		if strings.HasPrefix(name, "claude-") || strings.HasPrefix(name, "gpt-4.") ||
+			strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "gpt-6") {
+			assert.Positive(t, lookupWindowSize(name), name)
 		}
 	}
 	var providers []struct {
@@ -469,8 +471,8 @@ func TestContextWindowsMatchShippedPrices(t *testing.T) {
 			continue
 		}
 		for _, model := range provider.Models {
-			if window := lookupWindowSize(model.ID); window > 0 && model.Window > 0 {
-				assert.Equal(t, model.Window, window, model.ID)
+			if model.Window > 0 {
+				assert.Equal(t, model.Window, lookupWindowSize(model.ID), model.ID)
 				matched++
 			}
 		}
