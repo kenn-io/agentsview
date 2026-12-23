@@ -28,6 +28,28 @@ func artifactByBase(t *testing.T, pkg []Rendered, base string) Rendered {
 	return Rendered{}
 }
 
+func assertLiteralGitHubLookupContract(t *testing.T, content string) {
+	t.Helper()
+	text := strings.Join(strings.Fields(content), " ")
+	for _, want := range []string{
+		"full GitHub reference",
+		"mode: substring",
+		"`#300` is not a hit",
+		"canonical GitHub URL paths",
+		"later mention",
+		"issue title or problem description",
+		"transcript_revision",
+		"expected_revision",
+		"all three literal probes",
+		"same selected `search_content` server",
+		"same server's `get_messages` tool",
+		"do not reset an explicit filter",
+		"Stop before hybrid search",
+	} {
+		assert.Contains(t, text, want)
+	}
+}
+
 func TestRenderPackage_HarnessArtifacts(t *testing.T) {
 	claude, err := RenderPackage(HarnessClaude, "dev", Remote{})
 	require.NoError(t, err)
@@ -95,6 +117,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, rendered)
 	skill := rendered[0].Content
+	skillText := strings.Join(strings.Fields(skill), " ")
 
 	assert.Contains(t, skill, "Search before guessing")
 	assert.Contains(t, skill, "For `effective_mode: hybrid_keyword`, disclose keyword-only")
@@ -123,6 +146,15 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 	assert.NotContains(t, skill, "Copyright (c) 2025 Jesse Vincent")
 	assert.NotContains(t, skill, "mcp__plugin_episodic-memory")
 	assert.NotContains(t, skill, "50-100x")
+	assertLiteralGitHubLookupContract(t, skill)
+	assert.Contains(t, skillText, "Stop before hybrid search when the messages answer the question")
+	assert.Contains(t, skillText, "literal query first")
+	assert.Contains(t, skillText, "<owner/repo#N>")
+	literalCLI := strings.Index(skillText, `agentsview session search "<owner/repo#N>"`)
+	hybridCLI := strings.Index(skillText, `agentsview session search "<concept query>" --hybrid`)
+	assert.GreaterOrEqual(t, literalCLI, 0)
+	assert.GreaterOrEqual(t, hybridCLI, 0)
+	assert.Less(t, literalCLI, hybridCLI)
 
 	for _, tc := range []struct {
 		name string
@@ -216,6 +248,7 @@ func TestRenderClaudeSearchAgentContract(t *testing.T) {
 	assert.Contains(t, agent, "Summary only")
 	assert.Contains(t, agent, "Skimmed")
 	assert.Contains(t, agent, "ordinal range")
+	assertLiteralGitHubLookupContract(t, agent)
 	assert.Contains(t, agent, "include_active: true")
 	assert.Contains(t, agent, "include_one_shot: true")
 	assert.Contains(t, agent, "include_automated: false")

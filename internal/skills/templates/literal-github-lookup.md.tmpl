@@ -1,0 +1,21 @@
+{{define "literal-github-lookup"}}### Literal GitHub lookup
+
+When the request includes a full GitHub reference, use the same selected
+`search_content` server with `mode: substring` and the exact `owner/repo#N`
+shorthand. Keep `scope`, project/date filters, inclusion, current-session
+exclusion, and revision settings unchanged across all three literal probes and
+the hybrid fallback. Change only `mode` and the query pattern; do not reset an
+explicit filter to a default. Treat the issue or PR number as a whole number: a
+`#30` hit is valid only when the character after `30` is not a digit, so `#300`
+is not a hit. If shorthand misses or only finds a later mention, try both
+canonical GitHub URL paths: `https://github.com/owner/repo/issues/N` and
+`https://github.com/owner/repo/pull/N`.
+
+Read around each validated hit with the same server's `get_messages` tool. Use
+the match's full `session_id`, and when it has `transcript_revision`, pass that
+exact value as `expected_revision`; if the revision changed, repeat the search
+and use the new citation. Stop before hybrid search when the messages answer
+the question. If none of the three literal probes explains the decision, use
+the same selected server and configured search filters for a hybrid search with
+the issue title or problem description. Do not use this shortcut for a partial
+`#N`, a repository name alone, or an open-ended question.{{end}}

@@ -29,7 +29,9 @@ why the code exists; the repository is the authority for what it contains now.
    reports that it could not search, or the AgentsView MCP tools are
    not registered in this session, follow the remaining steps directly
    instead of delegating.{{end}}{{end}}
-2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
+2. For an open-ended question without a full GitHub issue or pull-request
+   reference (`owner/repo#N` or a `github.com/owner/repo/issues/N` or `/pull/N`
+   URL), call the registered AgentsView MCP tool whose leaf name is `search_content`
    with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
    `include_one_shot: true`, and `include_automated: false`. Set
    `include_automated: true` only when the user asks to include automated runs
@@ -41,7 +43,11 @@ why the code exists; the repository is the authority for what it contains now.
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
    registered or fails, search without a project filter.
-   Never invent a project filter from a display name.
+   Never invent a project filter from a display name. Carry any `project_key`,
+   `date_from`, `date_to`, and `current_session_id` filters from the request on
+   every search call. If the request already supplies any search filters, keep
+   those values instead of resetting them to the defaults shown above.
+   For a full GitHub reference, follow the literal GitHub lookup below instead.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
    the hit ordinal as `around`{{end}}. Search snippets and
@@ -57,6 +63,8 @@ why the code exists; the repository is the authority for what it contains now.
    doesn't prove the transcript ended.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
+
+{{template "literal-github-lookup" .}}
 
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
@@ -99,10 +107,14 @@ conversation never happened.
 {{if not .DirectMCP}}## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence:
+preserve the same search-and-read sequence. For a full GitHub reference, run the
+literal query first; only use the hybrid query after the literal and URL probes
+do not answer the question. Keep the same project/date, inclusion, and session
+exclusion flags on every CLI attempt.
 
 ```bash
-agentsview session search "<concept query>" --hybrid --include-one-shot --context 2 --json --limit 10{{.ServerArgs}}
+agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --include-children --exclude-session <this-session-id> --context 2 --json --limit 10{{.ServerArgs}}
 agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json{{.ServerArgs}}
 ```
