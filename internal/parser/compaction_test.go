@@ -37,13 +37,13 @@ func TestProviderCompactions(t *testing.T) {
 
 func TestOpenCodeCompaction(t *testing.T) {
 	for _, tc := range []struct {
-		name, status, text string
-		boundary           bool
+		name, status, text, reasoning string
+		boundary                      bool
 	}{
-		{"reasoning only", `,"finish":"stop"`, "", false},
-		{"partial", "", "Draft", false},
-		{"failed", `,"finish":"stop","error":{"name":"aborted"}`, "Draft", false},
-		{"complete", `,"finish":"stop"`, "Read files", true},
+		{"reasoning only", `,"finish":"stop"`, "", "Thinking ahead", false},
+		{"partial", "", "Draft", "Thinking ahead", false},
+		{"complete", `,"finish":"stop"`, "Read files", "", true},
+		{"failed", `,"finish":"stop","error":{"name":"aborted"}`, "Draft", "Thinking ahead", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", []openCodeMessageRow{
@@ -52,7 +52,7 @@ func TestOpenCodeCompaction(t *testing.T) {
 			}, map[string][]openCodePartRow{
 				"request": {{data: `{"type":"compaction"}`}},
 				"summary": {
-					{id: "1", data: `{"type":"reasoning","text":"Thinking ahead"}`},
+					{id: "1", data: `{"type":"reasoning","text":"` + tc.reasoning + `"}`},
 					{id: "2", data: `{"type":"text","text":"` + tc.text + `"}`},
 				},
 			})
@@ -73,4 +73,31 @@ func TestOpenCodeCompaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenCodeCompactionKeepsReasoning(t *testing.T) {
+	msgs, _, malformed := decodeOpenCodeMessageRowsContext(t.Context(), "", []openCodeMessageRow{
+		{id: "request", data: `{"role":"user"}`},
+		{id: "summary", data: `{"role":"assistant","summary":true,"finish":"stop","tokens":{"input":12,"output":5}}`},
+	}, map[string][]openCodePartRow{
+		"request": {{data: `{"type":"compaction"}`}},
+		"summary": {
+			{id: "1", data: `{"type":"reasoning","text":"Thinking ahead"}`},
+			{id: "2", data: `{"type":"text","text":"Read files"}`},
+		},
+	})
+	assert.Zero(t, malformed)
+	require.Len(t, msgs, 2)
+	thought, boundary := msgs[0], msgs[1]
+	assert.Equal(t, RoleAssistant, thought.Role)
+	assert.False(t, thought.IsSystem)
+	assert.Equal(t, "Thinking ahead", thought.ThinkingText)
+	assert.Equal(t, "[Thinking]\nThinking ahead\n[/Thinking]", thought.Content)
+	assert.Equal(t, 1, boundary.Ordinal)
+	assert.True(t, boundary.IsCompactBoundary)
+	assert.True(t, boundary.IsSystem)
+	assert.Equal(t, "Read files", boundary.Content)
+	assert.Equal(t, len(boundary.Content), boundary.ContentLength)
+	assert.Empty(t, boundary.ThinkingText)
+	assert.Equal(t, 5, thought.OutputTokens+boundary.OutputTokens)
 }

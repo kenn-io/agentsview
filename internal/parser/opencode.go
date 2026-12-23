@@ -1384,21 +1384,13 @@ func buildOpenCodeParsedSessionContext(
 
 // The user compaction part requests a summary. Only a finished reply
 // with summary text replaces the context, even if reasoning arrived first.
-func applyOpenCodeSummary(pm *ParsedMessage, data string, parts []openCodePartRow) {
+func applyOpenCodeSummary(parsed []ParsedMessage, pm *ParsedMessage, data string, parts []openCodePartRow) []ParsedMessage {
 	if gjson.Get(data, "finish").Str == "" || gjson.Get(data, "error").Exists() {
-		return
+		return parsed
 	}
-	var texts []string
-	for _, part := range parts {
-		if extractOpenCodePartType(part.data) == "text" {
-			if text := extractOpenCodeText(part.data); text != "" {
-				texts = append(texts, text)
-			}
-		}
-	}
-	summary := strings.Join(texts, "\n")
+	summary := openCodeSummaryText(parts)
 	if strings.TrimSpace(summary) == "" {
-		return
+		return parsed
 	}
 	pm.Content = summary
 	pm.ContentLength = len(summary)
@@ -1406,6 +1398,40 @@ func applyOpenCodeSummary(pm *ParsedMessage, data string, parts []openCodePartRo
 	pm.IsCompactBoundary = true
 	pm.SourceType = "system"
 	pm.SourceSubtype = "compact_boundary"
+	return splitOpenCodeReasoning(parsed, pm)
+}
+
+func openCodeSummaryText(parts []openCodePartRow) string {
+	var texts []string
+	for _, part := range parts {
+		if extractOpenCodePartType(part.data) != "text" {
+			continue
+		}
+		if text := extractOpenCodeText(part.data); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// Keep the original request identity and usage on the summary.
+func splitOpenCodeReasoning(parsed []ParsedMessage, boundary *ParsedMessage) []ParsedMessage {
+	if !boundary.HasThinking {
+		return parsed
+	}
+	content := "[Thinking]\n" + boundary.ThinkingText + "\n[/Thinking]"
+	thought := ParsedMessage{
+		Ordinal: boundary.Ordinal, Role: RoleAssistant, Timestamp: boundary.Timestamp,
+		Content: content, ContentLength: len(content), HasThinking: true, ThinkingText: boundary.ThinkingText,
+		Model: boundary.Model,
+	}
+	if boundary.SourceUUID != "" {
+		thought.SourceUUID = boundary.SourceUUID + ":reasoning"
+	}
+	boundary.Ordinal++
+	boundary.ThinkingText = ""
+	boundary.HasThinking = false
+	return append(parsed, thought)
 }
 
 // decodeOpenCodeMessageRowsContext turns legacy message rows into parsed
@@ -1452,7 +1478,7 @@ func decodeOpenCodeMessageRowsContext(
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
 		if role == RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
-			applyOpenCodeSummary(&pm, m.data, msgParts)
+			parsed = applyOpenCodeSummary(parsed, &pm, m.data, msgParts)
 		}
 		if strings.TrimSpace(pm.Content) == "" &&
 			!pm.HasToolUse {
