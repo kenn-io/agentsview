@@ -1191,55 +1191,52 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 	other, err := OpenIsolatedContext(t.Context(), database.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, other.Close()) })
-	writes, results, done := make(chan int), make(chan error), make(chan struct{})
-	go func() {
-		defer close(done)
-		for ordinal := range writes {
-			err := other.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: ordinal, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":1}`)}})
-			if err == nil {
-				_, err = other.getDailyUsageUncached(t.Context(), UsageFilter{Timezone: "UTC", SkipSessionCounts: true})
-			}
-			results <- err
-		}
-	}()
-	t.Cleanup(func() { close(writes); <-done })
-	readerErrors := make(chan error, 10) // Three peer writes and seven readers.
-	var reads, prepares atomic.Int64
-	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
-	var readers sync.WaitGroup
+	// Hold three readers on the same warm install. Otherwise a later reader
+	// can prepare while an earlier reader's write is still being installed.
+	var ready, readers sync.WaitGroup
+	ready.Add(3)
+	installed := make(chan struct{})
 	for reader := range 7 {
-		filter := filter
-		if reader < 3 {
-			var once atomic.Bool
-			filter.Progress = func(phase string) {
-				if phase != "Reading cached daily totals" || !once.CompareAndSwap(false, true) {
+		readers.Go(func() {
+			filter := filter
+			reads := 0
+			if reader < 3 {
+				signal := sync.OnceFunc(ready.Done)
+				defer signal() // Release the writer if preparation fails.
+				filter.Progress = func(phase string) {
+					if phase == "Reading cached daily totals" {
+						reads++
+						signal()
+						<-installed
+					}
+				}
+			}
+			for i := range 10 {
+				got, err := database.getDailyUsageUncached(t.Context(), filter)
+				if !assert.NoError(t, err) {
 					return
 				}
-				// Each of three distinct readers loses its first prepared install.
-				ordinal := reads.Add(1)
-				writes <- int(ordinal)
-				readerErrors <- <-results
-			}
-		}
-		readers.Go(func() {
-			for range 10 {
-				got, err := database.getDailyUsageUncached(t.Context(), filter)
-				if err != nil {
-					readerErrors <- err
-					return
+				if reader < 3 && i == 0 {
+					assert.GreaterOrEqual(t, reads, 2, "reader %d must recapture its displaced install", reader)
 				}
 				assert.GreaterOrEqual(t, got.Totals.InputTokens, 3000)
 				assert.LessOrEqual(t, got.Totals.InputTokens, 3003)
 			}
 		})
 	}
-	readers.Wait()
-	close(readerErrors)
-	for err := range readerErrors {
-		require.NoError(t, err)
+	ready.Wait()
+	for ordinal := 1; ordinal <= 3; ordinal++ {
+		err := other.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: ordinal, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":1}`)}})
+		if !assert.NoError(t, err) {
+			break
+		}
+		_, err = other.getDailyUsageUncached(t.Context(), UsageFilter{Timezone: "UTC", SkipSessionCounts: true})
+		if !assert.NoError(t, err) {
+			break
+		}
 	}
-	assert.GreaterOrEqual(t, prepares.Load(), int64(7*10+3), "each displaced journaled reader must recapture")
-	filter.Progress = nil
+	close(installed)
+	readers.Wait()
 	got, err := database.getDailyUsageUncached(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 3003, got.Totals.InputTokens)
