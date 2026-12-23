@@ -894,6 +894,9 @@ For example, a session has $0.035 of estimated usage on Monday, ends on Tuesday,
 and reports $0.08. Monday alone shows $0.035, Tuesday alone shows $0.08, and
 Monday through Tuesday shows $0.08.
 
+Sessions whose Cline files were deleted before you upgraded can't be re-read, so
+they keep their old cost.
+
 ### Copilot AI Credits
 
 Usage reports compute **Copilot AI Credits** for Copilot-family agents
