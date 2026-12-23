@@ -11,11 +11,11 @@ import (
 )
 
 // The substring index lists, for each three-character sequence, the messages
-// whose text contains it. A LIKE '%pattern%' search intersects the lists for
+// whose text contains it. A substring search intersects the lists for
 // the pattern's sequences instead of reading every message body. detail=none
 // keeps only message IDs, about a fifth of the indexed text, and the search
-// still applies its LIKE to each candidate, so the index only has to return
-// a superset: it folds case for every script, while LIKE folds only ASCII.
+// checks each candidate with LIKE or, for terms with non-ASCII case
+// variants, a Go function. The index only has to return a superset.
 // Dialogue text and thinking text get separate tables because a detail=none
 // table cannot tell which column a sequence came from.
 const schemaSubstringIndex = `

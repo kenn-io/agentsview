@@ -1822,3 +1822,18 @@ func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 		assert.Len(t, page.Matches, 1, pattern)
 	}
 }
+
+func TestTermsContainsPredicateSQLite(t *testing.T) {
+	d := testDB(t)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	positive := termsContainsPredicate(b, "input", "CAFÉ")
+	negative := termsContainsPredicate(b, "result", "CAFÉ")
+	var found, absent bool
+	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.True(t, absent)
+
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	assert.Contains(t, termsContainsPredicate(b, "body", "数据ABC"), "LIKE")
+}
