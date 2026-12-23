@@ -34,9 +34,9 @@ type ImageTextOccurrence struct {
 	Hash            string
 }
 type PendingImageText struct {
-	Content                    string
-	CallID, EventID, MessageID int64
-	Index                      int
+	Content   string
+	MessageID int64
+	Index     int
 }
 
 // ImageTextRow is one successful extraction at a portable source location.
@@ -93,9 +93,9 @@ func (db *DB) ImageTextSources(ctx context.Context, hash string) ([]int64, error
 // has replaced the image there, so its content never belongs to another image.
 func (db *DB) ImageTextSource(ctx context.Context, hash string, id int64) (PendingImageText, error) {
 	var p PendingImageText
-	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE(e.content,tc.result_content,m.content,''),o.image_index,COALESCE(o.call_id,0),COALESCE(o.event_id,0),COALESCE(o.message_id,0)
+	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE(e.content,tc.result_content,m.content,''),o.image_index,COALESCE(o.message_id,0)
  FROM image_text_occurrences o LEFT JOIN tool_calls tc ON tc.id=o.call_id LEFT JOIN tool_result_events e ON e.id=o.event_id LEFT JOIN messages m ON m.id=o.message_id
- WHERE o.rowid=? AND o.image_hash=?`, id, hash).Scan(&p.Content, &p.Index, &p.CallID, &p.EventID, &p.MessageID)
+ WHERE o.rowid=? AND o.image_hash=?`, id, hash).Scan(&p.Content, &p.Index, &p.MessageID)
 	return p, err
 }
 
