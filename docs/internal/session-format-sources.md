@@ -169,6 +169,8 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Typed skills:** In 11 recorded invocations, a hidden user record beginning with `Base directory for this skill:` had the command’s UUID as `parentUuid` and the same timestamp. Expansions from the Skill tool have `sourceToolUseID` instead of representing another invocation.
+
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
   2.1.341 with an empty config directory exits 1, and its last assistant
   record has `model: "<synthetic>"`, `stop_reason: "stop_sequence"`,

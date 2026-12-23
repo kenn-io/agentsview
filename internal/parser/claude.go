@@ -758,7 +758,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [11]claudeCompactField
+	top           [12]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -777,6 +777,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "isCompactSummary"},
 			{name: "isSidechain"},
 			{name: "isMeta"},
+			{name: "sourceToolUseID"},
 			{name: "requestId"},
 			{name: "promptSource"},
 			{name: "turnOrigin"},
@@ -1471,6 +1472,32 @@ func isHiddenClaudeMeta(line string) bool {
 		origin != "channel" && origin != "peer"
 }
 
+// recordClaudeSkill reports whether a typed skill expansion needs a parent
+// outside the messages parsed so far. A Skill tool call carries its own ID.
+func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
+	if e.parentUuid == "" || gjson.Get(e.line, "sourceToolUseID").Exists() {
+		return false
+	}
+	content := gjson.Get(e.line, "message.content")
+	if content.IsArray() {
+		content = content.Get("0.text")
+	}
+	if !strings.HasPrefix(content.Str, "Base directory for this skill:") {
+		return false
+	}
+	if len(messages) == 0 || messages[len(messages)-1].SourceUUID != e.parentUuid {
+		return true
+	}
+	parent := &messages[len(messages)-1]
+	if parent.Role == RoleUser && strings.HasPrefix(parent.Content, "/") {
+		name := strings.TrimPrefix(strings.Fields(parent.Content)[0], "/")
+		if name != "" {
+			parent.DirectSkills = []SkillInvocation{{SkillName: name}}
+		}
+	}
+	return false
+}
+
 func claudeSDKPrompt(line string) bool {
 	return gjson.Get(line, "turnOrigin").Str == "sdk" &&
 		gjson.Get(line, "origin.kind").Str != "human"
@@ -1711,6 +1738,9 @@ func extractMessagesFrom(
 
 		if e.entryType == "user" {
 			if isHiddenClaudeMeta(e.line) {
+				if recordClaudeSkill(e, messages) && !slices.ContainsFunc(entries[:i], func(parent dagEntry) bool { return parent.uuid == e.parentUuid }) {
+					return nil, time.Time{}, time.Time{}, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "skill command before append")
+				}
 				continue
 			}
 		}
@@ -3230,6 +3260,7 @@ func extractMessagesContext(
 		// Tier 1: skip system-injected user entries.
 		if e.entryType == "user" {
 			if isHiddenClaudeMeta(e.line) {
+				recordClaudeSkill(e, messages)
 				continue
 			}
 		}

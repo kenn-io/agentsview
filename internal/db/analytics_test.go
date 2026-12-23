@@ -5687,3 +5687,15 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestGetAnalyticsSkillsTypedAndTool(t *testing.T) {
+	d := testDB(t)
+	const ts = "2026-03-02T00:00:01Z"
+	insertSession(t, d, "skills", "window", func(s *Session) { s.StartedAt = new(ts) })
+	m := asstMsgAt("skills", 1, "skill", ts)
+	m.ToolCalls = []ToolCall{{SessionID: "skills", ToolName: "Skill", SkillName: "deploy-it"}}
+	insertMessages(t, d, Message{SessionID: "skills", Role: "user", Content: "/deploy-it", Timestamp: ts, DirectSkills: SkillInvocations{{SkillName: "deploy-it"}}}, m)
+	got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: "2026-03-02", To: "2026-03-02", Timezone: "UTC"}, "day")
+	require.NoError(t, err)
+	assert.Equal(t, []SkillTrendEntry{{Date: "2026-03-02", BySkill: map[string]int{"deploy-it": 2}}}, got.Trend)
+}
