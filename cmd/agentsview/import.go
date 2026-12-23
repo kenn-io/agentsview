@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type ImportConfig struct {
@@ -25,7 +26,7 @@ type ImportConfig struct {
 
 func importSessions(ctx context.Context, cfg ImportConfig) error {
 	if cfg.Type == "gemini-apps" && len(cfg.Replace) > 0 {
-		return errors.New("--replace is not supported for gemini-apps imports")
+		return importer.ErrGeminiAppsReplace
 	}
 	expandedPath, err := pathutil.ExpandHome(cfg.Path)
 	if err != nil {
@@ -63,7 +64,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 			return err
 		}
 
-		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, timeutil.LocalLocation(), &importer.ImportCallbacks{
 			OnProgress: progress,
 			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
@@ -88,10 +89,23 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 
 func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") }
 
+// checkServiceImportSource rejects a path the service cannot open: a pipe such
+// as /dev/stdin belongs to this command's process.
+func checkServiceImportSource(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot access %s: %w", path, err)
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file or directory", path)
+	}
+	return nil
+}
+
 // Preserve directory checks like "export.zip/." when the service opens the path.
 func absoluteImportPath(path string) (string, error) {
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("cannot access %s: %w", path, err)
+	if err := checkServiceImportSource(path); err != nil {
+		return "", err
 	}
 	if os.PathSeparator == '\\' {
 		return filepath.Abs(path)
@@ -121,7 +135,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 		return stats, err
 	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, Type: cfg.Type, Replace: cfg.Replace,
+		Path: path, TimeZone: importTimeZone(), Type: cfg.Type, Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err
@@ -131,13 +145,23 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
 	}
 	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
-	if err != nil {
-		return stats, err
+	if err == nil {
+		stats = result
 	}
-	for _, r := range result.Refusals {
+	for _, r := range stats.Refusals {
 		fmt.Fprintf(os.Stderr, "\rimport: skipping %s: %s\n", r.SessionID, r.Reason)
 	}
-	return result, nil
+	return stats, err
+}
+
+// importTimeZone returns this process's IANA zone name for the service to use,
+// or nil when it has no name to send.
+func importTimeZone() *string {
+	name := timeutil.LocalLocation().String()
+	if name == "Local" {
+		return nil
+	}
+	return &name
 }
 
 func printImportSummary(stats importer.ImportStats) {

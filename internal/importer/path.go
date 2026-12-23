@@ -2,16 +2,23 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, machine string, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
-	dir, cleanup, err := resolveImportSource(path)
+// ErrGeminiAppsReplace rejects replace IDs, which Gemini Apps imports ignore.
+var ErrGeminiAppsReplace = errors.New("--replace is not supported for gemini-apps imports")
+
+// ImportPath imports the export at path, reading Gemini Apps zone
+// abbreviations against zone.
+func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, machine string, zone *time.Location, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
+	dir, isDir, cleanup, err := resolveImportSource(path)
 	if err != nil {
 		return ImportStats{}, fmt.Errorf("import source: %w", err)
 	}
@@ -21,11 +28,7 @@ func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, mac
 	opts := ImportOptions{Replace: replace}
 	switch kind {
 	case "claude-ai":
-		info, err := os.Stat(dir)
-		if err != nil {
-			return ImportStats{}, err
-		}
-		if info.IsDir() {
+		if isDir {
 			dir = filepath.Join(dir, "conversations.json")
 		}
 		f, err := os.Open(dir)
@@ -37,21 +40,23 @@ func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, mac
 	case "chatgpt":
 		return ImportChatGPTWithOptions(ctx, database, dir, assetsDir, cb, opts, machine)
 	case "gemini-apps":
-		return ImportGeminiApps(ctx, database, dir, cb, machine)
+		if len(replace) > 0 {
+			return ImportStats{}, ErrGeminiAppsReplace
+		}
+		return importGeminiApps(ctx, database, dir, zone, cb, machine)
 	default:
 		return ImportStats{}, fmt.Errorf("unknown import type: %s (use claude-ai, chatgpt, or gemini-apps)", kind)
 	}
 }
 
-func resolveImportSource(
-	path string,
-) (string, func(), error) {
+func resolveImportSource(path string) (string, bool, func(), error) {
 	if strings.HasSuffix(strings.ToLower(path), ".zip") {
-		return ExtractZip(path)
+		dir, cleanup, err := ExtractZip(path)
+		return dir, true, cleanup, err
 	}
-	if _, err := os.Stat(path); err != nil {
-		return "", nil,
-			fmt.Errorf("cannot access %s: %w", path, err)
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false, nil, fmt.Errorf("cannot access %s: %w", path, err)
 	}
-	return path, nil, nil
+	return path, info.IsDir(), nil, nil
 }

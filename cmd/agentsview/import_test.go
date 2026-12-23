@@ -3,7 +3,10 @@
 package main
 
 import (
+	"encoding/json/v2"
+	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -99,4 +102,47 @@ func TestAbsoluteImportPathEmpty(t *testing.T) {
 	t.Parallel()
 	_, err := absoluteImportPath("")
 	require.Error(t, err)
+}
+
+// importEventServer answers every path import with the given server-sent events.
+func importEventServer(t *testing.T, body *map[string]any, events string) string {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.UnmarshalRead(r.Body, body))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, events)
+	}))
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+func TestImportViaDaemonSendsTimeZone(t *testing.T) {
+	t.Setenv("TZ", "Asia/Kolkata")
+	var body map[string]any
+	url := importEventServer(t, &body, "event: done\ndata: {}\n\n")
+	_, err := importViaDaemon(t.Context(), url, "", ImportConfig{Type: "gemini-apps", Path: t.TempDir()}, func(importer.ImportStats) {})
+	require.NoError(t, err)
+	assert.Equal(t, "Asia/Kolkata", body["time_zone"])
+}
+
+func TestImportViaDaemonFailureListsRefusals(t *testing.T) {
+	stats, err := json.Marshal(importer.ImportStats{Errors: 1, Refusals: []importer.ImportRefusal{{SessionID: "claude-ai:one", Reason: "shorter_export"}}})
+	require.NoError(t, err)
+	var body map[string]any
+	url := importEventServer(t, &body, "event: progress\ndata: "+string(stats)+"\n\nevent: error\ndata: {\"error\":\"index failed\"}\n\n")
+	var got importer.ImportStats
+	output := captureStderr(t, func() {
+		got, err = importViaDaemon(t.Context(), url, "", ImportConfig{Type: "claude-ai", Path: t.TempDir()}, func(importer.ImportStats) {})
+	})
+	require.ErrorContains(t, err, "index failed")
+	assert.Equal(t, 1, got.Errors)
+	assert.Contains(t, output, "import: skipping claude-ai:one: shorter_export")
+}
+
+func TestImportViaDaemonRefusesDevice(t *testing.T) {
+	var body map[string]any
+	url := importEventServer(t, &body, "event: done\ndata: {}\n\n")
+	_, err := importViaDaemon(t.Context(), url, "", ImportConfig{Type: "claude-ai", Path: os.DevNull}, func(importer.ImportStats) {})
+	require.ErrorContains(t, err, os.DevNull+" is not a regular file or directory")
+	assert.Nil(t, body, "nothing may reach the service")
 }
