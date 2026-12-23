@@ -427,7 +427,8 @@ sync marker.
 
 Date filters match any session whose activity window overlaps the selected date
 or range. A session that starts before midnight and stays active after midnight
-therefore appears on both dates.
+therefore appears on both dates. The CLI counts dates in your computer's local
+time zone. HTTP callers can set `timezone`, which defaults to UTC.
 
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -440,6 +441,7 @@ therefore appears on both dates.
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-to`           | `date_to`           | `YYYY-MM-DD`                                                                                                                                                                      |
+| —                     | `timezone`          | IANA time zone for the date filters; default UTC. The CLI sends your local time zone                                                                                              |
 | `--active-since`      | `active_since`      | RFC3339 timestamp                                                                                                                                                                 |
 | `--since`             | `active_since`      | Relative — `Nh` hours, `Nd` days, `Nw` weeks, `Nm` calendar months (not minutes), `Ny` years — or `YYYY-MM-DD`; resolved against now and mutually exclusive with `--active-since` |
 | `--resume`            | `active_since`      | CLI shortcut for sessions active in the last 15 minutes                                                                                                                           |
@@ -1135,6 +1137,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-to`           | `date_to`              | `YYYY-MM-DD`                                                                                                                                                                      |
+| —                     | `timezone`             | IANA time zone for the date filters; default UTC. The CLI sends your local time zone                                                                                              |
 | `--active-since`      | `active_since`         | RFC3339 timestamp                                                                                                                                                                 |
 | `--since`             | `active_since`         | Relative — `Nh` hours, `Nd` days, `Nw` weeks, `Nm` calendar months (not minutes), `Ny` years — or `YYYY-MM-DD`; resolved against now and mutually exclusive with `--active-since` |
 | `--include-children`  | `include_children`     | bool                                                                                                                                                                              |
