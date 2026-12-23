@@ -82,6 +82,7 @@ func (db *DB) AssignSessionProject(
 		VALUES (?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
+			inherited = 0,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
 		sessionID, project, previousProject,
 	); err != nil {
@@ -107,7 +108,7 @@ func (db *DB) AssignSessionProject(
 		}
 	}
 
-	if err := moveSubagentTreeTx(ctx, tx, sessionID, project); err != nil {
+	if err := sweepSessionProjectTx(ctx, tx, sessionID, nil); err != nil {
 		return SessionProjectAssignment{}, err
 	}
 
@@ -166,12 +167,12 @@ func (db *DB) ClearSessionProjectAssignment(
 		SELECT s.machine, s.project, spa.original_project
 		FROM sessions s
 		JOIN session_project_assignments spa ON spa.session_id = s.id
-		WHERE s.id = ? AND s.deleted_at IS NULL`, sessionID,
+		WHERE s.id = ? AND spa.inherited = 0 AND s.deleted_at IS NULL`, sessionID,
 	).Scan(&machine, &assignedProject, &originalProject); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM session_project_assignments WHERE session_id = ?`, sessionID,
+		`DELETE FROM session_project_assignments WHERE session_id IN (SELECT id FROM sessions WHERE `+assignmentTree+`)`, sessionID,
 	); err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
 			"deleting session project assignment: %w", err,
@@ -225,7 +226,7 @@ func (db *DB) ClearSessionProjectAssignment(
 	if err := tx.QueryRowContext(ctx, `SELECT project FROM sessions WHERE id = ?`, sessionID).Scan(&effectiveProject); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
-	if err := moveSubagentTreeTx(ctx, tx, sessionID, effectiveProject); err != nil {
+	if err := sweepSessionProjectTx(ctx, tx, sessionID, &effectiveProject); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
 	if assignedProject != effectiveProject {
@@ -246,46 +247,97 @@ func (db *DB) ClearSessionProjectAssignment(
 	}, nil
 }
 
-// Stop at the nearest explicit assignment. UNION bounds malformed cycles.
-const inheritedSessionProjectSQL = `
-	WITH RECURSIVE lineage(id) AS (
-		SELECT ?
-		UNION
-		SELECT s.parent_session_id FROM sessions s JOIN lineage ON s.id = lineage.id
-		WHERE s.relationship_type = 'subagent' AND s.parent_session_id IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
-	)
-	SELECT a.project FROM lineage JOIN session_project_assignments a ON a.session_id = lineage.id`
+// A separate move starts a new tree. Include trashed sessions so restoring
+// them preserves the same project as their siblings.
+var assignmentTree = filteredSubagentTree("id = ?1", `AND NOT EXISTS (
+	SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id AND a.inherited = 0
+)`)
 
-func moveSubagentTreeTx(ctx context.Context, tx *sql.Tx, id, project string) error {
-	tree := filteredSubagentTree("id = ?1", `AND NOT EXISTS (
-		SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id
-	)`)
+// On reset, copy the automatic project through the tree without pinning it
+// unless the reset session rejoins an assigned parent.
+func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string, automatic *string) error {
+	// Every follower has a row, so a newly linked session only needs to
+	// consult its immediate parent. A direct move always takes precedence.
+	var assigned sql.NullString
+	if err := tx.QueryRowContext(ctx, `
+		SELECT CASE WHEN own.inherited = 0 THEN own.project ELSE COALESCE(parent.project, own.project) END
+		FROM sessions s
+		LEFT JOIN session_project_assignments own ON own.session_id = s.id
+		LEFT JOIN session_project_assignments parent ON parent.session_id = s.parent_session_id AND s.relationship_type = 'subagent'
+		WHERE s.id = ?`, id).Scan(&assigned); err != nil {
+		return err
+	}
+	project := assigned.String
+	if !assigned.Valid {
+		if automatic == nil {
+			return nil
+		}
+		project = *automatic
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO session_project_assignments (session_id, project, original_project, inherited)
+			SELECT id, ?2, project, 1 FROM sessions WHERE `+assignmentTree+`
+			ON CONFLICT(session_id) DO UPDATE SET project = excluded.project,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE inherited = 1 AND project != excluded.project`, id, project); err != nil {
+			return fmt.Errorf("saving inherited projects: %w", err)
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, cwd, project FROM sessions
-		WHERE project != ?2 AND deleted_at IS NULL AND `+tree, id, project)
+		SELECT id, project FROM sessions WHERE project != ?2 AND `+assignmentTree, id, project)
 	if err != nil {
-		return fmt.Errorf("listing subagents for project move: %w", err)
+		return err
 	}
 	defer rows.Close()
-	var updates []worktreeMappingSessionUpdate
+	type change struct{ id, previous string }
+	var changes []change
 	for rows.Next() {
-		u := worktreeMappingSessionUpdate{nextProject: project}
-		if err := rows.Scan(&u.id, &u.machine, &u.cwd, &u.currentProject); err != nil {
+		var c change
+		if err := rows.Scan(&c.id, &c.previous); err != nil {
 			return err
 		}
-		updates = append(updates, u)
+		changes = append(changes, c)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, u := range updates {
-		if _, err := updateSessionProjectTx(ctx, tx, u, true); err != nil {
-			return err
-		}
-		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, u.id, []string{u.currentProject, project}); err != nil {
+	if len(changes) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET project = ?2, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE project != ?2 AND `+assignmentTree, id, project); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, change.id, []string{change.previous, project}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// RestoreSubagentProjects includes subagents first discovered during a rebuild.
+func (db *DB) RestoreSubagentProjects(ctx context.Context) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, "SELECT session_id FROM session_project_assignments JOIN sessions ON sessions.id = session_id WHERE inherited = 0")
+	if err != nil {
+		return err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := sweepSessionProjectTx(ctx, tx, id, nil); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

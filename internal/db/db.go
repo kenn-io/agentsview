@@ -3148,6 +3148,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE cursor_usage_events ADD COLUMN agent TEXT NOT NULL DEFAULT 'cursor'",
 		},
 		{
+			"session_project_assignments", "inherited",
+			"ALTER TABLE session_project_assignments ADD COLUMN inherited INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			"session_project_assignments", "original_project",
 			"ALTER TABLE session_project_assignments ADD COLUMN original_project TEXT NOT NULL DEFAULT '';" +
 				" UPDATE session_project_assignments SET original_project = COALESCE(" +
@@ -4328,6 +4332,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			session_id       TEXT PRIMARY KEY,
 			project          TEXT NOT NULL,
 			original_project TEXT NOT NULL,
+			inherited        INTEGER NOT NULL DEFAULT 0,
 			created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
 			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 		);

@@ -21,7 +21,7 @@ var captureCountQueries = map[string]string{
 	"artifact_imports": "SELECT count(*) FROM artifact_imported_sessions",
 	"qualified_ids":    "SELECT count(*) FROM sessions WHERE instr(id,'~')>0",
 	"insights":         "SELECT count(*) FROM insights",
-	"manual_projects":  "SELECT count(*) FROM session_project_assignments",
+	"manual_projects":  "SELECT count(*) FROM session_project_assignments WHERE inherited = 0",
 	"worktree_rules":   "SELECT count(*) FROM worktree_project_mappings",
 }
 
@@ -46,7 +46,12 @@ func capturePreflight(ctx context.Context, path, device string) (CapturePrefligh
 	defer conn.Close()
 	for key, query := range captureCountQueries {
 		var count int64
-		if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		err := conn.QueryRowContext(ctx, query).Scan(&count)
+		// Captures read the source archive without running migrations.
+		if key == "manual_projects" && err != nil && strings.Contains(err.Error(), "no such column: inherited") {
+			err = conn.QueryRowContext(ctx, "SELECT count(*) FROM session_project_assignments").Scan(&count)
+		}
+		if err != nil {
 			result.Counts[key] = nil
 			result.Unknown[key] = err.Error()
 		} else {

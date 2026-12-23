@@ -972,6 +972,7 @@ CREATE TABLE IF NOT EXISTS session_project_assignments (
     session_id       TEXT PRIMARY KEY,
     project          TEXT NOT NULL,
     original_project TEXT NOT NULL,
+    inherited        INTEGER NOT NULL DEFAULT 0,
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );

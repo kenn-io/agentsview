@@ -868,12 +868,7 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		}
 	}
 
-	result, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	result, err := upsertSessionExec(ctx, tx,
 		s,
 		reviveSourceMissing,
 	)
@@ -1234,7 +1229,7 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 // Aggregate-only legacy evidence has no session snapshot and remains untouched.
 func reconcileSessionProjectIdentityAggregatesTx(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx sessionWriter,
 	sessionID string,
 	projects []string,
 ) error {

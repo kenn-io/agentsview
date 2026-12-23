@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T
 	require.NoError(t, database.Close())
 
 	execRawSQLite(t, path,
-		`ALTER TABLE session_project_assignments DROP COLUMN original_project`)
+		`ALTER TABLE session_project_assignments DROP COLUMN inherited; ALTER TABLE session_project_assignments DROP COLUMN original_project`)
 	database, err = Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -332,6 +333,8 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 		assert.Equal(t, assigned, s.ProjectAssigned, id)
 	}
 	insertSession(t, d, "root", "shop")
+	child("trashed", "root")
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
 	child("child", "root")
 	child("nested", "child")
 	insertSession(t, d, "fork", "shop", func(s *Session) {
@@ -342,6 +345,18 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	require.NoError(t, err)
 	check("child", "billing", false)
 	check("nested", "billing", false)
+	_, err = d.RestoreSession(ctx, "trashed")
+	require.NoError(t, err)
+	check("trashed", "billing", false)
+	child("early", "middle")
+	child("middle", "root")
+	check("early", "billing", false)
+	insertSession(t, d, "launched", "shop")
+	_, err = d.SetSessionExternalParent(ctx, "launched", "root")
+	require.NoError(t, err)
+	check("launched", "billing", false)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	check("fork", "shop", false)
 	child("late", "root")
 	check("late", "billing", false)
@@ -354,6 +369,12 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	check("linked", "billing", false)
 	_, err = d.AssignSessionProject(ctx, "child", "other")
 	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.NoError(t, err)
+	check("child", "billing", false)
+	check("nested", "billing", false)
+	_, err = d.AssignSessionProject(ctx, "child", "other")
+	require.NoError(t, err)
 	_, err = d.ClearSessionProjectAssignment(ctx, "root")
 	require.NoError(t, err)
 	check("late", "shop", false)
@@ -363,4 +384,46 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	require.NoError(t, err)
 	check("child", "shop", false)
 	check("nested", "shop", false)
+}
+
+func TestRebuildSubagentProjects(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, path, "source")
+	t.Cleanup(func() { _ = source.Close() })
+	child := func(s *Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "subagent"
+		s.Cwd = "/work/shop"
+	}
+	insertSession(t, source, "root", "shop")
+	insertSession(t, source, "existing", "shop", child)
+	_, err := source.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	insertSession(t, d, "existing", "shop", child)
+	insertSession(t, d, "new", "shop", child)
+	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: defaultMachine, PathPrefix: "/work", Project: "mapped", Enabled: true,
+	})
+	require.NoError(t, err)
+	result, err := d.ApplyWorktreeProjectMappings(ctx, defaultMachine)
+	require.NoError(t, err)
+	assert.Zero(t, result.MatchedSessions)
+	for _, id := range []string{"existing", "new"} {
+		s, err := d.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, "billing", s.Project)
+		assert.False(t, s.ProjectAssigned)
+	}
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	result, err = d.ApplyWorktreeProjectMappings(ctx, defaultMachine)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, result.MatchedSessions)
 }

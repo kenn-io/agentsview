@@ -78,7 +78,7 @@ const sessionBaseCols = `id, project, machine, agent,
 	deleted_at, termination_status, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id
+		WHERE spa.session_id = sessions.id AND spa.inherited = 0
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	spawn_linked`
@@ -169,7 +169,7 @@ const sessionFullColsAfterRelationship = `,
 	file_hash, local_modified_at, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id
+		WHERE spa.session_id = sessions.id AND spa.inherited = 0
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	parser_relationship_type, relationship_inferred, spawn_linked`
@@ -948,7 +948,7 @@ func (db *DB) GetSidebarSessionIndex(
 			project,
 			EXISTS (
 				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = sessions.id
+				WHERE spa.session_id = sessions.id AND spa.inherited = 0
 			) AS project_assigned,
 			machine,
 			agent,
@@ -1249,7 +1249,7 @@ func sidebarTreePageQuery(predicates sidebarPredicates, cteParts []string) strin
 			s.project,
 			EXISTS (
 				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = s.id
+				WHERE spa.session_id = s.id AND spa.inherited = 0
 			) AS project_assigned,
 			s.machine,
 			s.agent,
@@ -1698,10 +1698,7 @@ func purgeExcludedSessionsTx(ctx context.Context, tx *sql.Tx, permanentDelete bo
 	if err != nil {
 		return 0, fmt.Errorf("purging excluded sessions: %w", err)
 	}
-	if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, append(ids, children...)); err != nil {
+	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
@@ -2193,12 +2190,7 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 		return sessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	result, err := upsertSessionExec(ctx, tx,
 		s,
 		reviveSourceMissing,
 	)
@@ -2227,10 +2219,14 @@ type sessionUpsertResult struct {
 	currentProject           string
 }
 
+type sessionWriter interface {
+	sqlContextExecer
+	sessionExportQuerier
+}
+
 func upsertSessionExec(
 	ctx context.Context,
-	exec func(context.Context, string, ...any) (sql.Result, error),
-	queryRow func(context.Context, string, ...any) rowScanner,
+	tx sessionWriter,
 	s Session,
 	reviveSourceMissing bool,
 ) (sessionUpsertResult, error) {
@@ -2241,7 +2237,7 @@ func upsertSessionExec(
 	// Check exclusion/trash state under the write lock to avoid a race with
 	// concurrent DeleteSession/EmptyTrash/RestoreSession.
 	var excluded int
-	err := queryRow(ctx,
+	err := tx.QueryRowContext(ctx,
 		sessionExcludedQuery, s.ID,
 	).Scan(&excluded)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -2259,7 +2255,7 @@ func upsertSessionExec(
 	var previousSpawnLinked bool
 	var previousDataVersion int
 	var deletedAt, sourceMissingAt sql.NullString
-	err = queryRow(ctx,
+	err = tx.QueryRowContext(ctx,
 		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
@@ -2298,7 +2294,7 @@ func upsertSessionExec(
 	// retain the exact-row check above without another database query.
 	if len(s.ID) > 37 && s.ID[len(s.ID)-37] == '_' {
 		var trashed bool
-		if err := queryRow(ctx, sessionTrashedQuery, s.ID).Scan(&trashed); err != nil {
+		if err := tx.QueryRowContext(ctx, sessionTrashedQuery, s.ID).Scan(&trashed); err != nil {
 			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", s.ID, err)
 		}
 		if trashed {
@@ -2318,7 +2314,7 @@ func upsertSessionExec(
 	if reviveSourceMissing {
 		query = upsertSessionSQL
 	}
-	_, err = exec(ctx,
+	_, err = tx.ExecContext(ctx,
 		query,
 		upsertSessionArgs(s)...,
 	)
@@ -2328,24 +2324,19 @@ func upsertSessionExec(
 	}
 	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
 	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
-		if _, err := applySessionExternalParentsFor(ctx, exec, queryRow, []string{s.ID}); err != nil {
+		if _, err := applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}
 	if s.RelationshipType == "subagent" || previousRelationship == "subagent" || s.spawnLinked {
-		var project string
-		err := queryRow(ctx, inheritedSessionProjectSQL, s.ID).Scan(&project)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result, fmt.Errorf("looking up inherited session project: %w", err)
+		if err := sweepSessionProjectTx(ctx, tx, s.ID, nil); err != nil {
+			return result, err
 		}
-		if err == nil {
-			if _, err := exec(ctx, `UPDATE sessions SET project = ? WHERE id = ? AND project != ?`, project, s.ID, project); err != nil {
-				return result, fmt.Errorf("applying inherited session project: %w", err)
-			}
-			result.currentProject = project
+		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
+			return result, err
 		}
 	}
-	if _, err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
+	if _, err := saveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
 	}
 	return result, nil
@@ -2868,7 +2859,7 @@ func (db *DB) LinkSubagentSessionsForSessions(ctx context.Context, ids []string)
 }
 
 // Spawn evidence can establish the parent only after both transcripts arrive.
-func linkSubagentsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query+" RETURNING id", args...)
 	if err != nil {
 		return nil, err
@@ -2878,15 +2869,7 @@ func linkSubagentsTx(ctx context.Context, tx *sql.Tx, query string, args ...any)
 		return nil, err
 	}
 	for _, id := range ids {
-		var project string
-		err := tx.QueryRowContext(ctx, inheritedSessionProjectSQL, id).Scan(&project)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if err := moveSubagentTreeTx(ctx, tx, id, project); err != nil {
+		if err := sweepSessionProjectTx(ctx, tx, id, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -2913,10 +2896,7 @@ func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []st
 	if err != nil {
 		return 0, err
 	}
-	launched, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, seeds)
+	launched, err := applySessionExternalParentsFor(ctx, tx, seeds)
 	if err != nil {
 		return 0, err
 	}
@@ -6542,10 +6522,7 @@ func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any
 		}
 		n += pages
 	}
-	if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, append(ids, children...)); err != nil {
+	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
 		return 0, err
 	}
 	return n, nil
