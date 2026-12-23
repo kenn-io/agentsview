@@ -319,10 +319,7 @@ func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	child := func(id, parent string) {
-		insertSession(t, d, id, "shop", func(s *Session) {
-			s.ParentSessionID = &parent
-			s.RelationshipType = "subagent"
-		})
+		seedSubagentSession(t, d, id, parent, "shop", nil)
 	}
 	check := func(id, project string, assigned bool) {
 		t.Helper()
@@ -516,4 +513,40 @@ func TestSubagentProjectEvidenceAfterSync(t *testing.T) {
 		FROM project_identity_observations WHERE root_path IN ('/work/shop', '/work/late')`).Scan(&shop, &billing))
 	assert.Zero(t, shop)
 	assert.Equal(t, 2, billing)
+}
+
+func TestResetIgnoresTrashedSiblingFolder(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.jsonl")
+	for _, id := range []string{"live", "trashed"} {
+		insertSession(t, d, id, "shop", func(s *Session) {
+			s.FilePath = &path
+			if id == "trashed" {
+				s.Cwd = "/work/docs"
+			}
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
+	_, err := d.AssignSessionProject(ctx, "live", "billing")
+	require.NoError(t, err)
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: defaultMachine, PathPrefix: "/work/docs", Project: "manuals", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "live")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "live", "shop")
+}
+
+func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	seedSubagentSession(t, d, "child", "root", "shop", nil)
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	version, _, err := readUserVersion(ctx, d.getReader())
+	require.NoError(t, err)
+	assert.Greater(t, version, 248, "version 248 writers leave stale follower marks on independent moves")
 }

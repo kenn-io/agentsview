@@ -25,10 +25,10 @@ const worktreeMappingSessionScopeQuery = `
 		SELECT ? AS id
 		UNION
 		SELECT id FROM sessions INDEXED BY idx_sessions_file_path
-		WHERE file_path IS NOT NULL AND file_path != ''
+		WHERE file_path IS NOT NULL AND file_path != '' AND deleted_at IS NULL
 			AND file_path = (
 				SELECT file_path FROM sessions
-				WHERE machine = ? AND id = ? AND deleted_at IS NULL
+				WHERE machine = ? AND id = ?
 			)
 	) scope
 	CROSS JOIN sessions INDEXED BY sqlite_autoindex_sessions_1 ON sessions.id = scope.id
