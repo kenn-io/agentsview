@@ -1612,12 +1612,13 @@ func countPromptRows(t *testing.T, database *DB, sessionID string) int {
 	return n
 }
 
-func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
+func TestUsageOnlyBoundariesExcludeInheritedAndHarnessPrompts(t *testing.T) {
+	rows := append(harnessDeliveryMessages("s"), Message{SessionID: "s", Ordinal: 5, Role: "user", Content: "copied", SourceType: parser.SourceTypeInherited}, Message{SessionID: "s", Ordinal: 6, Role: "assistant", Content: "copied", SourceType: parser.SourceTypeInherited})
 	t.Run("projection", func(t *testing.T) {
 		database := testDB(t)
 		database.SetArchiveContent(config.ArchiveContentUsage)
 		require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude"}))
-		require.NoError(t, database.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+		require.NoError(t, database.InsertMessages(t.Context(), rows))
 		assert.Equal(t, 1, countPromptRows(t, database, "s"))
 		messages, err := database.GetAllMessages(t.Context(), "s")
 		require.NoError(t, err)
@@ -1626,12 +1627,34 @@ func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
 	t.Run("copy", func(t *testing.T) {
 		source := testDB(t)
 		require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude", FilePath: new("/synthetic/session.jsonl")}))
-		require.NoError(t, source.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+		require.NoError(t, source.InsertMessages(t.Context(), rows))
 		destination := testDB(t)
 		destination.SetArchiveContent(config.ArchiveContentUsage)
 		copied, err := destination.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
 		require.NoError(t, err)
 		require.Len(t, copied, 1)
 		assert.Equal(t, 1, countPromptRows(t, destination, "s"))
+		messages, err := destination.GetAllMessages(t.Context(), "s")
+		require.NoError(t, err)
+		require.Len(t, messages, 5)
 	})
+}
+
+func TestArchiveHiddenUsage(t *testing.T) {
+	msg := Message{SessionID: "pi-test", Role: "assistant", Model: "model", IsSystem: true, TokenUsage: []byte(`{"output_tokens":7}`)}
+	projected := usageOnlyMessages([]Message{msg}, "pi", false)
+	require.Len(t, projected, 1)
+	assert.True(t, projected[0].IsSystem)
+
+	source := testDB(t)
+	require.NoError(t, source.UpsertSession(t.Context(), Session{ID: msg.SessionID, Agent: "pi", FilePath: new("/synthetic/session.jsonl")}))
+	require.NoError(t, source.InsertMessages(t.Context(), []Message{msg}))
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentUsage)
+	_, err := dest.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+	require.NoError(t, err)
+	rows, err := dest.GetAllMessages(t.Context(), msg.SessionID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].IsSystem)
 }

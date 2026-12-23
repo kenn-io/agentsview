@@ -169,6 +169,11 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
+  starts with `<command-name>` after a `<local-command-caveat>` record.
+  A skill prompt starts with `<command-message>` instead. Data version 253
+  marks local slash commands and `<bash-input>` as `local_command` so they
+  don't determine the final turn.
 - **Shell output (checked 2026-12-22):** Claude Code stores the output of a `!`
   command as its own `type:"user"` record, separate from the `<bash-input>`
   command, as reported in
@@ -2343,6 +2348,17 @@ fixtures retain this field; missing identities remain source-local.
   `assistant.message` can carry `data.model` and `data.outputTokens` when no
   usable `session.shutdown` metrics are present.
 
+- **Tool calls (2026-12-22):** The Copilot SDK's generated
+  [`ToolExecutionCompleteData`](https://github.com/github/copilot-sdk/blob/8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2/nodejs/src/generated/session-events.ts)
+  at `8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2` defines `result.content` as
+  potentially truncated text for the model, optional `result.detailedContent`
+  as the fuller display text, and `error.message` for failures. A tool list
+  logged by CLI 0.0.365 in
+  [copilot-cli#693](https://github.com/github/copilot-cli/issues/693) defines
+  `create` as creating a new file from `path` and `file_text`.
+  [copilot-cli#4327](https://github.com/github/copilot-cli/issues/4327) shows
+  CLI 1.0.78-2 streaming `apply_patch` input as a raw patch string.
+
 - **Session names (2026-09-30):** A directory session's `workspace.yaml` carries
   `name: <text>` and `user_named: <bool>`. The Copilot CLI
   [changelog](https://github.com/github/copilot-cli/blob/8dfa6009c4a04b3a22a5ca4a7c36a056edd718dd/changelog.md)
@@ -4117,7 +4133,9 @@ schemas keep their existing ordering behavior.
   [#1351](https://github.com/kenn-io/agentsview/issues/1351): completed tools
   can persist object-valued `isConfirmed`, terminal commands under
   `toolSpecificData.commandLine.original`, and ordered `inlineReference`
-  response items. Agentsview consumes the final response array, which also
+  response items. [IChatContentInlineReference](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  carries a URI, location, or workspace symbol and an optional display name.
+  Agentsview consumes the final response array, which also
   preserves display order, rather than the duplicate tool calls under
   `result.metadata.toolCallRounds`. Each assistant message records the model
   that served its turn (`result.metadata.resolvedModel`, falling back to the
@@ -4469,6 +4487,17 @@ schemas keep their existing ordering behavior.
   stored path or fingerprint hint scans discovered session headers after the
   filename and directory lookups miss. Data version 109 reparses stored native
   Pi sessions to repair lineage edges and fork classification.
+- **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
+  original timestamps on copied entries. When the parent named by
+  `parentSession` or legacy `branchedFrom` has a session header with valid JSON,
+  Agentsview treats messages timestamped before the fork's header as copied: it
+  stores them with `source_type = 'inherited'` and no usage, and skips copied
+  usage entries. Otherwise copied entries keep their usage, since they may be
+  its only record. A parent that appears or disappears later doesn't trigger a
+  reparse of the fork. When the parent is readable but outside the configured
+  Pi folders, the copied messages aren't counted until that folder is added.
+  Other Pi-family agents are unaffected. Data version 252 reparses existing Pi
+  sessions.
 
 ## Prime Agent (`prime-agent`)
 
@@ -4804,8 +4833,11 @@ schemas keep their existing ordering behavior.
   The CLI's `forkSession` copies the old header too, adding `sessionId` to
   each line; it keeps the parent's header timestamp and does not add a header
   `parentSession`. Agentsview links through the sidecar parent, falling back
-  to the header parent path. For a fork, it omits usage at or before the later
-  of the header timestamp and sidecar `forkedAt`.
+  to the header parent path. In a session with a parent, it treats messages at
+  or before the later of the header timestamp and sidecar `forkedAt` as copied:
+  it stores them with `source_type = 'inherited'` and no usage. Messages
+  without a timestamp count as the fork's own. Data version 252 reparses
+  existing sessions.
 - **Agentsview:** `internal/parser/commandcode.go` and
   `internal/parser/commandcode_provider.go`.
 
@@ -5487,7 +5519,9 @@ schemas keep their existing ordering behavior.
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
-  data.
+  data. A reply without `model_slug` stays unattributed; the parser does not
+  take a model from other replies (`TestImportChatGPTUnknownModels`,
+  2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
   display and the importer does not claim billing completeness.
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
@@ -5526,11 +5560,12 @@ schemas keep their existing ordering behavior.
   and parent ID as source identities, for ZIP imports and Sync alike.
   Assistant rows merge several nodes and carry no source identity, so a
   regenerated reply with identical text keeps pins matched by role, text, and
-  occurrence rank. Sync fills missing identities and models in place; ZIP
-  re-imports do not (`TestImportChatGPTReimportLegacyRows`). A turn whose
-  stored and incoming IDs differ is an edit. Appends, completed tool results,
-  and extended text keep message IDs and pins. Edits, regenerations, and
-  shorter chats replace the chat and keep the previous version in Trash under
+  occurrence rank. Sync and ZIP re-imports fill missing models in place, but
+  ZIP re-imports skip existing chats in usage-only archives; only Sync fills
+  missing identities (`TestImportChatGPTReimportLegacyRows`). A turn
+  whose stored and incoming IDs differ is an edit. Appends, completed tool
+  results, and extended text keep message IDs and pins. Edits, regenerations,
+  and shorter chats replace the chat and keep the previous version in Trash under
   full, transcripts, and usage storage
   (`TestSyncChatGPTAppendFreshnessAndBranchChanges`,
   `TestSyncChatGPTReplacesShorterBranchAndPreservesLostPins`,
@@ -5539,7 +5574,7 @@ schemas keep their existing ordering behavior.
   2026-11-17, a usage-only chat whose stored rows still match as a prefix but
   that has fewer messages also keeps a Trash copy
   (`TestSyncChatGPTUsageArchiveShorterCompatiblePrefixKeepsTrashedCopy`).
-  Stored models stay when a later reply makes the parser infer another model
+  Stored models stay when the same reply arrives with another model or none
   (`TestSyncChatGPTArchiveUpdatesAppendedTurns`,
   `TestSyncChatGPTUpdatesRetainedModelAndCachesFreshness`,
   `TestSyncChatGPTUsageArchiveFillsModelWithUnchangedTimestamp`).

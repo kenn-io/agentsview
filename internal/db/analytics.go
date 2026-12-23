@@ -1,10 +1,12 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -3033,7 +3035,7 @@ func analyticsToolsQuery(
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), COUNT(*)`
+			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id")
 	if includeMessageMeta {
 		query += `, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	}
@@ -3446,6 +3448,14 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
+// Preserve the parser's byte total, which may exclude display markup.
+// Correct separate reasoning only when its bytes contributed to that total.
+const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - (octet_length(content) - length(content)) -
+	CASE WHEN content_length = octet_length(content) + octet_length(thinking_text)
+		THEN octet_length(thinking_text) - length(thinking_text) ELSE 0 END
+	ELSE content_length END`
+
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
 func (db *DB) queryVelocityMsgs(
@@ -3463,9 +3473,10 @@ func (db *DB) queryVelocityMsgs(
 	// crashing the analytics endpoint. This matches the NULL-safe
 	// PostgreSQL and ClickHouse velocity twins.
 	query := `SELECT session_id, ordinal, role,
-		COALESCE(timestamp, ''), content_length
-		FROM messages
+		COALESCE(timestamp, ''), ` + VelocityCharsSQL + `
+		FROM messages INDEXED BY idx_messages_velocity
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -3516,7 +3527,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeVelocity)
 	if err != nil {
 		return nil, err
 	}
@@ -4281,8 +4292,9 @@ func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsA
 
 // GetAnalyticsSignalSessions returns concrete examples for a
 // signal within the current analytics filter. Candidates are ranked by the
-// session-level signal counts (see GetAnalyticsSignals); under a model filter
-// the drill-down evidence is model-scoped while the ranking stays session-level.
+// session-level signal counts (see GetAnalyticsSignals). Under a model filter,
+// tool examples still show the causing call from any model; other evidence is
+// limited to the filtered model.
 func (db *DB) GetAnalyticsSignalSessions(
 	ctx context.Context,
 	f AnalyticsFilter,
@@ -4319,7 +4331,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 		}
 	}
 	candidates := SignalCandidates(rows, signal, limit)
-	messages, err := db.signalMessages(ctx, candidates, f)
+	messages, err := LoadSignalMessages(ctx, candidates, f, signal, db.signalMessages, db.GetAllMessages)
 	if err != nil {
 		return SignalSessionsResponse{}, err
 	}
@@ -5827,7 +5839,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			sessionIDs = append(sessionIDs, session.ID)
 		}
 		if needsGoSort {
-			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeDuration)
 			if err != nil {
 				return TopSessionsResponse{}, err
 			}
@@ -5874,4 +5886,97 @@ func rankTopSessions(sessions []TopSession, needsGoSort bool) []TopSession {
 		sessions[i].ActiveDurationMin = Round1(sessions[i].ActiveDurationMin)
 	}
 	return sessions
+}
+
+// LoadSignalMessages loads complete tool results only for the selected tool examples.
+func LoadSignalMessages(
+	ctx context.Context, rows []SignalRow, f AnalyticsFilter, signal string,
+	load func(context.Context, []SignalRow, AnalyticsFilter) (map[string][]SignalMessage, error),
+	all func(context.Context, string) ([]Message, error),
+) (map[string][]SignalMessage, error) {
+	switch signal {
+	case "tool_failure_signals", "tool_retries", "edit_churn", "runaway_tool_loop_count":
+	default:
+		return load(ctx, rows, f)
+	}
+	var legacy []SignalRow
+	out := make(map[string][]SignalMessage, len(rows))
+	for _, row := range rows {
+		msgs, err := all(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		call, ok := toolSignalCall(signal, ExtractToolCallRows(msgs))
+		if !ok {
+			legacy = append(legacy, row)
+			continue
+		}
+		stored := ToolCall{Category: call.Category, ToolName: call.ToolName, InputJSON: call.InputJSON}
+		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			// The message has one header per file the patch changed.
+			stored.Rendering = "[Edit: " + call.FilePath + "]"
+		}
+		for _, m := range msgs {
+			if m.Ordinal != call.MessageOrdinal {
+				continue
+			}
+			full, _ := toolUseRenderingToReplace(m.Content, stored)
+			out[row.ID] = []SignalMessage{{
+				SessionID: row.ID, Ordinal: m.Ordinal, Content: cmp.Or(full, m.Content),
+				IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
+			}}
+			break
+		}
+	}
+	if len(legacy) > 0 {
+		messages, err := load(ctx, legacy, f)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, messages)
+	}
+	return out, nil
+}
+
+func toolSignalCall(signal string, calls []signals.ToolCallRow) (signals.ToolCallRow, bool) {
+	at := func(pos signals.CallPos) (signals.ToolCallRow, bool) {
+		for _, c := range calls {
+			if c.MessageOrdinal == pos.MessageOrdinal && c.CallIndex == pos.CallIndex {
+				return c, true
+			}
+		}
+		return signals.ToolCallRow{}, false
+	}
+	switch signal {
+	case "tool_failure_signals":
+		for _, c := range signals.ProviderCalls(calls) {
+			if signals.IsFailure(c) {
+				return c, true
+			}
+		}
+	case "tool_retries":
+		if runs := signals.RetryRuns(calls); len(runs) > 0 {
+			return at(runs[0].Last)
+		}
+	case "edit_churn":
+		if files := signals.EditChurnFiles(calls); len(files) > 0 {
+			return at(files[0].Last)
+		}
+	case "runaway_tool_loop_count":
+		calls = signals.ProviderCalls(calls)
+		_, last, _, ok := signals.RunawayToolLoopSpan(calls)
+		if !ok {
+			return signals.ToolCallRow{}, false
+		}
+		// A qualifying run can end with a successful recovery.
+		for _, c := range slices.Backward(calls) {
+			if c.MessageOrdinal > last.MessageOrdinal || (c.MessageOrdinal == last.MessageOrdinal && c.CallIndex > last.CallIndex) {
+				continue
+			}
+			if signals.IsFailure(c) {
+				return c, true
+			}
+		}
+	}
+	return signals.ToolCallRow{}, false
 }

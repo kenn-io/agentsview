@@ -15,6 +15,10 @@ func (s *Analytics) ResolveMessageScope(
 	f db.AnalyticsFilter,
 	includeContent bool,
 ) (db.MessageScope, error) {
+	return s.readMessageScope(ctx, sessionIDs, f, includeContent, "content_length")
+}
+
+func (s *Analytics) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (db.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
@@ -33,7 +37,7 @@ func (s *Analytics) ResolveMessageScope(
 
 	if err := s.backend.VisitSessionIDSets(ctx, unique, func(ctx context.Context, ph string, args []any) error {
 		reducer := db.NewScopeReducer(flt, emit)
-		query := analyticsCandidateMessagesSQL(ph, includeContent)
+		query := analyticsCandidateMessagesSQL(ph, includeContent, lengthExpr)
 		rows, err := s.backend.QueryContext(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("querying %s analytics candidate messages: %w", s.name, err)

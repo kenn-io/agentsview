@@ -1347,10 +1347,13 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 			mustExec(t, db, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
 			require.NoError(t, db.Close())
 
-			shmPath, convDir := dbPath+"-shm", filepath.Dir(dbPath)
-			require.NoError(t, os.Mkdir(shmPath, 0o555))
-			require.NoError(t, os.Chmod(convDir, 0o555))
-			t.Cleanup(func() { _ = os.Chmod(convDir, 0o755); _ = os.RemoveAll(shmPath) })
+			blockSQLiteSharedMemory(t, dbPath)
+			store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
+				id: {WorkspaceURIs: `["file:///tmp/ws-proj"]`},
+			})
+			app, err := sql.Open("sqlite3", store)
+			require.NoError(t, err)
+			mustExec(t, app, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
 
 			provider, _ := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
@@ -1361,6 +1364,17 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 			require.Len(t, outcome.Results, 1)
 			assert.Equal(t, DataVersionCurrent, outcome.Results[0].DataVersion)
 			assert.NotEmpty(t, outcome.Results[0].Result.Messages)
+
+			// A fingerprint that changed when the app exits would reparse
+			// every session under the root.
+			running, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			require.NoError(t, app.Close())
+			blockSQLiteSharedMemory(t, store)
+			InvalidateAntigravitySummaries(root)
+			exited, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			assert.Equal(t, running, exited)
 		})
 	}
 }

@@ -185,6 +185,16 @@ func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
 	}
 }
 
+func BenchmarkSearchContentRegexSharedPrefix(b *testing.B) {
+	d := seedSubstringSearchBenchmark(b)
+	f := ContentSearchFilter{Pattern: `deploy-window|dehandler`, Mode: "regex", Limit: 50}
+	for b.Loop() {
+		page, err := d.SearchContent(b.Context(), f)
+		require.NoError(b, err)
+		require.Len(b, page.Matches, 20)
+	}
+}
+
 func BenchmarkSearchContentRegexAlternatives(b *testing.B) {
 	d := seedSubstringSearchBenchmark(b)
 	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE messages SET content = 'settings ' || content WHERE ordinal = 9 AND CAST(substr(session_id, 8) AS INTEGER) % 100 = 0`)

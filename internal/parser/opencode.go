@@ -1887,6 +1887,8 @@ type openCodeToolData struct {
 // openCodeToolState holds the nested state of a tool call.
 type openCodeToolState struct {
 	Input    jsontext.Value `json:"input"`
+	Output   jsontext.Value `json:"output"`
+	Error    jsontext.Value `json:"error"`
 	Metadata jsontext.Value `json:"metadata"`
 	Status   string         `json:"status"`
 	Time     struct {
@@ -1964,16 +1966,30 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	}
 
 	terminal := stateValid && (state.Status == "completed" || state.Status == "error")
+	content := gjson.ParseBytes(state.Output).Str
+	errorText := gjson.ParseBytes(state.Error).Str
+	if errorText != "" {
+		content = errorText
+	}
+	status := "completed"
+	if state.Status == "error" || isFailure {
+		status = "errored"
+	}
 	started := state.Time.Start > 0
 	ordered := state.Time.End >= state.Time.Start
 	interrupted := metadataValid && metadata.Interrupted
+	if state.Status == "error" && gjson.ParseBytes(state.Output).Str == "" {
+		// A failed or interrupted call keeps what it streamed in its metadata.
+		if output := gjson.GetBytes(state.Metadata, "output").Str; output != "" {
+			content = output
+			if errorText != "" {
+				content += "\n" + errorText
+			}
+		}
+	}
 	syntheticInterrupted := state.Status == "error" && interrupted && state.Time.Start == state.Time.End
 	// Interrupted calls can carry equal synthetic bounds without running.
 	if terminal && started && ordered && !syntheticInterrupted {
-		status := "completed"
-		if state.Status == "error" || isFailure {
-			status = "errored"
-		}
 		tc.ResultEvents = append(tc.ResultEvents,
 			ParsedToolResultEvent{
 				ToolUseID: d.CallID,
@@ -1985,13 +2001,15 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 				ToolUseID: d.CallID,
 				Source:    "tool_execution",
 				Status:    status,
+				Content:   content,
 				Timestamp: millisToTime(state.Time.End),
 			},
 		)
-	} else if isFailure {
+	} else if isFailure || (terminal && content != "") {
 		tc.ResultEvents = append(tc.ResultEvents, ParsedToolResultEvent{
 			ToolUseID: d.CallID,
-			Status:    "errored",
+			Status:    status,
+			Content:   content,
 		})
 	}
 
