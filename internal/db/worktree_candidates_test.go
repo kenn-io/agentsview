@@ -13,6 +13,7 @@ import (
 )
 
 func TestListArchiveWorktreeCandidatesFallsBackAndBoundsExamples(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const raw = "branch-label"
@@ -91,6 +92,7 @@ func TestBuildWorktreeCandidatesDoesNotSuggestFilesystemRoots(t *testing.T) {
 }
 
 func TestBuildWorktreeCandidatesCollapsesObservedPaths(t *testing.T) {
+	t.Parallel()
 	fixtures := []struct{ id, cwd string }{
 		{"claude-a", "/srv/repo/.claude/worktrees/run-a/src"},
 		{"claude-b", "/srv/repo/.claude/worktrees/run-b"},
@@ -132,6 +134,7 @@ func TestBuildWorktreeCandidatesCollapsesObservedPaths(t *testing.T) {
 }
 
 func TestListArchiveWorktreeCandidatesSelectsByProjectIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const (
@@ -231,6 +234,7 @@ func TestListArchiveWorktreeCandidatesExcludesDifferentProjectKeys(
 }
 
 func TestListArchiveWorktreeCandidatesIgnoresDateRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const raw = "date-spread-project"
@@ -262,6 +266,7 @@ func TestListArchiveWorktreeCandidatesIgnoresDateRange(t *testing.T) {
 }
 
 func TestListArchiveWorktreeCandidatesKeyMismatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const raw = "mismatch-project"
@@ -286,6 +291,7 @@ func TestListArchiveWorktreeCandidatesKeyMismatch(t *testing.T) {
 }
 
 func TestListArchiveWorktreeCandidatesManyDistinctProjectLabels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const raw = "clicked-project"
@@ -319,6 +325,7 @@ func TestListArchiveWorktreeCandidatesManyDistinctProjectLabels(t *testing.T) {
 }
 
 func TestListArchiveWorktreeCandidatesManyCollidingRawLabels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const clickedRaw = "/bulk/clicked-project"
@@ -416,6 +423,7 @@ func setCandidateSnapshot(
 }
 
 func TestWorktreeCandidatesReloadPreservesSelection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedCandidateSession(t, d, "moving", "alpha", "host.example", "/repo/alpha", "2025-06-02T10:00:00Z")
 	seedCandidateSession(t, d, "retimed", "alpha", "host.example", "/repo/alpha", "2025-06-02T10:00:00Z")

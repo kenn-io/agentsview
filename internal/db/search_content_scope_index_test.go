@@ -11,6 +11,7 @@ import (
 )
 
 func TestPromptImageSearchBatchUsesOccurrenceIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	query := promptImageSearchBranch(ContentSearchFilter{}, "session_id IN (SELECT value FROM json_each(?))", "c.text LIKE ?", false)
 	plan := strings.Join(explainQueryPlan(t, d, query, "%word%", `["one","two"]`), "\n")
@@ -138,6 +139,7 @@ func listScopeIDs(t *testing.T, d *DB, f ContentSearchFilter) []string {
 }
 
 func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -163,6 +165,7 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 }
 
 func TestOpenWidensSearchRecencyIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -180,6 +183,7 @@ func TestOpenWidensSearchRecencyIndex(t *testing.T) {
 }
 
 func TestReadOnlyContentSearchAcceptsNarrowRecencyIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)

@@ -3,6 +3,7 @@ package rawcapture
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -123,7 +124,7 @@ func openSQLiteSnapshotSource(
 	connection, err := database.Conn(ctx)
 	if err != nil {
 		return nil, errors.Join(
-			fmt.Errorf("rawcapture: connect SQLite source: %w", err),
+			fmt.Errorf("rawcapture: connect SQLite source: %w", sqliteSchemaError(pathPin, err)),
 			database.Close(), pathPin.Close(),
 		)
 	}
@@ -149,9 +150,21 @@ func openSQLiteSnapshotSource(
 	}
 	var tables int
 	if err := source.transaction.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema`).Scan(&tables); err != nil {
-		return nil, errors.Join(err, source.Close())
+		return nil, errors.Join(sqliteSchemaError(pathPin, err), source.Close())
 	}
 	return source, nil
+}
+
+// Drivers may load the schema on connect or on the first schema query.
+// SQLite gives unsupported formats the generic SQLITE_ERROR code.
+var errUnsupportedSQLiteSchema = errors.New("rawcapture: unsupported SQLite schema format")
+
+func sqliteSchemaError(file *os.File, err error) error {
+	var header [48]byte
+	if _, readErr := file.ReadAt(header[:], 0); readErr == nil && string(header[:16]) == "SQLite format 3\x00" && binary.BigEndian.Uint32(header[44:]) > 4 {
+		return errors.Join(errUnsupportedSQLiteSchema, err)
+	}
+	return err
 }
 
 func (s *sqliteSnapshotSource) verifyCurrent() error {
@@ -360,4 +373,18 @@ func standaloneSQLiteSnapshot(ctx context.Context, destination string) error {
 	}
 	_, err = standalone.ExecContext(ctx, "PRAGMA journal_mode=DELETE")
 	return errors.Join(err, standalone.Close())
+}
+
+// Online backup copies even malformed pages. Walk the parser's query
+// in the same read transaction so SQLite decodes each step payload.
+func readAntigravitySteps(ctx context.Context, source *sql.Conn) error {
+	rows, err := source.QueryContext(ctx, `SELECT idx, step_type, step_payload FROM steps ORDER BY idx`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		// Next reads all three columns; no need to retain them.
+	}
+	return rows.Err()
 }

@@ -335,6 +335,7 @@ func TestClaudeAISyncRelay(t *testing.T) {
 }
 
 func TestHandleImportClaudeAI(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 
 	conversations := `[
@@ -394,6 +395,7 @@ func TestHandleImportClaudeAI(t *testing.T) {
 }
 
 func TestImportStopsIndexingOnDaemonShutdown(t *testing.T) {
+	t.Parallel()
 	daemonCtx, shutdown := context.WithCancel(t.Context())
 	defer shutdown()
 	srv := testServer(t, 5*time.Second, WithBaseContext(daemonCtx))
@@ -456,6 +458,7 @@ func TestHandleImportRejectsWriterClosedBeforeStream(t *testing.T) {
 }
 
 func TestHandleImportChatGPT_RequiresZip(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 
 	var body bytes.Buffer
@@ -493,6 +496,7 @@ const claudeAIUploadConv = `{
     }`
 
 func TestHandleImportClaudeAI_SSE(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 
 	conversations := "[" + claudeAIUploadConv + "]"
@@ -538,6 +542,7 @@ func TestHandleImportClaudeAI_SSE(t *testing.T) {
 }
 
 func TestHandleImportClaudeAI_NoFile(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 
 	var body bytes.Buffer
@@ -649,6 +654,7 @@ func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 }
 
 func TestHandleImportClaudeAIStreamsRefusalsOnlyWhenDone(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	message := func(id, text, sender, at string) string {
 		return `{"uuid":"` + id + `","text":"` + text + `","sender":"` + sender + `",` +

@@ -17,6 +17,7 @@ import (
 )
 
 func TestCodexCapturedForkReplayTotals(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("AGENTSVIEW_CODEX_REPLAY_ROOT")
 	if root == "" {
 		t.Skip("set AGENTSVIEW_CODEX_REPLAY_ROOT to run captured fork replay")
@@ -110,6 +111,7 @@ func capturedCodexForkChildren(t *testing.T, files []string) []string {
 }
 
 func TestCodexCapturedForkLineReplayTotals(t *testing.T) {
+	t.Parallel()
 	sourceRoot := os.Getenv("AGENTSVIEW_CODEX_REPLAY_ROOT")
 	if sourceRoot == "" {
 		t.Skip("set AGENTSVIEW_CODEX_REPLAY_ROOT to run captured fork replay")

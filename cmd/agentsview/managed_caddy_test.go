@@ -20,6 +20,7 @@ import (
 )
 
 func TestBrowserURLUsesPublicURL(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{
 		Host:      "127.0.0.1",
 		Port:      8080,
@@ -29,6 +30,7 @@ func TestBrowserURLUsesPublicURL(t *testing.T) {
 }
 
 func TestBrowserURLWithPlatformUsesWSLEth0ForBindAll(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
 	got := browserURLWithPlatform(
@@ -44,6 +46,7 @@ func TestBrowserURLWithPlatformUsesWSLEth0ForBindAll(t *testing.T) {
 }
 
 func TestBrowserURLWithPlatformKeepsLoopbackOutsideWSL(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
 	got := browserURLWithPlatform(
@@ -59,6 +62,7 @@ func TestBrowserURLWithPlatformKeepsLoopbackOutsideWSL(t *testing.T) {
 }
 
 func TestBrowserURLWithPlatformKeepsLoopbackWhenWSLEth0Missing(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
 	got := browserURLWithPlatform(
@@ -71,6 +75,7 @@ func TestBrowserURLWithPlatformKeepsLoopbackWhenWSLEth0Missing(t *testing.T) {
 }
 
 func TestValidateServeConfigManagedCaddyAllowsHTTPS(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "viewer.crt")
 	keyPath := filepath.Join(dir, "viewer.key")
@@ -197,6 +202,7 @@ func TestValidateServeConfigManagedCaddyRejectsHTTPWithTLS(t *testing.T) {
 }
 
 func TestBuildManagedCaddyfileIncludesAllowlistAndTLS(t *testing.T) {
+	t.Parallel()
 	got := buildManagedCaddyfile(
 		"https://viewer.example.test:8443",
 		"0.0.0.0",
@@ -222,6 +228,7 @@ func TestBuildManagedCaddyfileIncludesAllowlistAndTLS(t *testing.T) {
 }
 
 func TestManagedCaddyConfigPathNamespacesMode(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 
 	gotServe := managedCaddyConfigPath(dataDir, "serve")
@@ -240,6 +247,7 @@ func TestManagedCaddyConfigPathNamespacesMode(t *testing.T) {
 }
 
 func TestPrepareManagedCaddyConfigForPGServeUsesNamespacedPathAndBackend(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	cfg := config.Config{
 		DataDir:   dataDir,
@@ -266,6 +274,7 @@ func TestPrepareManagedCaddyConfigForPGServeUsesNamespacedPathAndBackend(t *test
 }
 
 func TestRewriteConfiguredPublicURLPort_RewritesMatchingExplicitPort(t *testing.T) {
+	t.Parallel()
 	updatedURL, updatedOrigins, changed, err := rewriteConfiguredPublicURLPort(
 		"http://viewer.example.test:8004",
 		[]string{"http://viewer.example.test:8004"},
@@ -280,6 +289,7 @@ func TestRewriteConfiguredPublicURLPort_RewritesMatchingExplicitPort(t *testing.
 }
 
 func TestRewriteConfiguredPublicURLPort_PreservesExternalProxyPort(t *testing.T) {
+	t.Parallel()
 	updatedURL, updatedOrigins, changed, err := rewriteConfiguredPublicURLPort(
 		"https://viewer.example.test",
 		[]string{"https://viewer.example.test"},
@@ -294,6 +304,7 @@ func TestRewriteConfiguredPublicURLPort_PreservesExternalProxyPort(t *testing.T)
 }
 
 func TestReadinessProbeHost(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"":          "127.0.0.1",
 		"0.0.0.0":   "127.0.0.1",
@@ -322,6 +333,7 @@ func TestWaitForLocalPortReturnsEarlyOnErrorChannel(t *testing.T) {
 }
 
 func TestWaitForLocalPortHonorsContextCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	err := waitForLocalPort(
@@ -335,6 +347,7 @@ func TestWaitForLocalPortHonorsContextCancellation(t *testing.T) {
 }
 
 func TestWaitForLocalPortPrefersContextCancellationOverError(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	errCh := make(chan error, 1)
@@ -357,6 +370,7 @@ func (g *countingCaddyGuard) Close() error {
 }
 
 func TestManagedCaddyStopClosesGuard(t *testing.T) {
+	t.Parallel()
 	guard := &countingCaddyGuard{}
 	called := 0
 	m := &managedCaddy{
@@ -369,6 +383,7 @@ func TestManagedCaddyStopClosesGuard(t *testing.T) {
 }
 
 func TestManagedCaddyStopNilSafe(t *testing.T) {
+	t.Parallel()
 	var m *managedCaddy
 	assert.NotPanics(t, func() { m.Stop() })
 	assert.NotPanics(t, func() { (&managedCaddy{}).Stop() })

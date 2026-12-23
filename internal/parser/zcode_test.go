@@ -169,6 +169,7 @@ func (f *zcodeTestFixture) insertPartAt(
 }
 
 func TestZCodeParsesReportedIntegerTimestamps(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -205,6 +206,7 @@ func TestZCodeParsesReportedIntegerTimestamps(t *testing.T) {
 }
 
 func TestZCodeProviderFindsRawDatabaseInDirectRoot(t *testing.T) {
+	t.Parallel()
 	// A materialized raw snapshot places db.sqlite directly inside the given
 	// root, so stable-snapshot root normalization must accept that layout
 	// instead of always appending a "db" child.
@@ -228,6 +230,7 @@ func TestZCodeProviderFindsRawDatabaseInDirectRoot(t *testing.T) {
 }
 
 func TestZCodeDiscoveryPreservesSessionsWhenUsageTableCorrupt(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(t, "readable", "/work/app", "Readable session",
 		1700000000, 1700000001, "", "")
@@ -261,6 +264,7 @@ func TestZCodeDiscoveryPreservesSessionsWhenUsageTableCorrupt(t *testing.T) {
 }
 
 func TestZCodeConfiguredRootKeepsEstablishedDBLayoutPrecedence(t *testing.T) {
+	t.Parallel()
 	// A configured root that carries both a stray top-level db.sqlite and the
 	// established db/db.sqlite layout must keep resolving to db/db.sqlite:
 	// direct-root acceptance exists only for hosted stable snapshots.
@@ -298,6 +302,7 @@ func TestZCodeConfiguredRootKeepsEstablishedDBLayoutPrecedence(t *testing.T) {
 }
 
 func TestZCodeConfiguredRootWithoutDBDirKeepsAppendingDB(t *testing.T) {
+	t.Parallel()
 	// Without the stable-snapshot flag a root that only carries a stray
 	// top-level database keeps the historical mapping onto root/db, so local
 	// discovery behavior is unchanged by the hosted direct-root support.
@@ -531,6 +536,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 }
 
 func TestZCodeUsageEventMapping(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -592,6 +598,7 @@ func TestZCodeUsageEventMapping(t *testing.T) {
 }
 
 func TestZCodeIngestsTranscriptMessages(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -660,6 +667,7 @@ func TestZCodeIngestsTranscriptMessages(t *testing.T) {
 }
 
 func TestZCodeToolCallsAndResults(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -723,6 +731,7 @@ func TestZCodeToolCallsAndResults(t *testing.T) {
 }
 
 func TestZCodeOpenCodeStyleReasoningAndToolParts(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -805,6 +814,7 @@ func TestZCodeOpenCodeStyleReasoningAndToolParts(t *testing.T) {
 }
 
 func TestZCodeOpenCodeStyleFailedToolPart(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -848,6 +858,7 @@ func TestZCodeOpenCodeStyleFailedToolPart(t *testing.T) {
 }
 
 func TestZCodeFingerprintTracksUsageMtime(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -892,6 +903,7 @@ func TestZCodeFingerprintTracksUsageMtime(t *testing.T) {
 }
 
 func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -935,6 +947,7 @@ func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
 }
 
 func TestZCodeFingerprintIgnoresShmIndexMtime(t *testing.T) {
+	t.Parallel()
 	// Readers rewrite the -shm index, this provider's own connection
 	// included, so its mtime must not move the fingerprint or every scan
 	// would report the whole container as changed.
@@ -971,6 +984,7 @@ func TestZCodeFingerprintIgnoresShmIndexMtime(t *testing.T) {
 }
 
 func TestZCodeFallsBackToDBMtimeWhenTimestampsAreMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -1005,6 +1019,7 @@ func TestZCodeFallsBackToDBMtimeWhenTimestampsAreMissing(t *testing.T) {
 }
 
 func TestZCodeParsesSessionWhenUsageTableIsMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	_, err := fixture.database.ExecContext(t.Context(), `DROP TABLE model_usage`)
 	require.NoError(t, err)
@@ -1045,6 +1060,7 @@ func TestZCodeParsesSessionWhenUsageTableIsMissing(t *testing.T) {
 }
 
 func TestZCodeMissingTranscriptTables(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	_, err := fixture.database.ExecContext(t.Context(), `DROP TABLE part`)
 	require.NoError(t, err)
@@ -1086,6 +1102,7 @@ func TestZCodeMissingTranscriptTables(t *testing.T) {
 }
 
 func TestZCodeProviderRootWithoutDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cliRoot := filepath.Join(root, ".zcode", "cli")
 	require.NoError(t, os.MkdirAll(cliRoot, 0o755))
@@ -1109,6 +1126,7 @@ func nullableZCodeString(v string) any {
 }
 
 func TestZCodeSystemMessagesAreMarkedSystem(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -1144,6 +1162,7 @@ func TestZCodeSystemMessagesAreMarkedSystem(t *testing.T) {
 }
 
 func TestZCodeToolResultImageBlockNormalized(t *testing.T) {
+	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,

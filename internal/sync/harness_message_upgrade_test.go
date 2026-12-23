@@ -122,7 +122,7 @@ func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 			require.Equal(t, len(files), stats.Synced)
-			messages := reparseStaleSession(t, archivePath, cfg, filepath.Join(project, "fork.jsonl"), string(tc.agent)+":fork", 243)
+			messages := reparseStaleSession(t, archivePath, cfg, filepath.Join(project, "fork.jsonl"), string(tc.agent)+":fork", 251)
 			require.Len(t, messages, 2)
 			assert.Equal(t, parser.SourceTypeInherited, messages[0].SourceType)
 			assert.NotEqual(t, parser.SourceTypeInherited, messages[1].SourceType)

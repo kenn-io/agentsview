@@ -80,6 +80,7 @@ func writeChromeReply(t *testing.T, conn net.Conn, id string, status int, body s
 }
 
 func TestChromeHostSyncPrivateReplies(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	_, conn := testChromeConnection(t, srv)
 	response := httptest.NewRecorder()
@@ -133,6 +134,7 @@ func TestChromeHostSyncPrivateReplies(t *testing.T) {
 }
 
 func TestChromeHostAbsent(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	response := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/sync?browser=chrome", nil)
@@ -158,6 +160,7 @@ func TestBrowserSyncRejectsUnknownPlatform(t *testing.T) {
 
 // Only Claude.ai has a client relay; other platforms sync through Chrome.
 func TestBrowserSyncRequiresChromeWithoutRelay(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	response := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/chatgpt/sync", nil)
@@ -168,6 +171,7 @@ func TestBrowserSyncRequiresChromeWithoutRelay(t *testing.T) {
 }
 
 func TestClaudeAISyncRefusesInvalidOrganizations(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	srv.cfg.ClaudeAI = config.ClaudeAIConfig{Err: &config.ClaudeAIConfigError{Path: "config.toml", Key: "organizations", Reason: "expected an array of organization UUIDs"}}
 	response := httptest.NewRecorder()
@@ -399,6 +403,7 @@ func TestChromeHostDisconnect(t *testing.T) {
 }
 
 func TestChromeHostFrameReply(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	_, conn := testChromeConnection(t, srv)
 	finished := make(chan importer.BrowserResponse, 1)
@@ -419,6 +424,7 @@ func TestChromeHostFrameReply(t *testing.T) {
 }
 
 func TestChromeHostKeepsLiveConnection(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	socket, conn := testChromeConnection(t, srv)
 	for attempt := range 2 {
@@ -501,6 +507,7 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 // Concurrent calls to ServeChromeHost all return nil, and the endpoint keeps
 // accepting connections afterward.
 func TestChromeHostServeConcurrent(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
 	require.NoError(t, err)
@@ -527,6 +534,7 @@ func TestChromeHostServeConcurrent(t *testing.T) {
 // A second Set up Chrome click returns nil and leaves the connected extension
 // alone: the first endpoint keeps its socket and connection.
 func TestChromeHostServeTwice(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	socket, conn := testChromeConnection(t, srv)
 	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))

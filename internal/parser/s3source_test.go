@@ -10,6 +10,7 @@ import (
 )
 
 func TestParseS3URI(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		uri, bucket, key string
 	}{
@@ -26,6 +27,7 @@ func TestParseS3URI(t *testing.T) {
 }
 
 func TestS3MachineFromRoot(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		root, provider, want string
 	}{
@@ -131,6 +133,7 @@ func TestS3PrefixScanGeneralizesByScanner(t *testing.T) {
 }
 
 func TestS3SourceRefFromDiscoveredFile(t *testing.T) {
+	t.Parallel()
 	uri := "s3://bucket/laptop/raw/codex/sessions/2026/06/abc.jsonl"
 	file := DiscoveredFile{
 		Path:              uri,

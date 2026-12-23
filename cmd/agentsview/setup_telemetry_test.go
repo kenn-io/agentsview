@@ -95,6 +95,7 @@ func TestSetupTelemetryWakeSourcesAndRetry(t *testing.T) {
 }
 
 func TestSetupTelemetryResumesBroadcastWakesAfterCleanRetry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := dbtest.OpenTestDB(t)
 		dbtest.SeedSession(t, database, "session-one", "project-a")

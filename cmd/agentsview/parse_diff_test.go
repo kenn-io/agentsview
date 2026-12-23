@@ -277,6 +277,7 @@ func TestParseDiffAgentTypes(t *testing.T) {
 }
 
 func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.T) {
+	t.Parallel()
 	supported := parseDiffSupportedAgents()
 	modes := parser.ProviderMigrationModes()
 	// Build the expected set from the registry so the contract covers every
@@ -483,6 +484,7 @@ func skewSession(
 }
 
 func TestRenderParseDiffReport_ChangedSessions(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		GeneratedAt:   "2026-06-12T00:00:00Z",
 		DataVersion:   42,
@@ -546,6 +548,7 @@ func TestRenderParseDiffReport_ChangedSessions(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		FieldCounts: map[string]int{
 			"alpha_field": 2,
@@ -742,6 +745,7 @@ func TestRenderParseDiffReport_ResyncNote(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_EmptyReport(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		DataVersion: 7,
 		FieldCounts: map[string]int{},
@@ -763,6 +767,7 @@ func TestRenderParseDiffReport_EmptyReport(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_NonZeroTotalsOnly(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		FilesLimited: true,
 		Totals: sync.ParseDiffTotals{
@@ -794,6 +799,7 @@ func TestRenderParseDiffReport_NonZeroTotalsOnly(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_ParseErrorsListed(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		DataVersion: 39,
 		Totals:      sync.ParseDiffTotals{ParseErrors: 2},
@@ -835,6 +841,7 @@ func TestRenderParseDiffReport_ParseErrorsListed(t *testing.T) {
 // writes, OSC 8 phishing hyperlinks, or cursor movement on a plain
 // `parse-diff --verbose` run.
 func TestRenderParseDiffReport_SanitizesControlSequences(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		DataVersion: 42,
 		Totals: sync.ParseDiffTotals{
@@ -889,6 +896,7 @@ func TestRenderParseDiffReport_SanitizesControlSequences(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_VacuousResyncWarning(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		DataVersion: 40,
 		Totals: sync.ParseDiffTotals{
@@ -913,6 +921,7 @@ func TestRenderParseDiffReport_VacuousResyncWarning(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_PendingResyncVerbose(t *testing.T) {
+	t.Parallel()
 	r := &sync.ParseDiffReport{
 		DataVersion: 40,
 		Totals:      sync.ParseDiffTotals{Examined: 1, PendingResync: 1},

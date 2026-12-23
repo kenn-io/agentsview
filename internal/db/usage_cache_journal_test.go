@@ -26,6 +26,7 @@ import (
 )
 
 func TestUsageJournaledWindowDiscoverySeeksDates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
@@ -335,6 +336,7 @@ func TestUsageJournaledTrustBoundaries(t *testing.T) {
 }
 
 func TestUsageJournaledLostAndDeleted(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "live")
 	seedJournaledUsage(t, database, "deleted")
@@ -351,6 +353,7 @@ func TestUsageJournaledLostAndDeleted(t *testing.T) {
 }
 
 func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "a")
 	seedJournaledUsage(t, database, "b")
@@ -393,6 +396,7 @@ func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
 }
 
 func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T)
@@ -585,6 +589,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 }
 
 func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range usageCacheBackfillBatchSize + 1 {
 		seedJournaledUsage(t, database, fmt.Sprintf("session-%03d", i))
@@ -652,6 +657,7 @@ func holdUsageCacheWriter(t *testing.T, cache *usageCache) {
 }
 
 func TestUsageJournaledEmptyNewTimezoneWhileCacheWriterBusy(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
@@ -663,6 +669,7 @@ func TestUsageJournaledEmptyNewTimezoneWhileCacheWriterBusy(t *testing.T) {
 }
 
 func TestUsageJournaledClaimFailureWhileCacheWriterBusy(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	seedJournaledUsage(t, database, "unchanged")
@@ -709,6 +716,7 @@ func TestUsageJournaledRefreshDiagnostics(t *testing.T) {
 }
 
 func TestUsageJournaledPartialRefresh(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range 260 {
 		seedJournaledUsage(t, database, fmt.Sprintf("session-%03d", i))
@@ -823,6 +831,7 @@ func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
 }
 
 func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -936,6 +945,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 }
 
 func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -1122,6 +1132,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 }
 
 func TestUsageJournaledConcurrentWriter(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}
@@ -1169,6 +1180,7 @@ func TestUsageJournaledConcurrentWriter(t *testing.T) {
 }
 
 func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	for i := range 29 {
@@ -1234,6 +1246,7 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 }
 
 func TestUsageJournaledUntrustedReadsSharePass(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -1315,6 +1328,7 @@ func TestUsageJournaledDefaultZoneRewarmOutsideRetained(t *testing.T) {
 }
 
 func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
+	setUsageLocalLocation(t, time.UTC)
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	zones := []string{"Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "Europe/London", "Europe/Paris", "Asia/Tokyo", "Australia/Sydney"}
@@ -1340,6 +1354,7 @@ func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
 }
 
 func TestUsageJournaledWarmSevenDaysReuseInstalledTotals(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-05", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}

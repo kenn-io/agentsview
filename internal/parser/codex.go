@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -576,7 +577,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	payload gjson.Result, ts time.Time,
 ) {
 	switch payload.Get("type").Str {
-	case "function_call", "custom_tool_call":
+	case "function_call", "custom_tool_call", "web_search_call", "local_shell_call", "tool_search_call":
 		b.handleFunctionCall(ctx, payload, ts)
 		return
 	case "function_call_output", "custom_tool_call_output":
@@ -635,16 +636,27 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		Model:         b.model,
 	}
 	images.appendTo(&msg)
+	var shellRecord string
 	if msgRole == RoleUser {
-		if b.observeUserPrompt(msg.Content) {
-			// Codex can re-emit the initial prompt verbatim after a
-			// turn_aborted continuation signal. Drop only that positively
-			// identified replay; otherwise an identical second prompt is
-			// real transcript content. The digest covers the full content,
-			// not the truncated first-message preview.
-			return
+		_, msg.IsSystem = wrappedText(content, "user_action")
+		if command, ok := CodexShellPrompt(content); ok {
+			shellRecord = content
+			content = command
+			msg.Content = content
+			msg.ContentLength = len(msg.Content)
+			msg.DialogueText = new(msg.Content)
 		}
-		b.observeFirstMessage(content)
+		if !msg.IsSystem {
+			if b.observeUserPrompt(msg.Content) {
+				// Codex can re-emit the initial prompt verbatim after a
+				// turn_aborted continuation signal. Drop only that positively
+				// identified replay; otherwise an identical second prompt is
+				// real transcript content. The digest covers the full content,
+				// not the truncated first-message preview.
+				return
+			}
+			b.observeFirstMessage(content)
+		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
 		b.committedUsageBlockedByUser = true
@@ -658,6 +670,11 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+	if shellRecord != "" {
+		output := attachedText(msg, shellRecord)
+		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
+		b.sink.AppendMessage(output)
+	}
 }
 
 func isCodexInjectedImage(payload gjson.Result) bool {
@@ -1093,17 +1110,82 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	)
 }
 
+func codexLocalShellInput(payload gjson.Result) string {
+	argv := payload.Get("action.command")
+	commands, ok := ShellInputCommands(`{"command":` + argv.Raw + "}")
+	if !ok || len(commands) != 1 || !argv.IsArray() {
+		return "{}"
+	}
+	cmd, _ := json.Marshal(commands[0])
+	return `{"command":` + argv.Raw + `,"cmd":` + string(cmd) + "}"
+}
+
+// codexToolMarker puts detail on the line after a tool marker header.
+func codexToolMarker(header, detail string) string {
+	if strings.TrimSpace(detail) == "" {
+		return header
+	}
+	return header + "\n" + detail
+}
+
+func codexHostedRendering(name, inputJSON string) string {
+	var detail string
+	switch name {
+	case "web_search":
+		action := gjson.Parse(inputJSON)
+		query := action.Get("query").Str
+		var queries []string
+		if query != "" {
+			queries = append(queries, query)
+		}
+		for _, item := range action.Get("queries").Array() {
+			if item.Str != query {
+				queries = append(queries, item.Str)
+			}
+		}
+		detail = strings.Join(queries, "\n")
+	case "local_shell":
+		return formatCodexBashCall("", gjson.Parse(inputJSON), "")
+	case "tool_search":
+		detail = gjson.Get(inputJSON, "query").Str
+	default:
+		return ""
+	}
+	return codexToolMarker(formatToolHeader("Tool", name), cmp.Or(detail, inputJSON))
+}
+
 func (b *codexSessionBuilder) handleFunctionCall(
 	ctx context.Context, payload gjson.Result, ts time.Time,
 ) {
+	kind := payload.Get("type").Str
 	name := strings.Clone(payload.Get("name").Str)
+	callID := strings.Clone(payload.Get("call_id").Str)
+	var category, inputJSON, content string
+	switch kind {
+	case "web_search_call", "local_shell_call", "tool_search_call":
+		name = strings.Clone(strings.TrimSuffix(kind, "_call"))
+		if callID == "" {
+			callID = strings.Clone(payload.Get("id").Str)
+		}
+		category = "Tool"
+		switch kind {
+		case "web_search_call":
+			inputJSON = strings.Clone(payload.Get("action").Raw)
+		case "local_shell_call":
+			category = "Bash"
+			inputJSON = codexLocalShellInput(payload)
+		case "tool_search_call":
+			inputJSON = extractCodexInputJSON(payload)
+		}
+		content = codexHostedRendering(name, inputJSON)
+	default:
+		category = NormalizeToolCategory(name)
+		inputJSON = extractCodexInputJSON(payload)
+		content = formatCodexFunctionCall(name, payload)
+	}
 	if name == "" {
 		return
 	}
-	callID := strings.Clone(payload.Get("call_id").Str)
-
-	content := formatCodexFunctionCall(name, payload)
-	inputJSON := extractCodexInputJSON(payload)
 	skillName := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
 	waitAgentIDs := []string(nil)
 	outputName := name
@@ -1116,14 +1198,15 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			outputName = "code_mode_wait"
 		}
 	}
-	if callID != "" {
+	waitForOutput := callID != "" && kind != "web_search_call" && kind != "tool_search_call"
+	if waitForOutput {
 		b.callNames[callID] = outputName
 	}
 
 	call := ParsedToolCall{
 		ToolUseID: callID,
 		ToolName:  name,
-		Category:  NormalizeToolCategory(name),
+		Category:  category,
 		InputJSON: inputJSON,
 		Rendering: content,
 		SkillName: skillName,
@@ -1163,7 +1246,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		ProviderID:      b.serviceTierProviderID,
 		ToolCalls:       toolCalls,
 	})
-	if callID != "" {
+	if waitForOutput {
 		position := &ParsedToolCallPosition{
 			MessageOrdinal: messageOrdinal,
 			CallIndex:      0,
@@ -1701,7 +1784,7 @@ func formatCodexApplyPatchCall(
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in
-// patch order. Codex carries the patch either as a JSON "patch" argument
+// patch order. Codex carries the patch either as a JSON "patch" or "input" argument
 // or, for custom_tool_call items, as raw patch text in "input"; the paths
 // appear only inside the patch body.
 func codexApplyPatchFiles(payload gjson.Result) []string {
@@ -1714,6 +1797,9 @@ func codexApplyPatchFiles(payload gjson.Result) []string {
 // itself patch text.
 func codexApplyPatchText(args gjson.Result, rawArgs string) string {
 	patch := codexArgString(args, "patch")
+	if patch == "" {
+		patch = args.Get("input").Str
+	}
 	if patch == "" && strings.Contains(rawArgs, "*** Begin Patch") {
 		patch = rawArgs
 	}
@@ -1792,6 +1878,30 @@ func forEachPatchHeader(lines []string, visit func(index int, section bool, file
 			break
 		}
 	}
+}
+
+// PatchSection returns the sections of a patch that name path.
+func PatchSection(patch, path string) string {
+	var sections []string
+	var section []string
+	flush := func() {
+		if len(section) == 0 {
+			return
+		}
+		text := strings.Join(section, "\n")
+		if slices.Contains(extractPatchedFiles(text), path) {
+			sections = append(sections, text)
+		}
+	}
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
+			flush()
+			section = nil
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(sections, "\n")
 }
 
 func summarizePatchedFiles(files []string) string {
@@ -2082,6 +2192,18 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 
 func isCodexImageOpening(text string) bool {
 	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// CodexShellPrompt returns the typed shortcut from a shell command record.
+func CodexShellPrompt(content string) (string, bool) {
+	if body, ok := wrappedText(content, "user_shell_command"); ok {
+		command, rest, closed := strings.Cut(body, "</command>")
+		command, opened := strings.CutPrefix(command, "<command>")
+		if _, result := wrappedText(rest, "result"); opened && closed && result {
+			return "!" + strings.TrimSpace(command), true
+		}
+	}
+	return "", false
 }
 
 // StripLegacyCodexImageWrappers removes adjacent marker lines left by older
@@ -2635,7 +2757,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, nil, codexCursorState{}, false, nil, "", "", err
 		}
-		if m.Role == RoleUser && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
 			userCount++
 		}
 	}
@@ -3596,6 +3718,8 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 
 func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Result) bool {
 	switch payload.Get("type").Str {
+	case "local_shell_call":
+		return LaunchedRunID(codexLocalShellInput(payload), "") != ""
 	case "function_call", "custom_tool_call":
 		name := payload.Get("name").Str
 		// Only a full parse records launched runs on the session.

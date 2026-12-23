@@ -47,6 +47,7 @@ func parseQwenSession(
 		sessionID    string
 		cwd          string
 		firstMessage string
+		atCommand    bool
 		userTitle    string
 		autoTitle    string
 		startedAt    time.Time
@@ -93,6 +94,10 @@ func parseQwenSession(
 
 		switch root.Get("type").Str {
 		case "system":
+			if root.Get("subtype").Str == "at_command" {
+				atCommand = root.Get("systemPayload.status").Str == "success"
+				continue
+			}
 			// /rename and the title generator append custom_title
 			// records. The latest user title wins over the latest
 			// generated one; records written before titleSource
@@ -108,6 +113,9 @@ func parseQwenSession(
 			} else {
 				userTitle = title
 			}
+
+		case "tool_result":
+			pending.absorbToolResults(qwenExtractToolResults(root.Get("message.parts")))
 
 		case "user":
 			if root.Get("message.role").Str != "user" {
@@ -128,7 +136,18 @@ func parseQwenSession(
 			}
 			// A new user text turn closes any pending tool-call-only run.
 			flushPending()
-			if firstMessage == "" {
+			subtype := root.Get("subtype").Str
+			hidden := subtype == "notification" || subtype == "cron"
+			var attached string
+			if atCommand && !hidden {
+				texts := qwenTextParts(parts, false)
+				if len(texts) > 1 {
+					content = texts[0]
+					attached = strings.Join(texts[1:], "\n")
+				}
+			}
+			atCommand = false
+			if !hidden && firstMessage == "" {
 				firstMessage = truncate(
 					strings.ReplaceAll(content, "\n", " "),
 					300,
@@ -141,9 +160,16 @@ func parseQwenSession(
 				Timestamp:     ts,
 				ContentLength: len(content),
 				ToolResults:   toolResults,
+				IsSystem:      hidden,
 			})
 			ordinal++
-			userCount++
+			if !hidden {
+				userCount++
+			}
+			if attached != "" {
+				messages = append(messages, attachedText(messages[len(messages)-1], attached))
+				ordinal++
+			}
 
 		case "assistant":
 			if root.Get("message.role").Str != "model" {
@@ -222,10 +248,13 @@ func parseQwenSession(
 }
 
 func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
-	if !parts.IsArray() {
-		return ""
-	}
+	return strings.Join(qwenTextParts(parts, thoughtsOnly), "\n")
+}
 
+func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
+	if !parts.IsArray() {
+		return nil
+	}
 	var textParts []string
 	parts.ForEach(func(_, part gjson.Result) bool {
 		isThought := part.Get("thought").Bool()
@@ -238,7 +267,7 @@ func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
 		}
 		return true
 	})
-	return strings.Join(textParts, "\n")
+	return textParts
 }
 
 func qwenHasThought(parts gjson.Result) bool {
@@ -286,13 +315,9 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 }
 
 // qwenExtractToolResults pulls functionResponse parts out of a Qwen
-// user `message.parts` array into ParsedToolResult entries. Qwen emits
-// tool results as user messages with parts like
+// user or tool_result record. A typical part looks like
 // {"functionResponse": {"id": ..., "name": ..., "response": {"output": ...}}}.
-// The typical "output" payload is unwrapped so the shared content
-// decoders (which expect a string, array, or iFlow-nested object) can
-// surface the result text; less common response shapes fall back to
-// the raw response object.
+// Failed and cancelled calls carry error text instead of output.
 func qwenExtractToolResults(parts gjson.Result) []ParsedToolResult {
 	if !parts.IsArray() {
 		return nil
@@ -304,6 +329,9 @@ func qwenExtractToolResults(parts gjson.Result) []ParsedToolResult {
 			return true
 		}
 		content := fr.Get("response.output")
+		if !content.Exists() {
+			content = fr.Get("response.error")
+		}
 		if !content.Exists() {
 			content = fr.Get("response")
 		}

@@ -75,6 +75,7 @@ func runGeminiParserTest(t *testing.T, content string) (*ParsedSession, []Parsed
 }
 
 func TestParseGeminiSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/standard_session.json")
 	sess, msgs := runGeminiParserTest(t, content)
 
@@ -91,6 +92,7 @@ func TestParseGeminiSession_Basic(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStream(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-1","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
 		`{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"Fix the import path"}]}`,
@@ -160,6 +162,7 @@ func TestGeminiProviderMissingSessionIDIsUnsupportedSource(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStreamLargeRecord(t *testing.T) {
+	t.Parallel()
 	largeContent := strings.Repeat("x", 16*1024*1024+1)
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-large","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
@@ -328,6 +331,7 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/thinking_only.json")
 	_, msgs := runGeminiParserTest(t, content)
 
@@ -697,5 +701,22 @@ func TestParseGeminiSession_Summary(t *testing.T) {
 			assert.Equal(t, tt.want, sess.SessionName)
 			assert.Equal(t, "Fix the import path", sess.FirstMessage)
 		})
+	}
+}
+
+func TestParseGeminiSession_ToolErrors(t *testing.T) {
+	content := loadFixture(t, "data-version-corpus/gemini/tmp/project/chats/session-2026-06-20T12-00-errors.json")
+	sess, msgs := runGeminiParserTest(t, content)
+	require.NotNil(t, sess)
+	assert.Equal(t, "gemini:tool-errors", sess.ID)
+	require.Len(t, msgs, 2)
+	results := msgs[1].ToolResults
+	require.Len(t, results, 2)
+	for i, want := range []struct{ id, text string }{{"read", "File not found"}, {"run", "Running tests\nUser cancelled"}} {
+		assert.Equal(t, want.id, results[i].ToolUseID)
+		assert.Equal(t, "errored", results[i].Status)
+		assert.Equal(t, "functionResponse", results[i].Source)
+		assert.Equal(t, want.text, results[i].DecodedContent())
+		assert.Equal(t, len(want.text), results[i].ContentLength)
 	}
 }

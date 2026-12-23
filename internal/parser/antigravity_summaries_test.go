@@ -21,6 +21,7 @@ const (
 )
 
 func TestAntigravityProviderAppliesSummaryStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "conversations", summaryTestID+".db")
 	writeAntigravityIDEProviderFixture(t, root, summaryTestID)

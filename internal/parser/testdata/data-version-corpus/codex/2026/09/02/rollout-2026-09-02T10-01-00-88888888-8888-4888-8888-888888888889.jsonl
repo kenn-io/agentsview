@@ -1,0 +1,3 @@
+{"type":"session_meta","timestamp":"2026-09-02T10:01:00Z","payload":{"id":"88888888-8888-4888-8888-888888888889","cwd":"/work/project","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Edit files"}]}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:02Z","payload":{"type":"function_call","name":"apply_patch","call_id":"call_patch","arguments":"{\"input\": \"*** Begin Patch\\n*** Add File: a.go\\n+package a\\n*** Delete File: b.go\\n*** End Patch\"}"}}

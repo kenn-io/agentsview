@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"go.kenn.io/agentsview/internal/environ"
 )
 
 const (
@@ -21,6 +23,8 @@ const (
 // the environment variable holding the bearer token, or TokenFile names a
 // private file holding it; the token is not stored in config.toml.
 type KataConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Enabled       bool          `json:"-" toml:"enabled"`
 	Endpoint      string        `json:"-" toml:"endpoint"`
 	TokenEnv      string        `json:"-" toml:"token_env"`
@@ -38,6 +42,9 @@ type KataConfig struct {
 // loaded, or "" when TokenFile is unset.
 func (c KataConfig) FileToken() string { return c.token }
 
+// Env returns the environment that holds the variable TokenEnv names.
+func (c KataConfig) Env() environ.Env { return c.env }
+
 // resolveKataSecrets validates the section and, when it is enabled, reads
 // token_file.
 func resolveKataSecrets(c *KataConfig) error {
@@ -47,7 +54,7 @@ func resolveKataSecrets(c *KataConfig) error {
 	if !c.Enabled || strings.TrimSpace(c.TokenFile) == "" {
 		return nil
 	}
-	token, err := readSettingSecretFile("[kata] token_file", c.TokenFile)
+	token, err := readSettingSecretFile(c.env, "[kata] token_file", c.TokenFile)
 	if err != nil {
 		return err
 	}

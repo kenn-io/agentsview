@@ -140,6 +140,7 @@ func coworkTranscriptLines(cli string) []string {
 }
 
 func TestCoworkProviderDiscoversSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000001"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -195,6 +196,7 @@ func TestCoworkStreamingDiscoveryPropagatesMetadataErrors(t *testing.T) {
 }
 
 func TestCoworkProviderDiscoverIgnoresNoise(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wsDir := filepath.Join(root, "org", "ws")
 	require.NoError(t, os.MkdirAll(wsDir, 0o755), "mkdir ws")
@@ -230,6 +232,7 @@ func TestCoworkProviderDiscoverIgnoresNoise(t *testing.T) {
 }
 
 func TestCoworkProviderParsesSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000002"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -270,6 +273,7 @@ func TestCoworkProviderParsesSession(t *testing.T) {
 }
 
 func TestCoworkProviderParseTitleFallsBackToAITitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000003"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -289,6 +293,7 @@ func TestCoworkProviderParseTitleFallsBackToAITitle(t *testing.T) {
 }
 
 func TestCoworkProviderParseProjectFromSelectedFolder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000004"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -309,6 +314,7 @@ func TestCoworkProviderParseProjectFromSelectedFolder(t *testing.T) {
 }
 
 func TestCoworkProviderFindsSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000005"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -337,6 +343,7 @@ func TestCoworkProviderFindsSourceFile(t *testing.T) {
 }
 
 func TestCoworkProviderClassifiesChangedPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000006"
 	metaPath, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -381,6 +388,7 @@ func TestCoworkProviderClassifiesChangedPath(t *testing.T) {
 }
 
 func TestCoworkSessionMtime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000007"
 	metaPath, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -418,6 +426,7 @@ func TestCoworkSessionMtime(t *testing.T) {
 }
 
 func TestCoworkProviderDiscoverIncludesSubagents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000008"
 	enc := "-sessions-demo"
@@ -474,6 +483,7 @@ func TestCoworkProviderDiscoverIncludesSubagents(t *testing.T) {
 }
 
 func TestCoworkStreamingDiscoveryPropagatesSubagentCandidateStatError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000096"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -499,6 +509,7 @@ func TestCoworkStreamingDiscoveryPropagatesSubagentCandidateStatError(t *testing
 }
 
 func TestResolveCoworkSessionRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink semantics differ on Windows")
 	}

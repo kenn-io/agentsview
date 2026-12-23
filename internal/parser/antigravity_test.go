@@ -251,6 +251,7 @@ func agTestSystemStep(unix uint64, text string) []byte {
 }
 
 func TestAgProtoParseAndExtract(t *testing.T) {
+	t.Parallel()
 	inner := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1779326586},
 		{num: 2, wire: pbWireVarint, varint: 12345},
@@ -326,6 +327,7 @@ func TestAgProtoTimestampNanosRange(t *testing.T) {
 // panicked. The fix compares ln against (len(data)-pos) without
 // addition.
 func TestAgProtoLengthOverflow(t *testing.T) {
+	t.Parallel()
 	// Tag for field 1, wire 2 (length-delimited).
 	tag := []byte{0x0A}
 	// Encode the largest uvarint (10 bytes, value 2^64-1).
@@ -355,6 +357,7 @@ func TestAgProtoLengthOverflow(t *testing.T) {
 // truncates instead of failing, so a payload past the budget keeps
 // its decoded prefix rather than losing all content.
 func TestAgProtoFieldBudget(t *testing.T) {
+	t.Parallel()
 	// One field per two bytes: tag 0x08 (field 1, varint), value 0.
 	dense := func(fields int) []byte {
 		return bytes.Repeat([]byte{0x08, 0x00}, fields)
@@ -389,6 +392,7 @@ func TestAgProtoFieldBudget(t *testing.T) {
 // well-formed prefix followed by a truncated final field, but
 // reject random bytes.
 func TestAgProtoLooksLikePrefix(t *testing.T) {
+	t.Parallel()
 	complete := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 42},
 		{num: 2, wire: pbWireBytes, bytes: []byte("hello there")},
@@ -415,6 +419,7 @@ func TestAgProtoLooksLikePrefix(t *testing.T) {
 // ---- CLI parser -----------------------------------------------
 
 func TestAntigravityCLIDiscoverAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "11111111-2222-3333-4444-555555555555"
 
@@ -480,6 +485,7 @@ func TestAntigravityCLIDiscoverAndParse(t *testing.T) {
 }
 
 func TestAntigravityCLIDiscoverAndParseDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 
@@ -522,6 +528,7 @@ func TestAntigravityCLIDiscoverAndParseDB(t *testing.T) {
 }
 
 func TestAntigravityCLIDBPreservesTypedPromptMissingFromHistory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -799,6 +806,7 @@ func TestAntigravityCLIHistoryKeepsTurnOrder(t *testing.T) {
 }
 
 func TestAntigravityCLIProjectFallbackPromptAndProximity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "f0f0f0f0-f1f1-f2f2-f3f3-f4f4f4f4f4f4"
 
@@ -837,6 +845,7 @@ func TestAntigravityCLIProjectFallbackPromptAndProximity(t *testing.T) {
 // ExtractProjectFromCwdWithBranchContext (see
 // TestParseCodexSession_WorktreeBranchFallback).
 func TestAntigravityCLIParse_GroupsGitWorktreesUnderOneProject(t *testing.T) {
+	t.Parallel()
 	skipIfNoGit(t)
 
 	root := t.TempDir()
@@ -889,6 +898,7 @@ func TestAntigravityCLIParse_GroupsGitWorktreesUnderOneProject(t *testing.T) {
 // the importing host, where a same-named local checkout would misattribute
 // the session to the local repository. Lexical normalization still applies.
 func TestAntigravityCLIParse_RemoteParseSkipsLocalGitDiscovery(t *testing.T) {
+	t.Parallel()
 	skipIfNoGit(t)
 
 	root := t.TempDir()
@@ -932,6 +942,7 @@ func TestAntigravityCLIParse_RemoteParseSkipsLocalGitDiscovery(t *testing.T) {
 }
 
 func TestAntigravityCLIProjectFallbackStrictWindow(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "e0e0e0e0-e1e1-e2e2-e3e3-e4e4e4e4e4e4"
 
@@ -952,6 +963,7 @@ func TestAntigravityCLIProjectFallbackStrictWindow(t *testing.T) {
 }
 
 func TestAntigravityCLIProjectFallbackAmbiguous(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "d0d0d0d0-d1d1-d2d2-d3d3-d4d4d4d4d4d4"
 
@@ -973,6 +985,7 @@ func TestAntigravityCLIProjectFallbackAmbiguous(t *testing.T) {
 }
 
 func TestAntigravityCLIProjectFallbackShortPrompt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "c0c0c0c0-c1c1-c2c2-c3c3-c4c4c4c4c4c4"
 
@@ -993,6 +1006,7 @@ func TestAntigravityCLIProjectFallbackShortPrompt(t *testing.T) {
 }
 
 func TestAntigravityCLIRejectsRelativeWorkspaceAsCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "b0b0b0b0-b1b1-b2b2-b3b3-b4b4b4b4b4b4"
 
@@ -1031,6 +1045,7 @@ func createAntigravityOvershortPromptDB(t *testing.T, path string) {
 // -shm index is rewritten by readers (including the parse itself) and must
 // not move the effective size or mtime.
 func TestAntigravityCLIDBFileInfoIncludesWALButNotSHM(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "44444444-5555-6666-7777-888888888888"
 
@@ -1056,6 +1071,7 @@ func TestAntigravityCLIDBFileInfoIncludesWALButNotSHM(t *testing.T) {
 // TestAntigravityCLIDBFileInfoIgnoresFramelessWAL pins that the empty WAL a
 // read connection leaves behind moves neither the effective size nor mtime.
 func TestAntigravityCLIDBFileInfoIgnoresFramelessWAL(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999999"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -1122,6 +1138,7 @@ func TestAntigravityCLIFileInfoIncludesHistoryForLegacySync(t *testing.T) {
 }
 
 func TestAntigravityCLIFileInfoIncludesWorkspaceCacheMtime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "14141414-2525-3636-4747-585858585858"
 	sourcePath := filepath.Join(root, "conversations", id+".pb")
@@ -1192,6 +1209,7 @@ func TestAntigravityCLIFileInfoIncludesBrainArtifacts(t *testing.T) {
 }
 
 func TestAntigravityCLIDBInsertsShortHistoryPrompt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999999"
 
@@ -1217,6 +1235,7 @@ func TestAntigravityCLIDBInsertsShortHistoryPrompt(t *testing.T) {
 }
 
 func TestAntigravityCLIDiscoverIgnoresJunk(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mustMkdir(t, filepath.Join(root, "conversations"))
 	// Non-.pb files in the conversations dir are ignored.
@@ -1234,6 +1253,7 @@ func TestAntigravityCLIDiscoverIgnoresJunk(t *testing.T) {
 // ---- IDE parser -----------------------------------------------
 
 func TestAntigravityIDEDiscoverAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
@@ -1286,6 +1306,7 @@ func TestAntigravityIDEDiscoverAndParse(t *testing.T) {
 }
 
 func TestMergeAntigravityDBHistoryMessagesAppendsMissingPrompts(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{
 		{Role: RoleUser, Content: "first decoded prompt"},
 		{Role: RoleAssistant, Content: "assistant"},
@@ -1304,6 +1325,7 @@ func TestMergeAntigravityDBHistoryMessagesAppendsMissingPrompts(t *testing.T) {
 }
 
 func TestMergeAntigravityDBHistoryMessagesIgnoresBlankHistoryRows(t *testing.T) {
+	t.Parallel()
 	ts := time.Unix(1779000000, 0)
 	msgs := []ParsedMessage{
 		{Role: RoleUser, Content: "decoded prompt"},
@@ -1329,6 +1351,7 @@ func TestMergeAntigravityDBHistoryMessagesIgnoresBlankHistoryRows(t *testing.T) 
 // ciphertext-with-tag) and confirms recovery. GCM is Antigravity's
 // primary cipher per the handoff.
 func TestDecryptAesGCMRoundTrip(t *testing.T) {
+	t.Parallel()
 	key := bytes.Repeat([]byte{0x42}, 32)
 	plaintext := []byte("hello antigravity gcm world")
 
@@ -1354,6 +1377,7 @@ func TestDecryptAesGCMRoundTrip(t *testing.T) {
 // TestDecryptAesGCMSkip confirms the leading-bytes skip works as
 // documented (the brute-forcer tries 0/1/2/4/8 byte prefixes).
 func TestDecryptAesGCMSkip(t *testing.T) {
+	t.Parallel()
 	key := bytes.Repeat([]byte{0x42}, 32)
 	plaintext := []byte("with leading junk bytes")
 
@@ -1422,6 +1446,7 @@ func TestStripPKCS7(t *testing.T) {
 // TestAntigravityCLIDiscoverImplicit confirms .pb files under
 // implicit/ are discovered alongside conversations/.
 func TestAntigravityCLIDiscoverImplicit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convID := "aaaaaaaa-1111-2222-3333-444444444444"
 	implID := "bbbbbbbb-5555-6666-7777-888888888888"
@@ -1468,6 +1493,7 @@ func TestAntigravityCLIDiscoverImplicit(t *testing.T) {
 // appears under both conversations/ and implicit/ produces two
 // distinct storage IDs, so one record doesn't overwrite the other.
 func TestAntigravityCLIImplicitSessionIDDistinct(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "cccccccc-9999-aaaa-bbbb-dddddddddddd"
 
@@ -1588,6 +1614,7 @@ func TestAntigravityCLIImplicitEmptyPlaceholderSkipped(t *testing.T) {
 }
 
 func TestBuildAntigravityProjectMapRobust(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "history.jsonl")
 
@@ -1613,6 +1640,7 @@ func TestBuildAntigravityProjectMapRobust(t *testing.T) {
 }
 
 func TestAntigravityProjectMapFromLastConversations(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "last_conversations.json")
 	assert.Empty(t, antigravityProjectMapFromLastConversations(path))
 	mustWrite(t, path, []byte(
@@ -1743,6 +1771,7 @@ func createAntigravityToolCallDB(t *testing.T, path string) {
 // session whose assistant step contains a known tool name ("view_file")
 // produces a message with HasToolUse=true and one ToolCall entry.
 func TestDecodeAntigravityStepToolCall(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -1775,6 +1804,7 @@ func TestDecodeAntigravityStepToolCall(t *testing.T) {
 var _ = time.Time{}
 
 func TestAntigravityCLITrajectoryParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "22222222-3333-4444-5555-666666666666"
 
@@ -2153,6 +2183,7 @@ func writeAntigravityTestSidecarWithGenMetadata(
 }
 
 func TestAntigravityCLIDBWinsWithCoveringSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "66666666-7777-8888-9999-aaaaaaaaaaaa"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2175,6 +2206,7 @@ func TestAntigravityCLIDBWinsWithCoveringSidecar(t *testing.T) {
 }
 
 func TestAntigravityCLIDBKeepsDBDecodeWhenSidecarLags(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2200,6 +2232,7 @@ func TestAntigravityCLIDBKeepsDBDecodeWhenSidecarLags(t *testing.T) {
 }
 
 func TestAntigravityCLIDBSidecarUsedWhenDBDecodeEmpty(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "88888888-9999-aaaa-bbbb-cccccccccccc"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2223,6 +2256,7 @@ func TestAntigravityCLIDBSidecarUsedWhenDBDecodeEmpty(t *testing.T) {
 }
 
 func TestAntigravityCLIDBFileInfoIncludesTrajectorySidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2247,6 +2281,7 @@ func TestAntigravityCLIDBFileInfoIncludesTrajectorySidecar(t *testing.T) {
 }
 
 func TestAntigravityCLIPBUsesSidecarDespiteOlderMtime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2293,6 +2328,7 @@ func createAntigravityUndecodableDB(t *testing.T, path string, rows int) {
 }
 
 func TestAntigravityCLIDBPartialSidecarNotPersistedAsCurrent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2314,6 +2350,7 @@ func TestAntigravityCLIDBPartialSidecarNotPersistedAsCurrent(t *testing.T) {
 }
 
 func TestAntigravityCLIDBCoveringSidecarRescuesUndecodableRows(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "cccccccc-dddd-eeee-ffff-000000000000"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2333,6 +2370,7 @@ func TestAntigravityCLIDBCoveringSidecarRescuesUndecodableRows(t *testing.T) {
 }
 
 func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "eeeeeeee-ffff-0000-1111-222222222222"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2376,6 +2414,7 @@ func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
 }
 
 func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "ffffffff-0000-1111-2222-333333333333"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2477,6 +2516,7 @@ func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
 }
 
 func TestAntigravityCLIDBGenMetadataWinsOverSidecarUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "abababab-cdcd-efef-0101-232323232323"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2538,6 +2578,7 @@ func TestAntigravityCLIDBGenMetadataWinsOverSidecarUsage(t *testing.T) {
 }
 
 func TestAntigravityCLIDBWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "acacacac-bdbd-cece-dfdf-454545454545"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2659,6 +2700,7 @@ func TestAntigravityCLISidecarModelUsesCoveringExecutorEffort(t *testing.T) {
 }
 
 func TestAntigravityCLINonCoveringSidecarUsageRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "acacacac-bdbd-cece-dfdf-565656565656"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2824,6 +2866,7 @@ func TestAntigravityCLISidecarUsageStepIndexEdgeCases(t *testing.T) {
 // the main .db, so size/mtime must combine the sidecar set or the sync
 // skip check will never reparse a live session.
 func TestAntigravitySessionFileMetadataIncludesWAL(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "12121212-3434-5656-7878-909090909090"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -2867,6 +2910,7 @@ func TestAntigravitySessionFileMetadataIncludesWAL(t *testing.T) {
 // add/edit/delete must change the effective file info or skip checks
 // keep stale brain messages.
 func TestAntigravityFileInfoIncludesBrainArtifacts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "13131313-2424-3535-4646-575757575757"
 
@@ -2903,6 +2947,7 @@ func TestAntigravityFileInfoIncludesBrainArtifacts(t *testing.T) {
 }
 
 func TestAntigravityTokenUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999999"
 
@@ -3320,6 +3365,7 @@ func TestExtractAntigravityStepIndicesDistinguishesAbsentAndMalformed(t *testing
 // uncached portion, and CacheReadInputTokens carries the cache-read
 // count. HasContextTokens must be true when context > 0.
 func TestAntigravityTokenUsageCachedTokens(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-aaaaaaaaaaaa"
 
@@ -3372,6 +3418,7 @@ func TestAntigravityTokenUsageCachedTokens(t *testing.T) {
 // where input == cached (so uncached = 0). HasContextTokens must still be
 // true because cached > 0, and InputTokens (uncached) should be 0.
 func TestAntigravityTokenUsageCachedTokensAllInputs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-bbbbbbbbbbbb"
 
@@ -3422,6 +3469,7 @@ func TestAntigravityTokenUsageCachedTokensAllInputs(t *testing.T) {
 // decoder cannot render. Session totals must include both, not just
 // the tokens reachable through decoded messages.
 func TestAntigravityTokenUsageMixedDecode(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999997"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -3460,6 +3508,7 @@ func TestAntigravityTokenUsageMixedDecode(t *testing.T) {
 // DB decode wins (no sidecar), one gen row maps to a decoded step and
 // one to an undecodable step.
 func TestAntigravityCLITokenUsageMixedDecode(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "ffffffff-0000-1111-2222-333333333333"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -3496,6 +3545,7 @@ func TestAntigravityCLITokenUsageMixedDecode(t *testing.T) {
 // no messages, yet the usage events (and the totals derived from
 // them) must still be returned so daily usage analytics see them.
 func TestAntigravityZeroMessageKeepsUsageEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999996"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -3523,6 +3573,7 @@ func TestAntigravityZeroMessageKeepsUsageEvents(t *testing.T) {
 // undecodable .db with gen_metadata, no sidecar, and no history still
 // returns its usage events alongside the retry-flagged session.
 func TestAntigravityCLIZeroMessageKeepsUsageEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "00000000-1111-2222-3333-444444444444"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -3736,6 +3787,7 @@ func TestAntigravityCLIGenMetadataWithoutUsageFlag(t *testing.T) {
 }
 
 func TestAntigravityTokenUsageDynamicField(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999998"
 
@@ -4104,6 +4156,7 @@ func TestExtractModelNameRejectsNonPrintable(t *testing.T) {
 // fields, and a fresh session with no cache hits legitimately has
 // f5=0, which is omitted from the wire.
 func TestExtractTokenUsageNoCacheReadField(t *testing.T) {
+	t.Parallel()
 	block := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1187},
 		{num: 2, wire: pbWireVarint, varint: 5529}, // uncached input
@@ -4124,6 +4177,7 @@ func TestExtractTokenUsageNoCacheReadField(t *testing.T) {
 // accepted as long as all required fields are valid. Field 4 carries
 // no semantics and is tolerated but ignored.
 func TestTokenBlockFromIgnoresField4(t *testing.T) {
+	t.Parallel()
 	block := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1371},
 		{num: 2, wire: pbWireVarint, varint: 500},
@@ -4145,6 +4199,7 @@ func TestTokenBlockFromIgnoresField4(t *testing.T) {
 // implausibly large value (e.g. a nanosecond-latency counter). The real token
 // block should be returned instead of the decoy.
 func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
+	t.Parallel()
 	// Decoy block: field1=1371 (in range), field2=679261000 (implausibly large)
 	decoy := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1371},
@@ -4272,6 +4327,7 @@ func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 // A covering sidecar supplies the transcript when SQLite yields no messages.
 
 func TestAntigravityIDEDBWinsWithCoveringSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "1a1a1a1a-2b2b-3c3c-4d4d-5e5e5e5e5e5e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4291,6 +4347,7 @@ func TestAntigravityIDEDBWinsWithCoveringSidecar(t *testing.T) {
 }
 
 func TestAntigravityIDEDecodesDBWhenSidecarMissing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "2a2a2a2a-3b3b-4c4c-5d5d-6e6e6e6e6e6e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4309,6 +4366,7 @@ func TestAntigravityIDEDecodesDBWhenSidecarMissing(t *testing.T) {
 }
 
 func TestAntigravityIDEKeepsDBDecodeWhenSidecarLags(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "3a3a3a3a-4b4b-5c5c-6d6d-7e7e7e7e7e7e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4329,6 +4387,7 @@ func TestAntigravityIDEKeepsDBDecodeWhenSidecarLags(t *testing.T) {
 }
 
 func TestAntigravityIDEMalformedSidecarFallsBack(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "4a4a4a4a-5b5b-6c6c-7d7d-8e8e8e8e8e8e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4349,6 +4408,7 @@ func TestAntigravityIDEMalformedSidecarFallsBack(t *testing.T) {
 }
 
 func TestAntigravityIDESidecarFallbackKeepsGenMetadataUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "5a5a5a5a-6b6b-7c7c-8d8d-9e9e9e9e9e9e"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4393,6 +4453,7 @@ func TestAntigravityIDESidecarFallbackKeepsGenMetadataUsage(t *testing.T) {
 // gap-fill: when the .db has no gen_metadata, a covering sidecar's
 // generatorMetadata supplies usage events (source "sidecar").
 func TestAntigravityIDEWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "6a6a6a6a-7b7b-8c8c-9d9d-aeaeaeaeaeae"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4434,6 +4495,7 @@ func TestAntigravityIDEWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
 // lagging sidecar loses both the transcript and its usage: the usage
 // gap-fill is gated on the same coverage check as the transcript.
 func TestAntigravityIDENonCoveringSidecarUsageRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "7a7a7a7a-8b8b-9c9c-adad-bebebebebebe"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4466,6 +4528,7 @@ func TestAntigravityIDENonCoveringSidecarUsageRejected(t *testing.T) {
 // step-load error is still surfaced when no sidecar can rescue the
 // session, preserving prior behavior.
 func TestAntigravityIDEUnreadableStepsWithoutSidecarStillFails(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "9a9a9a9a-abab-bcbc-cdcd-dededededede"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -4600,6 +4663,7 @@ func TestAntigravityIDEUnreadableStepsFailsClosed(t *testing.T) {
 }
 
 func TestDecodeAntigravityStepStructuredUserInput(t *testing.T) {
+	t.Parallel()
 	expansion := []byte("A longer skill expansion with enough text to be selected")
 	for _, n := range []int{2, 1, 27} {
 		expansion = encodePB([]pbField{{num: n, wire: pbWireBytes, bytes: expansion}})

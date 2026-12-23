@@ -464,6 +464,7 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -611,6 +612,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 }
 
 func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeProcessProviderForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
@@ -735,6 +737,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 }
 
 func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeProcessProviderForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
@@ -823,6 +826,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 }
 
 func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderZCodeDB(t, root)
 	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
@@ -845,6 +849,7 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 }
 
 func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer engine.Close()

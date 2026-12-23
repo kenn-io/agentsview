@@ -544,6 +544,7 @@ func TestHostedReaderChecksExplicitServerWithToken(t *testing.T) {
 }
 
 func TestMemoryRefreshSchedulerCoalescesBurst(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -564,6 +565,7 @@ func TestMemoryRefreshSchedulerCoalescesBurst(t *testing.T) {
 }
 
 func TestPostMemoryRefreshTargetsAuthenticatedQueueRoute(t *testing.T) {
+	t.Parallel()
 	var serverURL string
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,

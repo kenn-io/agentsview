@@ -21,6 +21,7 @@ import (
 )
 
 func TestCompactStagedReplacementReclaimsFreePages(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const payload = "0123456789abcdef0123456789abcdef"
 	const rows = 256
@@ -70,6 +71,7 @@ func TestCompactStagedReplacementReclaimsFreePages(t *testing.T) {
 }
 
 func TestCompactEstimateIncludesWALAndStagingRequirement(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	estimate, err := database.EstimateCompact(t.Context())
 	require.NoError(t, err)
@@ -81,6 +83,7 @@ func TestCompactEstimateIncludesWALAndStagingRequirement(t *testing.T) {
 }
 
 func TestCompactSpaceRequirementsIncludeInstallingCopy(t *testing.T) {
+	t.Parallel()
 	const (
 		backupBytes    = int64(4 << 30)
 		compactedBytes = int64(2 << 30)
@@ -478,6 +481,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 }
 
 func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := make(chan struct{}, 4)
 	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
@@ -501,6 +505,7 @@ func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
 }
 
 func TestCompactRefusedWhileWriterBarrierHeld(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.CloseWriter())
 	defer func() { require.NoError(t, database.ReopenWriter()) }()
@@ -514,6 +519,7 @@ func TestCompactRefusedWhileWriterBarrierHeld(t *testing.T) {
 }
 
 func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -554,6 +560,7 @@ func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
 }
 
 func TestRecoverCompactCommittedManifestPreservesLaterWrites(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "archive")
@@ -609,6 +616,7 @@ func TestRecoverCompactCommittedManifestPreservesLaterWrites(t *testing.T) {
 }
 
 func TestRecoverCompactPreparedManifestKeepsVerifiedArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "archive")
@@ -696,6 +704,7 @@ func TestRestoreOriginalArchiveReinstatesSidelinedOriginal(t *testing.T) {
 }
 
 func TestRecoverCompactManifestRejectsForeignDatabaseName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	manifestPath := compactManifestPath(path)
@@ -713,6 +722,7 @@ func TestRecoverCompactManifestRejectsForeignDatabaseName(t *testing.T) {
 }
 
 func TestRecoverCompactManifestSweepsAbandonedStaging(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, compactStagingName)
 	path := filepath.Join(dir, "test.db")
@@ -751,6 +761,7 @@ func TestRecoverCompactManifestSweepsAbandonedStaging(t *testing.T) {
 }
 
 func TestCompactStagingSweepIgnoresOtherArchives(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	staging := t.TempDir()
 	foreign := filepath.Join(staging,
@@ -768,6 +779,7 @@ func TestCompactStagingSweepIgnoresOtherArchives(t *testing.T) {
 }
 
 func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, compactManifestName)
 	require.NoError(t, writeCompactManifest(manifestPath, compactManifest{
@@ -786,6 +798,7 @@ func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
 }
 
 func TestLinkStagedFileRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses copies")
 	}
@@ -831,6 +844,7 @@ func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
 }
 
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	var barrier CompactEstimate
 	var progressErr error
@@ -946,6 +960,7 @@ func TestCompactRejectsCorruptCandidate(t *testing.T) {
 }
 
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
 	dir := t.TempDir()

@@ -12,6 +12,7 @@ import (
 )
 
 func TestAccountUsageEventsKeepAgentsDatesAndReportedZero(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	events := []CursorUsageEvent{
@@ -68,6 +69,7 @@ func TestAccountUsageEventsKeepAgentsDatesAndReportedZero(t *testing.T) {
 }
 
 func TestAccountUsageAgentMigrationPreservesCursorRows(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "migration")
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
@@ -100,6 +102,7 @@ func TestAccountUsageAgentMigrationPreservesCursorRows(t *testing.T) {
 }
 
 func TestAccountUsageUsesBaseRatesForCacheSavings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "billing-banded", InputPerMTok: money.MustParseDollars("10"),
@@ -125,6 +128,7 @@ func TestAccountUsageUsesBaseRatesForCacheSavings(t *testing.T) {
 
 // A mirror holding rows up to MaxCursorUsageEventID has nothing left to load.
 func TestMaxCursorUsageEventIDIsTheLoadHighWater(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	empty, err := d.MaxCursorUsageEventID(ctx)

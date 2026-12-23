@@ -97,6 +97,7 @@ func dayQuery(t *testing.T, date, tz string) activity.Query {
 }
 
 func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "root", "project-a")
 	insertSession(t, d, "deleted-root", "project-a")
@@ -243,6 +244,7 @@ func seedMessage(
 }
 
 func TestSQLiteActivityReportCandidatesMatchGoPairingAtScanBounds(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "edge", "p", func(s *Session) {
@@ -274,6 +276,7 @@ func TestSQLiteActivityReportCandidatesMatchGoPairingAtScanBounds(t *testing.T) 
 }
 
 func TestSQLiteActivityReportMessageQueryUsesExistingSessionIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	plan := queryPlanOf(t, d, activityReportMessagesSQL, `["session"]`)
 	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_velocity")
@@ -283,6 +286,7 @@ func TestSQLiteActivityReportMessageQueryUsesExistingSessionIndex(t *testing.T) 
 }
 
 func TestSQLiteActivityReportCandidatesMatchGoPairingWithoutModels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "modelless", "p", func(s *Session) {
 		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
@@ -323,6 +327,7 @@ func TestSQLiteActivityReportCandidatesMatchGoPairingWithoutModels(t *testing.T)
 }
 
 func TestSQLiteActivityReportTerminalQuerySeeksSessionsWithStaleStats(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().Exec(ctx, `ANALYZE;
@@ -346,6 +351,7 @@ func TestSQLiteActivityReportTerminalQuerySeeksSessionsWithStaleStats(t *testing
 }
 
 func TestSQLiteActivityReportCandidateSourceStopsOnCancellation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "cancel", "p", func(s *Session) {
 		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
@@ -394,6 +400,7 @@ func TestSQLiteActivityReportCandidateSourceDoesNotRequireGlobalTimestampIndex(
 }
 
 func TestGetActivityReport_InlineToolCompletionResetsGapCap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "inline-completion", "tools", func(s *Session) {
 		s.Agent = "grok"
@@ -420,6 +427,7 @@ func TestGetActivityReport_InlineToolCompletionResetsGapCap(t *testing.T) {
 }
 
 func TestGetActivityReport_ToolCompletionAfterRangeClosesFinalMessage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "completion-after-range", "tools", func(s *Session) {
 		s.Agent = "grok"
@@ -686,6 +694,7 @@ func seedSQLiteActivityReportBenchmark(
 }
 
 func TestGetActivityReport_BasicConcurrency(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// Two overlapping sessions on 2026-06-16 (UTC), each two messages.
@@ -718,6 +727,7 @@ func TestGetActivityReport_BasicConcurrency(t *testing.T) {
 }
 
 func TestActivityReportEmptyProjectsMapExcludesUnrelatedObservations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedProjectIdentityObservation(t, d, "unrelated-project")
@@ -730,6 +740,7 @@ func TestActivityReportEmptyProjectsMapExcludesUnrelatedObservations(t *testing.
 }
 
 func TestGetActivityReport_UsageCostAndTokens(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
@@ -768,6 +779,7 @@ func TestGetActivityReport_UsageCostAndTokens(t *testing.T) {
 }
 
 func TestGetActivityReportFiltersAfterCrossSessionSnapshotSelection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -818,6 +830,7 @@ func TestGetActivityReportFiltersAfterCrossSessionSnapshotSelection(t *testing.T
 }
 
 func TestGetActivityReportDeduplicatesAfterProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -855,6 +868,7 @@ func TestGetActivityReportDeduplicatesAfterProjectFilter(t *testing.T) {
 }
 
 func TestLoadActivityReportUsageCandidatesBoundsFilteredWorkingSet(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -978,6 +992,7 @@ func TestGetSessionUsageRowsPricesCanonicalClaudeSnapshotAcrossSessions(
 // must match a stable sort on the same keys, including ties, equivalent
 // instants written differently, and unparseable timestamps.
 func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
+	t.Parallel()
 	stamps := []string{
 		"2026-06-16T10:00:00Z", "2026-06-16T05:00:00-05:00",
 		"2026-06-16T10:00:00.5Z", "2026-06-16T09:59:59Z", "", "bad",
@@ -1033,6 +1048,7 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 }
 
 func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T) {
+	t.Parallel()
 	instant := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
 	parent := sqliteSessionUsageOrderedRow{
 		scan: usageScanRow{
@@ -1121,6 +1137,7 @@ func TestSQLiteActivityReportRowStatusCanonicalizesKimiAliasByTimestamp(t *testi
 }
 
 func TestSQLiteActivityReportRowStatusPrefersExactCustomKimiAlias(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{
 		{
 			ModelPattern: "daimon-kimi-code",
@@ -1162,6 +1179,7 @@ func TestSQLiteActivityReportRowStatusPrefersExactCustomKimiAlias(t *testing.T) 
 }
 
 func TestGetActivityReport_CopilotReportedCostReplacesSessionEstimates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
@@ -1209,6 +1227,7 @@ func TestGetActivityReport_CopilotReportedCostReplacesSessionEstimates(t *testin
 }
 
 func TestGetActivityReport_PricingModelsOnlyIncludeDedupSurvivors(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
@@ -1265,6 +1284,7 @@ func TestGetActivityReport_PricingModelsOnlyIncludeDedupSurvivors(t *testing.T) 
 // first-seen dedup collapses the duplicate, the same guarantee
 // GetDailyUsage relies on.
 func TestGetActivityReport_IncludesSubagentUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
@@ -1335,6 +1355,7 @@ func TestGetActivityReport_IncludesSubagentUsage(t *testing.T) {
 // window and the usage ts-bounds keep a session whose only activity
 // falls outside the target day from contributing to that day.
 func TestGetActivityReport_ExcludesOtherDays(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1368,6 +1389,7 @@ func TestGetActivityReport_ExcludesOtherDays(t *testing.T) {
 // session that began and ended on the prior day but lands inside the
 // pad must NOT appear as an untimed session in the target day's report.
 func TestGetActivityReport_PriorDayWithinPadExcluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1401,6 +1423,7 @@ func TestGetActivityReport_PriorDayWithinPadExcluded(t *testing.T) {
 // that started on the target day but has no timestamped messages still
 // appears in the report as an untimed candidate.
 func TestGetActivityReport_UntimedSessionOnDayIncluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1422,6 +1445,7 @@ func TestGetActivityReport_UntimedSessionOnDayIncluded(t *testing.T) {
 // valid started_at on the target day is not excluded by COALESCE
 // treating an empty string as a real upper bound.
 func TestGetActivityReport_EmptyStringEndedAtIncluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1445,6 +1469,7 @@ func TestGetActivityReport_EmptyStringEndedAtIncluded(t *testing.T) {
 // ("2026-06-14T00:00:00Z") because '.' < 'Z', so a Z-suffixed bound would
 // wrongly exclude it. The zone-less day bound fixes that.
 func TestGetActivityReport_SubSecondDayStartIncluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1469,6 +1494,7 @@ func TestGetActivityReport_SubSecondDayStartIncluded(t *testing.T) {
 // applies the same eligibility filters as GetDailyUsage: a message with
 // an empty model and empty token_usage must not inflate the day totals.
 func TestGetActivityReport_ExcludesIneligibleUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
@@ -1517,6 +1543,7 @@ func TestGetActivityReport_ExcludesIneligibleUsage(t *testing.T) {
 // window spans the whole range: a session whose only activity falls on the
 // middle day populates the hourly bucket that contains it.
 func TestGetActivityReport_HourlyRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1614,6 +1641,7 @@ func TestGetActivityReport_UsageDedupOrdering(t *testing.T) {
 // nil clears to NULL), so this reproduces a session renamed to "" that still
 // has a session_name.
 func TestGetActivityReport_TitleSkipsEmptyDisplayName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s", "proj", func(s *Session) {
@@ -1636,6 +1664,7 @@ func TestGetActivityReport_TitleSkipsEmptyDisplayName(t *testing.T) {
 }
 
 func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "private-title", "safe-project", func(s *Session) {
@@ -1662,6 +1691,7 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 // predicate sees the in-range activity. Without the fix, ended_at falls back
 // to the pre-range started_at and the session vanishes from the report.
 func TestGetActivityReport_OpenSessionWithInRangeMessageIncluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1801,6 +1831,7 @@ func forceReaderLimit(t *testing.T, d *DB, category, limit int) {
 // on such builds. The fetch must instead chunk small enough to stay within the
 // limit while still aggregating usage across every chunk.
 func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {
+	t.Parallel()
 	d := openChunkedAnalyticsFixtureDB(t)
 	ctx := t.Context()
 
@@ -1825,6 +1856,7 @@ func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {
 }
 
 func TestActivityReportLauncherFiltersAndLinkChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct{ id, project string }{{"visible", "project-a"}, {"hidden", "project-b"}} {
 		insertSession(t, d, tc.id, tc.project, func(s *Session) {
@@ -1896,6 +1928,7 @@ func TestActivityReportFilteredRunsKeepMatchingLauncherActive(t *testing.T) {
 }
 
 func TestActivityReportEvidenceIncludesLaunchedRuns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"root", "child"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {

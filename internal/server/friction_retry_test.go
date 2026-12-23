@@ -76,6 +76,7 @@ func TestFrictionObservedRetry(t *testing.T) {
 }
 
 func TestFrictionObservedRetryRequiresReparseOfLegacyEvidence(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	ctx := t.Context()
 	root := t.TempDir()
