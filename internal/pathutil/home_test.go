@@ -41,7 +41,7 @@ func TestAbsoluteInputPathSymlinkCWD(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "real")
 	child := filepath.Join(parent, "child")
-	require.NoError(t, os.MkdirAll(child, 0700))
+	require.NoError(t, os.MkdirAll(child, 0o700))
 	link := filepath.Join(root, "link")
 	require.NoError(t, os.Symlink(child, link))
 	t.Chdir(link)

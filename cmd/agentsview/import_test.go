@@ -88,7 +88,7 @@ func TestDirectImportMissingExport(t *testing.T) {
 
 func TestImportViaDaemonTrailingSlash(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "export.zip")
-	require.NoError(t, os.WriteFile(path, nil, 0600))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	_, err := importViaDaemon(t.Context(), "://", "", ImportConfig{Path: path + "/"}, nil)
 	var pathErr *os.PathError
 	require.ErrorAs(t, err, &pathErr)
