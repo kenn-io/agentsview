@@ -317,7 +317,7 @@ func readKiroCurrentMeta(roots []string, transcript string) (kiroCurrentMeta, er
 	if err != nil {
 		return meta, fmt.Errorf("read Kiro current metadata %s: %w", sidecar, err)
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return meta, fmt.Errorf("decode Kiro current metadata %s: %w", sidecar, err)
 	}
 	return meta, nil

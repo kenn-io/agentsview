@@ -16,17 +16,18 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 	t.Parallel()
 	const marker, half, want = "HALF", `\ud83d`, "\ufffd"
 	for _, tt := range []struct {
+		name  string
 		agent AgentType
 		root  func(t *testing.T) string
 	}{
-		{AgentCursorIDE, func(t *testing.T) string {
+		{"Cursor IDE", AgentCursorIDE, func(t *testing.T) string {
 			raw := `{"bubbleId":"b1","type":1,"text":"cut ` + half + `","createdAt":"2026-06-21T07:27:29.606Z"}`
 			return filepath.Dir(createCursorIDEDB(t, []cursorIDETestComposer{{
 				id: "composer-1", name: "chat", createdAt: 1782026756842, updatedAt: 1782026791522,
 				bubbles: []cursorIDETestBubble{{id: "b1", bubbleType: cursorIDEBubbleTypeUser, raw: []byte(raw)}},
 			}}))
 		}},
-		{AgentTrae, func(t *testing.T) string {
+		{"Trae", AgentTrae, func(t *testing.T) string {
 			root := t.TempDir()
 			value := traeStoreValue(t, []any{map[string]any{
 				"sessionId": "s1", "createdAt": 1715340600000, "updatedAt": 1715340900000,
@@ -35,20 +36,27 @@ func TestProvidersReadHalfASurrogatePair(t *testing.T) {
 			writeTraeDB(t, filepath.Join(root, "globalStorage", traeStateDBName), strings.Replace(value, marker, half, 1), "unrelated")
 			return root
 		}},
-		{AgentWindsurf, func(t *testing.T) string {
+		{"Windsurf", AgentWindsurf, func(t *testing.T) string {
 			root, _ := windsurfProviderFixture(t, strings.Replace(
 				windsurfVSCodeSessionJSON("s1", "cut "+marker, "answer"), marker, half, 1))
 			return root
 		}},
-		{AgentKiro, func(t *testing.T) string {
+		{"Kiro", AgentKiro, func(t *testing.T) string {
 			root := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(root, "s1.jsonl"),
 				[]byte(`{"version":"v1","kind":"Prompt","data":{"content":[{"kind":"text","data":"cut `+half+`"}]}}`+"\n"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "s1.json"), []byte(`{"title":"cut `+half+`"}`), 0o600))
 			return root
 		}},
+		{"Kiro current layout", AgentKiro, func(t *testing.T) string {
+			root := t.TempDir()
+			dir := filepath.Join(root, "project-a", "sess_0123456789abcdef")
+			writeSourceFile(t, filepath.Join(dir, "messages.jsonl"), `{"payload":{"type":"user","content":"cut `+half+`"}}`+"\n")
+			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"title":"cut `+half+`"}`)
+			return root
+		}},
 	} {
-		t.Run(string(tt.agent), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			provider, ok := NewProvider(tt.agent, ProviderConfig{Roots: []string{tt.root(t)}, Machine: "m"})
 			require.True(t, ok)
