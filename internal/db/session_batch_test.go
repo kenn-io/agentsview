@@ -824,6 +824,60 @@ func TestCompleteUsageOnlyMessage(t *testing.T) {
 	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
 }
 
+func TestCompleteMainMessageTokens(t *testing.T) {
+	for _, tc := range []struct {
+		agent  string
+		output int
+	}{
+		{"gemini", 20000},
+		{"qwen", 20300},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			session := extendTestSession(tc.agent, 1)
+			session.Agent = tc.agent
+			first := asstMsg(session.ID, 0, "")
+			if tc.agent == "gemini" {
+				first.HasThinking, first.ThinkingText = true, "thinking"
+			} else {
+				first.HasToolUse = true
+				first.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
+				first.HasContextTokens, first.ContextTokens = true, 300
+				first.HasOutputTokens, first.OutputTokens = true, 100
+				first.TokenUsage = []byte(`{"input_tokens":300,"output_tokens":100}`)
+			}
+			final := first
+			final.Content, final.ContentLength = "answer", len("answer")
+			if tc.agent == "qwen" {
+				final.ToolCalls = append(final.ToolCalls, ToolCall{ToolName: "Read", ToolUseID: "b"})
+			}
+			final.HasContextTokens, final.ContextTokens = true, 500
+			final.HasOutputTokens, final.OutputTokens = true, tc.output
+			final.TokenUsage = fmt.Appendf(nil, `{"input_tokens":500,"output_tokens":%d}`, tc.output)
+			for _, m := range []Message{first, final} {
+				_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+					Session: session, Messages: []Message{m}, CompleteStoredRows: true,
+				}})
+				require.NoError(t, err)
+			}
+			rows, err := d.GetAllMessages(t.Context(), session.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			got := rows[0]
+			assert.Equal(t, final.Content, got.Content)
+			assert.True(t, got.HasContextTokens)
+			assert.Equal(t, final.ContextTokens, got.ContextTokens)
+			assert.True(t, got.HasOutputTokens)
+			assert.Equal(t, tc.output, got.OutputTokens)
+			assert.JSONEq(t, string(final.TokenUsage), string(got.TokenUsage))
+			var billed int
+			require.NoError(t, d.getReader().QueryRow(t.Context(),
+				"SELECT usage_output_tokens FROM messages WHERE session_id = ?", session.ID).Scan(&billed))
+			assert.Equal(t, tc.output, billed)
+		})
+	}
+}
+
 func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
 	d := testDB(t)
 	const id = "main-chat"

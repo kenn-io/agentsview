@@ -54,7 +54,7 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows preserves message IDs while completing text, model, and source identity.
+	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -699,10 +699,8 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
-			agent := write.Session.Agent
-			subagent := write.Session.RelationshipType == "subagent" && (agent == "gemini" || agent == "qwen" || agent == "kimi")
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd, subagent,
+				queries, &write.Session, msgs, maxOrd,
 			)
 			if err != nil {
 				return 0, err
@@ -977,8 +975,11 @@ func fillEmptyToolResultsTx(
 
 // Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int, subagent bool,
+	tx transactionQueries, session *Session, msgs []Message, maxOrd int,
 ) (int, error) {
+	sessionID := session.ID
+	geminiOrQwen := session.Agent == "gemini" || session.Agent == "qwen"
+	subagent := session.RelationshipType == "subagent" && (geminiOrQwen || session.Agent == "kimi")
 	completed := 0
 	for _, m := range msgs {
 		if m.Ordinal > maxOrd {
@@ -1016,8 +1017,9 @@ func completeStoredMessagesTx(
 		}
 		usageChanged := false
 		fillThinking := false
-		if subagent && matches && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
-			fillThinking = m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
+		completeUsage := subagent && matches || geminiOrQwen && replaceText
+		if completeUsage && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+			fillThinking = subagent && m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
 			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
 			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
 				usage = string(m.TokenUsage)
