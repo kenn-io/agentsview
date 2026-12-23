@@ -1002,11 +1002,11 @@ func completeStoredMessagesTx(
 		if err != nil {
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
-		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && stored == m.Content
+		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
+		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
 		if withdraw {
 			isSystem, subtype = true, m.SourceSubtype
 		}
-		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
 		if role != m.Role || (!sameSource && stored != "" && stored != m.Content && !replaceText) {
 			m.ToolCalls, m.HasToolUse = nil, false

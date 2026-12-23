@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,78 @@ func TestSyncRewind(t *testing.T) {
 				assert.Equal(t, "replacement", archived[len(archived)-1].Content)
 			}
 		})
+	}
+}
+
+// A rewind can arrive in the same sync as the end of the reply it withdraws.
+func TestSyncRewindAfterPartialTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                    string
+		agent                   parser.AgentType
+		path, id, before, after string
+	}{
+		{
+			"Gemini reply completed with its rewind", parser.AgentGemini,
+			"tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl", "gemini:rewind",
+			`{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"kept"}
+{"id":"second","type":"user","content":"question"}
+{"id":"reply","type":"gemini","content":"partial"}
+`,
+			`{"id":"reply","type":"gemini","content":"partial withdrawn"}
+{"$rewindTo":"second"}
+{"id":"third","type":"user","content":"replacement"}
+`,
+		},
+		{
+			"Qwen rewind inside a tool turn", parser.AgentQwen,
+			"project/chats/session-rewind.jsonl", "qwen:rewind",
+			`{"sessionId":"rewind","uuid":"first","type":"user","message":{"role":"user","parts":[{"text":"kept"}]}}
+{"uuid":"call","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]}}
+{"uuid":"result","type":"tool_result","message":{"role":"user","parts":[{"functionResponse":{"id":"call","name":"read_file","response":{"output":"withdrawn result"}}}]}}
+{"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn reply"}]}}
+`,
+			`{"type":"system","subtype":"rewind","parentUuid":"call"}
+{"uuid":"third","type":"user","message":{"role":"user","parts":[{"text":"replacement"}]}}
+`,
+		},
+	} {
+		for _, synced := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/synced before rewind %t", tc.name, synced), func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				root := t.TempDir()
+				path := filepath.Join(root, tc.path)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				d := dbtest.OpenTestDB(t)
+				e := NewEngine(ctx, d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
+				t.Cleanup(e.Close)
+				if synced {
+					require.NoError(t, os.WriteFile(path, []byte(tc.before), 0o600))
+					require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+				}
+				require.NoError(t, os.WriteFile(path, []byte(tc.before+tc.after), 0o600))
+				require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+
+				found, err := d.Search(ctx, db.SearchFilter{Query: "withdrawn"})
+				require.NoError(t, err)
+				assert.Empty(t, found.Results)
+				rows, err := d.GetAllMessages(ctx, tc.id)
+				require.NoError(t, err)
+				for _, row := range rows {
+					if row.IsSystem {
+						continue
+					}
+					assert.NotContains(t, row.Content, "withdrawn")
+					for _, call := range row.ToolCalls {
+						assert.NotContains(t, call.ResultContent, "withdrawn")
+					}
+				}
+				require.NotEmpty(t, rows)
+				assert.Equal(t, "replacement", rows[len(rows)-1].Content)
+			})
+		}
 	}
 }
 
