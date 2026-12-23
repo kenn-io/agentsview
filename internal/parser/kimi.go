@@ -712,8 +712,7 @@ func parseKimiSessionWithFallbackModel(
 		},
 	}
 
-	// Price StatusUpdate totals once unless step.end already supplied
-	// per-message usage.
+	// Price StatusUpdate totals once, unless messages carry their own usage.
 	if totalOutputTokens > 0 || inputTokens > 0 || cacheReadTokens > 0 || cacheCreationTokens > 0 {
 		hasPerMessageTokens := false
 		for _, m := range messages {
