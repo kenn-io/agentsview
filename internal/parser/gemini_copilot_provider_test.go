@@ -703,13 +703,14 @@ func TestGeminiProviderCwd(t *testing.T) {
 	require.True(t, ok)
 	p := provider.(*geminiProvider)
 	ctx := t.Context()
-	check := func(source SourceRef) {
+	check := func(source SourceRef) string {
 		dir := filepath.Base(filepath.Dir(filepath.Dir(source.DisplayPath)))
 		require.Contains(t, folders, dir)
 		outcome, err := p.Parse(ctx, ParseRequest{Source: source})
 		require.NoError(t, err)
 		require.Len(t, outcome.Results, 1)
 		assert.Equal(t, folders[dir], outcome.Results[0].Result.Session.Cwd, dir)
+		return dir
 	}
 	sources, err := p.Discover(ctx)
 	require.NoError(t, err)
@@ -720,9 +721,9 @@ func TestGeminiProviderCwd(t *testing.T) {
 	count := 0
 	err = p.DiscoverEach(ctx, func(src SourceRef) error {
 		count++
-		check(src)
+		dir := check(src)
 		state, hasState := p.ReconciliationSourceState(ctx, src)
-		assert.Equal(t, src.ProjectHint != "unmapped", hasState)
+		assert.Equal(t, folders[dir] != "", hasState)
 		restored, ok, err := p.SourceForReconciliation(ctx, src.DisplayPath, src.ProjectHint)
 		require.NoError(t, err)
 		require.True(t, ok)

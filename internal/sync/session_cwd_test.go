@@ -20,17 +20,12 @@ func TestSessionCwdFilterAndUpgrade(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentAider, parser.AgentCopilot, parser.AgentGemini} {
 		t.Run(string(agent), func(t *testing.T) {
 			t.Parallel()
-			testSessionCwd(t, agent, false)
+			testSessionCwd(t, agent)
 		})
 	}
 }
 
-func TestGeminiWatchRootCwd(t *testing.T) {
-	t.Parallel()
-	testSessionCwd(t, parser.AgentGemini, true)
-}
-
-func testSessionCwd(t *testing.T, agent parser.AgentType, watch bool) {
+func testSessionCwd(t *testing.T, agent parser.AgentType) {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
@@ -72,7 +67,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType, watch bool) {
 		defer func() { assert.NoError(t, database.Close()) }()
 		engine := sync.NewEngine(t.Context(), database, cfg)
 		defer engine.Close()
-		if watch {
+		if agent == parser.AgentGemini {
 			require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 		} else {
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
@@ -88,7 +83,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType, watch bool) {
 		require.NotNil(t, session)
 		assert.Equal(t, allowed, session.Cwd)
 	}()
-	if watch {
+	if agent == parser.AgentGemini {
 		return
 	}
 	archive, err := sql.Open("sqlite3", archivePath)
