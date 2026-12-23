@@ -6331,8 +6331,6 @@ components:
           items:
             type: string
           type: array
-        time_zone:
-          type: string
         type:
           type: string
       required:

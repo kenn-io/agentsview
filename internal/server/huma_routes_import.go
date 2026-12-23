@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -21,7 +20,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func (s *Server) registerImportRoutes() {
@@ -588,27 +586,6 @@ type importPathRequest struct {
 	Type    string   `json:"type"`
 	Path    string   `json:"path" minLength:"1"`
 	Replace []string `json:"replace,omitempty"`
-	// TimeZone is the caller's IANA zone; empty means the server's own.
-	TimeZone string `json:"time_zone,omitempty"`
-}
-
-// checkImportPathRequest validates a path import and returns the zone to read
-// its timestamps in.
-func checkImportPathRequest(body importPathRequest) (*time.Location, error) {
-	if !filepath.IsAbs(body.Path) {
-		return nil, apiError(http.StatusBadRequest, "Use an absolute path for the import")
-	}
-	if err := importer.ValidateImportType(body.Type, body.Replace); err != nil {
-		return nil, apiError(http.StatusBadRequest, err.Error())
-	}
-	if body.TimeZone == "" {
-		return timeutil.LocalLocation(), nil
-	}
-	zone, err := time.LoadLocation(body.TimeZone)
-	if err != nil {
-		return nil, apiError(http.StatusBadRequest, "Unknown time zone: "+body.TimeZone)
-	}
-	return zone, nil
 }
 
 func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPathRequest }) (*huma.StreamResponse, error) {
@@ -626,10 +603,6 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 		return nil, apiError(http.StatusNotImplemented, "import requires a local archive")
 	}
 
-	zone, err := checkImportPathRequest(in.Body)
-	if err != nil {
-		return nil, err
-	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {
@@ -640,7 +613,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 		var stats importer.ImportStats
 		err := s.SerializeArchiveWrite(ctx, func() error {
 			var err error
-			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, zone, &importer.ImportCallbacks{
+			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, &importer.ImportCallbacks{
 				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
 				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
 			}, in.Body.Replace...)

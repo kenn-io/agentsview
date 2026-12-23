@@ -3,7 +3,6 @@
 package main
 
 import (
-	"archive/zip"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestFormatImportSummaryRefusalReasons(t *testing.T) {
@@ -54,29 +52,11 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())
 	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
-	archive := "chat.zip"
-	f, err := os.Create(archive)
-	require.NoError(t, err)
-	z := zip.NewWriter(f)
-	for name, data := range testjsonl.ChatGPTImageExport() {
-		entry, err := z.Create(name)
-		require.NoError(t, err)
-		_, err = entry.Write([]byte(data))
-		require.NoError(t, err)
-	}
-	require.NoError(t, z.Close())
-	require.NoError(t, f.Close())
-	if os.PathSeparator == '/' {
-		abs, err := filepath.Abs(archive)
-		require.NoError(t, err)
-		for _, path := range []string{archive + "/", archive + "/.", abs + "/", abs + "/."} {
-			require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: path}), "cannot access")
-		}
-	}
+	var err error
 	require.NoError(t, os.Mkdir("takeout", 0o755))
 	for _, tc := range []struct{ kind, path, html, want string }{
-		{"chatgpt", archive, "", "1 new"},
-		{"gemini-apps", "takeout", strings.Replace(dbtest.GeminiAppsHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
+		{"claude-ai", claudeAIExportFile(t, 2), "", "1 new"},
+		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
 	} {
 		if tc.html != "" {
 			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0o644))
@@ -90,28 +70,33 @@ func TestImportViaRunningDaemon(t *testing.T) {
 		}
 		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
 	}
+	short := ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 1)}
+	output := captureStderr(t, func() { err = importSessions(t.Context(), short) })
+	require.ErrorContains(t, err, "import completed with 1 errors")
+	assert.Contains(t, output, "import: skipping claude-ai:replace-001: shorter_export")
 }
 
-func TestDirectImportMissingExport(t *testing.T) {
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	dir := testDataDir(t)
-	err := importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: filepath.Join(dir, "missing")})
-	require.ErrorIs(t, err, os.ErrNotExist)
+func TestAbsoluteImportPathSymlinkedWorkingDirectory(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("requires Unix working directory semantics")
+	}
+	root := t.TempDir()
+	wd := filepath.Join(root, "real", "work")
+	require.NoError(t, os.MkdirAll(wd, 0o755))
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(wd, link))
+	t.Chdir(link)
+	t.Setenv("PWD", link)
+	require.NoError(t, os.Mkdir("../exports", 0o755))
+	path, err := absoluteImportPath("../exports")
+	require.NoError(t, err)
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "real", "exports"))
+	require.NoError(t, err)
+	assert.Equal(t, want, filepath.Clean(path))
 }
 
 func TestAbsoluteImportPathEmpty(t *testing.T) {
 	t.Parallel()
 	_, err := absoluteImportPath("")
 	require.Error(t, err)
-}
-
-func TestImportViaDaemonInvalidUTF8(t *testing.T) {
-	t.Parallel()
-	if os.PathSeparator != '/' {
-		t.Skip("requires byte-oriented paths")
-	}
-	path := filepath.Join(t.TempDir(), "chat-\xff")
-	require.NoError(t, os.Mkdir(path, 0o755))
-	_, err := importViaDaemon(t.Context(), "", "", ImportConfig{Type: "chatgpt", Path: path}, nil)
-	require.ErrorContains(t, err, "UTF-8")
 }

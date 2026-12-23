@@ -10,13 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type ImportConfig struct {
@@ -26,8 +24,8 @@ type ImportConfig struct {
 }
 
 func importSessions(ctx context.Context, cfg ImportConfig) error {
-	if err := importer.ValidateImportType(cfg.Type, cfg.Replace); err != nil {
-		return err
+	if cfg.Type == "gemini-apps" && len(cfg.Replace) > 0 {
+		return errors.New("--replace is not supported for gemini-apps imports")
 	}
 	expandedPath, err := pathutil.ExpandHome(cfg.Path)
 	if err != nil {
@@ -65,7 +63,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 			return err
 		}
 
-		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, timeutil.LocalLocation(), &importer.ImportCallbacks{
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
 			OnProgress: progress,
 			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
@@ -105,6 +103,10 @@ func absoluteImportPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	wd, err = filepath.EvalSymlinks(wd)
+	if err != nil {
+		return "", err
+	}
 	return wd + string(os.PathSeparator) + path, nil
 }
 
@@ -114,15 +116,12 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if err != nil {
 		return stats, err
 	}
-	if !utf8.ValidString(path) {
-		return stats, errors.New("import path must be valid UTF-8")
-	}
 	api, err := apiclient.NewHTTPClient(url, token, nil)
 	if err != nil {
 		return stats, err
 	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, TimeZone: importTimeZone(), Type: cfg.Type, Replace: cfg.Replace,
+		Path: path, Type: cfg.Type, Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err
@@ -135,17 +134,10 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if err != nil {
 		return stats, err
 	}
-	return result, nil
-}
-
-// importTimeZone returns this process's IANA zone name for the service to use,
-// or nil when it has no name to send.
-func importTimeZone() *string {
-	name := timeutil.BestEffortLocalTimezone()
-	if name == "" {
-		return nil
+	for _, r := range result.Refusals {
+		fmt.Fprintf(os.Stderr, "\rimport: skipping %s: %s\n", r.SessionID, r.Reason)
 	}
-	return &name
+	return result, nil
 }
 
 func printImportSummary(stats importer.ImportStats) {
