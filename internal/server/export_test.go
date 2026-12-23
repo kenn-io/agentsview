@@ -1085,6 +1085,43 @@ func TestGenerateExportMarkdown_OmitsEmptyOptionalAttributes(t *testing.T) {
 	})
 }
 
+func TestGenerateExportMarkdown_ListBeforeShell(t *testing.T) {
+	t.Parallel()
+	msg := db.Message{
+		Role: "assistant", HasToolUse: true,
+		Content: "[List: src]\n[Bash]\n$ npm test",
+		ToolCalls: []db.ToolCall{
+			{ToolName: "list_directory", Category: "Read", InputJSON: `{"dir_path":"src"}`, ResultContent: "app.js"},
+			{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
+		},
+	}
+	out := generateExportMarkdown(testSession(), []db.Message{msg}, exportMarkdownOptions{})
+	list, shell, found := strings.Cut(out, `name="run_shell_command"`)
+	require.True(t, found)
+	assert.Contains(t, list, `name="list_directory"`)
+	assert.Contains(t, list, "app.js")
+	assert.NotContains(t, list, "npm test")
+	assert.Contains(t, shell, "$ npm test")
+	assert.Contains(t, shell, "12 passed")
+	assert.Equal(t, 2, strings.Count(formatContentForExport(msg.Content), `class="tool-block"`))
+}
+
+func TestExportToolHeaders(t *testing.T) {
+	t.Parallel()
+	for _, header := range []string{"[List: src]", "[Find: *.go]", "[Web: example.org]", "[Undo: a.go]", "[FileEditor: view a]", "[TaskTracker: plan]", "[TaskTracker]"} {
+		segments := parseMarkdownText(header, true, false, false)
+		require.Len(t, segments, 1, header)
+		assert.Equal(t, markdownSegmentTool, segments[0].Type, header)
+		assert.Contains(t, formatContentForExport(header), `class="tool-block"`, header)
+	}
+	for _, line := range []string{"[List](url)", "[Find files]", "[Web: docs](url)", "[Undo] the edit", "[FileEditor notes]", "[TaskTracker](url)"} {
+		segments := parseMarkdownText(line, true, false, false)
+		require.Len(t, segments, 1, line)
+		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
+		assert.Equal(t, line, formatContentForExport(line))
+	}
+}
+
 func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *testing.T) {
 	t.Parallel()
 	session := testSession()

@@ -146,13 +146,17 @@ var (
 	mdSkillRe           = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
 )
 
-const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
+const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task\\b|Agent|" +
 	"SendMessage|Question|Todo List|Entering Plan Mode|" +
 	"Exiting Plan Mode|exec_command|shell_command|" +
 	"write_stdin|apply_patch|ApplyPatch|shell|parallel|view_image|" +
 	"request_user_input|update_plan"
 
-const markdownToolNames = exportToolNames + "|Skill"
+// Legacy headers allow space-separated arguments like [Read file.go].
+// Match newer markers only in the form parsers emit, so links and prose stay text.
+func exportToolHeader(names string) string {
+	return `\[(?:(` + names + `)([^\]]*)\]|((?:List|Find|Web|Undo|FileEditor|TaskTracker): [^\]\n]*|TaskTracker)\](?m:\r?$))`
+}
 
 var (
 	mdToolAliases = map[string]string{
@@ -176,7 +180,7 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
+	mdToolStartRe = regexp.MustCompile(`^` + exportToolHeader(exportToolNames+"|Skill"))
 )
 
 func generateExportMarkdown(
@@ -837,8 +841,13 @@ func extractLegacyToolMatches(
 			search = start + 1
 			continue
 		}
-		name := text[start+loc[2] : start+loc[3]]
-		args := strings.TrimSpace(text[start+loc[4] : start+loc[5]])
+		var name, args string
+		if loc[6] >= 0 {
+			name, args, _ = strings.Cut(text[start+loc[6]:start+loc[7]], ": ")
+		} else {
+			name = text[start+loc[2] : start+loc[3]]
+			args = strings.TrimSpace(text[start+loc[4] : start+loc[5]])
+		}
 		contentStart := start + loc[1]
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++

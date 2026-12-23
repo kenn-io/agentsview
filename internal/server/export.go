@@ -764,8 +764,7 @@ var (
 	thinkingLegacyRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
 	toolBlockRe = regexp.MustCompile(
-		`(?s)\[(` + exportToolNames +
-			`)([^\]]*)\](.*?)(?:\n\[|\n\n|$)`)
+		exportToolHeader(exportToolNames) + `[^\n]*(?:\n[^\n\[][^\n]*)*`)
 )
 
 const thinkingHTML = `<div class="thinking-block">` +
@@ -840,7 +839,7 @@ func formatContentForExport(text string) string {
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">[$1$2]$3</div>`)
+	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">$0</div>`)
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
