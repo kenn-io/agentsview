@@ -838,7 +838,8 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 			session.Agent = tc.agent
 			first := asstMsg(session.ID, 0, "")
 			if tc.agent == "gemini" {
-				first.HasThinking, first.ThinkingText = true, "thinking"
+				first = asstMsg(session.ID, 0, "[Thinking]\nthinking\n[/Thinking]")
+				first.HasThinking = true
 			} else {
 				first.HasToolUse = true
 				first.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
@@ -847,8 +848,10 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 				first.TokenUsage = []byte(`{"input_tokens":300,"output_tokens":100}`)
 			}
 			final := first
-			final.Content, final.ContentLength = "answer", len("answer")
-			if tc.agent == "qwen" {
+			if tc.agent == "gemini" {
+				final.Content += "\n\nanswer"
+				final.ContentLength = len(final.Content)
+			} else {
 				final.ToolCalls = append(final.ToolCalls, ToolCall{ToolName: "Read", ToolUseID: "b"})
 			}
 			final.HasContextTokens, final.ContextTokens = true, 500
@@ -865,6 +868,9 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 			require.Len(t, rows, 1)
 			got := rows[0]
 			assert.Equal(t, final.Content, got.Content)
+			if tc.agent == "qwen" {
+				assert.Len(t, got.ToolCalls, 2)
+			}
 			assert.True(t, got.HasContextTokens)
 			assert.Equal(t, final.ContextTokens, got.ContextTokens)
 			assert.True(t, got.HasOutputTokens)
@@ -878,7 +884,7 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 	}
 }
 
-func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
+func TestCompleteMainMessageUpdatesUsageAndKeepsVisibility(t *testing.T) {
 	d := testDB(t)
 	const id = "main-chat"
 	session := extendTestSession(id, 1)
@@ -900,7 +906,7 @@ func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "qwen", rows[0].Model)
 	assert.True(t, rows[0].IsSystem)
-	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
+	assert.JSONEq(t, string(write.Messages[0].TokenUsage), string(rows[0].TokenUsage))
 }
 
 func TestCompleteSubagentReasoning(t *testing.T) {

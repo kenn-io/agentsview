@@ -1017,7 +1017,7 @@ func completeStoredMessagesTx(
 		}
 		usageChanged := false
 		fillThinking := false
-		completeUsage := subagent && matches || geminiOrQwen && replaceText
+		completeUsage := matches && (geminiOrQwen || subagent)
 		if completeUsage && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
 			fillThinking = subagent && m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
 			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
