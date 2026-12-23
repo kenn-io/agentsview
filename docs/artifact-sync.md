@@ -116,8 +116,10 @@ database from backup, keep only one active writer for that restored origin.
 - Journal entries are immutable and sequence numbered. AgentsView advances a
   local cursor only after it reads, verifies, and accepts the referenced
   object, so interruption and retry are safe.
-- AgentsView quarantines invalid complete objects so one corrupt peer artifact
-  does not permanently block unrelated origins.
+- AgentsView quarantines corrupt files. If a file is intact but the session
+  fails validation, each sync reports the session and the reason.
+- If you excluded a session or another source owns its ID, AgentsView reports
+  it once and treats that version of the session as processed.
 - Cooperating AgentsView processes serialize folder operations. Do not edit the
   folder contents manually while an exchange is running.
 - Keep the target outside the AgentsView data directory and every configured

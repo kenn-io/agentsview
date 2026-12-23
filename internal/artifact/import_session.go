@@ -13,8 +13,9 @@ import (
 type importClosureState uint8
 
 type importClosureOutcome struct {
-	state  importClosureState
-	reason string
+	state       importClosureState
+	reason      string
+	quarantined bool
 }
 
 const (
@@ -72,14 +73,10 @@ func loadImportedSession(
 		if errors.Is(err, errFutureArtifactVersion) {
 			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
-		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import manifest",
-		)
+		return invalidImportedSession("invalid import manifest")
 	}
 	if err := validateImportedManifest(m, origin, gid, limits, false); err != nil {
-		return quarantineImportDependency(
-			ctx, store, manifestRef, err.Error(),
-		)
+		return invalidImportedSession(err.Error())
 	}
 
 	messages := make([]db.Message, 0, min(limits.sessionMessages, 64))
@@ -90,9 +87,7 @@ func loadImportedSession(
 			origin, KindSegments, segmentHash+".ndjson",
 		)
 		if err != nil {
-			return quarantineImportDependency(
-				ctx, store, manifestRef, "invalid import segment reference",
-			)
+			return invalidImportedSession("invalid import segment reference")
 		}
 		segmentEntry, found, err := statImportDependency(ctx, store, segmentRef)
 		if err != nil {
@@ -122,9 +117,7 @@ func loadImportedSession(
 			if errors.Is(err, errFutureArtifactVersion) {
 				return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 			}
-			return quarantineImportDependency(
-				ctx, store, segmentRef, "invalid import segment",
-			)
+			return invalidImportedSession("invalid import segment")
 		}
 		if int64(len(segmentData)) > limits.sessionDecodedBytes-decodedBytes ||
 			exceedsCollectionLimit(
@@ -140,15 +133,11 @@ func loadImportedSession(
 				preflight.nested.resultEvents,
 				limits.sessionResultEvents,
 			) {
-			return quarantineImportDependency(
-				ctx, store, manifestRef, "import session aggregate exceeds limits",
-			)
+			return invalidImportedSession("import session aggregate exceeds limits")
 		}
 		segmentMessages, err := decodePreflightedSegment(preflight)
 		if err != nil {
-			return quarantineImportDependency(
-				ctx, store, segmentRef, "invalid import segment",
-			)
+			return invalidImportedSession("invalid import segment")
 		}
 		downgradeImportedAssetReferences(segmentMessages)
 		messages = append(messages, segmentMessages...)
@@ -157,9 +146,7 @@ func loadImportedSession(
 		nested.resultEvents += preflight.nested.resultEvents
 	}
 	if err := validateImportedClosure(m, messages); err != nil {
-		return quarantineImportDependency(
-			ctx, store, manifestRef, err.Error(),
-		)
+		return invalidImportedSession(err.Error())
 	}
 	write := rewriteManifestForImport(m, messages)
 	return write, importClosureOutcome{state: importClosureComplete}, nil
@@ -292,13 +279,17 @@ func isInvalidImportDependencyError(err error) bool {
 		errors.Is(err, ErrArtifactCorrupt)
 }
 
+func invalidImportedSession(reason string) (db.SessionBatchWrite, importClosureOutcome, error) {
+	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason}, nil
+}
+
 func quarantineImportDependency(
 	ctx context.Context, store ArtifactStore, ref Ref, reason string,
 ) (db.SessionBatchWrite, importClosureOutcome, error) {
 	if err := store.Quarantine(ctx, ref, reason); err != nil {
 		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
-	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason}, nil
+	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason, quarantined: true}, nil
 }
 
 func rewriteManifestForImport(

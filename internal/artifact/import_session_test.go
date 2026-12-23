@@ -357,7 +357,7 @@ func TestLoadImportedSessionQuarantinesInvalidStatDependency(t *testing.T) {
 	}
 }
 
-func TestLoadImportedSessionQuarantinesPersistenceInvariantViolations(
+func TestLoadImportedSessionRejectsPersistenceInvariantViolations(
 	t *testing.T,
 ) {
 	t.Parallel()
@@ -414,12 +414,12 @@ func TestLoadImportedSessionQuarantinesPersistenceInvariantViolations(
 			require.NoError(t, err)
 			assert.Equal(t, importClosureInvalid, outcome.state)
 			_, err = store.Stat(t.Context(), manifestRef)
-			assert.ErrorIs(t, err, ErrArtifactNotFound)
+			assert.NoError(t, err)
 		})
 	}
 }
 
-func TestLoadImportedSessionQuarantinesInvalidCompleteDependency(t *testing.T) {
+func TestLoadImportedSessionRejectsInvalidCompleteDependency(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -493,7 +493,7 @@ func TestLoadImportedSessionQuarantinesInvalidCompleteDependency(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, importClosureInvalid, outcome.state)
 			_, err = store.Stat(t.Context(), invalidRef)
-			assert.ErrorIs(t, err, ErrArtifactNotFound)
+			assert.NoError(t, err)
 		})
 	}
 }

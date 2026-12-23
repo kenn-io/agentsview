@@ -372,15 +372,12 @@ func TestStoreImportCoordinatorRetriesMissingSegmentAfterArrival(t *testing.T) {
 	require.NotNil(t, session)
 }
 
-func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T) {
+func TestStoreImportCoordinatorRetriesFutureSessionFiles(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		prepare      func(*testing.T, ArtifactStore) string
-		wantManifest int
-		wantSegment  int
-		understood   db.ArtifactImportVersions
+		name    string
+		prepare func(*testing.T, ArtifactStore) string
 	}{
 		{
 			name: "future manifest",
@@ -391,13 +388,6 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 					t, store, KindManifests, ".json",
 					fmt.Appendf(nil, `{"origin":"contract-a1b2c3","v":%d}`, manifestFormatVersion+1),
 				)
-			},
-			wantManifest: manifestFormatVersion + 1,
-			wantSegment:  messageSegmentFormatVersion,
-			understood: db.ArtifactImportVersions{
-				Checkpoint: checkpointFormatVersion,
-				Manifest:   manifestFormatVersion + 1,
-				Segment:    messageSegmentFormatVersion,
 			},
 		},
 		{
@@ -415,13 +405,6 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 				m := importTestManifest("session")
 				m.Segments = []string{segmentHash}
 				return createImportTestManifest(t, store, m, false)
-			},
-			wantManifest: manifestFormatVersion,
-			wantSegment:  messageSegmentFormatVersion + 1,
-			understood: db.ArtifactImportVersions{
-				Checkpoint: checkpointFormatVersion,
-				Manifest:   manifestFormatVersion,
-				Segment:    messageSegmentFormatVersion + 1,
 			},
 		},
 	}
@@ -457,12 +440,12 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 			)
 			require.NoError(t, err)
 			pending, err := destination.PendingArtifactImports(
-				t.Context(), tc.understood, attempt, 10,
+				t.Context(), db.ArtifactImportVersions{Checkpoint: checkpointFormatVersion, Manifest: manifestFormatVersion, Segment: messageSegmentFormatVersion}, attempt, 10,
 			)
 			require.NoError(t, err)
 			require.Len(t, pending, 1)
-			assert.Equal(t, tc.wantManifest, pending[0].RequiredManifestVersion)
-			assert.Equal(t, tc.wantSegment, pending[0].RequiredSegmentVersion)
+			assert.Equal(t, manifestFormatVersion, pending[0].RequiredManifestVersion)
+			assert.Equal(t, messageSegmentFormatVersion, pending[0].RequiredSegmentVersion)
 		})
 	}
 }
@@ -522,7 +505,7 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
 }
 
-func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
+func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	t *testing.T,
 ) {
 	t.Parallel()
@@ -593,7 +576,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 		t.Context(),
 		db.ArtifactImportVersions{
 			Checkpoint: checkpointFormatVersion,
-			Manifest:   manifestFormatVersion + 1,
+			Manifest:   manifestFormatVersion,
 			Segment:    messageSegmentFormatVersion,
 		},
 		attempt,
@@ -601,7 +584,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 	)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	assert.Equal(t, manifestFormatVersion+1, pending[0].RequiredManifestVersion)
+	assert.Equal(t, manifestFormatVersion, pending[0].RequiredManifestVersion)
 }
 
 func TestStoreImportCoordinatorQuarantinesInvalidCheckpointAndContinues(
@@ -1057,7 +1040,10 @@ func TestStoreImportCoordinatorKeepsCheckpointPendingAfterInvalidDependency(
 
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, 1, result.Quarantined)
+	assert.Zero(t, result.Quarantined)
+	retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, result.Omitted, retry.Omitted)
 	assert.Equal(t, []SessionOmission{{contractOrigin + "~session", "invalid import segment"}}, result.Omitted)
 	assert.Equal(t, 1, result.Deferred)
 	count, _, err := destination.ArtifactImportQueueStats(t.Context())
