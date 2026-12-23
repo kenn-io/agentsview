@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -178,7 +179,7 @@ func geminiAppsDocumentInfo(doc *html.Node) geminiAppsDocument {
 			info.language = attr(n, "lang")
 		}
 		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "title") {
-			info.title = strings.TrimSpace(geminiAppsMetadata([]*html.Node{n}))
+			info.title = strings.TrimSpace(geminiAppsMetadata(slices.Collect(n.ChildNodes())))
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			walk(child)
@@ -329,26 +330,9 @@ func geminiAppsLines(children []*html.Node) [][2]int {
 	return lines
 }
 
-// Read Takeout labels and timestamps without reparsing each line as HTML.
 func geminiAppsMetadata(nodes []*html.Node) string {
-	var b strings.Builder
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.TextNode {
-			b.WriteString(n.Data)
-			return
-		}
-		if n.Type != html.ElementNode || isGeminiAppsIgnored(n.Data) {
-			return
-		}
-		for child := range n.ChildNodes() {
-			walk(child)
-		}
-	}
-	for _, n := range nodes {
-		walk(n)
-	}
-	return sanitizeGeminiAppsText(b.String())
+	text, _ := geminiAppsContent(nodes)
+	return text
 }
 
 const geminiAppsPromptedLabel = "prompted"
@@ -388,7 +372,8 @@ func geminiAppsContent(nodes []*html.Node) (string, error) {
 			return "", err
 		}
 	}
-	return htmltext.Convert(sanitizeGeminiAppsText(source.String()), htmltext.Options{})
+	text, err := htmltext.Convert(sanitizeGeminiAppsText(source.String()), htmltext.Options{})
+	return strings.ReplaceAll(text, "\r\n", "\n"), err
 }
 
 func sanitizeGeminiAppsText(value string) string {
@@ -400,14 +385,6 @@ func sanitizeGeminiAppsText(value string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
-}
-
-func isGeminiAppsIgnored(tag string) bool {
-	switch tag {
-	case "script", "style", "template", "noscript":
-		return true
-	}
-	return false
 }
 
 func hasClass(n *html.Node, wanted string) bool {

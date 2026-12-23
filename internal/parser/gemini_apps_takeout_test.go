@@ -204,6 +204,25 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 	assert.Equal(t, ids, repeated)
 }
 
+func TestParseGeminiAppsTableCellsDoNotFormAnotherTimestamp(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	document := func(response string) string {
+		return geminiAppsPromptedDocument(
+			geminiAppsPromptedCellHTML(timestamp, "first", response),
+			geminiAppsPromptedCellHTML(timestamp, "second", "answer"),
+		)
+	}
+	ids := geminiAppsIDsByPrompt(t, document("plain"))
+	got := parseGeminiAppsHTML(t, document(`<table><tr><td>Jan 2, 2025, 3:04:</td><td>05 PM EDT</td></tr></table>`))
+	require.NoError(t, got.err)
+	require.Len(t, got.results, 2)
+	assert.Equal(t, ids["first"], got.results[0].Session.ID)
+	assert.Equal(t, []string{"first", "Jan 2, 2025, 3:04:\t05 PM EDT"}, geminiAppsMessageContents(got.results[0]))
+	assert.Equal(t, ids["second"], got.results[1].Session.ID)
+	assert.Equal(t, []string{"second", "answer"}, geminiAppsMessageContents(got.results[1]))
+}
+
 func TestParseGeminiAppsEquivalentNumericZonesKeepStableIdentity(t *testing.T) {
 	t.Parallel()
 	cell := func(zone string) string {
@@ -301,6 +320,7 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 			response: "<p>intro</p><pre><code>  line one\n\tline  two  \n`one` and ```three```  \n</code></pre><p>inline <code>  x  </code></p>",
 			want:     "intro\n\n  line one\n\tline  two  \n`one` and ```three```  \n\n\ninline x",
 		},
+		{name: "encoded carriage return", response: "<pre>a&#13;\nb</pre>", want: "a\nb"},
 		{name: "boundary preformatted whitespace", response: "<pre><code>  leading\n\tbody\n  </code></pre>", want: "  leading\n\tbody\n  "},
 		{name: "boundary preformatted newlines", response: "<pre><code>\nbody\n</code></pre>", want: "\nbody\n"},
 		{
