@@ -60,6 +60,32 @@ func TestDirectBackend_Search_Roundtrip(t *testing.T) {
 	assert.Empty(t, none.Results)
 }
 
+func TestDirectBackend_Search_MasksSecrets(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("FTS not available in this build")
+	}
+	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	const githubKey = "ghp_" + "R7kQ2mX9vB4nT6wY1zL8cF3hJ5dG0sPaUeIo"
+	seedSearchSession(t, d, "s1", "proj-a", "deploy with "+awsKey+" and "+githubKey+" today")
+	require.NoError(t, d.RenameSession(t.Context(), "s1", new("use "+awsKey)))
+	be := service.NewDirectBackend(d, nil)
+
+	for _, tt := range []struct{ query, want string }{
+		{"deploy", "<mark>deploy</mark> with AKIA…PLJM and ghp_…UeIo today"},
+		{"today", "deploy with AKIA…PLJM and ghp_…UeIo <mark>today</mark>"},
+		{awsKey, "deploy with AKIA…PLJM and ghp_…UeIo today"},
+		{"ghp", "deploy with AKIA…PLJM and ghp_…UeIo today"},
+	} {
+		res, err := be.Search(t.Context(), service.SearchRequest{Query: tt.query, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, res.Results, 1, tt.query)
+		assert.Equal(t, tt.want, res.Results[0].Snippet, tt.query)
+		assert.Equal(t, "use AKIA…PLJM", res.Results[0].Name)
+	}
+}
+
 func TestDirectBackend_Search_EmptyQuery(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)

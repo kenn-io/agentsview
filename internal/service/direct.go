@@ -1159,10 +1159,34 @@ func (b *directBackend) Search(
 	if results == nil {
 		results = []db.SearchResult{}
 	}
+	for i := range results {
+		results[i].Name = secrets.Redact(results[i].Name)
+		results[i].Snippet = maskSnippet(results[i].Snippet)
+	}
 	return &SessionSearchResult{
 		Results:    results,
 		NextCursor: page.NextCursor,
 	}, nil
+}
+
+var snippetMarks = strings.NewReplacer("<mark>", "", "</mark>", "")
+
+// maskSnippet masks detected secrets in a search snippet. The highlight can
+// split a secret, so the text is scanned without it. The highlight comes back
+// unless it touches a secret.
+func maskSnippet(snippet string) string {
+	plain := snippetMarks.Replace(snippet)
+	masked := secrets.Redact(plain)
+	if masked == plain {
+		return snippet
+	}
+	before, rest, _ := strings.Cut(snippet, "<mark>")
+	match, after, _ := strings.Cut(rest, "</mark>")
+	marked := secrets.Redact(before) + "<mark>" + match + "</mark>" + secrets.Redact(after)
+	if snippetMarks.Replace(marked) == masked {
+		return marked
+	}
+	return masked
 }
 
 // UsageSummary validates the request, runs the daily-usage query
