@@ -30,7 +30,7 @@ const ConversationTombstoneRetention = 7 * 24 * time.Hour
 // conversationPruneRowidBatch bounds each delete transaction, so pruning an
 // archive with tens of millions of tombstones keeps the WAL small and lets
 // other writes interleave.
-const conversationPruneRowidBatch = 100_000
+var conversationPruneRowidBatch int64 = 100_000
 
 // errConversationGenerationChanged stops a pruning pass whose archive was
 // replaced underneath it; its revisions and rowids name the old generation.

@@ -900,6 +900,22 @@ func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 	require.Len(t, decodeCLIJSON[service.ContentSearchResult](t, fts).Matches, 1)
 }
 
+func TestSessionSearchRebuilding(t *testing.T) {
+	newAgentDataDir(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes"}`))
+	}))
+	t.Cleanup(ts.Close)
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", "--fts", "--server", ts.URL}, &stdout, &stderr)
+	require.Error(t, err)
+	assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
+	assert.Contains(t, stderr.String(), "AgentsView is rebuilding its search index, which can take several minutes\n")
+	assert.Contains(t, stderr.String(), "hint: try again when it finishes\n")
+}
+
 func TestSessionSearchRemoteFTSHints(t *testing.T) {
 	newAgentDataDir(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")

@@ -582,7 +582,7 @@ func (db *DB) searchContentSubstring(
 		defer release()
 	}
 	if words && db.messageFTSRepairPending.Load() {
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, ErrSearchRebuilding
 	}
 	if words && db.HasFTS(ctx) {
 		return db.searchContentWordsOrSubstring(ctx, f, q)
@@ -1831,6 +1831,21 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
+// SearchRebuildReason says why search is unavailable while the index rebuilds.
+const SearchRebuildReason = "AgentsView is rebuilding its search index, which can take several minutes"
+
+// ErrSearchRebuilding means search will work again once the pending index
+// rebuild finishes.
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes")
+
+// FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
+func (db *DB) FTSUnavailableError(fallback error) error {
+	if db != nil && db.BlockingSearchRepairPending() {
+		return ErrSearchRebuilding
+	}
+	return fallback
+}
+
 func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
 		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
@@ -1858,7 +1873,7 @@ func (db *DB) searchContentFTS(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
@@ -2531,7 +2546,7 @@ func (db *DB) searchContentHybrid(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)

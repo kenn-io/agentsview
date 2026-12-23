@@ -535,7 +535,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	current, err := strconv.Atoi(strings.TrimPrefix(friction.RulesVersion, "friction-v"))
 	require.NoError(t, err)
 	next := "friction-v" + strconv.Itoa(current+1)
-	// Text order puts friction-v10 below friction-v6; newer rules still win.
+	// Text order puts friction-v10 below friction-v7; newer rules still win.
 	for _, newer := range []string{"friction-v10", "friction-v10:skipped", next} {
 		insertSession(t, d, newer, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,

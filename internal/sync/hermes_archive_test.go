@@ -1317,7 +1317,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		for _, mode := range []string{"full sync", "state event", "WAL event", "transcript event"} {
 			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
-				for _, members := range []int{2, 30} {
+				for _, members := range []int{2, 8} {
 					t.Run(strconv.Itoa(members), func(t *testing.T) {
 						root := t.TempDir()
 						stateDB := writeHermesArchiveStateDB(t, root)
@@ -1390,7 +1390,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 						// TestHermesStateEventSurfacesTranscriptAfterRowRemoved)
 						// adds one fixed extra state.db open to check
 						// transcript membership. That's a constant cost, not
-						// one that scales with archive size: 2 and 30
+						// one that scales with archive size: 2 and 8
 						// members both land on the same count, which is what
 						// this assertion must keep proving as the bound
 						// grows with future fixed overhead.

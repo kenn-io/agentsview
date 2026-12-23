@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	folderMarkerName         = ".agentsview-artifacts.json"
-	folderMarkerMaxBytes     = int64(4 << 10)
-	folderFormatName         = "agentsview-normalized-artifacts"
-	folderFormatVersion      = 3
-	folderMarkerTempPrefix   = ".agentsview-artifacts.tmp-"
-	folderMarkerMaxTemps     = 128
-	folderExchangeLockName   = ".agentsview-artifacts.lock"
-	folderExchangeMaxObjects = 128
-	folderExchangeMaxBytes   = int64(64 << 20)
+	folderMarkerName       = ".agentsview-artifacts.json"
+	folderMarkerMaxBytes   = int64(4 << 10)
+	folderFormatName       = "agentsview-normalized-artifacts"
+	folderFormatVersion    = 3
+	folderMarkerTempPrefix = ".agentsview-artifacts.tmp-"
+	folderMarkerMaxTemps   = 128
+	folderExchangeLockName = ".agentsview-artifacts.lock"
+	folderExchangeMaxBytes = int64(64 << 20)
 )
+
+var folderExchangeMaxObjects = 128
 
 type folderMarker struct {
 	Format      string `json:"format"`
