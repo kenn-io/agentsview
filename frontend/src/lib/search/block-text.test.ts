@@ -62,10 +62,7 @@ describe("collectSearchBlocks", () => {
     );
     expect(
       blocks.filter((block) => block.kind !== "tool-input").map((block) => block.text),
-    ).toEqual([
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-    ]);
+    ).toEqual(["Before\n\n[Image: image/png, 3 bytes]\n\nAfter"]);
   });
 
   it("updates Markdown text and offsets when XML display changes for the same message", () => {
@@ -208,6 +205,26 @@ describe("collectSearchBlocks", () => {
       ["7:tool-input:0", script],
       ["7:tool-input:1", patch],
     ]);
+  });
+
+  it("indexes a result once when a result event repeats it", () => {
+    const tool: ToolCall = {
+      ...call("Bash", { command: "printf safe" }),
+      result_content: "needle in output",
+      result_events: [
+        {
+          source: "tool_result",
+          status: "completed",
+          content: "needle in output",
+          content_length: 16,
+          event_index: 0,
+        },
+      ],
+    };
+    const blocks = collectSearchBlocks(message("", { has_tool_use: true, tool_calls: [tool] }));
+    expect(blocks.filter((block) => block.text.includes("needle")).map((block) => block.key)).toEqual(
+      ["7:tool-output:0"],
+    );
   });
 
   it("gives parallel calls and each history event distinct keys", () => {
