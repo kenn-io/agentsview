@@ -1718,6 +1718,15 @@ func TestGenerateExportMarkdown_HiddenCodeLanguage(t *testing.T) {
 	assert.NotContains(t, out, "int value = 1;")
 }
 
+func TestGenerateExportMarkdown_ThinkingLiteralInTool(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "[Thinking]separate thought[/Thinking]\n\n[Bash]\necho '[Thinking]literal[/Thinking]'", HasToolUse: true, HasThinking: true}}
+	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+	assert.Contains(t, out, "separate thought")
+	assert.NotContains(t, out, "echo")
+	assert.NotContains(t, out, "literal")
+}
+
 func TestGenerateExportMarkdown_ToolOnlyHidden(t *testing.T) {
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "assistant", Content: "[Bash]\ncommand", HasToolUse: true}}

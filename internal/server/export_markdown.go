@@ -754,7 +754,7 @@ func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownM
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentSkill, Label: text[m[2]:m[3]], Content: strings.TrimSpace(text[m[4]:m[5]])}})
 	}
 	if parseTools {
-		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches, filtering)...)
+		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, filtering)...)
 	}
 	for _, m := range markdownCodeBlockIndexes(text) {
 		start, end := m[0], m[1]
@@ -813,7 +813,6 @@ func extractLegacyThinkingMatches(
 func extractLegacyToolMatches(
 	text string,
 	inlineSpans, codeBlockSpans [][2]int,
-	existing []markdownMatch,
 	filtering bool,
 ) []markdownMatch {
 	matches := []markdownMatch{}
@@ -839,7 +838,7 @@ func extractLegacyToolMatches(
 			contentStart++
 		}
 		end := findLegacyBlockEnd(text, contentStart, filtering)
-		if overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches) {
+		if overlapsMarkdownMatch(start, end, matches) {
 			search = start + 1
 			continue
 		}
