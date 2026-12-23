@@ -167,9 +167,9 @@ func AggregateLogCached(
 	ttl time.Duration,
 	seen map[string]struct{},
 ) (LogResult, error) {
-	key := CacheKey("log-local-branches", repo, author, since, until)
+	key := CacheKey("log-local-branches-literal", repo, author, since, until)
 	payload, err := cache.GetOrCompute(
-		ctx, key, "log-local-branches", ttl,
+		ctx, key, "log-local-branches-literal", ttl,
 		func() ([]byte, error) {
 			res, err := logCommits(ctx, repo, author, since, until)
 			if err != nil {
