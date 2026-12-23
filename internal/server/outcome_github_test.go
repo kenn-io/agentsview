@@ -111,7 +111,7 @@ func TestSessionStatsOutcomeTotalsUseSavedToken(t *testing.T) {
 
 	te.srv.SetGithubToken("")
 	out = getOutcome("&include_github_outcomes=true")
-	require.NotNil(t, out.PRsOpened, "a login on any host is enough for the counts")
+	require.NotNil(t, out.PRsOpened, "the lookup names no host")
 	raw, err = os.ReadFile(logPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "enterprise-token")
