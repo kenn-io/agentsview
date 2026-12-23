@@ -3427,7 +3427,7 @@ func TestClaudeTypedSkill(t *testing.T) {
 }
 
 func TestClaudeTypedSkillParent(t *testing.T) {
-	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":"Base directory for this skill: /skills/deploy-it"}}`}
+	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":[{"type":"text","text":"Base directory for this skill: /skills/deploy-it"}]}}`}
 	for _, tc := range []struct {
 		name     string
 		messages []ParsedMessage

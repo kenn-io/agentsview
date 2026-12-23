@@ -1478,11 +1478,7 @@ func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
 	if e.parentUuid == "" || gjson.Get(e.line, "sourceToolUseID").Exists() {
 		return false
 	}
-	content := gjson.Get(e.line, "message.content")
-	if content.IsArray() {
-		content = content.Get("0.text")
-	}
-	if !strings.HasPrefix(content.Str, "Base directory for this skill:") {
+	if !strings.HasPrefix(gjson.Get(e.line, "message.content.0.text").Str, "Base directory for this skill:") {
 		return false
 	}
 	i := len(messages) - 1
@@ -1495,10 +1491,7 @@ func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
 	parent := &messages[i]
 	text, _ := SplitUserImageLines(parent.Content)
 	if parent.Role == RoleUser && strings.HasPrefix(text, "/") {
-		name := strings.TrimPrefix(strings.Fields(text)[0], "/")
-		if name != "" {
-			parent.DirectSkills = []SkillInvocation{{SkillName: name}}
-		}
+		parent.DirectSkills = []SkillInvocation{{SkillName: strings.TrimPrefix(strings.Fields(text)[0], "/")}}
 	}
 	return false
 }
