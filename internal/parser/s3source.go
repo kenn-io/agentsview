@@ -75,7 +75,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	}
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
-		Region: region, Credentials: s3Credentials(),
+		Region: region, Credentials: s3Credentials(), HTTPClient: newS3HTTPClient(),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.
