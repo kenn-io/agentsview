@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -141,14 +142,16 @@ func boundedPattern(b *QueryBuilder, words ...string) string {
 // wordGap is the character class between words.
 func wordGap(b *QueryBuilder) string {
 	if b.dialect.name == "postgres" {
-		return "[^" + postgresWordCharacters + "]"
+		return "[^" + postgresWordCharacters() + "]"
 	}
 	return `[^\p{L}\p{N}]`
 }
 
 // PostgreSQL's character classes follow LC_CTYPE. Regex escapes keep this
-// Unicode class representable in databases with non-UTF8 encodings.
-var postgresWordCharacters = func() string {
+// Unicode class representable in databases with non-UTF8 encodings. The scan
+// covers all of Unicode, so it waits for the first PostgreSQL word search
+// instead of slowing every start of the program.
+var postgresWordCharacters = sync.OnceValue(func() string {
 	var chars strings.Builder
 	write := func(r rune) {
 		if r < 128 {
@@ -174,7 +177,7 @@ var postgresWordCharacters = func() string {
 		}
 	}
 	return chars.String()
-}()
+})
 
 // compactForms folds forms to their common prefix and an alternation of
 // suffixes, which roughly halves PostgreSQL's regex cost.
