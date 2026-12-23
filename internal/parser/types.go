@@ -1605,7 +1605,8 @@ func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	return row
 }
 
-// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and
+// Claude Code and Codex shell input.
 const SourceSubtypeLocalCommand = "local_command"
 
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
