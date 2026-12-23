@@ -461,7 +461,7 @@ func TestExtractToolSequencesParallelRecovery(t *testing.T) {
 				calls = append(calls, call)
 			}
 			got := ExtractToolSequences(calls, true)
-			require.NotEmpty(t, got.Sequences)
+			require.Len(t, got.Sequences, 1)
 			assert.Zero(t, got.Sequences[0].Start)
 			assert.Equal(t, tt.want, got.Sequences[0].Ending)
 		})
