@@ -96,6 +96,10 @@ describe("FindResultsList", () => {
       "Inline subagent messages are excluded.",
     );
   });
+  it("labels a tool output group as tool output", async () => {
+    await render([{ ...message(1, "needle"), role: "tool" }]);
+    expect(document.querySelector(".result-group span")?.textContent).toBe("Tool output");
+  });
   it("selects a specific occurrence through the shared cursor", async () => {
     await render([message(1, "needle needle")]);
     const buttons = document.querySelectorAll<HTMLButtonElement>(".find-result-button");

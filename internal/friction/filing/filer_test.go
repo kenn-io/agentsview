@@ -3,6 +3,7 @@ package filing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,8 +42,13 @@ var (
 // seedDigest stores one digest holding sigs, with a recurrence row for each.
 func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
 	t.Helper()
+	seedDigestRevision(t, d, digestDate, 1, sigs...)
+}
+
+func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs ...friction.Signal) {
+	t.Helper()
 	snap := review.Snapshot{
-		Date: digestDate, Signals: sigs, SessionsScanned: 1,
+		Date: date, Signals: sigs, SessionsScanned: 1,
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
@@ -51,14 +57,14 @@ func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
 	for _, sig := range sigs {
 		patterns = append(patterns, db.FrictionPatternUpdate{
 			Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
-			Date: digestDate, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
+			Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
 		})
 	}
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
-		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
-		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: revision, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
-		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha", RunID: "run",
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha", RunID: fmt.Sprintf("%s-%d", date, revision),
 	}, nil, patterns))
 }
 
