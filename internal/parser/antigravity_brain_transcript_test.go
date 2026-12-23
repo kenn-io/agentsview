@@ -60,6 +60,16 @@ func parseAntigravitySources(
 	return results
 }
 
+func TestAntigravityBrainQuotedChangePaths(t *testing.T) {
+	calls := antigravityBrainToolCalls(gjson.Parse(`[
+		{"name":"edit_file","args":{"Path":"\"/w/a.go\""}},
+		{"name":"write_file","args":{"Path":"\"/w/b.go\""}}
+	]`))
+	require.Len(t, calls, 2)
+	assert.Equal(t, "/w/a.go", calls[0].FilePath)
+	assert.Equal(t, "/w/b.go", calls[1].FilePath)
+}
+
 func TestAntigravityBrainReadPath(t *testing.T) {
 	calls := antigravityBrainToolCalls(gjson.Parse(`[{"name":"read_file","args":{"Path":"/w/a.go"}}]`))
 	require.Len(t, calls, 1)

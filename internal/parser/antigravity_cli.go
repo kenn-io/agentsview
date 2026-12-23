@@ -1943,7 +1943,7 @@ func agyUnquotePath(path string) string {
 	return path
 }
 
-// ResolveReadPath applies Antigravity's extra JSON string encoding only to its own reads.
+// ResolveReadPath removes extra JSON quoting from Antigravity tool paths.
 func ResolveReadPath(agent, input string) string {
 	path := ResolveFilePathFromJSON(input)
 	if AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI {
@@ -1954,9 +1954,7 @@ func ResolveReadPath(agent, input string) string {
 
 func antigravityToolCall(id, name, input string) ParsedToolCall {
 	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
-	if call.Category == "Read" {
-		call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
-	}
+	call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
 	return call
 }
 
