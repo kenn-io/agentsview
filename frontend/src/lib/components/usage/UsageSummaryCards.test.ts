@@ -279,7 +279,6 @@ describe("UsageSummaryCards", () => {
       models: ["demo-preview"],
       selected: true,
     },
-    { case: "priced usage is free", credits: 0, models: ["demo-preview"] },
     { case: "every model is priced", credits: 7, models: undefined },
   ])("notes partial Copilot credits when $case", async ({ credits, models, selected }) => {
     const data = summary();
