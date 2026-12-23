@@ -232,7 +232,10 @@ class SessionsStore {
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
     // Don't exclude "unknown" when explicitly viewing it.
-    const exclude = excludedProjectParam(f.excludeProjects, f.hideUnknownProject && f.project !== "unknown");
+    const exclude = excludedProjectParam(
+      f.excludeProjects,
+      f.hideUnknownProject && f.project !== "unknown",
+    );
     return {
       project: f.project || undefined,
       exclude_project: exclude || undefined,
@@ -1342,7 +1345,9 @@ class SessionsStore {
   /** Named exclusions, labels, and pull requests narrow only the session list; the
    *  usage and analytics pages do not apply them. */
   get hasSessionListOnlyFilters(): boolean {
-    return this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr;
+    return (
+      this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr
+    );
   }
 
   get hasActiveFilters(): boolean {

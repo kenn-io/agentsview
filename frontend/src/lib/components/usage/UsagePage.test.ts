@@ -516,7 +516,12 @@ describe("UsagePage refresh behavior", () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     const saved = sessions.filters;
-    sessions.filters = { ...saved, excludeProjects: ["beta"], labels: ["ticket=example"], pr: "acme/widgets" };
+    sessions.filters = {
+      ...saved,
+      excludeProjects: ["beta"],
+      labels: ["ticket=example"],
+      pr: "acme/widgets",
+    };
     router.route = "usage";
     router.params = { project: "proj-a", exclude_project: "gamma" };
     usage.summary = usageSummaryWithUnsupported();

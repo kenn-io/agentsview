@@ -74,25 +74,28 @@ it("lists each excluded project and removes one from its row", async () => {
 it.each([
   { known: [], projects: ["alpha", "beta"], excluded: ["team", "core"] },
   { known: ["alpha,beta", "team,core"], projects: ["alpha,beta"], excluded: ["team,core"] },
-])("searches branches in every project of a comma-separated filter with $known", async ({ known, projects, excluded }) => {
-  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
-  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
-  const search = vi
-    .spyOn(MetadataService, "getApiV1BranchNames")
-    .mockResolvedValue({ branches: [], has_more: false });
-  sessions.projects = known.map((name) => ({ name, session_count: 1 }));
-  sessions.initFromParams({ project: "alpha,beta", exclude_project: "team,core,unknown" });
+])(
+  "searches branches in every project of a comma-separated filter with $known",
+  async ({ known, projects, excluded }) => {
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+    const search = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    sessions.projects = known.map((name) => ({ name, session_count: 1 }));
+    sessions.initFromParams({ project: "alpha,beta", exclude_project: "team,core,unknown" });
 
-  component = mount(SessionFilterControl, { target: document.body });
-  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-  await fireEvent.click(document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!);
+    component = mount(SessionFilterControl, { target: document.body });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!);
 
-  await vi.waitFor(() =>
-    expect(search).toHaveBeenCalledWith(
-      expect.objectContaining({ projects, exclude_projects: [...excluded, "unknown"] }),
-    ),
-  );
-});
+    await vi.waitFor(() =>
+      expect(search).toHaveBeenCalledWith(
+        expect.objectContaining({ projects, exclude_projects: [...excluded, "unknown"] }),
+      ),
+    );
+  },
+);
 
 it("shows and searches machine labels while selecting the stored machine key", async () => {
   const response = {

@@ -216,7 +216,9 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
   const maxMsgs = parseInt(params["max_messages"] ?? "", 10);
   const minUserMsgs = parseInt(params["min_user_messages"] ?? "", 10);
 
-  const { hideUnknownProject: hideUnknown, excludeProjects } = splitExcludeProjectParam(params["exclude_project"]);
+  const { hideUnknownProject: hideUnknown, excludeProjects } = splitExcludeProjectParam(
+    params["exclude_project"],
+  );
   let project = params["project"] ?? "";
   if (hideUnknown && project === "unknown") {
     project = "";
