@@ -84,7 +84,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			now := deps.now()
 			hourStart, err := export.ParseReportingHourKey(args[0], now)
 			if err != nil {
-				return err
+				return cliValidationError(err, "use a closed UTC hour as YYYY-MM-DD-HH")
 			}
 			database, cleanup, err := deps.openDatabase(cmd)
 			if err != nil {

@@ -77,6 +77,9 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := validateSessionDates(date, dateFrom, dateTo, activeSince); err != nil {
+				return err
+			}
 			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
