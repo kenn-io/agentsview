@@ -736,7 +736,7 @@ the agent compressed is decompressed first. Pass `--reveal` to stream the source
 unchanged.
 
 Masking needs text, so a session stored in a binary file, such as a database of
-its own, needs `--reveal`. A Cursor IDE chat shares one database with every other
+its own or an Antigravity CLI `.pb` file, needs `--reveal`. A Cursor IDE chat shares one database with every other
 chat and cannot be exported this way; read it with
 [`session messages`](#agentsview-session-messages).
 
@@ -753,7 +753,7 @@ Exit states:
 | Session in local archive, file missing | Exit 1: error prefixed `source file not found`   |
 | Session in local archive, path empty   | Exit 1: `source file not found for session <id>` |
 | Source is a binary file                | Exit 1 unless `--reveal`                         |
-| Source is shared with other sessions   | Exit 1: points to `session messages`             |
+| Cursor IDE session                     | Exit 1: points to `session messages`             |
 | Session not in local archive           | Exit 1: `session not in local archive: <id>`     |
 
 For a DB-derived HTML or Markdown export, use the HTTP endpoints

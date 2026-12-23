@@ -138,7 +138,7 @@ func newSessionExportCommand() *cobra.Command {
 			}
 			// Masking edits text. Inside a database or other binary file it
 			// would damage the file and could still miss a value.
-			if bytes.IndexByte(unmasked.Bytes(), 0) >= 0 {
+			if strings.HasPrefix(unmasked.String(), "SQLite format 3\x00") || strings.HasSuffix(storedPath, ".pb") {
 				return fmt.Errorf(
 					"the source of session %s is a binary file, so secrets in it cannot be masked; "+
 						"pass --reveal to write it unchanged", id,
@@ -275,9 +275,10 @@ func writeSessionSource(
 		// The path names one session inside a file that holds others.
 		return fmt.Errorf(
 			"session %s shares its source file with other sessions, so it cannot be exported alone; "+
-				"use `agentsview session messages %s` to read it", id, id,
+				"use `agentsview session messages %s --local` to read it", id, id,
 		)
 	}
+	path = parser.CodexCurrentRolloutPath(path)
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
