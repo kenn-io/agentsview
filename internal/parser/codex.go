@@ -35,7 +35,6 @@ const (
 	codexTypeHistoryMutation  = "history_mutation"
 	codexTypeTokenUsageRecord = "token_usage_record"
 	codexTypeCompacted        = "compacted"
-	codexTypeInterAgent       = "inter_agent_communication"
 	codexOriginatorExec       = "codex_exec"
 )
 
@@ -479,18 +478,8 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		b.handleCompacted(payload, ts)
-	case codexTypeInterAgent:
-		b.handleInterAgentRecord(payload)
 	}
 	return false, nil
-}
-
-// handleInterAgentRecord starts a turn at a message from another agent, which
-// Codex counts when it rolls turns back. The record adds no transcript row.
-func (b *codexSessionBuilder) handleInterAgentRecord(payload gjson.Result) {
-	if !b.suppresses(codexTypeInterAgent, payload) {
-		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
-	}
 }
 
 // handleCompacted records a compaction as a system boundary carrying the
@@ -662,16 +651,27 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		Model:         b.model,
 	}
 	images.appendTo(&msg)
+	var shellRecord string
 	if msgRole == RoleUser {
-		if b.observeUserPrompt(msg.Content) {
-			// Codex can re-emit the initial prompt verbatim after a
-			// turn_aborted continuation signal. Drop only that positively
-			// identified replay; otherwise an identical second prompt is
-			// real transcript content. The digest covers the full content,
-			// not the truncated first-message preview.
-			return
+		_, msg.IsSystem = wrappedText(content, "user_action")
+		if command, ok := CodexShellPrompt(content); ok {
+			shellRecord = content
+			content = command
+			msg.Content = content
+			msg.ContentLength = len(msg.Content)
+			msg.DialogueText = new(msg.Content)
 		}
-		b.observeFirstMessage(content)
+		if !msg.IsSystem {
+			if b.observeUserPrompt(msg.Content) {
+				// Codex can re-emit the initial prompt verbatim after a
+				// turn_aborted continuation signal. Drop only that positively
+				// identified replay; otherwise an identical second prompt is
+				// real transcript content. The digest covers the full content,
+				// not the truncated first-message preview.
+				return
+			}
+			b.observeFirstMessage(content)
+		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
 		b.committedUsageBlockedByUser = true
@@ -685,6 +685,11 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+	if shellRecord != "" {
+		output := attachedText(msg, shellRecord)
+		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
+		b.sink.AppendMessage(output)
+	}
 }
 
 func isCodexInjectedImage(payload gjson.Result) bool {
@@ -2233,6 +2238,18 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 
 func isCodexImageOpening(text string) bool {
 	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// CodexShellPrompt returns the typed shortcut from a shell command record.
+func CodexShellPrompt(content string) (string, bool) {
+	if body, ok := wrappedText(content, "user_shell_command"); ok {
+		command, rest, closed := strings.Cut(body, "</command>")
+		command, opened := strings.CutPrefix(command, "<command>")
+		if _, result := wrappedText(rest, "result"); opened && closed && result {
+			return "!" + strings.TrimSpace(command), true
+		}
+	}
+	return "", false
 }
 
 // StripLegacyCodexImageWrappers removes adjacent marker lines left by older

@@ -108,6 +108,16 @@ func TestSyncRewind(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pins, 1)
 			assert.Equal(t, new("keep my note"), pins[0].Note)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			if tc.agent == parser.AgentCodex {
+				require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, db.CurrentDataVersion()-1))
+				require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+				pins, err = d.ListPinnedMessages(ctx, tc.id, "")
+				require.NoError(t, err)
+				require.Len(t, pins, 1)
+				assert.Equal(t, 1, pins[0].Ordinal)
+				assert.Equal(t, new("keep my note"), pins[0].Note)
+			}
 		})
 	}
 }

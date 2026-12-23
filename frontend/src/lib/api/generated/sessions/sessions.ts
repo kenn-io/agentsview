@@ -9,6 +9,7 @@ import type {
   DbSessionCommitList,
   DbSessionExternalParent,
   DbSessionLabels,
+  DbSessionSourceRevision,
   DbSessionTiming,
   DbSidebarSessionIndex,
   DeleteApiV1SessionsByIdPathParameters,
@@ -30,6 +31,7 @@ import type {
   GetApiV1SessionsByIdPathParameters,
   GetApiV1SessionsByIdSearchParams,
   GetApiV1SessionsByIdSearchPathParameters,
+  GetApiV1SessionsByIdSourceRevisionPathParameters,
   GetApiV1SessionsByIdTimingPathParameters,
   GetApiV1SessionsByIdToolCallsPathParameters,
   GetApiV1SessionsByIdToolSequencesPathParameters,
@@ -864,6 +866,26 @@ export const getApiV1SessionsByIdSearch = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<OrdinalsResponse> => {
   return orvalFetch<OrdinalsResponse>(getGetApiV1SessionsByIdSearchUrl({ id }, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetApiV1SessionsByIdSourceRevisionUrl = ({
+  id,
+}: GetApiV1SessionsByIdSourceRevisionPathParameters) => {
+  return `/api/v1/sessions/${encodeURIComponent(String(id))}/source-revision`;
+};
+
+/**
+ * Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+ * @summary Read session source revision
+ */
+export const getApiV1SessionsByIdSourceRevision = async (
+  { id }: GetApiV1SessionsByIdSourceRevisionPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<DbSessionSourceRevision> => {
+  return orvalFetch<DbSessionSourceRevision>(getGetApiV1SessionsByIdSourceRevisionUrl({ id }), {
     ...options,
     method: "GET",
   });

@@ -47,6 +47,7 @@ func parseQwenSession(
 		sessionID    string
 		cwd          string
 		firstMessage string
+		atCommand    bool
 		userTitle    string
 		autoTitle    string
 		startedAt    time.Time
@@ -112,6 +113,10 @@ func parseQwenSession(
 				}
 				continue
 			}
+			if root.Get("subtype").Str == "at_command" {
+				atCommand = root.Get("systemPayload.status").Str == "success"
+				continue
+			}
 			// /rename and the title generator append custom_title
 			// records. The latest user title wins over the latest
 			// generated one; records written before titleSource
@@ -152,6 +157,17 @@ func parseQwenSession(
 			}
 			// A new user text turn closes any pending tool-call-only run.
 			flushPending()
+			subtype := root.Get("subtype").Str
+			hidden := subtype == "notification" || subtype == "cron"
+			var attached string
+			if atCommand && !hidden {
+				texts := qwenTextParts(parts, false)
+				if len(texts) > 1 {
+					content = texts[0]
+					attached = strings.Join(texts[1:], "\n")
+				}
+			}
+			atCommand = false
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -159,8 +175,13 @@ func parseQwenSession(
 				Timestamp:     ts,
 				ContentLength: len(content),
 				ToolResults:   toolResults,
+				IsSystem:      hidden,
 			})
 			ordinal++
+			if attached != "" {
+				messages = append(messages, attachedText(messages[len(messages)-1], attached))
+				ordinal++
+			}
 
 		case "assistant":
 			if root.Get("message.role").Str != "model" {
@@ -248,10 +269,13 @@ func parseQwenSession(
 }
 
 func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
-	if !parts.IsArray() {
-		return ""
-	}
+	return strings.Join(qwenTextParts(parts, thoughtsOnly), "\n")
+}
 
+func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
+	if !parts.IsArray() {
+		return nil
+	}
 	var textParts []string
 	parts.ForEach(func(_, part gjson.Result) bool {
 		isThought := part.Get("thought").Bool()
@@ -264,7 +288,7 @@ func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
 		}
 		return true
 	})
-	return strings.Join(textParts, "\n")
+	return textParts
 }
 
 func qwenHasThought(parts gjson.Result) bool {

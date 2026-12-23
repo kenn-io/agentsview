@@ -1587,6 +1587,15 @@ func (m *ParsedMessage) withdraw() {
 	m.IsCompactBoundary = false
 }
 
+// attachedText keeps expanded text searchable without copying prompt usage.
+func attachedText(prompt ParsedMessage, text string) ParsedMessage {
+	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
+	if prompt.SourceUUID != "" {
+		row.SourceUUID = prompt.SourceUUID + ":attached"
+	}
+	return row
+}
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop
