@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type ImportConfig struct {
@@ -63,7 +64,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 			return err
 		}
 
-		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, timeutil.LocalLocation(), &importer.ImportCallbacks{
 			OnProgress: progress,
 			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
@@ -99,7 +100,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 		return stats, err
 	}
 	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
-		Path: path, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
+		Path: path, TimeZone: importTimeZone(), Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
 	}})
 	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
 		return stats, err
@@ -113,6 +114,16 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 		return stats, err
 	}
 	return result, nil
+}
+
+// importTimeZone returns this process's IANA zone name for the service to use,
+// or nil when it has no name to send.
+func importTimeZone() *string {
+	name := timeutil.LocalLocation().String()
+	if name == "Local" {
+		return nil
+	}
+	return &name
 }
 
 func printImportSummary(stats importer.ImportStats) {

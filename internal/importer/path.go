@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -24,7 +25,7 @@ func ValidateImportType(kind string, replace []string) error {
 	return nil
 }
 
-func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, machine string, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
+func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, machine string, zone *time.Location, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
 	dir, cleanup, err := resolveImportSource(path, kind)
 	if err != nil {
 		return ImportStats{}, fmt.Errorf("import source: %w", err)
@@ -44,7 +45,7 @@ func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, mac
 	case "chatgpt":
 		return ImportChatGPTWithOptions(ctx, database, dir, assetsDir, cb, opts, machine)
 	default:
-		return ImportGeminiApps(ctx, database, dir, cb, machine)
+		return importGeminiApps(ctx, database, dir, zone, cb, machine)
 	}
 }
 

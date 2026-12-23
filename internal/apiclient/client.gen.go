@@ -35528,9 +35528,10 @@ func (f FrictionSummary) Validate() error {
 }
 
 type ImportPathRequest struct {
-	Path    string                `json:"path" validate:"required,min=1"`
-	Replace []string              `json:"replace,omitempty"`
-	Type    ImportPathRequestType `json:"type" validate:"required"`
+	Path     string                `json:"path" validate:"required,min=1"`
+	Replace  []string              `json:"replace,omitempty"`
+	TimeZone *string               `json:"time_zone,omitempty"`
+	Type     ImportPathRequestType `json:"type" validate:"required"`
 }
 
 func (i ImportPathRequest) Validate() error {
