@@ -102,6 +102,9 @@ func (s *Server) humaSearch(
 		Limit:      in.Limit,
 	})
 	if err != nil {
+		if errors.Is(err, db.ErrSearchRebuilding) {
+			return nil, apiError(http.StatusServiceUnavailable, err.Error())
+		}
 		if errors.Is(err, service.ErrSearchUnavailable) {
 			return nil, apiError(http.StatusNotImplemented, "search not available")
 		}
@@ -223,10 +226,10 @@ func (s *Server) humaSearchContent(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
-		if errors.Is(err, db.ErrSemanticTransient) {
-			// The embeddings endpoint itself is unreachable at query
-			// time; semantic search is configured and otherwise ready,
-			// so this must read as "temporarily unavailable, retry" (503)
+		if errors.Is(err, db.ErrSearchRebuilding) || errors.Is(err, db.ErrSemanticTransient) {
+			// The search index is still rebuilding, or the embeddings
+			// endpoint is unreachable at query time. Either can clear
+			// on its own, so this must read as "temporarily unavailable, retry" (503)
 			// rather than 501's "not implemented / disabled".
 			return nil, apiError(http.StatusServiceUnavailable, err.Error())
 		}

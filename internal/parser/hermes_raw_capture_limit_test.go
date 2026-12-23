@@ -23,7 +23,7 @@ func writeHermesRawTranscripts(t *testing.T, home string, first, count int) {
 
 func hermesRawPlanForHome(t *testing.T, home string) (RawCapturePlan, error) {
 	t.Helper()
-	return hermesRawCapturePlan(t.Context(), hermesRawSource{ConfiguredRoot: home, Home: home})
+	return hermesRawCapturePlan(t.Context(), hermesRawSource{ConfiguredRoot: home, Home: home}, 0)
 }
 
 func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
