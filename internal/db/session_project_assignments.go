@@ -108,7 +108,7 @@ func (db *DB) AssignSessionProject(
 		}
 	}
 
-	if err := sweepSessionProjectTx(ctx, tx, sessionID, nil); err != nil {
+	if err := sweepSessionProjectTx(ctx, tx, sessionID); err != nil {
 		return SessionProjectAssignment{}, err
 	}
 
@@ -162,79 +162,73 @@ func (db *DB) ClearSessionProjectAssignment(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var machine, assignedProject, originalProject string
+	var assignedProject string
 	if err := tx.QueryRowContext(ctx, `
-		SELECT s.machine, s.project, spa.original_project
-		FROM sessions s
-		JOIN session_project_assignments spa ON spa.session_id = s.id
-		WHERE s.id = ? AND spa.inherited = 0 AND s.deleted_at IS NULL`, sessionID,
-	).Scan(&machine, &assignedProject, &originalProject); err != nil {
+		SELECT s.project FROM sessions s JOIN session_project_assignments a ON a.session_id = s.id
+		WHERE s.id = ? AND a.inherited = 0 AND s.deleted_at IS NULL`, sessionID).Scan(&assignedProject); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM session_project_assignments WHERE session_id IN (SELECT id FROM sessions WHERE `+assignmentTree+`)`, sessionID,
-	); err != nil {
-		return ClearedSessionProjectAssignment{}, fmt.Errorf(
-			"deleting session project assignment: %w", err,
-		)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions
-		SET project = ?,
-			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?`, originalProject, sessionID,
-	); err != nil {
-		return ClearedSessionProjectAssignment{}, fmt.Errorf(
-			"restoring automatic session project: %w", err,
-		)
-	}
-
-	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	// Remove the overrides first: the sessions trigger reapplies any active assignment.
+	rows, err := tx.QueryContext(ctx, `
+		DELETE FROM session_project_assignments WHERE session_id IN (SELECT id FROM sessions WHERE `+assignmentTree+`)
+		RETURNING session_id, original_project`, sessionID)
 	if err != nil {
-		return ClearedSessionProjectAssignment{}, fmt.Errorf(
-			"loading active worktree mappings: %w", err,
-		)
+		return ClearedSessionProjectAssignment{}, err
 	}
-	evaluation, err := evaluateWorktreeMappingsTx(
-		ctx, tx, machine, mappings, nil, sessionID,
-	)
-	if err != nil {
-		return ClearedSessionProjectAssignment{}, fmt.Errorf(
-			"evaluating cleared session project assignment: %w", err,
-		)
-	}
-	effectiveProject := originalProject
-	if len(evaluation.updates) > 0 {
-		update := evaluation.updates[0]
-		if _, err := updateSessionProjectTx(ctx, tx, update, true); err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id, original, machine string
+		if err := rows.Scan(&id, &original); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
-		effectiveProject = update.nextProject
-	}
-	if err := db.applyRecordedRepositoryProjectTx(ctx, tx, sessionID); err != nil {
-		return ClearedSessionProjectAssignment{}, err
-	}
-	// A separately moved subagent rejoins its parent at the parent's
-	// current project, even if the parent moved again in the meantime.
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions AS child SET project = parent.project
-		FROM sessions AS parent
-		WHERE child.id = ? AND child.relationship_type = 'subagent'
-		  AND child.parent_session_id = parent.id AND child.project != parent.project`, sessionID); err != nil {
-		return ClearedSessionProjectAssignment{}, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT project FROM sessions WHERE id = ?`, sessionID).Scan(&effectiveProject); err != nil {
-		return ClearedSessionProjectAssignment{}, err
-	}
-	if err := sweepSessionProjectTx(ctx, tx, sessionID, &effectiveProject); err != nil {
-		return ClearedSessionProjectAssignment{}, err
-	}
-	if assignedProject != effectiveProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, sessionID, []string{assignedProject, effectiveProject},
-		); err != nil {
+		if err := tx.QueryRowContext(ctx, `
+			UPDATE sessions SET project = ?, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE id = ? RETURNING machine`, original, id).Scan(&machine); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
+		mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+		if err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
+		evaluation, err := evaluateWorktreeMappingsTx(ctx, tx, machine, mappings, nil, id)
+		if err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
+		for _, update := range evaluation.updates {
+			if _, err := updateSessionProjectTx(ctx, tx, update, true); err != nil {
+				return ClearedSessionProjectAssignment{}, err
+			}
+		}
+		if err := db.applyRecordedRepositoryProjectTx(ctx, tx, id); err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	rows, err = tx.QueryContext(ctx, changedProjectKeys, sessionID, assignedProject)
+	if err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var machine, root, remote, project string
+		if err := rows.Scan(&machine, &root, &remote, &project); err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
+		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, machine, root, remote, []string{assignedProject, project}); err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	if err := sweepSessionProjectTx(ctx, tx, sessionID); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	var effectiveProject string
+	if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", sessionID).Scan(&effectiveProject); err != nil {
+		return ClearedSessionProjectAssignment{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
@@ -253,9 +247,12 @@ var assignmentTree = filteredSubagentTree("id = ?1", `AND NOT EXISTS (
 	SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id AND a.inherited = 0
 )`)
 
-// On reset, copy the automatic project through the tree without pinning it
-// unless the reset session rejoins an assigned parent.
-func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string, automatic *string) error {
+var changedProjectKeys = `
+	SELECT DISTINCT snap.machine, snap.root_path, snap.git_remote, s.project
+	FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+	WHERE s.project != ?2 AND s.` + assignmentTree
+
+func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) error {
 	// Every follower has a row, so a newly linked session only needs to
 	// consult its immediate parent. A direct move always takes precedence.
 	var assigned sql.NullString
@@ -267,33 +264,28 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string, aut
 		WHERE s.id = ?`, id).Scan(&assigned); err != nil {
 		return err
 	}
-	project := assigned.String
 	if !assigned.Valid {
-		if automatic == nil {
-			return nil
-		}
-		project = *automatic
-	} else {
-		if _, err := tx.ExecContext(ctx, `
+		return nil
+	}
+	project := assigned.String
+	if _, err := tx.ExecContext(ctx, `
 			INSERT INTO session_project_assignments (session_id, project, original_project, inherited)
 			SELECT id, ?2, project, 1 FROM sessions WHERE `+assignmentTree+`
 			ON CONFLICT(session_id) DO UPDATE SET project = excluded.project,
 				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			WHERE inherited = 1 AND project != excluded.project`, id, project); err != nil {
-			return fmt.Errorf("saving inherited projects: %w", err)
-		}
+		return fmt.Errorf("saving inherited projects: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, project FROM sessions WHERE project != ?2 AND `+assignmentTree, id, project)
+	rows, err := tx.QueryContext(ctx, changedProjectKeys, id, project)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type change struct{ id, previous string }
+	type change struct{ machine, root, remote, previous string }
 	var changes []change
 	for rows.Next() {
 		var c change
-		if err := rows.Scan(&c.id, &c.previous); err != nil {
+		if err := rows.Scan(&c.machine, &c.root, &c.remote, &c.previous); err != nil {
 			return err
 		}
 		changes = append(changes, c)
@@ -301,16 +293,13 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string, aut
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if len(changes) == 0 {
-		return nil
-	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE sessions SET project = ?2, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE project != ?2 AND `+assignmentTree, id, project); err != nil {
 		return err
 	}
 	for _, change := range changes {
-		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, change.id, []string{change.previous, project}); err != nil {
+		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, change.machine, change.root, change.remote, []string{change.previous, project}); err != nil {
 			return err
 		}
 	}
@@ -335,7 +324,7 @@ func (db *DB) RestoreSubagentProjects(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := sweepSessionProjectTx(ctx, tx, id, nil); err != nil {
+		if err := sweepSessionProjectTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}

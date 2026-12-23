@@ -2329,7 +2329,7 @@ func upsertSessionExec(
 		}
 	}
 	if s.RelationshipType == "subagent" || previousRelationship == "subagent" || s.spawnLinked {
-		if err := sweepSessionProjectTx(ctx, tx, s.ID, nil); err != nil {
+		if err := sweepSessionProjectTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
@@ -2869,7 +2869,7 @@ func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args .
 		return nil, err
 	}
 	for _, id := range ids {
-		if err := sweepSessionProjectTx(ctx, tx, id, nil); err != nil {
+		if err := sweepSessionProjectTx(ctx, tx, id); err != nil {
 			return nil, err
 		}
 	}

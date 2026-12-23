@@ -427,3 +427,59 @@ func TestRebuildSubagentProjects(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, result.MatchedSessions)
 }
+
+func TestResetSubagentAutomaticProjects(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	for _, id := range []string{"lib", "docs"} {
+		insertSession(t, d, id, id, func(s *Session) {
+			s.ParentSessionID = new("root")
+			s.RelationshipType = "subagent"
+			s.Machine = "local"
+			s.Cwd = "/work/" + id
+		})
+	}
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/work/docs", Project: "manuals", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "lib", "lib")
+	assertSessionProject(t, d, "docs", "manuals")
+	_, err = d.AssignSessionProject(ctx, "lib", "billing")
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "lib")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "lib", "lib")
+}
+
+func TestSubagentSharedProjectEvidence(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "shop", func(s *Session) {
+			s.ParentSessionID = new("root")
+			s.RelationshipType = "subagent"
+			s.Machine = "local"
+		})
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+			SessionID: id, Project: "shop", Machine: "local", RootPath: "/work/shop",
+			GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+		}))
+	}
+	_, err := d.getWriter().ExecContext(ctx, `
+		CREATE TABLE rebuilds(project TEXT);
+		CREATE TRIGGER count_rebuilds AFTER INSERT ON project_identity_observations
+		WHEN NEW.root_path = '/work/shop' BEGIN INSERT INTO rebuilds VALUES (NEW.project); END;`)
+	require.NoError(t, err)
+	_, err = d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
+	assert.Equal(t, 1, count)
+}
