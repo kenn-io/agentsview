@@ -264,6 +264,30 @@ describe("AppHeader export actions", () => {
     );
   });
 
+  it.each([false, true])("copies a visible-blocks link with hidden blocks=%s", async (filtered) => {
+    if (filtered) {
+      ui.setBlockVisible("tool", false);
+      ui.setBlockVisible("thinking", false);
+      onTestFinished(() => ui.showAllBlocks());
+    }
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    const path = filtered
+      ? "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool&visible=true"
+      : "/api/v1/sessions/sess-123/md?visible=true";
+    mocks.getMarkdownExportUrl.mockReturnValue(path);
+    await openMoreActions();
+    menuItem("Copy markdown link with block filters")!.click();
+    await tick();
+    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith(
+      "sess-123",
+      undefined,
+      filtered ? ["thinking", "tool"] : [],
+      true,
+    );
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(`http://localhost:3000${path}`);
+  });
+
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {

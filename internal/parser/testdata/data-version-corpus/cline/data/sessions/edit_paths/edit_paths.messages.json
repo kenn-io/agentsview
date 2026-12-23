@@ -1,0 +1,1 @@
+{"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"Edit files"}],"ts":1789034400000},{"id":"m2","role":"assistant","content":[{"type":"tool_use","name":"apply_patch","id":"apply_patch","input":{"input":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** Delete File: b.go\n*** End Patch"}}],"ts":1789034401000}]}
