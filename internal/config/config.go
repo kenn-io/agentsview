@@ -1744,7 +1744,7 @@ func (l Loader) Default() (Config, error) {
 		if def.DefaultRootEnvVar != "" {
 			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range defaultDirsForHome(def, home) {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1880,7 +1880,8 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
-func defaultDirsForHome(def parser.AgentDef, home string) []string {
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
 	if def.Type != parser.AgentQwenPaw {
 		return def.DefaultDirs
 	}
