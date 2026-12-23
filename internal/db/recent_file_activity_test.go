@@ -119,6 +119,12 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha,beta"})
 	require.NoError(t, err)
 	assert.Len(t, res.Files, 2)
+
+	seedEdit(t, d, ",", "sComma", 1, 0, "comma.go", "2026-06-24T10:00:00Z")
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: ","})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, ",", res.Files[0].Project)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {

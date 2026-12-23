@@ -5,11 +5,12 @@
   import { usage, type UsageMode } from "../../stores/usage.svelte.js";
   import {
     buildUsageUrlParams,
+    joinCsvParts,
     mergeUsageAndSessionUrlParams,
     parseWindowDays,
   } from "../../stores/usageUrl.js";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import { excludedProjectParam, filtersToParams, parseFiltersFromParams, splitExcludeProjectParam } from "../../stores/sessionFilters.js";
+  import { filtersToParams, parseFiltersFromParams, splitExcludeProjectParam } from "../../stores/sessionFilters.js";
   import {
     SESSION_LABEL_PARAM,
     SESSION_PR_PARAM,
@@ -434,7 +435,7 @@
         );
         // Only the unknown project toggle is shared; Usage owns its named exclusions.
         const hydratedParams = { ...supportedSessionParams };
-        hydratedParams["exclude_project"] = excludedProjectParam(sessions.filters.excludeProjects, hideUnknownProject);
+        hydratedParams["exclude_project"] = joinCsvParts(...sessions.filters.excludeProjects, hideUnknownProject ? "unknown" : "");
         for (const key of [SESSION_LABEL_PARAM, SESSION_PR_PARAM]) {
           const value = currentSessionParams[key];
           if (value) hydratedParams[key] = value;

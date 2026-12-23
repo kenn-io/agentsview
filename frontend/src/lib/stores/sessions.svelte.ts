@@ -26,9 +26,9 @@ import {
   normalizeLabelFilters,
   parseWindowDaysParam,
 } from "./sessionRouteParams.js";
+import { joinCsvParts } from "./usageUrl.js";
 import {
   defaultFilters,
-  excludedProjectParam,
   filtersToParams,
   hasDateFilters,
   loadSavedFilters,
@@ -229,12 +229,18 @@ class SessionsStore {
     if (!sameSessionFields(current, row)) this.replaceAt(index, row);
   }
 
+  get selectedProjects(): string[] {
+    const project = this.filters.project;
+    if (this.projects.some((p) => p.name === project)) return [project];
+    return project.split(",").map((name) => name.trim()).filter(Boolean);
+  }
+
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
-    // Don't exclude "unknown" when explicitly viewing it.
-    const exclude = excludedProjectParam(
-      f.excludeProjects,
-      f.hideUnknownProject && f.project !== "unknown",
+    const selected = this.selectedProjects;
+    const exclude = joinCsvParts(
+      ...f.excludeProjects.filter((name) => !selected.includes(name)),
+      f.hideUnknownProject && !selected.includes("unknown") ? "unknown" : "",
     );
     return {
       project: f.project || undefined,

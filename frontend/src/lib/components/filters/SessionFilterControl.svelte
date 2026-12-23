@@ -172,11 +172,6 @@
     sessions.load();
   }
 
-  const branchProjects = $derived.by(() => {
-    const project = sessions.filters.project;
-    if (sessions.projects.some((p) => p.name === project)) return [project];
-    return project.split(",").map((name) => name.trim()).filter(Boolean);
-  });
   const selectedBranchNames = $derived(
     branchPickerValues(sessions.selectedBranches),
   );
@@ -479,7 +474,7 @@
       <BranchPicker
         mode="multi"
         selected={selectedBranchNames}
-        projects={branchProjects}
+        projects={sessions.selectedProjects}
         search={searchSessionBranches}
         label={m.sidebar_filters_branch()}
         allLabel={m.activity_all_branches()}

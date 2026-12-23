@@ -1119,6 +1119,7 @@ describe("SessionsStore", () => {
 
     it("serializes only the sidebar filter subset for the index request", async () => {
       sessions.filters.project = "proj";
+      sessions.filters.excludeProjects = ["proj", "other"];
       sessions.filters.machine = "host-a";
       sessions.filters.agent = "codex";
       sessions.filters.date = "2026-05-23";
@@ -1139,7 +1140,7 @@ describe("SessionsStore", () => {
       const params = vi.mocked(api.getSidebarSessionIndex).mock.calls[0]![0];
       expect(params).toMatchObject({
         project: "proj",
-        exclude_project: "unknown",
+        exclude_project: "other,unknown",
         machine: "host-a",
         agent: "codex",
         date: "2026-05-23",

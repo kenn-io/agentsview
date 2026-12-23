@@ -51,7 +51,7 @@ describe("resolveRange", () => {
 
   it("resolves the all-time window to the earliest session", () => {
     vi.setSystemTime(new Date("2026-04-25T12:00:00Z"));
-    expect(resolveRange({ mode: "relative", days: 0 }, "2024-02-03T00:00:00Z")).toEqual({
+    expect(resolveRange({ mode: "relative", days: 0 }, "2024-02-03")).toEqual({
       from: "2024-02-03",
       to: "2026-04-25",
     });

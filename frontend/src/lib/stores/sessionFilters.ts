@@ -1,4 +1,5 @@
 import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
+import { joinCsvParts } from "./usageUrl.js";
 import { parseLocalDate, rollingRange } from "../utils/dates.js";
 import {
   SESSION_LABEL_PARAM,
@@ -143,10 +144,6 @@ export function saveFilters(filters: Filters, windowDays: number | null = null):
   filtersSetting.set({ filters, windowDays });
 }
 
-export function excludedProjectParam(projects: string[], hideUnknown: boolean): string {
-  return (hideUnknown ? [...projects, "unknown"] : projects).join(",");
-}
-
 /** Serialize a Filters object into URL query params.
  *  Default-valued fields are omitted so the URL stays clean. */
 export function filtersToParams(f: Filters): Record<string, string> {
@@ -160,7 +157,7 @@ export function filtersToParams(f: Filters): Record<string, string> {
   if (f.dateFrom) p["date_from"] = f.dateFrom;
   if (f.dateTo) p["date_to"] = f.dateTo;
   if (f.recentlyActive) p["active_since"] = "true";
-  const excluded = excludedProjectParam(f.excludeProjects, f.hideUnknownProject);
+  const excluded = joinCsvParts(...f.excludeProjects, f.hideUnknownProject ? "unknown" : "");
   if (excluded) p["exclude_project"] = excluded;
   if (f.minMessages > 0) p["min_messages"] = String(f.minMessages);
   if (f.maxMessages > 0) p["max_messages"] = String(f.maxMessages);
