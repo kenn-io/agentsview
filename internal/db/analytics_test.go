@@ -5725,3 +5725,25 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
 	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }
+
+func TestGetAnalyticsVelocityCountsCharacters(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "unicode", "proj", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.EndedAt = new("2024-06-01T09:01:00Z")
+		s.MessageCount = 2
+		s.Agent = "chatgpt"
+	})
+	const reply = "本日は晴天だ"
+	insertMessages(t, d,
+		Message{SessionID: "unicode", Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+		Message{SessionID: "unicode", Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: reply, ContentLength: len(reply)},
+	)
+	for _, model := range []string{"", "gpt"} {
+		f := baseFilter()
+		f.Model = model
+		v, err := d.GetAnalyticsVelocity(t.Context(), f)
+		require.NoError(t, err)
+		assert.InDelta(t, 6, v.Overall.CharsPerActiveMin, 0)
+	}
+}

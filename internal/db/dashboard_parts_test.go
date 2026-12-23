@@ -276,9 +276,10 @@ func TestDashboardPartsRawMessageEdits(t *testing.T) {
 		user, messages, tools int
 		chars                 float64
 	}{
-		{"insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('s',2,'assistant','later',20,'2024-06-01T09:02:00Z')`, 1, 3, 1, 13},
+		{"insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('s',2,'assistant','later',20,'2024-06-01T09:02:00Z')`, 1, 3, 1, 5.5},
 		{"delete", `DELETE FROM messages WHERE session_id='s' AND ordinal=1`, 1, 1, 0, 0},
-		{"length", `UPDATE messages SET content_length=20 WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 20},
+		{"length", `UPDATE messages SET content_length=20 WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 6},
+		{"content", `UPDATE messages SET content='日本' WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 2},
 		{"thinking", `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 6},
 		{"tool", `DELETE FROM tool_calls WHERE session_id='s'`, 1, 2, 0, 6},
 	} {

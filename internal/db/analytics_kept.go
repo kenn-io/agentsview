@@ -53,6 +53,9 @@ func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, p
 		if f.ActiveSince == "" {
 			db.trendsPartsDisk()
 			savedVersion = version + "|" + TrendsTimezoneKey(f)
+			if panel == "velocity" {
+				savedVersion += fmt.Sprintf("|%d", dashboardPartsVersion)
+			}
 		}
 	} else {
 		revision, err := db.UsageChangeRevision(ctx)

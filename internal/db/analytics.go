@@ -3446,6 +3446,9 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
+// Importers may store byte lengths. SQLite length counts Unicode code points.
+const velocityCharsSQL = "CASE WHEN role = 'assistant' THEN length(content) ELSE content_length END"
+
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
 func (db *DB) queryVelocityMsgs(
@@ -3463,7 +3466,7 @@ func (db *DB) queryVelocityMsgs(
 	// crashing the analytics endpoint. This matches the NULL-safe
 	// PostgreSQL and ClickHouse velocity twins.
 	query := `SELECT session_id, ordinal, role,
-		COALESCE(timestamp, ''), content_length
+		COALESCE(timestamp, ''), ` + velocityCharsSQL + `
 		FROM messages
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
@@ -3516,7 +3519,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeVelocity)
 	if err != nil {
 		return nil, err
 	}
@@ -5823,7 +5826,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			sessionIDs = append(sessionIDs, session.ID)
 		}
 		if needsGoSort {
-			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeDuration)
 			if err != nil {
 				return TopSessionsResponse{}, err
 			}

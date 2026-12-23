@@ -3734,7 +3734,8 @@ END;
 CREATE TRIGGER IF NOT EXISTS trends_parts_messages_delete AFTER DELETE ON messages BEGIN
     UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=OLD.session_id;
 END;
-CREATE TRIGGER IF NOT EXISTS trends_parts_messages_update AFTER UPDATE OF session_id, ordinal, role, timestamp, content_length, source_subtype, is_system, has_thinking ON messages BEGIN
+DROP TRIGGER IF EXISTS trends_parts_messages_update;
+CREATE TRIGGER trends_parts_messages_update AFTER UPDATE OF session_id, ordinal, role, timestamp, content, content_length, source_subtype, is_system, has_thinking ON messages BEGIN
     UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id IN (OLD.session_id, NEW.session_id);
 END;
 CREATE TRIGGER IF NOT EXISTS trends_parts_tools_insert AFTER INSERT ON tool_calls BEGIN
