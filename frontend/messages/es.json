@@ -209,6 +209,7 @@
   "session_breadcrumb_resume_session_in_terminal": "Reanudar la sesión en el terminal",
   "session_breadcrumb_session_actions": "Acciones de la sesión",
   "session_breadcrumb_resume_session": "Reanudar la sesión",
+  "session_breadcrumb_resume_parent_session": "Reanudar la sesión principal",
   "session_breadcrumb_resume": "Reanudar",
   "session_breadcrumb_open": "Abrir",
   "session_breadcrumb_default_terminal": "Terminal predeterminado",

@@ -207,6 +207,7 @@
   "session_breadcrumb_resume_session_in_terminal": "Reprendre la session dans le terminal",
   "session_breadcrumb_session_actions": "Actions de la session",
   "session_breadcrumb_resume_session": "Reprendre la session",
+  "session_breadcrumb_resume_parent_session": "Reprendre la session parente",
   "session_breadcrumb_resume": "Reprendre",
   "session_breadcrumb_open": "Ouvrir",
   "session_breadcrumb_default_terminal": "Terminal par défaut",

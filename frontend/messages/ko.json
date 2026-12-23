@@ -204,6 +204,7 @@
   "session_breadcrumb_resume_session_in_terminal": "터미널에서 세션 재개",
   "session_breadcrumb_session_actions": "세션 작업",
   "session_breadcrumb_resume_session": "세션 재개",
+  "session_breadcrumb_resume_parent_session": "부모 세션 재개",
   "session_breadcrumb_resume": "재개",
   "session_breadcrumb_open": "열기",
   "session_breadcrumb_default_terminal": "기본 터미널",

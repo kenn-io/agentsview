@@ -209,6 +209,7 @@
   "session_breadcrumb_resume_session_in_terminal": "Sessiyaya terminalda davam et",
   "session_breadcrumb_session_actions": "Sessiya əməliyyatları",
   "session_breadcrumb_resume_session": "Sessiyaya davam et",
+  "session_breadcrumb_resume_parent_session": "Üst sessiyaya davam et",
   "session_breadcrumb_resume": "Davam et",
   "session_breadcrumb_open": "Aç",
   "session_breadcrumb_default_terminal": "Standart terminal",
