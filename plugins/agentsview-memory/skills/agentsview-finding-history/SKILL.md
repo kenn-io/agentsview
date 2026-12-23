@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.6 hash:53639c8971ce0245cf6306a40a4dd166c881b06a8f6fc5a751569e292ffada5c — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.6 hash:893d66f19e733691c8131bbefa5e3f4e0a842bcc1cb6ca46ca1dac3ae0917e46 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -28,7 +28,7 @@ why the code exists; the repository is the authority for what it contains now.
    MCP registration. Do not guess or hard-code that prefix.
    Pass `scope: all`, `limit: 10`, `include_active: true`,
    `include_one_shot: true`, and `include_automated: false` on every search,
-   with `current_session_id` when the current session identity is available.
+   with `current_session_id` when available.
    Set `include_automated: true` only when the user asks to include automated
    runs such as automated reviews. Any setting or filter the request names,
    such as a date range, wins over these defaults on every search.
@@ -56,22 +56,20 @@ why the code exists; the repository is the authority for what it contains now.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 
-### Literal GitHub lookup
-
-Search for the exact `owner/repo#N` with `mode: substring`. Skip hits where
-another digit follows the number: `#300` is not a hit for `#30`. If this misses
-or finds only a later mention, search for
-`https://github.com/owner/repo/issues/N` and
-`https://github.com/owner/repo/pull/N`.
-
-Read each hit by the same steps as any other result, and stop when the messages
-answer the question. If none do, use `mode: hybrid` with the issue title or
-problem description. A partial `#N` or a repository name alone does not qualify
-for this lookup.
-
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
 is true.
+
+### Literal GitHub lookup
+
+Search for the exact `owner/repo#N` with `mode: substring`. If that misses or
+finds only a later mention, search for `https://github.com/owner/repo/issues/N`
+and `https://github.com/owner/repo/pull/N`. Skip hits where another digit
+follows the number: `#300` is not a hit for `#30`.
+
+Read hits using the same steps as other results, and stop once the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A bare `#N` or a repository name alone does not qualify.
 
 ## Interpreting evidence
 
@@ -109,11 +107,12 @@ conversation never happened.
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
 preserve the same search-and-read sequence. For a full GitHub reference, start
-with the literal query. Add any filter the request names to every search:
+with the `owner/repo#N` search. Any setting or filter the request names wins
+over these defaults on every search:
 
 ```bash
 agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
-agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --include-children --exclude-session <this-session-id> --context 2 --json --limit 10
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --exclude-session <this-session-id> --context 2 --json --limit 10
 agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```

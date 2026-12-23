@@ -34,7 +34,7 @@ why the code exists; the repository is the authority for what it contains now.
    MCP registration. Do not guess or hard-code that prefix.
    Pass `scope: all`, `limit: 10`, `include_active: true`,
    `include_one_shot: true`, and `include_automated: false` on every search,
-   with `current_session_id` when the current session identity is available.
+   with `current_session_id` when available.
    Set `include_automated: true` only when the user asks to include automated
    runs such as automated reviews. Any setting or filter the request names,
    such as a date range, wins over these defaults on every search.
@@ -63,11 +63,11 @@ why the code exists; the repository is the authority for what it contains now.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 
-{{template "literal-github-lookup" .}}
-
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
 is true.
+
+{{template "literal-github-lookup" .}}
 
 ## Interpreting evidence
 
@@ -107,11 +107,12 @@ conversation never happened.
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
 preserve the same search-and-read sequence. For a full GitHub reference, start
-with the literal query. Add any filter the request names to every search:
+with the `owner/repo#N` search. Any setting or filter the request names wins
+over these defaults on every search:
 
 ```bash
 agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
-agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --include-children --exclude-session <this-session-id> --context 2 --json --limit 10{{.ServerArgs}}
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --exclude-session <this-session-id> --context 2 --json --limit 10{{.ServerArgs}}
 agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json{{.ServerArgs}}
 ```
