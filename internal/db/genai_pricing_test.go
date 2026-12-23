@@ -8,6 +8,7 @@ import (
 )
 
 func TestGenAIPricingPreservesUpstreamJSON(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	want := GenAIPricingDocument{
 		Version:   "genai-prices-test",
@@ -86,6 +87,7 @@ func TestInsertMissingGenAIPricingRefreshesEmbeddedDocument(t *testing.T) {
 }
 
 func TestInsertMissingGenAIPricingPreservesFetchedDocument(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	fetched := GenAIPricingDocument{
 		Version:   "fetched-version",

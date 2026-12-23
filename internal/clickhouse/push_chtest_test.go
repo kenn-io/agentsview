@@ -547,6 +547,41 @@ func TestEnsureSchemaUpgradesOlderMirrorInPlace(t *testing.T) {
 	assert.NoError(t, CheckDataVersionCompat(ctx, conn))
 }
 
+func TestEnsureSchemaDefaultsTranscriptCodecs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dsn, database := chtest.FreshDatabase(t)
+	conn := chtest.Open(t, dsn, database)
+	require.NoError(t, EnsureSchemaOn(ctx, conn))
+
+	checkCodecs := func(inputCodec string) {
+		t.Helper()
+		cols, err := readColumns(ctx, conn)
+		require.NoError(t, err)
+		assert.Equal(t, "CODEC(ZSTD(3))", cols["messages"]["content"].codec)
+		assert.Equal(t, "CODEC(ZSTD(3))", cols["tool_result_events"]["content"].codec)
+		assert.Equal(t, inputCodec, cols["tool_calls"]["input_json"].codec)
+		assert.Empty(t, cols["tool_calls"]["result_content"].codec)
+	}
+	checkCodecs("CODEC(ZSTD(3))")
+
+	// Simulate an older mirror with one operator-selected codec.
+	for _, stmt := range []string{
+		"ALTER TABLE messages MODIFY COLUMN content REMOVE CODEC",
+		"ALTER TABLE tool_result_events MODIFY COLUMN content REMOVE CODEC",
+		"ALTER TABLE tool_calls MODIFY COLUMN input_json CODEC(LZ4)",
+		"INSERT INTO messages (session_id, ordinal, content, push_version) VALUES ('a', 0, 'before', 1)",
+	} {
+		_, err := conn.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, EnsureSchemaOn(ctx, conn))
+	checkCodecs("CODEC(LZ4)")
+	_, err := conn.ExecContext(ctx, "INSERT INTO messages (session_id, ordinal, content, push_version) VALUES ('a', 1, 'after', 2)")
+	require.NoError(t, err)
+	assert.Equal(t, 2, chtest.Count(t, conn, "messages", "content IN ('before', 'after')"))
+}
+
 func TestPushHonorsTargetPushBatchSize(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

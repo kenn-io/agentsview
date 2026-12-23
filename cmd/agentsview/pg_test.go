@@ -346,6 +346,7 @@ func TestRunPGServeNonLoopbackWithoutProxyFallsThroughToPGConfig(t *testing.T) {
 }
 
 func TestRunPGServeHelperProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_RUN_PG_SERVE_HELPER") != "1" {
 		return
 	}
@@ -368,6 +369,7 @@ func TestRunPGServeHelperProcess(t *testing.T) {
 }
 
 func TestWritePGPushSummaryIncludesSkippedConflicts(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 
 	writeReplicaPushSummary(&out, "PostgreSQL", storage.PushResult{
@@ -387,6 +389,7 @@ func TestWritePGPushSummaryIncludesSkippedConflicts(t *testing.T) {
 // A resumed full push reports the sessions the unfinished run already
 // pushed apart from sessions that were simply unchanged.
 func TestWritePGPushSummaryReportsResumedSessions(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 
 	writeReplicaPushSummary(&out, "PostgreSQL", storage.PushResult{
@@ -402,6 +405,7 @@ func TestWritePGPushSummaryReportsResumedSessions(t *testing.T) {
 // Ownership conflicts must not hide how many sessions the unfinished full
 // push already finished.
 func TestWritePGPushSummaryReportsResumedSessionsWithConflicts(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 
 	writeReplicaPushSummary(&out, "PostgreSQL", storage.PushResult{
@@ -421,6 +425,7 @@ func TestWritePGPushSummaryReportsResumedSessionsWithConflicts(t *testing.T) {
 // A full push prints why it ran, so a requested full push that discarded an
 // unfinished one says so on the console rather than only in the log.
 func TestWritePGPushSummaryReportsFullPushReason(t *testing.T) {
+	t.Parallel()
 	var discarded bytes.Buffer
 	writeReplicaPushSummary(&discarded, "PostgreSQL", storage.PushResult{
 		SessionsPushed: 3,
@@ -637,6 +642,7 @@ func TestPGPushProgressPrinterKeepsCompletedStages(t *testing.T) {
 }
 
 func TestWriteReplicaPushSummaryReportsPartialRewrites(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 
 	writeReplicaPushSummary(&out, "ClickHouse", storage.PushResult{

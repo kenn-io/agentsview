@@ -13,6 +13,7 @@ import (
 )
 
 func TestAmpProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	sourcePath := filepath.Join(root, threadID+".json")
@@ -51,6 +52,7 @@ func TestAmpProviderSourceMethods(t *testing.T) {
 }
 
 func TestAmpProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
@@ -89,6 +91,7 @@ func TestAmpProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 }
 
 func TestAmpProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	sourcePath := filepath.Join(root, threadID+".json")
@@ -125,6 +128,7 @@ func TestAmpProviderParse(t *testing.T) {
 }
 
 func TestZencoderProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc-def-123.jsonl")
 	writeSourceFile(t, sourcePath, zencoderProviderFixture("abc-def-123"))
@@ -161,6 +165,7 @@ func TestZencoderProviderSourceMethods(t *testing.T) {
 }
 
 func TestZencoderProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	targetPath := filepath.Join(targetDir, "abc-def-123.jsonl")
@@ -198,6 +203,7 @@ func TestZencoderProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 }
 
 func TestZencoderProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc-def-123.jsonl")
 	content := zencoderProviderFixture("abc-def-123")

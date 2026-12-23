@@ -20,6 +20,7 @@ import (
 )
 
 func TestPerformUpdateWithDaemonLifecycleRestartsStoppedDaemon(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{DataDir: t.TempDir()}
 	var calls []string
 
@@ -166,6 +167,7 @@ func TestPerformUpdateWithDaemonLifecycleRestartsAfterPartialStopFailure(t *test
 }
 
 func TestPerformUpdateWithDaemonLifecycleDoesNotRestartWhenNoneStopped(t *testing.T) {
+	t.Parallel()
 	var calls []string
 
 	err := performUpdateWithDaemonLifecycle(t.Context(),
@@ -193,6 +195,7 @@ func TestPerformUpdateWithDaemonLifecycleDoesNotRestartWhenNoneStopped(t *testin
 }
 
 func TestRestartDaemonAfterUpdateArgsPreserveRuntimeBind(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host:             "0.0.0.0",
 		Port:             18080,
@@ -282,6 +285,7 @@ func TestUpdateRestartPreservesPortChoice(t *testing.T) {
 }
 
 func TestRestartDaemonAfterUpdateArgsDropsLegacyNonLoopbackWithoutAuthConfig(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host: "0.0.0.0",
 		Port: 18080,
@@ -293,6 +297,7 @@ func TestRestartDaemonAfterUpdateArgsDropsLegacyNonLoopbackWithoutAuthConfig(t *
 }
 
 func TestRestartDaemonAfterUpdateArgsDropsKnownUnauthenticatedNonLoopback(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(config.Config{}, updateDaemonStopResult{
 		Host:             "0.0.0.0",
 		Port:             18080,
@@ -306,6 +311,7 @@ func TestRestartDaemonAfterUpdateArgsDropsKnownUnauthenticatedNonLoopback(t *tes
 }
 
 func TestRestartDaemonAfterUpdateArgsKeepsLegacyNonLoopbackWithAuthConfig(t *testing.T) {
+	t.Parallel()
 	args := restartDaemonAfterUpdateArgs(
 		config.Config{RequireAuth: true},
 		updateDaemonStopResult{Host: "0.0.0.0", Port: 18080},
@@ -429,46 +435,59 @@ func TestUpdateCheckGivesPackageManagerGuidance(t *testing.T) {
 }
 
 func TestRestartDaemonAfterUpdatePreservesLifetime(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(strconv.FormatBool(persistent), func(t *testing.T) {
-			dir := testDataDir(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
-			t.Setenv("DO_NOT_TRACK", "1")
-			t.Setenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT", "0s")
-			var disabled []string
-			for _, def := range parser.Registry {
-				if def.FileBased || def.EnvVar != "" {
-					disabled = append(disabled, strconv.Quote(string(def.Type)))
-				}
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("disabled_agents = ["+strings.Join(disabled, ",")+"]\n"+"host = \"127.0.0.1\"\nport = 0\nno_browser = true\nno_sync = true\ndisable_update_check = true\n[vector]\nenabled = false\n"), 0o600))
-			cfg := config.Config{DataDir: dir}
-			t.Cleanup(func() {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
-				defer cancel()
-				_, err := stopWritableDaemonsForUpdate(cleanupCtx, cfg)
-				assert.NoError(t, err)
-			})
-			args := []string{"serve", "--background", "--no-sync"}
-			out, err := exec.CommandContext(ctx, os.Args[0], args...).CombinedOutput()
-			require.NoError(t, err, string(out))
-			if persistent {
-				out, err = exec.CommandContext(ctx, os.Args[0], "daemon", "start").CombinedOutput()
-				require.NoError(t, err, string(out))
-			}
-			rt := FindWritableDaemonRuntime(t.Context(), dir)
-			require.NotNil(t, rt)
-			stopped, err := stopWritableDaemonsForUpdate(ctx, cfg)
-			require.NoError(t, err)
-			t.Setenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT", "2s")
-			require.NoError(t, restartDaemonAfterUpdate(ctx, cfg, stopped))
-			rt = FindWritableDaemonRuntime(t.Context(), dir)
-			require.NotNil(t, rt)
-			assert.Equal(t, persistent, rt.Persistent)
-			time.Sleep(5 * time.Second) //nolint:kennlint // sleeptest: the child process uses the real clock for its two-second idle exit.
-			assert.Equal(t, persistent, FindWritableDaemonRuntime(t.Context(), dir) != nil)
-		})
+	const idle = 2 * time.Second
+	// The temporary daemon starts last, so once it exits for being idle the
+	// persistent one has been idle for longer.
+	persistent := restartDaemonAfterUpdateFixture(t, true, idle)
+	temporary := restartDaemonAfterUpdateFixture(t, false, idle)
+	// Wait on the runtime record: finding the daemon pings it, which would keep
+	// it from becoming idle.
+	require.Eventually(t, func() bool {
+		records, err := runtimeStore(temporary).List()
+		return assert.NoError(t, err) && len(records) == 0
+	}, 20*time.Second, 20*time.Millisecond, "the temporary daemon must stop when idle")
+	assert.NotNil(t, FindWritableDaemonRuntime(t.Context(), persistent), "the persistent daemon must keep running")
+}
+
+// restartDaemonAfterUpdateFixture starts a daemon, restarts it as an update
+// does with the given idle timeout, and returns its data directory.
+func restartDaemonAfterUpdateFixture(t *testing.T, persistent bool, idle time.Duration) string {
+	t.Helper()
+	dir := testDataDir(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
+	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT", "0s")
+	var disabled []string
+	for _, def := range parser.Registry {
+		if def.FileBased || def.EnvVar != "" {
+			disabled = append(disabled, strconv.Quote(string(def.Type)))
+		}
 	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("disabled_agents = ["+strings.Join(disabled, ",")+"]\n"+"host = \"127.0.0.1\"\nport = 0\nno_browser = true\nno_sync = true\ndisable_update_check = true\n[vector]\nenabled = false\n"), 0o600))
+	cfg := config.Config{DataDir: dir}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		_, err := stopWritableDaemonsForUpdate(cleanupCtx, cfg)
+		assert.NoError(t, err)
+	})
+	args := []string{"serve", "--background", "--no-sync"}
+	out, err := exec.CommandContext(ctx, os.Args[0], args...).CombinedOutput()
+	require.NoError(t, err, string(out))
+	if persistent {
+		out, err = exec.CommandContext(ctx, os.Args[0], "daemon", "start").CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	rt := FindWritableDaemonRuntime(t.Context(), dir)
+	require.NotNil(t, rt)
+	stopped, err := stopWritableDaemonsForUpdate(ctx, cfg)
+	require.NoError(t, err)
+	t.Setenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT", idle.String())
+	require.NoError(t, restartDaemonAfterUpdate(ctx, cfg, stopped))
+	rt = FindWritableDaemonRuntime(t.Context(), dir)
+	require.NotNil(t, rt)
+	assert.Equal(t, persistent, rt.Persistent)
+	return dir
 }

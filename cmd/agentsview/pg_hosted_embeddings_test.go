@@ -10,6 +10,7 @@ import (
 )
 
 func TestHostedEmbeddingsDisabledOrUsageOnly(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []config.Config{
 		{},
 		{Vector: config.VectorConfig{Enabled: true}, ArchiveContent: config.ArchiveContentUsage},

@@ -1823,8 +1823,8 @@ func extractMessagesFrom(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3341,8 +3341,8 @@ func extractMessagesContext(
 		}
 
 		images.appendTo(&msg)
-		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
-			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		if e.entryType == "user" && len(trs) == 0 {
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3655,6 +3655,24 @@ func extractCommandText(content string) (string, bool) {
 	return name, true
 }
 
+// PromptText returns the text a user typed in a stored message. Some sources,
+// such as sessions imported into Codex, keep Claude Code command envelopes in
+// the transcript. A command envelope becomes "/name args", leading system
+// reminders are dropped, and a message that is only another control wrapper,
+// such as command output, becomes empty.
+func PromptText(content string) string {
+	text, _ := SplitUserImageLines(content)
+	text, skip := preprocessClaudeUserText(text)
+	if skip {
+		return ""
+	}
+	trimmed := strings.TrimSpace(text)
+	if end, ok := codexControlWrapperEnd(trimmed); ok && end == len(trimmed) {
+		return ""
+	}
+	return text
+}
+
 func preprocessClaudeUserText(content string) (string, bool) {
 	trimmed := trimClaudeSystemMessagePrefix(content)
 	remainder, stripped := stripLeadingClaudeSystemReminderBlocks(trimmed)
@@ -3775,6 +3793,44 @@ func claudeChannelPreview(text string) string {
 		remaining = strings.TrimSpace(tail)
 	}
 	return strings.Join(bodies, " ")
+}
+
+func wrappedText(text, tag string) (string, bool) {
+	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+tag+">")
+	if !ok {
+		return "", false
+	}
+	body, ok = strings.CutSuffix(body, "</"+tag+">")
+	return strings.TrimSpace(body), ok
+}
+
+func isClaudeLocalCommand(content string) bool {
+	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
+	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
+		text = remainder
+	}
+	text = strings.TrimSpace(text)
+	// Skill prompts put command-message first and expect a reply.
+	if strings.HasPrefix(text, "<command-name>") {
+		return isCommandEnvelope(text)
+	}
+	body, ok := wrappedText(text, "bash-input")
+	return ok && !strings.Contains(body, "</bash-input>")
+}
+
+func classifyClaudeUserText(msg *ParsedMessage, originalContent string) {
+	text := strings.TrimSpace(msg.Content)
+	_, stdout := wrappedText(text, "bash-stdout")
+	_, stderr := wrappedText(text, "bash-stderr")
+	before, after, combined := strings.Cut(text, "</bash-stdout><bash-stderr>")
+	if stdout || stderr || (combined && strings.HasPrefix(before, "<bash-stdout>") && strings.HasSuffix(after, "</bash-stderr>")) {
+		msg.Role, msg.IsSystem = RoleTool, false
+		msg.SourceSubtype = SourceSubtypeToolResult
+	} else if isClaudeLocalCommand(originalContent) {
+		msg.SourceSubtype = SourceSubtypeLocalCommand
+	} else if isHarnessMessage(msg.Content) {
+		msg.SourceSubtype = SourceSubtypeHarnessMessage
+	}
 }
 
 func isRealClaudeUserMessage(m ParsedMessage) bool {

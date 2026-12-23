@@ -7,6 +7,7 @@ import (
 )
 
 func TestSessionMirrorSnapshotKeepsOneSourceVersion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	initial := messageCountWrite("mirror-snapshot", 2)

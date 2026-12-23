@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -152,6 +153,7 @@ func (s *Server) humaGetSettings(
 		SyncIncludeCwdPrefixes:         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
 		ResultContentBlockedCategories: append([]string{}, s.cfg.ResultContentBlockedCategories...),
 		ToolResultImages:               toolResultImagesValue(s.cfg.ToolResultImages),
+		DisableUpdateCheck:             s.cfg.DisableUpdateCheck,
 		InsightDefaultAgent:            resolvedInsightDefaultAgent(s.cfg),
 		RecallExtract:                  s.recallExtractSettings(),
 		RequireAuth:                    s.cfg.RequireAuth,
@@ -170,11 +172,12 @@ func (s *Server) humaGetSettings(
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
 	}
+	env := s.cfg.Env()
 	s.mu.RUnlock()
 	// Checking folders touches the disk, so it runs after the lock is released.
 	for i := range resp.SessionProviders {
 		provider := &resp.SessionProviders[i]
-		provider.FoundDirs = foundScanDirs(ctx, provider.ID, provider.Dirs)
+		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
 	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken) != ""
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
@@ -262,7 +265,7 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.SyncIncludeCwdPrefixes != nil {
 		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
 		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
-			expanded, err := pathutil.ExpandHome(dir)
+			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), dir)
 			if err != nil || !filepath.IsAbs(expanded) {
 				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
 			}
@@ -277,6 +280,9 @@ func (s *Server) humaUpdateSettings(
 		// SaveSettings revalidates values for callers that bypass the HTTP enum.
 		patch["tool_result_images"] = config.ToolResultImages(*in.Body.ToolResultImages)
 	}
+	if in.Body.DisableUpdateCheck != nil {
+		patch["disable_update_check"] = *in.Body.DisableUpdateCheck
+	}
 	if in.Body.DisabledAgents != nil {
 		disabled, err := config.NormalizeDisabledAgents(*in.Body.DisabledAgents)
 		if err != nil {
@@ -285,7 +291,7 @@ func (s *Server) humaUpdateSettings(
 		patch["disabled_agents"] = disabled
 	}
 	if in.Body.AgentHomes != nil {
-		homes, err := config.NormalizeAgentHomes(*in.Body.AgentHomes)
+		homes, err := config.NormalizeAgentHomes(s.cfg.Env(), *in.Body.AgentHomes)
 		if err != nil {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
@@ -333,12 +339,13 @@ func (s *Server) humaUpdateSettings(
 			for agent := range dirs {
 				previous[agent], _ = s.cfg.ScanDirs(agent)
 			}
+			env := s.cfg.Env()
 			s.mu.Unlock()
 			check := s.scanFolderCheck
 			if check == nil {
 				check = checkScanFolder
 			}
-			if err := validateScanDirs(ctx, previous, raw, dirs, check); err != nil {
+			if err := validateScanDirs(ctx, env, previous, raw, dirs, check); err != nil {
 				return nil, err
 			}
 			s.mu.Lock()
@@ -361,7 +368,7 @@ func (s *Server) humaUpdateSettings(
 }
 
 // validateScanDirs checks settings-only input before the rollback writer runs.
-func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
+func validateScanDirs(ctx context.Context, env environ.Env, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, string) error) error {
 	for name, roots := range raw {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
 		if len(roots) > 0 && len(dirs[agent]) == 0 {
@@ -379,9 +386,13 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 			if slices.Contains(previous[agent], root) {
 				continue
 			}
-			err := check(ctx, root)
+			// Both checks must see the same folder, so expand ~/ here.
+			path, err := pathutil.ExpandHomeIn(env, root)
 			if err == nil {
-				err = parser.CheckScanRootKind(ctx, agent, root)
+				err = check(ctx, path)
+			}
+			if err == nil {
+				err = parser.CheckScanRootKind(ctx, agent, path)
 			}
 			if err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
@@ -393,12 +404,8 @@ func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]strin
 
 // checkScanFolder verifies that a new local root exists and can be opened,
 // and lists a directory root, without reading its contents.
-func checkScanFolder(ctx context.Context, root string) error {
+func checkScanFolder(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	path, err := pathutil.ExpandHome(root)
-	if err != nil {
 		return err
 	}
 	info, err := os.Stat(path)
@@ -426,13 +433,17 @@ func checkScanFolder(ctx context.Context, root string) error {
 
 // foundScanDirs returns the local roots in dirs that a scan could read: they
 // pass the same checks as saving a scan folder. S3 roots are left out.
-func foundScanDirs(ctx context.Context, agent parser.AgentType, dirs []string) []string {
+func foundScanDirs(ctx context.Context, env environ.Env, agent parser.AgentType, dirs []string) []string {
 	found := []string{}
 	for _, dir := range dirs {
 		if strings.HasPrefix(strings.ToLower(dir), "s3://") {
 			continue
 		}
-		if checkScanFolder(ctx, dir) == nil && parser.CheckScanRootKind(ctx, agent, dir) == nil {
+		path, err := pathutil.ExpandHomeIn(env, dir)
+		if err != nil {
+			continue
+		}
+		if checkScanFolder(ctx, path) == nil && parser.CheckScanRootKind(ctx, agent, path) == nil {
 			found = append(found, dir)
 		}
 	}
@@ -511,6 +522,7 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 		"sync_include_cwd_prefixes":         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
 		"result_content_blocked_categories": append([]string{}, s.cfg.ResultContentBlockedCategories...),
 		"tool_result_images":                s.cfg.ToolResultImages,
+		"disable_update_check":              s.cfg.DisableUpdateCheck,
 	} {
 		if _, ok := patch[key]; ok {
 			rollback[key] = value

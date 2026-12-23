@@ -70,6 +70,7 @@ func messageIDsByOrdinal(
 // stored message — unchanged rows untouched, the merged tail updated
 // in place — instead of delete+reinserting the whole session.
 func TestReplaceSessionMessagesUpdatesChangedRowsInPlace(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	v1 := []Message{
@@ -255,6 +256,7 @@ func stripRowIdentity(msgs []Message) []Message {
 // through a chunk-merge replace: the pinned tail row is updated, not
 // deleted, so its pin must remain.
 func TestReplaceSessionMessagesKeepsPinOnMergedRow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	v1 := []Message{
 		diffTestMsg("pin-s", 0, "user", "hello"),
@@ -391,6 +393,7 @@ func TestReplaceSessionMessagesDropsPinOnAmbiguousChangedRow(t *testing.T) {
 }
 
 func TestMessagePinIdentityStableRequiresSameUniqueUUID(t *testing.T) {
+	t.Parallel()
 	old := diffTestMsg("pin-identity", 1, "assistant", "old content",
 		func(m *Message) { m.SourceUUID = "uuid-old" })
 	incoming := diffTestMsg(
@@ -406,6 +409,7 @@ func TestMessagePinIdentityStableRequiresSameUniqueUUID(t *testing.T) {
 }
 
 func TestIsTextExtension(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		stored, incoming string
 		want             bool
@@ -464,6 +468,7 @@ func TestCompletesStoredText(t *testing.T) {
 		{"empty stored with earlier parse", "", Message{Content: "Use x today.", PriorContent: `Use <Entity value="x"/> today.`}, false},
 		{"earlier parse extends stored but current parse is unchanged", "Use x", Message{Content: "Use x", PriorContent: "Use x<Divider/>"}, false},
 		{"no prior text", "raw", Message{Content: "clean"}, false},
+		{"structured code changed", "Hello...", Message{Role: "assistant", Content: "Hello…"}, false},
 		{"incoming extends stored text", "start", Message{Content: "start and finish"}, true},
 		{"stored differs from the earlier parse", "other", Message{Content: "clean", PriorContent: "raw"}, false},
 		{"already the current parse", "clean", Message{Content: "clean", PriorContent: "clean"}, false},
@@ -478,6 +483,7 @@ func TestCompletesStoredText(t *testing.T) {
 // only a new source UUID. The rows must stay in place, so pins and notes
 // survive, including on system rows that the legacy pin match skips.
 func TestReplaceSessionMessagesKeepsRowsThatGainSourceUUIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const sessionID = "gain-uuid"
 	v1 := []Message{
@@ -515,6 +521,7 @@ func TestReplaceSessionMessagesKeepsRowsThatGainSourceUUIDs(t *testing.T) {
 }
 
 func TestPlanSessionMessageDiffRejectsSharedGainedSourceUUID(t *testing.T) {
+	t.Parallel()
 	v1 := []Message{
 		diffTestMsg("s", 0, "user", "question"),
 		diffTestMsg("s", 1, "assistant", "answer"),
@@ -527,6 +534,7 @@ func TestPlanSessionMessageDiffRejectsSharedGainedSourceUUID(t *testing.T) {
 }
 
 func TestPlanSessionMessageDiffRejectsOrdinalShiftingRewrite(t *testing.T) {
+	t.Parallel()
 	v1 := []Message{
 		diffTestMsg("s", 0, "user", "first prompt"),
 		diffTestMsg("s", 1, "assistant", "first reply"),

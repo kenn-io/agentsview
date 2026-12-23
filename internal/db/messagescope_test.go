@@ -34,6 +34,7 @@ func TestScopeFilterMatchesDayHour(t *testing.T) {
 }
 
 func TestScopeStats(t *testing.T) {
+	t.Parallel()
 	rows := []ScopedMessage{
 		{Role: "user"},
 		{Role: "user", IsSystem: true},
@@ -51,6 +52,7 @@ func TestScopeStats(t *testing.T) {
 }
 
 func TestScopeTiming(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2024, 1, 1, 14, 0, 0, 0, time.UTC)
 	rows := []ScopedMessage{
 		{Role: "user", LocalTime: now, HasLocalTime: true, ContentLength: 12},
@@ -64,6 +66,7 @@ func TestScopeTiming(t *testing.T) {
 }
 
 func TestScopeTimingRestoresOrdinalOrderAfterReducer(t *testing.T) {
+	t.Parallel()
 	// The reviewer's case: an empty-model user (ord 0) is buffered behind a
 	// model-bearing user (ord 1) that emits immediately, then the selected
 	// assistant (ord 2) flushes the buffer. The reducer therefore emits out of
@@ -89,4 +92,24 @@ func TestScopeTimingRestoresOrdinalOrderAfterReducer(t *testing.T) {
 		{Role: "user", Time: t0.Add(time.Minute), Valid: true, ContentLength: 20},
 		{Role: "assistant", Time: t0.Add(2 * time.Minute), Valid: true, ContentLength: 30},
 	}, got, "velocity timing restored to ordinal order")
+}
+
+func TestScopeActiveSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows [][2]string
+		want float64
+	}{
+		{"other reply", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"assistant", "alpha"}}, 0},
+		{"buffered prompt", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"user", ""}, {"tool", "alpha"}, {"assistant", "alpha"}}, 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []ScopedMessage
+			reducer := NewScopeReducer(ScopeFilter{Models: map[string]struct{}{"alpha": {}}}, func(row ScopedMessage) { rows = append(rows, row) })
+			for i, row := range tc.rows {
+				require.NoError(t, reducer.Push(MessageInput{SessionID: "s", Ordinal: i, Role: row[0], Model: row[1], HasLocalTime: true, LocalTime: time.Unix(int64(i*60), 0)}))
+			}
+			assert.InDelta(t, tc.want, ScopeActiveSeconds(rows), 1e-9)
+		})
+	}
 }

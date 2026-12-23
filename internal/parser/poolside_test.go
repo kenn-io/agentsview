@@ -10,6 +10,7 @@ import (
 )
 
 func TestParsePoolsideSession(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_019e658b-56c3-7cb2-a9d1-8af2ea649438.ndjson")
 
@@ -52,6 +53,7 @@ func TestParsePoolsideSession(t *testing.T) {
 }
 
 func TestParsePoolsideSessionWithToolCalls(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_test123.ndjson")
 
@@ -79,6 +81,7 @@ func TestParsePoolsideSessionWithToolCalls(t *testing.T) {
 // tool_call.parsed events sharing the same step_id each get their
 // own result paired correctly, not overwritten by a later call.
 func TestParsePoolsideMultipleCallsSameStep(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_multicall.ndjson")
 
@@ -117,6 +120,7 @@ func TestParsePoolsideMultipleCallsSameStep(t *testing.T) {
 // shell tool calls in the same step each get their shell_id correctly
 // enriched, not mixed up by a step_id-keyed map.
 func TestParsePoolsideMultipleShellCallsSameStep(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_multishell.ndjson")
 
@@ -166,6 +170,7 @@ func TestParsePoolsideMultipleShellCallsSameStep(t *testing.T) {
 }
 
 func TestParsePoolsideSessionWithThinking(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_thinking.ndjson")
 
@@ -190,6 +195,7 @@ func TestParsePoolsideSessionWithThinking(t *testing.T) {
 }
 
 func TestParsePoolsideSessionEmpty(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_empty.ndjson")
 
@@ -231,6 +237,7 @@ func TestParsePoolsideSessionTermination(t *testing.T) {
 // clean even though the exit tool has no result event (the session
 // terminates when exit is invoked).
 func TestClassifyPoolsideExitToolNotOrphaned(t *testing.T) {
+	t.Parallel()
 	messages := []ParsedMessage{
 		{
 			Ordinal: 1,
@@ -262,6 +269,7 @@ func TestClassifyPoolsideExitToolNotOrphaned(t *testing.T) {
 // tool call without a result event is still classified as
 // tool_call_pending.
 func TestClassifyPoolsideNonExitToolOrphaned(t *testing.T) {
+	t.Parallel()
 	messages := []ParsedMessage{
 		{
 			Ordinal: 1,
@@ -290,6 +298,7 @@ func TestClassifyPoolsideNonExitToolOrphaned(t *testing.T) {
 // TestClassifyPoolsideTruncationPrecedence verifies that truncation
 // (malformed final record) takes precedence over exit_tool_called.
 func TestClassifyPoolsideTruncationPrecedence(t *testing.T) {
+	t.Parallel()
 	termination := classifyPoolsideTermination("exit_tool_called", nil, true)
 	assert.Equal(t, TerminationTruncated, termination,
 		"truncation must override exit_tool_called")
@@ -298,6 +307,7 @@ func TestClassifyPoolsideTruncationPrecedence(t *testing.T) {
 // TestParsePoolsideMultipleThoughts verifies that multiple thought.end
 // events in one assistant turn are concatenated, not overwritten.
 func TestParsePoolsideMultipleThoughts(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_multthought.ndjson")
 
@@ -325,6 +335,7 @@ func TestParsePoolsideMultipleThoughts(t *testing.T) {
 // TestParsePoolsideMalformedFinalLineSetsTruncated verifies that a
 // trajectory with a malformed final line sets IsTruncated.
 func TestParsePoolsideMalformedFinalLineSetsTruncated(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_truncated.ndjson")
 
@@ -378,6 +389,7 @@ func TestPoolsideToolCategory(t *testing.T) {
 }
 
 func TestPoolsideTerminationWithEmbeddedResults(t *testing.T) {
+	t.Parallel()
 	// Test that tool calls with embedded ResultEvents are considered resolved.
 	messages := []ParsedMessage{
 		{
@@ -408,6 +420,7 @@ func TestPoolsideTerminationWithEmbeddedResults(t *testing.T) {
 }
 
 func TestParsePoolsideShellEnrichment(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_shelltest.ndjson")
 
@@ -447,6 +460,7 @@ func TestParsePoolsideShellEnrichment(t *testing.T) {
 }
 
 func TestParsePoolsideDeniedToolCall(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_denied.ndjson")
 
@@ -519,6 +533,7 @@ func TestParsePoolsideSkillToolName(t *testing.T) {
 }
 
 func TestParsePoolsideSkillInferenceFromReadTool(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_skillinfer.ndjson")
 
@@ -547,6 +562,7 @@ func TestParsePoolsideSkillInferenceFromReadTool(t *testing.T) {
 // tool_call.inference.start / end step_id pairing real Poolside
 // trajectories use.
 func TestParsePoolsideSessionModelSwitch(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_modelswitch.ndjson")
 
@@ -627,6 +643,7 @@ func TestParsePoolsideSessionModelSwitch(t *testing.T) {
 // tool-only assistant turns (no text content) still get their model
 // attributed from the pendingInferences step_id lookup.
 func TestParsePoolsideSessionToolOnlyModelAttribution(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_toolonly.ndjson")
 
@@ -676,6 +693,7 @@ func TestParsePoolsideSessionToolOnlyModelAttribution(t *testing.T) {
 // measured as the largest single inference input, not a cumulative sum
 // across rapid back-to-back inferences.
 func TestParsePoolsideSessionPeakContextIsMax(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(tmpDir, "trajectory-standalone_peak.ndjson")
 
@@ -708,6 +726,7 @@ func TestParsePoolsideSessionPeakContextIsMax(t *testing.T) {
 // the session aggregates and attributed to last-known currentModel so
 // the cost engine can still price the row (or mark it unpriced).
 func TestParsePoolsideSessionInferenceWithoutStart(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(
 		tmpDir, "trajectory-standalone_unpaired.ndjson",
@@ -740,6 +759,7 @@ func TestParsePoolsideSessionInferenceWithoutStart(t *testing.T) {
 }
 
 func TestPoolsideInferenceSourceAndDedupKeyShape(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	trajectoryPath := filepath.Join(
 		tmpDir, "trajectory-standalone_inference_shape.ndjson",

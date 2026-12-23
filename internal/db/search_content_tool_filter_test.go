@@ -10,6 +10,7 @@ import (
 // Image text records no result status, so only the tool filter reaches it,
 // through the owning call or result event.
 func TestSearchContentToolFilterImageText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "images", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "look at the screenshots"},
@@ -43,5 +44,22 @@ func TestSearchContentToolFilterImageText(t *testing.T) {
 		assert.Equal(t, 1, count(ContentSearchFilter{Tool: "Read"}), mode+": event-owned image")
 		assert.Zero(t, count(ContentSearchFilter{Tool: "Edit"}), mode)
 		assert.Zero(t, count(ContentSearchFilter{FailedOnly: true}), mode+": image text has no status")
+	}
+}
+
+func TestOperationFilterValidation(t *testing.T) {
+	for _, tc := range []struct {
+		filter  ContentSearchFilter
+		message string
+	}{
+		{ContentSearchFilter{Operation: "delete"}, `invalid operation "delete"`},
+		{ContentSearchFilter{Operation: "write", FailedOnly: true}, "operation searches tool input"},
+		{ContentSearchFilter{Operation: "read", Mode: "fts"}, "need substring, regex, or literal mode"},
+		{ContentSearchFilter{Operation: "write", Sources: []string{"messages"}}, `cannot search source "messages"`},
+	} {
+		err := ApplyToolFilters(&tc.filter)
+		var input *SearchInputError
+		require.ErrorAs(t, err, &input)
+		require.ErrorContains(t, err, tc.message)
 	}
 }

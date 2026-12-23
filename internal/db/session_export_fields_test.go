@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseSessionExportFields(t *testing.T) {
+	t.Parallel()
 	got, err := ParseSessionExportFields(" last_activity_at,id ,start_folder,id")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"id", "start_folder", "last_activity_at"}, got,
@@ -95,6 +96,7 @@ func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
 
 // Every field written alone must encode exactly as it does in the full row.
 func TestEncodeSessionSummaryFieldsMatchesFullRow(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	seedSessionExportPricing(t, d)
 	insertExportSession(t, d, Session{

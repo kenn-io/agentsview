@@ -21,6 +21,22 @@ type trendWindowRace struct {
 	beforeWindow func()
 }
 
+func TestTrendsDiskRejectsLateFillsAfterClose(t *testing.T) {
+	for _, state := range []string{"unopened", "open"} {
+		t.Run(state, func(t *testing.T) {
+			t.Setenv("CACHE_DIRECTORY", t.TempDir())
+			d := testDB(t)
+			if state == "open" {
+				d.trendsPartsDisk()
+				require.True(t, d.trendsDisk.Enabled())
+			}
+			require.NoError(t, d.Close())
+			d.trendsPartsDisk()
+			assert.False(t, d.trendsDisk.Put("late", "v1", []byte("result")))
+		})
+	}
+}
+
 func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)

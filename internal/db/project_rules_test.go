@@ -8,6 +8,7 @@ import (
 )
 
 func TestListProjectRulesGovernedCounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -81,6 +82,7 @@ func TestListProjectRulesGovernedCounts(t *testing.T) {
 }
 
 func TestListProjectRulesUnknownMachine(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

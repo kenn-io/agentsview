@@ -55,6 +55,7 @@ func realPut(assetsDir string) imagePutFunc {
 //
 // Boundary: 2 blocks preserved byte-identical.
 func TestToolImageMigrationContract(t *testing.T) {
+	t.Parallel()
 	audioBlock := `{"type":"input_audio","data":"dGVzdA==","format":"wav"}`
 	placeholderV7 := `{"type":"agentsview_image","version":7,"text":"[Image]","media_type":"image/png","byte_size":3}`
 	inlineBlock := `{"type":"input_image","image_url":"data:image/png;base64,AAEC"}`
@@ -93,6 +94,7 @@ func TestToolImageMigrationContract(t *testing.T) {
 // a put failure leaves the row byte-identical and rolls back.
 // Boundary: 0 rows carrying image_ref after failure.
 func TestMigrateLeavesBlockInlineWhenPutFails(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "fail-put", "project")
@@ -121,6 +123,7 @@ func TestMigrateLeavesBlockInlineWhenPutFails(t *testing.T) {
 // session's committed payloads, the error names the failed session, and the
 // first session's rows are committed while the second's are unchanged.
 func TestMigratePartialFailurePreservesReport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 
@@ -177,6 +180,7 @@ func TestMigratePartialFailurePreservesReport(t *testing.T) {
 // TestMigrateCancellationPreservesReport verifies that cancellation after a
 // committed session still reports the work that preceded it.
 func TestMigrateCancellationPreservesReport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	insertSession(t, d, "cancel-first", "project")
@@ -221,6 +225,7 @@ func TestMigrateCancellationPreservesReport(t *testing.T) {
 // TestMigrateStatsFailurePreservesReport verifies that a statistics error
 // after a committed session still reports the work that preceded it.
 func TestMigrateStatsFailurePreservesReport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	insertSession(t, d, "stats-first", "project")
@@ -350,6 +355,7 @@ func TestMigratedReferenceMatchesStoredFile(t *testing.T) {
 // archive row is unchanged, and a retry converges.
 // Boundary: 1 file after 2 attempts.
 func TestMigrateWritesBeforeCommit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	assetsDir := t.TempDir()
@@ -423,6 +429,7 @@ func TestMigrateWritesBeforeCommit(t *testing.T) {
 // and an inline image/svg+xml payload stays inline.
 // Boundary: 0 files written.
 func TestMigrateSkipsStrippedAndUnservable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	insertSession(t, d, "skip-ineligible", "project")
@@ -533,6 +540,7 @@ func TestMigrateRejectsUnsupportedImageMediaTypes(t *testing.T) {
 // and put must never see the unsupported block: assets.Put would reject it and
 // the projection error would abort the whole session transaction.
 func TestMigratePreviewAndApplyAgreeOnUnsupportedType(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	insertSession(t, d, "mixed-media", "project")
@@ -580,6 +588,7 @@ func TestMigratePreviewAndApplyAgreeOnUnsupportedType(t *testing.T) {
 // TestMigrateSummaryPutFailurePreservesContent verifies that a failure in a
 // later summary section returns the original content.
 func TestMigrateSummaryPutFailurePreservesContent(t *testing.T) {
+	t.Parallel()
 	content := "agent-a:\n" + testInlineImageContent() +
 		"\n\nagent-b:\n" + testInlineImageContent()
 
@@ -602,6 +611,7 @@ func TestMigrateSummaryPutFailurePreservesContent(t *testing.T) {
 // migratable payloads produces no publications, no revision bump, no queue row.
 // Boundary: 0 publications.
 func TestMigrateNoOpPreservesRevisionAndQueue(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	assetsDir := t.TempDir()
@@ -677,6 +687,7 @@ func TestMigrateNoOpPreservesRevisionAndQueue(t *testing.T) {
 // in two sessions produces one file and two identical asset:// references.
 // Boundary: 1 file for 2 references.
 func TestMigrateDeduplicatesAcrossSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	for _, id := range []string{"dedup-a", "dedup-b"} {
@@ -967,6 +978,7 @@ func TestMigrateStateMatrix(t *testing.T) {
 // testImageMessage already produces a dedup scenario: result_content is NULL in
 // tool_calls (the db deduplicates it against the event content on insert).
 func TestMigrateDeduplicatedSummaryKeepsCollapse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assetsDir := t.TempDir()
 	put := realPut(assetsDir)
@@ -1017,6 +1029,7 @@ func TestMigrateDeduplicatedSummaryKeepsCollapse(t *testing.T) {
 // TestMigrateReachesOrphanEventRows verifies that orphaned tool_result_events
 // rows (with no matching tool_call) are migrated.
 func TestMigrateReachesOrphanEventRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	assetsDir := t.TempDir()

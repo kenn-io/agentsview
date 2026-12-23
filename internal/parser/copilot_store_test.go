@@ -87,6 +87,7 @@ VALUES ('gap','gpt-5.4',100,?,'2026-09-08T12:00:03Z')`, tc.requestOutput)
 }
 
 func TestParseCopilotSession_StoreUsageSupersedesShutdown(t *testing.T) {
+	t.Parallel()
 	storePath := filepath.Join(t.TempDir(), "session-store.db")
 	store, err := sql.Open("sqlite3", storePath)
 	require.NoError(t, err)
@@ -139,6 +140,7 @@ func TestParseCopilotSession_StoreUsageSupersedesShutdown(t *testing.T) {
 }
 
 func TestLoadCopilotStoreUsage(t *testing.T) {
+	t.Parallel()
 	storePath := filepath.Join(t.TempDir(), "session-store.db")
 	store, err := sql.Open("sqlite3", storePath)
 	require.NoError(t, err)
@@ -175,6 +177,7 @@ func TestLoadCopilotStoreUsage(t *testing.T) {
 }
 
 func TestCopilotStoreReplyAfterUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store := createCopilotUsageStore(t, root)
 	_, err := store.ExecContext(t.Context(), `
@@ -194,6 +197,7 @@ func TestCopilotStoreReplyAfterUsage(t *testing.T) {
 }
 
 func TestCopilotStoreUsageOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS("testdata/data-version-corpus/copilot")))
 	provider := newCopilotTestProvider(t, root)

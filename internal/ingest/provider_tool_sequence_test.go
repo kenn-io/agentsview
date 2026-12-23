@@ -70,3 +70,22 @@ func TestProviderToolSequenceEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedPatchExcludedFromWriteHistory(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	session := db.Session{ID: "patch", Agent: "opencode", Project: "project", MessageCount: 1}
+	messages := []db.Message{{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
+		{ToolUseID: "p", ToolName: "apply_patch", Category: "Edit", FilePath: "/work/a", ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "rejected"}}},
+		{ToolUseID: "p", ToolName: "apply_patch", Category: "Edit", FilePath: "/work/b"},
+	}}}
+	written, err := database.WriteSessionBatch([]db.SessionBatchWrite{{Session: session, Messages: messages}})
+	require.NoError(t, err)
+	require.Empty(t, written.Errors)
+	require.NoError(t, database.UpdateSessionSignals(t.Context(), session.ID, ingest.ComputeSignalsFromMessages(session, messages)))
+	for _, call := range messages[0].ToolCalls {
+		history, err := database.FileHistory(t.Context(), db.FileHistoryParams{Path: call.FilePath, WritesOnly: true, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, 1, history.Total)
+		assert.Empty(t, history.Calls, call.FilePath)
+	}
+}

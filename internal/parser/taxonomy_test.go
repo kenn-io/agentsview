@@ -16,6 +16,8 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"Edit", "Edit"},
 		{"Write", "Write"},
 		{"NotebookEdit", "Write"},
+		{"MultiEdit", "Edit"},
+		{"developer__text_editor", "Edit"},
 		{"Bash", "Bash"},
 		{"Grep", "Grep"},
 		{"Glob", "Glob"},
@@ -35,6 +37,7 @@ func TestNormalizeToolCategory(t *testing.T) {
 
 		// Gemini tools
 		{"read_file", "Read"},
+		{"read_many_files", "Read"},
 		{"write_file", "Write"},
 		{"edit_file", "Edit"},
 		{"replace", "Edit"},

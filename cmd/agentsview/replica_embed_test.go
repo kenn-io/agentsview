@@ -451,6 +451,7 @@ func TestReplicaWatchEmbedRunsRecallScheduler(t *testing.T) {
 }
 
 func TestReplicaEmbedderEmitNotifiesRecall(t *testing.T) {
+	t.Parallel()
 	cfg := vectorTestConfig(t.TempDir())
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), nil)
 	require.NoError(t, err)

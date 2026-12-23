@@ -38,6 +38,7 @@ func tokenMap(t *testing.T, c *sql.DB) map[string]string {
 }
 
 func TestHermesMemberTokensMatchDirectFingerprint(t *testing.T) {
+	t.Parallel()
 	c, path := hermesTokenFixture(t)
 	hermesfixture.CreateLedger(t, c)
 	_, err := c.ExecContext(t.Context(), `INSERT INTO session_model_usage(session_id,model,input_tokens) SELECT id,'model',12 FROM sessions; INSERT INTO sessions(id,source,started_at) VALUES ('cron_job-a_20261007_120000','cron',1778767200)`)
@@ -239,6 +240,7 @@ func TestHermesMemberListingFallbacksAndDeletion(t *testing.T) {
 }
 
 func TestHermesMemberFreshnessContainerRoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	providerRoot := filepath.Join(root, ".hermes", "profiles")
 	root = filepath.Join(providerRoot, "work")
@@ -257,6 +259,7 @@ func TestHermesMemberFreshnessContainerRoots(t *testing.T) {
 }
 
 func TestHermesMemberTokenLedgerOnlyWrite(t *testing.T) {
+	t.Parallel()
 	c, path := hermesTokenFixture(t)
 	hermesfixture.CreateLedger(t, c)
 	_, err := c.ExecContext(t.Context(), `INSERT INTO sessions(id,source,started_at) VALUES ('neighbour','cli',1778767200);
@@ -305,6 +308,7 @@ func TestHermesMemberSchemaGate(t *testing.T) {
 
 // A changed ancestor can change a cron child's job without changing its token.
 func TestHermesWatcherSelectsCronChildAfterAncestorChanges(t *testing.T) {
+	t.Parallel()
 	c, path := hermesTokenFixture(t)
 	_, err := c.ExecContext(t.Context(), `UPDATE sessions SET source='cron', parent_session_id='parent' WHERE id='child';
  INSERT INTO sessions(id,source,parent_session_id,started_at) VALUES ('parent','cron','middle',1)`)
@@ -338,6 +342,7 @@ func TestHermesWatcherSelectsCronChildAfterAncestorChanges(t *testing.T) {
 }
 
 func TestHermesMemberCompactionColumnsSchemaGateAndTokens(t *testing.T) {
+	t.Parallel()
 	c, path := hermesTokenFixture(t)
 	_, err := c.ExecContext(t.Context(), `
 		ALTER TABLE messages ADD COLUMN active INTEGER DEFAULT 1;

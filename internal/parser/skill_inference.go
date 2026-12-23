@@ -297,7 +297,7 @@ func isCursorSkillReadTool(toolName string) bool {
 
 func isCodexShellTool(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "exec_command", "shell_command", "shell", "bash":
+	case "exec_command", "shell_command", "local_shell", "shell", "bash":
 		return true
 	default:
 		return false

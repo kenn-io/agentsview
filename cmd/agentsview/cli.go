@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/term"
 )
 
@@ -505,14 +506,24 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 	var maxMessages int
 	var dryRun, yes bool
 	cmd := &cobra.Command{
-		Use:          "prune",
-		Short:        "Delete sessions matching filters",
+		Use:   "prune",
+		Short: "Delete sessions matching filters",
+		Long: "Prune sessions from the local archive using the selected filters.\n" +
+			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
+			"files still used by sessions you aren't pruning, and databases where an app\n" +
+			"stores many sessions. Use --dry-run to see how many files it would delete.",
 		GroupID:      groupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("agent") && agent == "" {
 				return errors.New("--agent must not be empty")
+			}
+			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
+				return cliValidationError(
+					fmt.Errorf("invalid --before %q", before),
+					"use a valid calendar date as YYYY-MM-DD",
+				)
 			}
 			var mm *int
 			if maxMessages != -1 {

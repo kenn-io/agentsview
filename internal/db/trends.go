@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ type TrendTermInput struct {
 }
 
 // trendsMatchingVersion changes when term matching or variant expansion changes.
-const trendsMatchingVersion = 1
+const trendsMatchingVersion = 2
 
 // TrendsKeptVariant identifies the ordered terms and their matching rules.
 func TrendsKeptVariant(terms []TrendTermInput, granularity string) string {
@@ -344,14 +345,13 @@ func simpleTrendPlural(value string) (string, bool) {
 }
 
 func simpleSilentEStemMatchers(value string) []string {
-	if len(value) < 3 || !isSingleWordMatcher(value) {
+	if len(value) < 3 || !strings.HasSuffix(strings.ToLower(value), "c") {
 		return nil
 	}
-	lower := strings.ToLower(value)
-	if !strings.HasSuffix(lower, "c") ||
-		strings.HasSuffix(lower, "e") ||
-		strings.HasSuffix(lower, "s") {
-		return nil
+	for _, r := range value {
+		if !syntax.IsWordChar(r) {
+			return nil
+		}
 	}
 	withE := value + "e"
 	return []string{
@@ -450,8 +450,8 @@ func isSingleWordMatcher(matcher string) bool {
 	if matcher == "" {
 		return false
 	}
-	for i := range len(matcher) {
-		if !isWordByte(matcher[i]) {
+	for _, r := range matcher {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) {
 			return false
 		}
 	}
@@ -459,20 +459,30 @@ func isSingleWordMatcher(matcher string) bool {
 }
 
 func hasWordBoundaries(text []byte, start, end int) bool {
-	if start > 0 && isWordByte(text[start-1]) {
-		return false
-	}
-	if end < len(text) && isWordByte(text[end]) {
-		return false
-	}
-	return true
+	return (start == 0 || !joinsTrendWord(text, start)) &&
+		(end == len(text) || !joinsTrendWord(text, end))
 }
 
-func isWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') ||
-		(b >= 'A' && b <= 'Z') ||
-		(b >= '0' && b <= '9') ||
-		b == '_'
+func isTrendCombiningMark(r rune) bool {
+	return r != '\u20e3' && unicode.IsMark(r) // A keycap turns a digit into a symbol.
+}
+
+func joinsTrendWord(text []byte, at int) bool {
+	left, _ := utf8.DecodeLastRune(bytes.TrimRightFunc(text[:at], isTrendCombiningMark))
+	right, _ := utf8.DecodeRune(text[at:])
+	return isTrendWordRune(left) && isTrendWordRune(right)
+}
+
+func isTrendWordRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return syntax.IsWordChar(r)
+	}
+	return unicode.IsDigit(r) || (unicode.IsLetter(r) || isTrendCombiningMark(r)) &&
+		!strings.ContainsRune("ーｰﾞﾟ〆〼〱〲〳〴〵", r) && !unicode.In(r,
+		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Bopomofo,
+		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
+		unicode.Javanese, unicode.Balinese, unicode.Buginese, unicode.Yi,
+		unicode.New_Tai_Lue, unicode.Tai_Tham, unicode.Tai_Le, unicode.Tai_Viet)
 }
 
 func mergeCountSpans(spans []matchSpan) int {

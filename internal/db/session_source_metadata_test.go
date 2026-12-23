@@ -8,6 +8,7 @@ import (
 )
 
 func TestListSessionsSourceComparisonMetadata(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "codex:copy", "app", func(s *Session) {
 		s.Cwd = "/workspace/app"

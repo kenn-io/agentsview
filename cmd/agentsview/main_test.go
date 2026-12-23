@@ -86,6 +86,7 @@ func TestRepairMessageFTSRecoversAfterFailure(t *testing.T) {
 }
 
 func TestRepairMessageFTSRetryStopsOnCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		var attempts atomic.Int32
@@ -166,6 +167,7 @@ func (recorder *usageCacheBackfillRecorder) WaitUsageCacheBackfill(
 }
 
 func TestServeStartsUsageCacheBackfill(t *testing.T) {
+	t.Parallel()
 	recorder := &usageCacheBackfillRecorder{
 		started: make(chan struct{}), release: make(chan struct{}),
 		waited: make(chan struct{}),
@@ -188,6 +190,7 @@ func TestServeStartsUsageCacheBackfill(t *testing.T) {
 // Foreground servers and daemons with idle timeout disabled pass a nil
 // tracker; the backfill must still start and join its wait goroutine.
 func TestServeStartsUsageCacheBackfillWithoutIdleTracker(t *testing.T) {
+	t.Parallel()
 	recorder := &usageCacheBackfillRecorder{
 		started: make(chan struct{}), release: make(chan struct{}),
 		waited: make(chan struct{}),
@@ -285,6 +288,7 @@ func (recorder *cursorSecretRecorder) SetCursorSecret(secret []byte) {
 }
 
 func TestApplyRequiredCursorSecret(t *testing.T) {
+	t.Parallel()
 	recorder := &cursorSecretRecorder{}
 	err := applyRequiredCursorSecret(recorder, config.Config{})
 	require.ErrorContains(t, err, "cursor secret is not configured")
@@ -688,7 +692,11 @@ func runRuntimeWarningHelperProcess(
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(), env...)
+	// The helper is killed once it prints the marker, so its own t.TempDir
+	// cleanup never runs. Put its temp files under this test's temp dir.
+	temp := t.TempDir()
+	cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
+	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("pipe %s helper stdout: %w", helperName, err)
@@ -1091,6 +1099,7 @@ func TestSetupLogFileOpenFailure(t *testing.T) {
 }
 
 func TestRotateLogFileTailAndMode(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.log")
 	writeTestFile(t, path, []byte("discarded prefix\nfirst retained line\nlast diagnostic\n"))
 	writeTestFile(t, path+".1", []byte("older log"))
@@ -1161,6 +1170,7 @@ func TestRotateLogFileLeavesActiveLog(t *testing.T) {
 }
 
 func TestTruncateLogFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.log")
 
@@ -1177,6 +1187,7 @@ func TestTruncateLogFile(t *testing.T) {
 }
 
 func TestTruncateLogFileUnderLimit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.log")
 
@@ -1192,6 +1203,7 @@ func TestTruncateLogFileUnderLimit(t *testing.T) {
 }
 
 func TestTruncateLogFileSymlink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real.log")
 	link := filepath.Join(dir, "link.log")
@@ -1258,6 +1270,7 @@ func (f *fakeUnwatchedPollSyncer) PollProviderRootsGrouped(
 }
 
 func TestPollUnwatchedScopesOnceUsesScopedAuthoritativeReconciliation(t *testing.T) {
+	t.Parallel()
 	fake := &fakeUnwatchedPollSyncer{}
 	roots := []string{"/tmp/claude", "/tmp/codex"}
 	groups := map[parser.AgentType][]string{"": roots}
@@ -1288,6 +1301,7 @@ func TestStartFileWatcherForwardsMinInterval(t *testing.T) {
 }
 
 func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {
+	t.Parallel()
 	parent := filepath.Join(t.TempDir(), "codex-state")
 	require.NoError(t, os.Mkdir(parent, 0o755), "mkdir parent")
 
@@ -1335,6 +1349,7 @@ func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {
 }
 
 func TestCollectWatchRootsOmitsLocallyDisabledProvider(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		DisabledAgents: []parser.AgentType{parser.AgentGemini},
@@ -1352,6 +1367,7 @@ func TestCollectWatchRootsOmitsLocallyDisabledProvider(t *testing.T) {
 }
 
 func TestCollectWatchRootsPollsRecursiveSymlinkProviderRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetVSRoot := filepath.Join(t.TempDir(), "vs-target")
 	sessionsRoot := filepath.Join(
@@ -1413,6 +1429,7 @@ func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
 }
 
 func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -1546,6 +1563,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 }
 
 func TestRemoteHostSyncFuncUsesCallerContext(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{},
@@ -1788,6 +1806,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 }
 
 func TestStartRemoteHostSync_TracksRemoteWorkForIdleReaper(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		idleFired := make(chan struct{})
 		idleTracker := server.NewIdleTracker(20*time.Millisecond, func() {
@@ -1837,6 +1856,7 @@ func TestStartRemoteHostSync_TracksRemoteWorkForIdleReaper(t *testing.T) {
 }
 
 func TestStartRemoteHostSync_ExitsOnContextCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	exited := make(chan struct{})
 	syncCalled := make(chan struct{}, 1)
@@ -1882,6 +1902,7 @@ func (e *scopedEmitter) Emit(scope string) {
 }
 
 func TestStartRemoteHostSync_EmitsSessionsScopeAfterSuccess(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		em := &scopedEmitter{scopes: make(chan string, 1)}
 		syncFn := func() (bool, error) { return true, nil }
@@ -1913,6 +1934,7 @@ func TestStartRemoteHostSync_EmitsSessionsScopeAfterSuccess(t *testing.T) {
 }
 
 func TestStartRemoteHostSync_NoEmitOnZeroSynced(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}
 		syncFn := func() (bool, error) { return false, nil }
@@ -1936,6 +1958,7 @@ func TestStartRemoteHostSync_NoEmitOnZeroSynced(t *testing.T) {
 }
 
 func TestStartRemoteHostSync_NoEmitOnError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}
 		var calls atomic.Int32
@@ -1966,6 +1989,7 @@ func TestStartRemoteHostSync_NoEmitOnError(t *testing.T) {
 }
 
 func TestStartRemoteHostSync_NilEmitterSafe(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		syncFn := func() (bool, error) { return true, nil }
 
@@ -1987,6 +2011,7 @@ func TestStartRemoteHostSync_NilEmitterSafe(t *testing.T) {
 }
 
 func TestCollectWatchRootsHermesSessionsWatchesStateDBParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.Mkdir(sessionsDir, 0o755), "mkdir sessions")
@@ -2012,6 +2037,7 @@ func TestCollectWatchRootsHermesSessionsWatchesStateDBParent(t *testing.T) {
 }
 
 func TestCollectWatchRootsWatchesHermesProfilesContainerRecursively(t *testing.T) {
+	t.Parallel()
 	profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(profilesRoot, 0o755))
 	cfg := config.Config{
@@ -2031,6 +2057,7 @@ func TestCollectWatchRootsWatchesHermesProfilesContainerRecursively(t *testing.T
 }
 
 func TestCollectWatchRootsCarriesAntigravityBrainDepthLimit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	brain := filepath.Join(root, "brain")
 	require.NoError(t, os.MkdirAll(brain, 0o755))
@@ -2054,6 +2081,7 @@ func TestCollectWatchRootsCarriesAntigravityBrainDepthLimit(t *testing.T) {
 }
 
 func TestCollectWatchRootsUsesCoworkProviderRecursiveRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -2073,6 +2101,7 @@ func TestCollectWatchRootsUsesCoworkProviderRecursiveRoot(t *testing.T) {
 }
 
 func TestCollectWatchRootsUsesGeminiProviderMetadataRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tmpRoot := filepath.Join(root, "tmp")
 	require.NoError(t, os.Mkdir(tmpRoot, 0o755), "mkdir tmp")
@@ -2096,6 +2125,7 @@ func TestCollectWatchRootsUsesGeminiProviderMetadataRoot(t *testing.T) {
 }
 
 func TestCollectWatchRootsUsesAntigravityCLIHistoryRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, subdir := range []string{"brain", "cache", "conversations", "implicit"} {
 		require.NoError(t, os.Mkdir(filepath.Join(root, subdir), 0o755))
@@ -2126,6 +2156,7 @@ func TestCollectWatchRootsUsesAntigravityCLIHistoryRoot(t *testing.T) {
 }
 
 func TestCollectWatchRootsIncludesDevinProviderRootsForNonFileAgent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "cli", "transcripts"), 0o755))
 	writeTestFile(t, filepath.Join(root, "cli", "sessions.db"), []byte("sqlite"))
@@ -2152,6 +2183,7 @@ func TestCollectWatchRootsIncludesDevinProviderRootsForNonFileAgent(t *testing.T
 }
 
 func TestCollectWatchRootsTracksExactAgentsForSharedRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
 		parser.AgentClaude: {root},
@@ -2177,6 +2209,7 @@ func TestCollectWatchRootsTracksExactAgentsForSharedRoot(t *testing.T) {
 }
 
 func TestCollectWatchRootsPreservesMissingProviderRoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -2201,6 +2234,7 @@ func TestCollectWatchRootsPreservesMissingProviderRoots(t *testing.T) {
 }
 
 func TestPathCoveredByAnyWatchRootCreationDoesNotTreatShallowAncestorAsRecursive(t *testing.T) {
+	t.Parallel()
 	root := filepath.Clean(filepath.Join(t.TempDir(), "state"))
 	shallowRoots := []watchRoot{{path: root, recursive: false, exists: true}}
 	recursiveRoots := []watchRoot{{path: root, recursive: true, exists: true}}
@@ -2214,6 +2248,7 @@ func TestPathCoveredByAnyWatchRootCreationDoesNotTreatShallowAncestorAsRecursive
 }
 
 func TestStartFileWatcherSuppressesPendingPollingWhenLifecycleIsOwned(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	pending := watchRoot{
 		path:               filepath.Join(root, "state", "sessions"),
@@ -2244,6 +2279,7 @@ func TestStartFileWatcherSuppressesPendingPollingWhenLifecycleIsOwned(t *testing
 }
 
 func TestStartupReconciliationHandlerCheckpointsBeforeOpeningDispatch(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	order := make([]string, 0, 2)
 	handler := newStartupReconciliationHandler(
@@ -2261,6 +2297,7 @@ func TestStartupReconciliationHandlerCheckpointsBeforeOpeningDispatch(t *testing
 }
 
 func TestInitialSyncWatcherStartupOwnerReconciles(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	reconciled := make(chan agentsync.SyncStats, 1)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
@@ -2283,6 +2320,7 @@ func TestInitialSyncWatcherStartupOwnerReconciles(t *testing.T) {
 }
 
 func TestInitialResyncWatcherStartupOwnerReportsFirstIncompleteAttempt(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	missingPath := filepath.Join(t.TempDir(), "missing.jsonl")
 	dbtest.SeedSession(t, database, "existing", "project", func(s *db.Session) {
@@ -2315,6 +2353,7 @@ func TestInitialResyncWatcherStartupOwnerReportsFirstIncompleteAttempt(t *testin
 }
 
 func TestStartupReconciliationHandlerKeepsDispatchClosedAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	checkpointed := false
@@ -2331,6 +2370,7 @@ func TestStartupReconciliationHandlerKeepsDispatchClosedAfterCancellation(t *tes
 }
 
 func TestStartupReconciliationHandlerCheckpointErrorStillOpensDispatch(t *testing.T) {
+	t.Parallel()
 	opened := false
 	handler := newStartupReconciliationHandler(
 		t.Context(),
@@ -2344,6 +2384,7 @@ func TestStartupReconciliationHandlerCheckpointErrorStillOpensDispatch(t *testin
 }
 
 func TestStartupReconciliationHandlerPartialDiscoveryStillOpensDispatch(t *testing.T) {
+	t.Parallel()
 	checkpointed := false
 	opened := false
 	handler := newStartupReconciliationHandler(
@@ -2387,6 +2428,7 @@ func TestStartupReconciliationHandlerLogsBusyCheckpointBeforeOpeningDispatch(
 }
 
 func TestStartFileWatcherKeepsPollingWhenAnyPendingRootLacksCoverage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	roots := []watchRoot{
 		{path: filepath.Join(root, "state", "sessions"), recursive: true, scopes: []watchScope{{agent: parser.AgentDevin, syncDir: root}}},
@@ -2402,6 +2444,7 @@ func TestStartFileWatcherKeepsPollingWhenAnyPendingRootLacksCoverage(t *testing.
 }
 
 func TestStartFileWatcherKeepsPollingForIndependentReasonAfterPendingCoverage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	roots := []watchRoot{
 		{
@@ -2490,6 +2533,7 @@ func TestOpenCodeFormatMissingRootsUseNativeLifecycleWithoutPolling(t *testing.T
 }
 
 func TestWatchPollingObligationsKeepPendingAndPersistentReasonsIndependent(t *testing.T) {
+	t.Parallel()
 	shared := filepath.Join(t.TempDir(), "shared")
 	pendingPath := filepath.Join(shared, "pending")
 	roots := []watchRoot{
@@ -2527,6 +2571,7 @@ func TestWatchPollingObligationsKeepPendingAndPersistentReasonsIndependent(t *te
 }
 
 func TestWatchPollingObligationsCoverRegistrationFailureByLogicalRoot(t *testing.T) {
+	t.Parallel()
 	syncDir := t.TempDir()
 	watchPath := filepath.Join(syncDir, "sessions")
 	roots := []watchRoot{{
@@ -2554,6 +2599,7 @@ func TestWatchPollingObligationsCoverRegistrationFailureByLogicalRoot(t *testing
 // coordinator defers the scope instead of reconciling the broken link as an
 // empty discovery.
 func TestSymlinkPollingObligationsGateDirsOnTargetAvailability(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	target := filepath.Join(t.TempDir(), "codex-target")
 	require.NoError(t, os.MkdirAll(target, 0o755))
@@ -2591,6 +2637,7 @@ func TestSymlinkPollingObligationsGateDirsOnTargetAvailability(t *testing.T) {
 // reconciles the dir as an authoritative empty discovery and tombstones
 // every baselined session beneath the symlink.
 func TestWatcherUnavailableFallbackDefersBrokenSymlinkScope(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	target := filepath.Join(t.TempDir(), "sessions-target")
 	require.NoError(t, os.MkdirAll(target, 0o755))
@@ -2660,6 +2707,7 @@ func TestWatcherUnavailableFallbackDefersBrokenSymlinkScope(t *testing.T) {
 // fallback poll reconciles the dir as an authoritative empty discovery and
 // tombstones every baselined session beneath the missing root.
 func TestWatcherUnavailableFallbackDefersMissingNestedRootScope(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nestedRoot := filepath.Join(parent, "tmp")
 	other := requireExistingPollRoot(t, t.TempDir(), "other")
@@ -2745,6 +2793,7 @@ func TestWatcherUnavailableFallbackDefersMissingNestedRootScope(t *testing.T) {
 // reconcile it as an authoritative empty discovery and tombstone every
 // baselined session beneath it.
 func TestWatcherUnavailableFallbackDefersNestedRootLostAfterRegistration(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nestedRoot := filepath.Join(parent, "tmp")
 	require.NoError(t, os.MkdirAll(nestedRoot, 0o755))
@@ -2855,6 +2904,7 @@ func TestWatcherUnavailableFallbackDefersNestedRootLostAfterRegistration(t *test
 // without a named obligation owner the probe-gated obligations are NOT
 // installed; the coverage-degraded fallback must cover all dirs.
 func TestRegisterWatcherUnavailableCoversDegradedWithoutPollingRequired(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	// nestedRoot does not exist; it becomes the probe for parent's obligation.
 	nestedRoot := filepath.Join(parent, "tmp")
@@ -2899,6 +2949,7 @@ func TestRegisterWatcherUnavailableCoversDegradedWithoutPollingRequired(t *testi
 // only after every probe gate, or the intermediate poll reconciles a scope
 // whose missing nested root has no gate yet and tombstones its sessions.
 func TestWatcherUnavailableObligationsGateBeforeFallback(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nestedRoot := filepath.Join(parent, "tmp")
 	other := requireExistingPollRoot(t, t.TempDir(), "other")
@@ -3014,6 +3065,7 @@ func (f *fakeSignalsBackfillMarker) MarkSignalsBackfillDone(ctx context.Context)
 }
 
 func TestFinishInitialResyncMarksCoveredSignals(t *testing.T) {
+	t.Parallel()
 	marker := &fakeSignalsBackfillMarker{}
 
 	finishInitialResync(t.Context(), marker, true)
@@ -3022,6 +3074,7 @@ func TestFinishInitialResyncMarksCoveredSignals(t *testing.T) {
 }
 
 func TestFinishInitialResyncSkipsMarkerWhenSignalsNeedBackfill(t *testing.T) {
+	t.Parallel()
 	marker := &fakeSignalsBackfillMarker{}
 
 	finishInitialResync(t.Context(), marker, false)
@@ -3936,6 +3989,7 @@ func TestApplyServeMemoryLimit(t *testing.T) {
 // reconciliation and archive audit must defer those scopes instead of
 // tombstoning every session beneath them.
 func TestReconcileRootPathsDefersUnavailableScopes(t *testing.T) {
+	t.Parallel()
 	presentDir := t.TempDir()
 	missingDir := filepath.Join(t.TempDir(), "gone")
 	geminiRoot := t.TempDir()
@@ -4014,6 +4068,7 @@ func TestReconcileRootPathsDefersOverlapWithDeferredScopes(t *testing.T) {
 // (Codex's shallow parent probe) would otherwise expand into the unavailable
 // scope and tombstone every baselined session beneath it.
 func TestReconcileRootPathsDefersBrokenSymlinkRootScope(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	target := filepath.Join(t.TempDir(), "codex-target")
 	require.NoError(t, os.MkdirAll(target, 0o755))
@@ -4050,6 +4105,7 @@ func TestReconcileRootPathsDefersBrokenSymlinkRootScope(t *testing.T) {
 // scope on any stat error, not just NotExist, or discovery would run over a
 // root it cannot read.
 func TestReconcileRootPathsDefersUnstatableSymlinkTargetScope(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory read permissions are not enforced on Windows")
 	}
@@ -4089,6 +4145,7 @@ func TestReconcileRootPathsDefersUnstatableSymlinkTargetScope(t *testing.T) {
 // marking every baselined session beneath it source-missing, while genuine
 // deletions under present roots still update source state.
 func TestSyncWatchBatchFullRecoveryDefersBrokenSymlinkRoot(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	claudeRoot := t.TempDir()
 	parent := t.TempDir()
@@ -4192,6 +4249,7 @@ func TestSyncWatchBatchFullRecoveryDefersBrokenSymlinkRoot(t *testing.T) {
 // source-missing, while genuine deletions under present roots still update
 // source state.
 func TestSyncWatchBatchFullRecoveryDefersUnavailableRoots(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	claudeRoot := t.TempDir()
 	codexRoot := filepath.Join(t.TempDir(), "volume")
@@ -4291,6 +4349,7 @@ func TestSyncWatchBatchFullRecoveryDefersUnavailableRoots(t *testing.T) {
 // would still read the nested scope as an empty discovery and tombstone its
 // baselined sessions unless the overlapping outer root is deferred with it.
 func TestSyncWatchBatchFullRecoveryDefersOverlappingUnavailableRoot(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	baseRoot := t.TempDir()
 	nestedRoot := filepath.Join(baseRoot, "mounted")
@@ -4362,6 +4421,7 @@ func TestSyncWatchBatchFullRecoveryDefersOverlappingUnavailableRoot(t *testing.T
 // reconciling the unavailable sibling would tombstone every baselined session
 // beneath it even though the rename happened under a healthy root.
 func TestSyncWatchBatchDirectoryRenameDefersUnavailableProviderRoots(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	rootA := filepath.Join(t.TempDir(), "codex-a")
 	rootB := filepath.Join(t.TempDir(), "volume")
@@ -4446,6 +4506,7 @@ func TestSyncWatchBatchDirectoryRenameDefersUnavailableProviderRoots(t *testing.
 // obligation sharing the configured dir. The root would then have neither
 // native coverage nor polling.
 func TestOpenCodeSQLiteOnlyRootKeepsItsPollingFallback(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "opencode")
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	require.NoError(t, os.WriteFile(
@@ -4485,6 +4546,7 @@ func TestOpenCodeSQLiteOnlyRootKeepsItsPollingFallback(t *testing.T) {
 // nothing is installed yet, so the plan must leave one satisfiable probe on
 // the configured dir rather than a deeper path that appears only afterwards.
 func TestOpenCodeAbsentRootPollsTheConfiguredDir(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "not-installed")
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
 		parser.AgentOpenCode: {root},
@@ -4513,6 +4575,7 @@ func TestOpenCodeAbsentRootPollsTheConfiguredDir(t *testing.T) {
 }
 
 func TestCollectWatchRootsWatchesAliasHomeIndexes(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	primary := filepath.Join(base, "codex")
 	alias := filepath.Join(base, "codex-alt")

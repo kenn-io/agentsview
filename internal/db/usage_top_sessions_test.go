@@ -14,6 +14,7 @@ import (
 )
 
 func TestUsageTopSessionsConcurrentRefreshLoadsOnlyReturnedMetadata(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range 11 {
 		id := fmt.Sprintf("session-%02d", i)
@@ -255,6 +256,7 @@ func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter
 }
 
 func TestUsageTopSessionsPurgedBeforeHydration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "purged")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -270,6 +272,7 @@ func TestUsageTopSessionsPurgedBeforeHydration(t *testing.T) {
 }
 
 func TestUsageTopSessionsOwnerCrossesCut(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 10_000_000}}}))
 	for _, id := range []string{"owner", "ordinary"} {
@@ -298,6 +301,7 @@ func TestUsageTopSessionsOwnerCrossesCut(t *testing.T) {
 }
 
 func TestUsageTopSessionsZeroCostTies(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"z", "a", "m"} {
 		seedJournaledUsage(t, database, id)
@@ -316,6 +320,7 @@ func TestUsageTopSessionsZeroCostTies(t *testing.T) {
 }
 
 func TestUsageTopSessionsUngroupedRenameKeepsEmptyInstalledLabel(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "ungrouped")
 	original := "Original report · run"

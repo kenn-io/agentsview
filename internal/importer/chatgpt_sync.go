@@ -61,7 +61,9 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 }
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
-	return browserFreshness(strconv.FormatInt(updatedAt.UnixMilli(), 10), session)
+	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
+	// Refetch chats cached before voice transcripts were readable.
+	return browserFreshness(marker+":voice", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -315,7 +317,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 		return importSkipped, err
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
-	keepChatGPTImages(result.Messages, archived)
+	keepChatGPTResultImages(result, archived)
 	for _, message := range result.Messages {
 		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
 			result.Session.FirstMessage = message.Content
@@ -345,10 +347,33 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 }
 
 func keepArchivedChatGPTModels(msgs, archived []db.Message) {
-	for _, row := range archived {
-		if row.Model != "" && row.Ordinal >= 0 && row.Ordinal < len(msgs) && sameTurn(row, msgs[row.Ordinal]) {
-			msgs[row.Ordinal].Model = row.Model
+	find := archivedChatGPTTurns(archived)
+	for i := range msgs {
+		if row, ok := find(msgs[i].Ordinal, msgs[i].Role, msgs[i].Timestamp); ok && row.Model != "" && row.IsSystem == msgs[i].IsSystem {
+			msgs[i].Model = row.Model
 		}
+	}
+}
+
+// archivedChatGPTTurns finds the archived row for a turn. Voice replies that
+// earlier imports omitted move later turns, so a row that isn't at the same
+// position is matched by its role and time.
+func archivedChatGPTTurns(archived []db.Message) func(ordinal int, role, timestamp string) (db.Message, bool) {
+	type turn struct{ role, timestamp string }
+	byOrdinal := make(map[int]db.Message, len(archived))
+	byTurn := make(map[turn]db.Message, len(archived))
+	for _, row := range archived {
+		byOrdinal[row.Ordinal] = row
+		if row.Timestamp != "" {
+			byTurn[turn{row.Role, row.Timestamp}] = row
+		}
+	}
+	return func(ordinal int, role, timestamp string) (db.Message, bool) {
+		if row, ok := byOrdinal[ordinal]; ok && row.Role == role && row.Timestamp == timestamp {
+			return row, true
+		}
+		row, ok := byTurn[turn{role, timestamp}]
+		return row, ok
 	}
 }
 
@@ -379,9 +404,12 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		return false
 	}
 	for i := range min(len(archived), len(incoming)) {
+		if missingCodeCall(archived[i], incoming[i]) {
+			continue
+		}
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {
 			return a.ToolName == b.ToolName && a.Category == b.Category &&
-				a.InputJSON == b.InputJSON && (emptyToolResult(a) ||
+				(a.InputJSON == b.InputJSON || a.ToolName == "code_interpreter" && (a.InputJSON == "" || b.InputJSON == "")) && (emptyToolResult(a) ||
 				a.ResultContent == b.ResultContent && a.ResultContentLength == b.ResultContentLength)
 		}) {
 			return true
@@ -393,30 +421,75 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 var chatGPTImageLink = regexp.MustCompile(`!\[image\]\(asset://[^)]*\)`)
 
 func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
-	byOrdinal := make(map[int]db.Message, len(archived))
-	for _, message := range archived {
-		byOrdinal[message.Ordinal] = message
-	}
+	find := archivedChatGPTTurns(archived)
 	for i := range incoming {
 		message := &incoming[i]
 		clean := db.SanitizeUTF8(message.Content)
 		message.ContentLength -= len(message.Content) - len(clean)
 		message.Content = clean
-		stored, ok := byOrdinal[message.Ordinal]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
 		// Generated images can change without changing the assistant text.
 		// Only retain uploads on the same user turn.
-		if !ok || message.Role != parser.RoleUser || stored.Role != string(message.Role) ||
+		if !ok || message.Role != parser.RoleUser ||
 			message.Timestamp.IsZero() || stored.SourceUUID != "" && stored.SourceUUID != message.SourceUUID ||
 			stored.SourceParentUUID != "" && stored.SourceParentUUID != message.SourceParentUUID ||
-			stored.Timestamp != message.Timestamp.UTC().Format(time.RFC3339Nano) ||
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
 		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		if comparison == message.Content || db.IsTextExtension(comparison, message.Content) {
-			message.Content = stored.Content + message.Content[len(comparison):]
-			message.ContentLength = len(message.Content)
+		content := message.Content
+		if comparison != content && !db.IsTextExtension(comparison, content) {
+			if comparison == stored.Content {
+				continue
+			}
+			content = parser.NormalizeUnicode(content)
+			if comparison != content && !db.IsTextExtension(comparison, content) {
+				continue
+			}
 		}
+		message.Content = stored.Content + content[len(comparison):]
+		message.ContentLength = len(message.Content)
+	}
+}
+
+// keepChatGPTResultImages carries over archived images, also finding messages
+// that were archived before voice transcripts were read.
+func keepChatGPTResultImages(result parser.ParseResult, archived []db.Message) {
+	keepChatGPTImages(result.Messages, archived)
+	if result.ChatGPTUnvoiced != nil {
+		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
+		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
+	}
+}
+
+var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())
+
+// copyChatGPTImages copies images kept in the parse without voice transcripts
+// to the same messages with them. Both parses list a message's images in the
+// same order; a differing count means a transcript contains the placeholder.
+func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
+	images := make(map[string][]string, len(unvoiced))
+	for _, message := range unvoiced {
+		if message.SourceUUID != "" {
+			images[message.SourceUUID] = chatGPTImage.FindAllString(message.Content, -1)
+		}
+	}
+	for i := range voiced {
+		message := &voiced[i]
+		kept := images[message.SourceUUID]
+		if message.Role != parser.RoleUser || len(kept) == 0 ||
+			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
+			continue
+		}
+		next := 0
+		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
+			next++
+			if image != "[image unavailable]" {
+				return image
+			}
+			return kept[next-1]
+		})
+		message.ContentLength = len(message.Content)
 	}
 }
 

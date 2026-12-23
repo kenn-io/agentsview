@@ -18,6 +18,7 @@ import (
 )
 
 func TestMachineLabelCatalogDiscardsPartialResult(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	wantErr := errors.New("catalog unavailable")
 
@@ -34,6 +35,7 @@ func TestMachineLabelCatalogDiscardsPartialResult(t *testing.T) {
 }
 
 func TestMachineLabelCatalogNilSuccessReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 
 	got := machineLabelCatalog(
@@ -78,6 +80,7 @@ func TestSessionListJSONDegradesWhenMachineCatalogUnavailable(t *testing.T) {
 }
 
 func TestMachineLabelCatalogHTTPNullBodyReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
 	) {

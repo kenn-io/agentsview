@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -185,6 +186,62 @@ func TestCLIRecoveryInvalidFormatRetainsJSON(t *testing.T) {
 			assert.Equal(t, "validation", diagnostic.Error)
 			assert.Contains(t, diagnostic.Message, "--format")
 			assert.Contains(t, diagnostic.Hint, tc.hint)
+		})
+	}
+}
+
+func TestCLIInvalidSessionFilters(t *testing.T) {
+	for _, args := range [][]string{
+		{"secrets", "list", "--confidence", "defnite"},
+		{"session", "list", "--outcome", "success"},
+		{"session", "list", "--outcome", ","},
+		{"session", "list", "--health-grade", " "},
+		{"session", "list", "--outcome", "completed,failure"},
+		{"session", "list", "--health-grade", "A,Z"},
+		{"session", "list", "--date", "2026-12-41"},
+		{"export", "sessions", "--outcome", "failure"},
+		{"export", "sessions", "--outcome", ","},
+		{"export", "sessions", "--health-grade", " "},
+		{"export", "sessions", "--health-grade", "Z"},
+		{"export", "sessions", "--date", "2026-12-41"},
+		{"export", "sessions", "--date-from", "12/01/2026"},
+		{"export", "sessions", "--date-to", "2026-02-29"},
+		{"export", "sessions", "--active-since", "yesterday"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), args[2])
+		})
+	}
+}
+
+func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dataDir := testDataDir(t)
+
+	for _, tc := range []struct {
+		args  []string
+		fatal string
+	}{
+		{[]string{"session", "prune", "--before", "30d", "--yes"}, `fatal: invalid --before "30d"`},
+		{[]string{"prune", "--before", "30d", "--yes"}, `fatal: invalid --before "30d"`},
+		{[]string{"session", "prune", "--before", "6/1/2025", "--dry-run"}, `fatal: invalid --before "6/1/2025"`},
+		{[]string{"session", "prune", "--before", "2026-02-29"}, `fatal: invalid --before "2026-02-29"`},
+		{[]string{"session", "prune", "--before", "", "--project", "scratch", "--yes"}, `fatal: invalid --before ""`},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.fatal)
+			assert.Contains(t, stderr.String(), "hint: use a valid calendar date as YYYY-MM-DD")
+			assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 		})
 	}
 }

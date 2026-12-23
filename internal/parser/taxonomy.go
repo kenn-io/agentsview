@@ -10,7 +10,7 @@ func NormalizeToolCategory(rawName string) string {
 	// Claude Code tools
 	case "Read":
 		return "Read"
-	case "Edit":
+	case "Edit", "MultiEdit", "developer__text_editor":
 		return "Edit"
 	case "Write", "NotebookEdit":
 		return "Write"
@@ -37,13 +37,13 @@ func NormalizeToolCategory(rawName string) string {
 		return "Task"
 
 	// Gemini tools
-	case "read_file", "read_files", "list_directory":
+	case "read_file", "read_files", "read_many_files", "list_directory":
 		return "Read"
 	case "write_file":
 		return "Write"
 	case "edit_file", "replace":
 		return "Edit"
-	case "run_command", "run_commands", "execute_command", "run_shell_command":
+	case "run_command", "run_commands", "execute_command", "run_shell_command", "execute_bash", "execute_cmd":
 		return "Bash"
 	case "search_files", "grep", "grep_search":
 		return "Grep"

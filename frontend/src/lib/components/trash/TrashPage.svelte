@@ -20,6 +20,7 @@
   let loading = $state(true);
   let loadError: string | null = $state(null);
   let emptying = $state(false);
+  let restoring = $state(new Set<string>());
   const trashRead = new LatestRead();
 
   onMount(() => {
@@ -45,23 +46,26 @@
   onDestroy(() => trashRead.cancel());
 
   async function restoreSession(id: string) {
+    if (restoring.has(id)) return;
+    restoring = new Set(restoring).add(id);
     try {
-      await SessionsService.postApiV1SessionsByIdRestore({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
-      sessions.clearRecentlyDeleted(id);
-      sessions.invalidateFilterCaches();
-      sessions.load();
+      await sessions.restoreSession(id);
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
+    } finally {
+      const next = new Set(restoring);
+      next.delete(id);
+      restoring = next;
     }
   }
 
   async function permanentDelete(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsByIdPermanent({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
       sessions.clearRecentlyDeleted(id);
       sessions.invalidateFilterCaches();
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
     }
@@ -142,6 +146,7 @@
           <div class="trash-card-actions">
             <button
               class="restore-btn"
+              disabled={restoring.has(session.id)}
               onclick={() => restoreSession(session.id)}
               title={m.trash_restore_session()}
             >

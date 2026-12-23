@@ -15,6 +15,7 @@ import (
 )
 
 func TestLaunchOpenerSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
@@ -46,6 +47,7 @@ printf completed > "$1/completed"
 }
 
 func TestLaunchOpenerRejectsCancelledRequest(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.ErrorIs(t, launchOpener(ctx, Opener{Kind: "editor", Bin: "unused"}, t.TempDir()), context.Canceled)

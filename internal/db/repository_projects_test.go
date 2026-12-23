@@ -101,6 +101,7 @@ func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
 }
 
 func TestRepositoryProjectUpgradeRetriesAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	path := d.Path()
@@ -146,6 +147,7 @@ func repositorySession(id, project, remote string) (Session, export.ProjectIdent
 }
 
 func TestRepositoryProjectAttribution(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// The checkout name is an established alias for this repository.
@@ -287,6 +289,7 @@ func TestRepositoryProjectAttributionPreservesKnownCheckoutOnReparse(t *testing.
 }
 
 func TestRepositoryProjectAttributionRequiresProducerRemote(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	s, obs := repositorySession("missing", "pr123", "")
 	obs.GitRemote = "https://example.com/team/sample.git"
@@ -298,6 +301,7 @@ func TestRepositoryProjectAttributionRequiresProducerRemote(t *testing.T) {
 }
 
 func TestRepositoryProjectRepairPreservesContentAndRebuild(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")
 	d := testDBAtPath(t, sourcePath, "source")
@@ -352,6 +356,7 @@ func TestRepositoryProjectRepairPreservesContentAndRebuild(t *testing.T) {
 }
 
 func TestRepositoryProjectAmbiguousCheckoutNames(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, project := range []string{"alias_one", "alias_two"} {
@@ -372,6 +377,7 @@ func TestRepositoryProjectAmbiguousCheckoutNames(t *testing.T) {
 }
 
 func TestRepositoryProjectPreviewAndRebuildOfOlderArchive(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "old.db")
 	source := testDBAtPath(t, sourcePath, "old")

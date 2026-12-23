@@ -20,6 +20,7 @@ import (
 )
 
 func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	manager := newUsageCacheManager(archivePath)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
@@ -143,6 +144,7 @@ func TestUsageCacheProbeFailsClosed(t *testing.T) {
 }
 
 func TestUsageCacheGenerationReplacesVersion17CacheWithoutDayTotals(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	// Main builds wrote version 17 caches before usage_day_totals existed.
@@ -167,6 +169,7 @@ func TestUsageCacheGenerationReplacesVersion17CacheWithoutDayTotals(t *testing.T
 }
 
 func TestUsageCacheGenerationPreservesRecognizedIncompleteCache(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	path := usageCacheGenerationPath(
@@ -186,6 +189,7 @@ func TestUsageCacheGenerationPreservesRecognizedIncompleteCache(t *testing.T) {
 }
 
 func TestUsageCacheGenerationChangesWithFormatAndDatabaseID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	oldPath := usageCacheGenerationPath(archivePath, 4, "database-id-one")
@@ -210,6 +214,7 @@ func TestUsageCacheGenerationChangesWithFormatAndDatabaseID(t *testing.T) {
 }
 
 func TestUsageCacheGenerationPublishesConcurrently(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	managers := []*usageCacheManager{
 		newUsageCacheManager(archivePath), newUsageCacheManager(archivePath),
@@ -258,6 +263,7 @@ func TestUsageCacheGenerationPublishesConcurrently(t *testing.T) {
 }
 
 func TestUsageCacheGenerationDoesNotDeleteHeldOldGeneration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	oldPath := usageCacheGenerationPath(archivePath, 0, "old-database-id")
@@ -276,6 +282,7 @@ func TestUsageCacheGenerationDoesNotDeleteHeldOldGeneration(t *testing.T) {
 }
 
 func TestUsageCacheGenerationRetiresInactiveCooperatingGeneration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	stalePath := usageCacheGenerationPath(
@@ -300,6 +307,7 @@ func TestUsageCacheGenerationRetiresInactiveCooperatingGeneration(t *testing.T) 
 }
 
 func TestUsageCacheGenerationPreservesActivelyLeasedGeneration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	activeManager := newUsageCacheManager(archivePath)
@@ -326,6 +334,7 @@ func TestUsageCacheGenerationPreservesActivelyLeasedGeneration(t *testing.T) {
 }
 
 func TestUsageCacheGenerationPreservesLegacyAndMismatchedCaches(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "sessions.db")
 	legacyPath := usageCacheGenerationPath(archivePath, 7, "legacy-database-id")
@@ -365,6 +374,7 @@ func TestUsageCacheGenerationPreservesLegacyAndMismatchedCaches(t *testing.T) {
 }
 
 func TestUsageCacheManagerClosePreservesCurrentGeneration(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	manager := newUsageCacheManager(archivePath)
 	cache, err := manager.Generation(t.Context(), "database-id")
@@ -376,6 +386,7 @@ func TestUsageCacheManagerClosePreservesCurrentGeneration(t *testing.T) {
 }
 
 func TestUsageCacheTemporaryFallbackUsesSameSchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	blockedParent := filepath.Join(dir, "not-a-directory")
 	require.NoError(t, os.WriteFile(blockedParent, []byte("blocked"), 0o600))
@@ -392,6 +403,7 @@ func TestUsageCacheTemporaryFallbackUsesSameSchema(t *testing.T) {
 }
 
 func TestUsageCacheLifecycleFollowsArchiveReopenAndClose(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), archivePath)
 	require.NoError(t, err)
@@ -441,6 +453,7 @@ func TestUsageCacheLifecycleFollowsArchiveReopenAndClose(t *testing.T) {
 }
 
 func TestUsageCacheReopenRetiresMismatchedGeneration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	originalID, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
@@ -469,6 +482,7 @@ func TestUsageCacheReopenRetiresMismatchedGeneration(t *testing.T) {
 }
 
 func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	databaseID, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
@@ -504,6 +518,7 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 }
 
 func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "detached-fill", "project")
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{
@@ -562,6 +577,7 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 }
 
 func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "retired-rollup", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -689,6 +705,7 @@ func seedRecognizedUsageCacheWithRetirementProtocol(
 }
 
 func TestUsageGenerationMigrationBackfillsProof(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
