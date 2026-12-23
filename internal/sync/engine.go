@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -371,6 +372,10 @@ type EngineConfig struct {
 
 // Engine orchestrates session file discovery and sync.
 type Engine struct {
+	// reconcilePageSize overrides reconciliationPageSize when set, so tests can
+	// cross page boundaries with a few sources.
+	reconcilePageSize int
+
 	sourceSyncErr  error
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
@@ -5067,7 +5072,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = err
 			break
 		}
-		page, err := spool.Page(ctx, cursor, reconciliationPageSize)
+		page, err := spool.Page(ctx, cursor, cmp.Or(e.reconcilePageSize, reconciliationPageSize))
 		if err != nil {
 			stats.Aborted = true
 			retErr = err

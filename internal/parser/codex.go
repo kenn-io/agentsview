@@ -636,16 +636,27 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		Model:         b.model,
 	}
 	images.appendTo(&msg)
+	var shellRecord string
 	if msgRole == RoleUser {
-		if b.observeUserPrompt(msg.Content) {
-			// Codex can re-emit the initial prompt verbatim after a
-			// turn_aborted continuation signal. Drop only that positively
-			// identified replay; otherwise an identical second prompt is
-			// real transcript content. The digest covers the full content,
-			// not the truncated first-message preview.
-			return
+		_, msg.IsSystem = wrappedText(content, "user_action")
+		if command, ok := CodexShellPrompt(content); ok {
+			shellRecord = content
+			content = command
+			msg.Content = content
+			msg.ContentLength = len(msg.Content)
+			msg.DialogueText = new(msg.Content)
 		}
-		b.observeFirstMessage(content)
+		if !msg.IsSystem {
+			if b.observeUserPrompt(msg.Content) {
+				// Codex can re-emit the initial prompt verbatim after a
+				// turn_aborted continuation signal. Drop only that positively
+				// identified replay; otherwise an identical second prompt is
+				// real transcript content. The digest covers the full content,
+				// not the truncated first-message preview.
+				return
+			}
+			b.observeFirstMessage(content)
+		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
 		b.committedUsageBlockedByUser = true
@@ -659,6 +670,11 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+	if shellRecord != "" {
+		output := attachedText(msg, shellRecord)
+		output.CodexOrigin, output.CodexImported = msg.CodexOrigin, msg.CodexImported
+		b.sink.AppendMessage(output)
+	}
 }
 
 func isCodexInjectedImage(payload gjson.Result) bool {
@@ -1768,7 +1784,7 @@ func formatCodexApplyPatchCall(
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in
-// patch order. Codex carries the patch either as a JSON "patch" argument
+// patch order. Codex carries the patch either as a JSON "patch" or "input" argument
 // or, for custom_tool_call items, as raw patch text in "input"; the paths
 // appear only inside the patch body.
 func codexApplyPatchFiles(payload gjson.Result) []string {
@@ -1781,6 +1797,9 @@ func codexApplyPatchFiles(payload gjson.Result) []string {
 // itself patch text.
 func codexApplyPatchText(args gjson.Result, rawArgs string) string {
 	patch := codexArgString(args, "patch")
+	if patch == "" {
+		patch = args.Get("input").Str
+	}
 	if patch == "" && strings.Contains(rawArgs, "*** Begin Patch") {
 		patch = rawArgs
 	}
@@ -1859,6 +1878,30 @@ func forEachPatchHeader(lines []string, visit func(index int, section bool, file
 			break
 		}
 	}
+}
+
+// PatchSection returns the sections of a patch that name path.
+func PatchSection(patch, path string) string {
+	var sections []string
+	var section []string
+	flush := func() {
+		if len(section) == 0 {
+			return
+		}
+		text := strings.Join(section, "\n")
+		if slices.Contains(extractPatchedFiles(text), path) {
+			sections = append(sections, text)
+		}
+	}
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
+			flush()
+			section = nil
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(sections, "\n")
 }
 
 func summarizePatchedFiles(files []string) string {
@@ -2149,6 +2192,18 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 
 func isCodexImageOpening(text string) bool {
 	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// CodexShellPrompt returns the typed shortcut from a shell command record.
+func CodexShellPrompt(content string) (string, bool) {
+	if body, ok := wrappedText(content, "user_shell_command"); ok {
+		command, rest, closed := strings.Cut(body, "</command>")
+		command, opened := strings.CutPrefix(command, "<command>")
+		if _, result := wrappedText(rest, "result"); opened && closed && result {
+			return "!" + strings.TrimSpace(command), true
+		}
+	}
+	return "", false
 }
 
 // StripLegacyCodexImageWrappers removes adjacent marker lines left by older
@@ -2702,7 +2757,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, nil, codexCursorState{}, false, nil, "", "", err
 		}
-		if m.Role == RoleUser && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
 			userCount++
 		}
 	}

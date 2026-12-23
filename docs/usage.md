@@ -213,6 +213,11 @@ volume. Session counts stay a separate metric.
 This ranked list shows your largest sessions by message count, duration, or
 output tokens. Click any session to open it in the message viewer.
 
+When sorted by duration, each row shows active time, then the whole session's
+length in parentheses. With a model filter on, active time counts only the
+selected models' turns, while the total in parentheses still covers the whole
+session.
+
 ![Top sessions](/docs/assets/generated/screenshots/top-sessions.png)
 
 ### Project breakdown
@@ -1194,6 +1199,8 @@ To move a session to the trash:
   session** confirmation, then choose **Move to Trash**.
 - Or right-click the session and select **Delete** to move it to the trash
   directly.
+
+In the local app and plain `pg serve`, moving a session to Trash also moves its subagents that have already synced. Restoring or permanently deleting it includes only subagents still linked to it that went to Trash at the same time.
 
 An undo toast appears briefly so you can recover the session right away. Trashed
 sessions are hidden from all listings and analytics.

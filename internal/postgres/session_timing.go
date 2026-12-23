@@ -129,7 +129,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		  tc.category,
 		  tc.skill_name,
 		  tc.subagent_session_id,
-		  tc.input_json,
+		  tc.input_json, COALESCE(tc.file_path, ''),
 		  (
 		    SELECT tre.timestamp
 		    FROM tool_result_events tre
@@ -171,10 +171,10 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		var msgOrdinal, callIndex int
 		var toolUseID, inputJSON, skill, sub sql.NullString
 		var executionStarted, executionCompleted, subagentStarted, subagentEnded *time.Time
-		var toolName, category string
+		var toolName, category, filePath string
 		if err := rows.Scan(
 			&msgOrdinal, &callIndex, &toolUseID, &toolName, &category,
-			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
+			&skill, &sub, &inputJSON, &filePath, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
 			return nil, fmt.Errorf("scanning timing call: %w", err)
@@ -184,6 +184,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 			CallIndex: callIndex,
 			ToolName:  toolName,
 			Category:  category,
+			FilePath:  filePath,
 		}
 		if toolUseID.Valid {
 			r.ToolUseID = toolUseID.String

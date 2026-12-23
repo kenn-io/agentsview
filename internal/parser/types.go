@@ -1578,6 +1578,15 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// attachedText keeps expanded text searchable without copying prompt usage.
+func attachedText(prompt ParsedMessage, text string) ParsedMessage {
+	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
+	if prompt.SourceUUID != "" {
+		row.SourceUUID = prompt.SourceUUID + ":attached"
+	}
+	return row
+}
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop
@@ -2310,6 +2319,9 @@ type ParseResult struct {
 	// ChatGPTOmittedReplies retain original ordinals so re-import can align
 	// with empty replies that earlier parsers stored.
 	ChatGPTOmittedReplies []ParsedMessage `json:"-"`
+	// ChatGPTUnvoiced holds what imports saved before voice transcripts
+	// were read; nil when the chat has none.
+	ChatGPTUnvoiced *ParseResult `json:"-"`
 	// Checkpoint is opaque provider continuation state (a parser
 	// checkpoint) that the sync engine persists after this result's
 	// session rows commit, so later appends can resume without rescanning

@@ -1058,6 +1058,23 @@ func TestStoreGetAnalyticsVelocityGeminiApps(t *testing.T) {
 	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50)
 }
 
+func TestStoreGetAnalyticsVelocityTurnCycleSkipsToolOutput(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, started_at, ended_at, message_count) VALUES
+		('attached', 'test-machine', 'alpha', 'claude', '2024-06-01T09:00:00Z', '2024-06-01T09:01:00Z', 3);
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length, is_system) VALUES
+		('attached', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('attached', 1, 'tool', 'file', '2024-06-01T09:00:00Z', 4, FALSE),
+		('attached', 2, 'assistant', 'a', '2024-06-01T09:01:00Z', 1, FALSE)`)
+	require.NoError(t, err)
+	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, resp.Overall.TurnCycleSec.P50)
+}
+
 func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 	t *testing.T,
 ) {
@@ -1407,4 +1424,35 @@ func findPGHOWCell(cells []db.HourOfWeekCell, dow, hour int) int {
 		}
 	}
 	return -1
+}
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,ended_at,message_count,user_message_count) VALUES
+ ('mixed','local','proj','claude','2024-06-01T09:00:00Z','2024-06-01T09:07:00Z',4,2)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content,timestamp,content_length,is_system,model) VALUES
+ ('mixed',0,'user','q','2024-06-01T09:00:00Z',1,false,''),
+ ('mixed',1,'assistant','a','2024-06-01T09:01:00Z',1,false,'alpha'),
+ ('mixed',2,'user','q','2024-06-01T09:02:00Z',1,false,''),
+ ('mixed',3,'assistant','a','2024-06-01T09:07:00Z',1,false,'beta')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens,dedup_key) VALUES
+ ('mixed','provider','alpha',42,'selected'),('mixed','provider','beta',88,'other')`)
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 1.0, top.Sessions[0].ActiveDurationMin)
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+	heatmap, err := store.GetAnalyticsHeatmap(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, heatmap.Entries, 1)
+	assert.Equal(t, 42, heatmap.Entries[0].Value)
 }
