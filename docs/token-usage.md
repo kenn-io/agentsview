@@ -1148,8 +1148,7 @@ everything up to that date.
     "outputTokens": 528375,
     "cacheCreationTokens": 1172133,
     "cacheReadTokens": 10908442,
-    "totalCost": {"microdollars": 36470000},
-    "cacheSavings": {"microdollars": 47622823}
+    "totalCost": {"microdollars": 36470000}
   },
   "machine_labels": {
     "build-host": "Build Host"
