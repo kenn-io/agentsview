@@ -188,7 +188,7 @@ type ContentMatch struct {
 	FilePath string `json:"file_path,omitempty"`
 	Outcome  string `json:"outcome,omitempty"`
 	// MatchedWords counts the query words a ranked word search found.
-	MatchedWords int `json:"matched_words" doc:"Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches."`
+	MatchedWords int `json:"matched_words" doc:"Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches."`
 	// Score is the searcher's relevance score for "semantic"/"hybrid" modes,
 	// nil for the other modes which have no comparable ranking signal.
 	Score *float64 `json:"score,omitempty"`

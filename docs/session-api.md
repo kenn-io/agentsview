@@ -1163,17 +1163,19 @@ setup, scoring, and limitations.
 SQLite substring, regex, and terms searches, and hybrid multi-word keyword
 scans, stop after two minutes and release their reader connection.
 
-On SQLite, PostgreSQL, and ClickHouse, a default multi-word search that
-includes `messages` returns exact text matches first, then messages ordered by
-how many query words they contain, with that count in `matched_words`. Unquoted
+On SQLite, PostgreSQL, and ClickHouse, a default multi-word search without
+Chinese, Japanese, or Korean text that includes `messages` returns exact text
+matches first, then messages ordered by how many query words they contain, with that count in `matched_words`. Unquoted
 stop words do not count, regular word forms count, and a quoted phrase inside
 the query requires its words together and in order. `--fts` and hybrid's
 keyword leg use the same word matching unless the query starts with a quote and
 holds only quoted phrases or FTS5 operators, which keeps FTS5 behavior. On
 SQLite, a default multi-word search containing Chinese, Japanese, or Korean text
 returns exact text matches first, then only messages containing every word and,
-exactly as written, every quoted phrase; a query that is one quoted phrase
-returns exact text matches only. Other searches report `matched_words` as `0`.
+exactly as written, every quoted phrase, and `matched_words` counts every word,
+stop words included; a query that is one quoted phrase returns exact text
+matches only. On PostgreSQL and ClickHouse, searches containing Chinese,
+Japanese, or Korean text return exact text matches only. Other searches report `matched_words` as `0`.
 
 On PostgreSQL, an explicit `--fts` query starting with a quote honors `AND`,
 `OR`, `NOT`, and parentheses as SQLite does. `NEAR(...)` and prefix `*`
