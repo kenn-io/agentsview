@@ -134,6 +134,9 @@ database from backup, keep only one active writer for that restored origin.
   usage total the next time they change, or after
   `agentsview source sync --full --target <folder>` on the computer that owns
   them.
+- Sessions that an older version rejected can show `missing manifest` after you
+  upgrade. Run `agentsview source sync --full --target <folder>` on the computer
+  that owns them, then sync again on the receiving computer.
 - Repository attribution evidence travels with tool calls as an ordered list of
   remote identities or opaque local identities. The evidence omits local root
   paths and names of repositories without remotes, and the receiving computer
