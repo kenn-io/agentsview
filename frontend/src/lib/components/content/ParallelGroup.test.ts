@@ -24,6 +24,21 @@ afterEach(() => {
 });
 
 describe("ParallelGroup", () => {
+  it("renders both files of a patch with one tool use ID", async () => {
+    const toolCalls = ["a.go", "b.go"].map((file_path, call_index) => ({
+      ...makeToolCall("patch"),
+      tool_name: "apply_patch",
+      category: "Edit",
+      file_path,
+      call_index,
+    }));
+    const component = mount(ParallelGroup, { target: document.body, props: { toolCalls } });
+    await tick();
+
+    expect(document.querySelectorAll(".pg-members .tool-block")).toHaveLength(2);
+    unmount(component);
+  });
+
   it("shows only known timing rows", async () => {
     const callTimingByID = new Map<string, CallTiming>([
       [

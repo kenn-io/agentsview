@@ -398,6 +398,37 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 	assert.False(t, progress.Complete)
 }
 
+func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
+	dataDir := t.TempDir()
+	root := t.TempDir()
+	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	conn, err := sql.Open("sqlite3", primary)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); INSERT INTO steps VALUES (0, 1, X'00')`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	server, hub := newStubRawSyncHub(t, "device-a", "credential-value")
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(fmt.Sprintf("antigravity_cli_dirs = [%q]\n", root)), 0o600))
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
+	output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
+	require.NoError(t, err, output)
+	progress := decodeRawSyncBackfillProgress(t, output)
+	assert.True(t, progress.Complete)
+	assert.Equal(t, int64(1), progress.Acknowledged)
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	require.Len(t, hub.manifests, 1)
+	committed := hub.manifests[0]
+	assert.Equal(t, parser.AgentAntigravityCLI, committed.Provider)
+	resolvedPrimary, err := filepath.EvalSymlinks(primary)
+	require.NoError(t, err)
+	assert.Equal(t, resolvedPrimary, committed.SourceKey)
+}
+
 func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {
 	dataDir := t.TempDir()
 	root := filepath.Join(t.TempDir(), "claude")

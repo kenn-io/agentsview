@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,11 +17,22 @@ import (
 // runFixture runs testpool on a module whose one package holds source.
 func runFixture(t *testing.T, source string) ([]event, error) {
 	t.Helper()
+	return runPackages(t, map[string]string{".": source})
+}
+
+// runPackages runs testpool on a module with one package for each directory.
+func runPackages(t *testing.T, sources map[string]string) ([]event, error) {
+	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.27\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "fixture_test.go"), []byte(source), 0o600))
+	args := []string{"-p", "2", "-shuffle", "7", "-timeout", "1m"}
+	for name, source := range sources {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, name), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name, "fixture_test.go"), []byte(source), 0o600))
+		args = append(args, "./"+name)
+	}
 	t.Chdir(dir)
-	o, err := parseOptions([]string{"-p", "2", "-shuffle", "7", "-timeout", "1m", "."})
+	o, err := parseOptions(args)
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
 	runErr := run(t.Context(), o, &stdout, &stderr)
@@ -138,5 +151,64 @@ func TestPoolReportsFailures(t *testing.T) {
 			assert.Equal(t, []string{"run", "pass"}, actions(events, "TestFine"))
 			assert.Equal(t, []string{"start", "fail"}, actions(events, ""))
 		})
+	}
+}
+
+func TestPoolKeepsPackagesApart(t *testing.T) {
+	const source = "package fixture\n\nimport \"testing\"\n\nfunc TestShared(t *testing.T) { %s }\n\nfunc TestOther(t *testing.T) {}\n"
+	events, err := runPackages(t, map[string]string{
+		"good": fmt.Sprintf(source, ""),
+		"bad":  fmt.Sprintf(source, `t.Error("broken")`),
+	})
+	require.Error(t, err)
+	byPackage := map[string][]event{}
+	for _, e := range events {
+		byPackage[e.Package] = append(byPackage[e.Package], e)
+	}
+	require.Len(t, byPackage, 2)
+	for name, result := range map[string]string{"good": "pass", "bad": "fail"} {
+		own := byPackage["example.com/fixture/"+name]
+		assert.Equal(t, []string{"start", result}, actions(own, ""), name)
+		assert.Equal(t, []string{"run", result}, actions(own, "TestShared"), name)
+		assert.Equal(t, []string{"run", "pass"}, actions(own, "TestOther"), name)
+	}
+}
+
+func TestInterleaveAlternatesPackages(t *testing.T) {
+	t.Parallel()
+	slow, fast := &testPackage{ImportPath: "slow"}, &testPackage{ImportPath: "fast"}
+	order := interleave([][]batch{
+		{{pkg: slow, tests: []string{"1"}}, {pkg: slow, tests: []string{"2"}}, {pkg: slow, tests: []string{"3"}}},
+		{{pkg: fast, tests: []string{"1"}}},
+	})
+	var got []string
+	for _, b := range order {
+		got = append(got, b.pkg.ImportPath+b.tests[0])
+	}
+	assert.Equal(t, []string{"slow1", "fast1", "slow2", "slow3"}, got)
+}
+
+func TestParseOptionsChoosesWorkers(t *testing.T) {
+	previous := runtime.GOMAXPROCS(3)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	for _, tc := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		// More processes than CPUs made CI slower and tests miss their deadlines.
+		{"default", nil, 3},
+		{"race", []string{"-race"}, 3},
+		{"explicit", []string{"-p", "5"}, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := parseOptions(append(tc.args, "./a"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, o.workers)
+		})
+	}
+	for _, invalid := range []string{"0", "-1"} {
+		_, err := parseOptions([]string{"-p", invalid, "./a"})
+		require.Error(t, err)
 	}
 }

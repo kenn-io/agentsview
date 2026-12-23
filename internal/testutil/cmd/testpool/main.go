@@ -105,7 +105,8 @@ func parseOptions(args []string) (options, error) {
 }
 
 func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
-	work, err := os.MkdirTemp("", "testpool-*")
+	// Like go test, build where GOTMPDIR says: TMPDIR may not allow executables.
+	work, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "testpool-*")
 	if err != nil {
 		return err
 	}
@@ -120,8 +121,8 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stderr, "testpool: -shuffle=%d\n", o.shuffle)
 
-	var batches []batch
-	for _, pkg := range packages {
+	perPackage := make([][]batch, len(packages))
+	for i, pkg := range packages {
 		tests, err := listTests(ctx, pkg, env)
 		if err != nil {
 			return err
@@ -129,7 +130,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 		split := splitTests(tests, o.workers*batchesPerWorker, o.shuffle)
 		pkg.pending = len(split)
 		for _, names := range split {
-			batches = append(batches, batch{pkg: pkg, tests: names})
+			perPackage[i] = append(perPackage[i], batch{pkg: pkg, tests: names})
 		}
 	}
 
@@ -143,7 +144,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 			}
 		})
 	}
-	for _, b := range batches {
+	for _, b := range interleave(perPackage) {
 		queue <- b
 	}
 	close(queue)
@@ -237,6 +238,24 @@ func splitTests(tests []string, count int, seed uint64) [][]string {
 		batches[i%len(batches)] = append(batches[i%len(batches)], name)
 	}
 	return batches
+}
+
+// interleave takes one batch from each package in turn, so batches that compute
+// run beside batches that wait.
+func interleave(perPackage [][]batch) []batch {
+	var order []batch
+	for i := 0; ; i++ {
+		taken := false
+		for _, batches := range perPackage {
+			if i < len(batches) {
+				order = append(order, batches[i])
+				taken = true
+			}
+		}
+		if !taken {
+			return order
+		}
+	}
 }
 
 // runBatch runs one batch and reports whether every test in it ran and passed.

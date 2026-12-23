@@ -1393,11 +1393,11 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	history := filepath.Join(repo, parser.AiderHistoryFileName())
 	run0 := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n"
+		"#### first prompt  \nanswer one\n"
 	run1 := "# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 	run2 := "# aider chat started at 2026-06-09 16:45:00\n" +
-		"#### third prompt\nanswer three\n"
+		"#### third prompt  \nanswer three\n"
 	require.NoError(t, os.WriteFile(
 		history, []byte("ignored preamble\n"+run0+run1+run2), 0o600,
 	))
@@ -1426,9 +1426,9 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	history := filepath.Join(repo, parser.AiderHistoryFileName())
 	run0 := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n"
+		"#### first prompt  \nanswer one\n"
 	run1 := "# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 	require.NoError(t, os.WriteFile(history, []byte(run0+run1), 0o600))
 	rawID, ok := parser.AiderRawIDAt(history, 1)
 	require.True(t, ok, "run 1 raw ID")
@@ -1441,7 +1441,7 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 		})
 
 	inserted := "# aider chat started at 2026-06-09 13:00:00\n" +
-		"#### inserted prompt\ninserted answer\n"
+		"#### inserted prompt  \ninserted answer\n"
 	require.NoError(t, os.WriteFile(
 		history, []byte(inserted+run0+run1), 0o600,
 	))

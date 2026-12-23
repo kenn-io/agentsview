@@ -22,7 +22,7 @@ func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testi
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	require.NoError(t, os.WriteFile(
 		historyPath,
-		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt\nanswer\n"),
+		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"),
 		0o644,
 	))
 	expectedRawID, ok := parser.AiderRawIDAt(historyPath, 0)
@@ -62,14 +62,12 @@ func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	var history strings.Builder
-	// Cross the reconciliation page boundary so the fixture exercises a
-	// multi-page container without paying to archive hundreds of redundant
-	// rows beyond the boundary.
-	for i := range reconciliationPageSize + 1 {
+	const pageSize = 2
+	for i := range pageSize*2 + 1 {
 		history.WriteString("# aider chat started at 2026-06-09 14:01:00\n")
 		history.WriteString("#### prompt ")
 		history.WriteString(strings.Repeat("x", i%17+1))
-		history.WriteString("\nanswer\n")
+		history.WriteString("  \nanswer\n")
 	}
 	require.NoError(t, os.WriteFile(
 		filepath.Join(repo, parser.AiderHistoryFileName()),
@@ -81,6 +79,7 @@ func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
 		Machine:   "test-machine",
 	})
 	defer engine.Close()
+	engine.reconcilePageSize = pageSize
 
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 
@@ -98,9 +97,9 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	firstRun := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### keep this run\nkept answer\n"
+		"#### keep this run  \nkept answer\n"
 	secondRun := "# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### delete this run\ndeleted answer\n"
+		"#### delete this run  \ndeleted answer\n"
 	require.NoError(t, os.WriteFile(historyPath, []byte(firstRun+secondRun), 0o644))
 	survivingRawID, ok := parser.AiderRawIDAt(historyPath, 0)
 	require.True(t, ok)
@@ -138,9 +137,9 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
 	runs := []string{
-		"# aider chat started at 2026-06-09 14:01:00\n#### first run\nfirst answer\n",
-		"# aider chat started at 2026-06-09 15:30:00\n#### deleted run\ndeleted answer\n",
-		"# aider chat started at 2026-06-09 16:45:00\n#### shifted run\nshifted answer\n",
+		"# aider chat started at 2026-06-09 14:01:00\n#### first run  \nfirst answer\n",
+		"# aider chat started at 2026-06-09 15:30:00\n#### deleted run  \ndeleted answer\n",
+		"# aider chat started at 2026-06-09 16:45:00\n#### shifted run  \nshifted answer\n",
 	}
 	require.NoError(t, os.WriteFile(historyPath, []byte(strings.Join(runs, "")), 0o644))
 	deletedRawID, ok := parser.AiderRawIDAt(historyPath, 1)
@@ -173,4 +172,81 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	assert.Nil(t, shifted.DeletedAt)
 	require.NotNil(t, shifted.FilePath)
 	assert.Equal(t, parser.AiderVirtualPath(historyPath, 1), *shifted.FilePath)
+}
+
+func TestAiderReparseKeepsPinnedReplyFragmentInTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
+	require.NoError(t, os.WriteFile(path, []byte(start+"\n#### Step 1  \nWrap the call.\n"), 0o644))
+	rawID, ok := parser.AiderRawIDAt(path, 0)
+	require.True(t, ok)
+	id := "aider:" + rawID
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:   "test-machine",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	old, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, old, 4)
+	_, err = database.PinMessage(ctx, id, old[3].ID, new("keep this note"))
+	require.NoError(t, err)
+	require.NoError(t, database.SetSessionDataVersion(ctx, id, 240))
+
+	require.NoError(t, os.WriteFile(path, []byte(start+"#### Step 1\nWrap the call.\n"), 0o644))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	active, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, active, 2)
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1)
+	pins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 3, pins[0].Ordinal)
+	assert.Equal(t, new("keep this note"), pins[0].Note)
+}
+
+func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
+	require.NoError(t, os.WriteFile(path, []byte(start), 0o644))
+	rawID, ok := parser.AiderRawIDAt(path, 0)
+	require.True(t, ok)
+	id := "aider:" + rawID
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:   "test-machine",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	old, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, old, 2)
+	_, err = database.PinMessage(ctx, id, old[0].ID, new("keep this note"))
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte(start+"\n#### explain  \nMore detail.\n"), 0o644))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	active, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, active, 4)
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 0, pins[0].Ordinal)
+	assert.Equal(t, new("keep this note"), pins[0].Note)
 }

@@ -11,6 +11,12 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
+Windows lint checks only what the Linux lint job cannot: files that build on
+Windows but not on Linux, and the lint setup. A pull request runs it when
+`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
+the Go jobs always run it, which also catches a Windows-only file that a change
+elsewhere made unused.
+
 ## Merge queue checks
 
 Every PR runs the CI suite, except the
@@ -32,8 +38,8 @@ them without a conflict. For the SQLite data version, the merge group catches
 this: `TestParsedOutputMatchesDataVersion` fails when one version has two bump
 records, and two `dataVersionScopes` entries for one version do not compile.
 
-Merge groups skip `test-extended` (Windows, macOS, and the x86-64-v2 startup
-check), the race detector, the PostgreSQL, CockroachDB, and ClickHouse
+Merge groups skip `test-extended` (Windows and macOS), the x86-64-v2 startup
+check, the race detector, the PostgreSQL, CockroachDB, and ClickHouse
 integration suites, WebKit e2e, desktop unit tests, and the released-command
 check. PostgreSQL and ClickHouse schema changes therefore rely on the
 integration suites that run on every PR and on `main`. A break that only a
@@ -48,14 +54,19 @@ matrix values in an expression (as `e2e` does). Branch protection requires
 
 ## Checks that wait for main
 
-Pull requests skip the race detector, WebKit e2e, and the x86-64-v2 startup
-check. They run on every push to `main`, so a failure appears after the merge.
-Before merging a change to locking, goroutines, or browser-specific behavior,
-run every check on its branch:
+The race detector (`test-race`), WebKit e2e, and the x86-64-v2 startup check
+(`test-startup`) run on pushes to `main`, not on pull requests or merge groups,
+so a failure shows up after the merge. A newer push cancels a running `main`
+run, and the newer run then covers both. Nothing sends an alert: a failure
+appears as a failed `CI` run on the `main` commit. Before merging a change to
+goroutines, locking, or browser-specific behavior, run every job on its branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
 ```
+
+A test that builds only with the `race` tag does not run on pull requests, so
+give it a second tag that a regular job builds.
 
 ## Go test jobs
 

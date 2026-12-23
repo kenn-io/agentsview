@@ -8,7 +8,22 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestRawTranscriptPrefixEqualFullAntigravityCaptures(t *testing.T) {
+	legacy := ingest.PreparedSession{
+		Session:  db.Session{ID: "conversation", Agent: string(parser.AgentAntigravityCLI), TranscriptFidelity: "full"},
+		Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "original prompt"}},
+	}
+	database := legacy
+	database.Session.SourceVersion = "agy-schema:deadbeefcafe"
+	for _, pair := range [][2]ingest.PreparedSession{{legacy, database}, {database, legacy}} {
+		matches, err := rawTranscriptPrefix(pair[0], pair[1])
+		require.NoError(t, err)
+		assert.True(t, matches, "decoding metadata must neither split nor order equal captures")
+	}
+}
 
 func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 	for _, tc := range []struct {
@@ -40,6 +55,25 @@ func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.matches, matches)
 		})
+	}
+}
+
+func TestRawTranscriptPrefixDecodingMetadata(t *testing.T) {
+	for _, agent := range parser.Registry {
+		for _, field := range []string{"source version", "transcript fidelity"} {
+			t.Run(string(agent.Type)+"/"+field, func(t *testing.T) {
+				short := ingest.PreparedSession{Session: db.Session{Agent: string(agent.Type)}, Messages: []db.Message{{Ordinal: 0, Content: "original"}}}
+				long := ingest.PreparedSession{Session: short.Session, Messages: []db.Message{short.Messages[0], {Ordinal: 1, Content: "continuation"}}}
+				if field == "source version" {
+					long.Session.SourceVersion = "schema:deadbeefcafe"
+				} else {
+					long.Session.TranscriptFidelity = "full"
+				}
+				matches, err := rawTranscriptPrefix(short, long)
+				require.NoError(t, err)
+				assert.Equal(t, agent.Type == parser.AgentAntigravityCLI, matches)
+			})
+		}
 	}
 }
 

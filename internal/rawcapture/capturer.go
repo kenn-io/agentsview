@@ -34,8 +34,7 @@ const (
 	StatusCaptured  Status = "captured"
 	StatusUnchanged Status = "unchanged"
 	StatusDegraded  Status = "degraded"
-	// StatusRejected means the shared validator refused the source for
-	// exceeding the canonical manifest byte limit. Nothing was uploaded.
+	// StatusRejected means the manifest was too large or the SQLite source was damaged.
 	StatusRejected Status = "rejected"
 )
 
@@ -231,7 +230,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			ctx, sourcePath, databaseEntry.info,
 		)
 		if openErr != nil {
-			return Result{}, openErr
+			return sqliteCaptureError(identity, openErr)
 		}
 		defer func() {
 			resultErr = errors.Join(resultErr, sqliteSource.Close())
@@ -241,12 +240,17 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}()
 		snapshotBytes, sizeErr := sqliteOnlineBackupSize(ctx, sqliteSource.connection)
 		if sizeErr != nil {
-			return Result{}, sizeErr
+			return sqliteCaptureError(identity, sizeErr)
 		}
 		if err := c.store.RecordSourceObservation(ctx, identity); err != nil {
 			return Result{}, err
 		}
 		observationRecorded = true
+		if source.Provider == parser.AgentAntigravityCLI {
+			if err := readAntigravitySteps(ctx, sqliteSource.connection); sqliteSourceDamaged(err) {
+				return sqliteCaptureError(identity, err)
+			}
+		}
 		companionBytes := originalBytes - databaseEntry.info.Size()
 		reservationBytes := sqliteArchiveReservationBytes(snapshotBytes, companionBytes, len(sourceObserved))
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
@@ -263,7 +267,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{Status: StatusDegraded, Source: identity}, nil
 		}
 		if err != nil {
-			return Result{}, err
+			return sqliteCaptureError(identity, err)
 		}
 		defer func() {
 			cleanupErr := removeSnapshot()
@@ -829,6 +833,14 @@ func (c *Capturer) validateForUpload(
 // byte-limit failure into a rejected result so one source cannot stop its
 // siblings. The deferred cleanup in capture still runs, and a cleanup failure
 // replaces the result with its error. Every other error stays fatal.
+func sqliteCaptureError(identity rawcheckpoint.SourceIdentity, err error) (Result, error) {
+	if !sqliteSourceDamaged(err) {
+		return Result{}, err
+	}
+	log.Printf("raw capture rejected damaged SQLite source %q: %v", identity.SourceKey, err)
+	return Result{Status: StatusRejected, Source: identity}, nil
+}
+
 func rejectOversizedManifest(
 	identity rawcheckpoint.SourceIdentity,
 	err error,
