@@ -524,7 +524,7 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 	// Qwen's OpenAI converter includes reasoning in candidates. Add
 	// thoughts only when the request total counts them separately.
 	thoughts := int(e.usage.Get("thoughtsTokenCount").Int())
-	if thoughts > 0 && inputField.Exists() &&
+	if thoughts > 0 &&
 		int(e.usage.Get("totalTokenCount").Int()) == prompt+output+thoughts {
 		output += thoughts
 	}
