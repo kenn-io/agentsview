@@ -36,6 +36,9 @@ func (s *Server) registerSessionRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
 	configureRouteGroup(group, "Sessions")
 
+	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
+		op.Description = "Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501."
+	})
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)
 	s.get(group, "/session-ids/resolve", "Resolve session IDs", s.humaResolveSessionIDs)
@@ -2314,4 +2317,26 @@ func fileReferencesError(err error) error {
 	default:
 		return serverError(err)
 	}
+}
+
+type sessionSourceInput struct {
+	ID string `path:"id"`
+}
+
+func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[db.SessionSourceRevision], error) {
+	store, ok := s.db.(db.SessionSourceStore)
+	if !ok {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "this backend does not support session source revisions")
+	}
+	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
+	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "session source revision is unavailable")
+	}
+	if err != nil {
+		return nil, serverError(err)
+	}
+	if !found {
+		return nil, huma.Error404NotFound("Session not found")
+	}
+	return &jsonOutput[db.SessionSourceRevision]{Body: revision}, nil
 }

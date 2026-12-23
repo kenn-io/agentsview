@@ -547,6 +547,9 @@ func gooseParseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall
 		Category:  NormalizeToolCategory(name),
 		InputJSON: inputJSON,
 	}
+	if name == "developer__text_editor" && arguments.Get("command").Str == "view" {
+		call.Category = "Read"
+	}
 	if strings.EqualFold(name, "skill") {
 		call.SkillName = arguments.Get("skill").Str
 		if call.SkillName == "" {

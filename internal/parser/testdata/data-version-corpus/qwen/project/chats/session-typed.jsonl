@@ -1,0 +1,3 @@
+{"type": "user", "subtype": "cron", "message": {"role": "user", "parts": [{"text": "scheduled"}]}}
+{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+{"type": "user", "message": {"role": "user", "parts": [{"text": "review @notes.txt"}, {"text": "file contents"}]}}
