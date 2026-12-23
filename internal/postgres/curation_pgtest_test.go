@@ -1659,3 +1659,41 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	stars("local")
 	checkPin("local", "root cause")
 }
+
+func TestPushTiedPinsRetriesOnlyUnmatchedMessage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local := testDB(t)
+	ps, err := New(ctx, testPGSchemaURL(t, "agentsview"), "agentsview", local, "curation-machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	defer ps.Close()
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "ties", Project: "proj", Machine: "local", Agent: "codex", MessageCount: 2}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{
+		{SessionID: "ties", Ordinal: 0, Role: "user", Content: "question"},
+		{SessionID: "ties", Ordinal: 1, Role: "assistant", Content: "answer"},
+	}))
+	push := func() {
+		t.Helper()
+		result, err := ps.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+	}
+	push()
+	raw, err := sql.Open("sqlite3", local.Path())
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(ctx, `INSERT INTO pinned_messages(session_id, message_id, ordinal, created_at)
+		SELECT session_id, id, ordinal, '2026-01-01T00:00:00.000Z' FROM messages WHERE session_id='ties'`)
+	require.NoError(t, err)
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='stale' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
+	push()
+	var ordinal int
+	require.NoError(t, ps.pg.QueryRowContext(ctx, `DELETE FROM pinned_messages WHERE session_id='ties' RETURNING ordinal`).Scan(&ordinal))
+	require.Zero(t, ordinal)
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='answer' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
+	push()
+	require.NoError(t, ps.pg.QueryRowContext(ctx, `SELECT ordinal FROM pinned_messages WHERE session_id='ties'`).Scan(&ordinal))
+	assert.Equal(t, 1, ordinal)
+}

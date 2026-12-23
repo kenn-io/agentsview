@@ -1,12 +1,14 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -35,7 +37,7 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, owner_marker, machine, array_to_json(offered_curation)
 		FROM sessions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE`, ids)
@@ -91,11 +93,8 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 				return err
 			}
 		}
-		for _, pin := range pins[d.id] {
-			if pin.Unresolved || slices.Contains(d.offered, pin.CreatedAt) {
-				continue
-			}
-			if err := s.offerPin(ctx, tx, d.id, pin); err != nil {
+		for key, pin := range unofferedPins(pins[d.id], d.offered) {
+			if err := s.offerPin(ctx, tx, d.id, key, pin); err != nil {
 				return fmt.Errorf("pushing pin for %s: %w", d.id, err)
 			}
 		}
@@ -103,7 +102,33 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 	return tx.Commit()
 }
 
-func (s *Sync) offerPin(ctx context.Context, tx *sql.Tx, id string, pin db.PinnedMessage) error {
+// unofferedPins keys each pin by its creation time and its place, in message
+// order, among the pins sharing that time. Neither changes when a re-read shifts
+// messages or assigns them IDs. A time offered as often as it has local pins is
+// done, so a tied pin that loses its neighbor isn't offered again.
+func unofferedPins(pins []db.PinnedMessage, offered []string) map[string]db.PinnedMessage {
+	slices.SortFunc(pins, func(a, b db.PinnedMessage) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
+	left := map[string]int{}
+	for _, pin := range pins {
+		left[pin.CreatedAt]++
+	}
+	for _, key := range offered {
+		created, _, _ := strings.Cut(key, "#")
+		left[created]--
+	}
+	place := map[string]int{}
+	unoffered := map[string]db.PinnedMessage{}
+	for _, pin := range pins {
+		key := fmt.Sprintf("%s#%d", pin.CreatedAt, place[pin.CreatedAt])
+		place[pin.CreatedAt]++
+		if !pin.Unresolved && left[pin.CreatedAt] > 0 && !slices.Contains(offered, key) {
+			unoffered[key] = pin
+		}
+	}
+	return unoffered
+}
+
+func (s *Sync) offerPin(ctx context.Context, tx *sql.Tx, id, key string, pin db.PinnedMessage) error {
 	msg, err := s.local.GetMessageByOrdinal(ctx, id, pin.Ordinal)
 	if err != nil {
 		return err
@@ -128,6 +153,6 @@ func (s *Sync) offerPin(ctx context.Context, tx *sql.Tx, id string, pin db.Pinne
 		)
 		INSERT INTO pinned_messages(session_id, message_id, ordinal, source_uuid, note, created_at)
 		SELECT id, $3, $3, $4, $7, $8 FROM offered ON CONFLICT DO NOTHING`,
-		id, pin.CreatedAt, pin.Ordinal, sanitizePG(msg.SourceUUID), sanitizePG(msg.Role), sanitizePG(msg.Content), pin.Note, created)
+		id, key, pin.Ordinal, sanitizePG(msg.SourceUUID), sanitizePG(msg.Role), sanitizePG(msg.Content), pin.Note, created)
 	return err
 }
