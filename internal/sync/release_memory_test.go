@@ -10,7 +10,7 @@ import (
 // Benchmark runs keep the real function, because they measure time and memory.
 func init() {
 	for _, arg := range os.Args[1:] {
-		if strings.HasPrefix(arg, "-test.bench=") {
+		if strings.HasPrefix(strings.TrimLeft(arg, "-"), "test.bench") {
 			return
 		}
 	}
