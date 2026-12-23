@@ -411,6 +411,32 @@ func syncCopilotTranscript(t *testing.T, body []byte) (*db.DB, *agentsync.Engine
 	return archive, engine, path
 }
 
+func TestCopilotResumeKeepsModelCost(t *testing.T) {
+	t.Parallel()
+	body := []byte(`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"usage"}}
+{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Hello"}}
+{"type":"session.shutdown","timestamp":"2026-09-01T10:01:00Z","data":{"totalNanoAiu":100000000000,"modelMetrics":{"claude-opus-4.6":{"usage":{"outputTokens":100000}},"claude-haiku-4.5":{"usage":{"inputTokens":1000000}}}}}
+`)
+	archive, engine, path := syncCopilotTranscript(t, body)
+	check := func() {
+		t.Helper()
+		daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-09-01", To: "2026-09-01"})
+		require.NoError(t, err)
+		require.Len(t, daily.Daily, 1)
+		costs := make(map[string]int64)
+		for _, model := range daily.Daily[0].ModelBreakdowns {
+			costs[model.ModelName] = model.Cost.Microdollars
+		}
+		assert.Equal(t, map[string]int64{"claude-opus-4-6": 714286, "claude-haiku-4-5": 285714}, costs)
+	}
+	check()
+	body = append(body, `{"type":"assistant.message","timestamp":"2026-09-02T10:00:00Z","data":{"model":"claude-opus-4.6","content":"Hi","outputTokens":10}}
+`...)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	check()
+}
+
 func TestCopilotResumedCost(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../parser/testdata/data-version-corpus/copilot/session-state/resumed.jsonl")

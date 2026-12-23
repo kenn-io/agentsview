@@ -912,9 +912,9 @@ Until the next reported charge, in sessions with an added estimate:
 - Each day keeps its own cost. A shutdown's day gets the increase over the
   previous reported total. If a later total is lower, the earlier amounts are
   reduced to match it.
-- Models split each increase by the token count of each usage row: input,
-  output, cache read, and cache write. If every count is zero, the split is
-  even.
+- Models split each increase in proportion to their estimated costs in the
+  built-in catalog. If no model has a price, AgentsView uses token counts
+  instead. If all weights are zero, it splits the increase evenly.
 - A model filter shows that model's share of the charge plus estimates for its
   later replies.
 - If a later reply's model has no price, session usage shows no cost and lists
