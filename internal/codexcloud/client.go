@@ -231,6 +231,17 @@ func (c *Conn) Close() error {
 	return c.ws.Close(websocket.StatusNormalClosure, "")
 }
 
+// closeFor closes the connection at the end of work bound to ctx. A normal close
+// waits up to 5 seconds for the host to answer, so canceled work drops the
+// connection instead.
+func (c *Conn) closeFor(ctx context.Context) {
+	if ctx.Err() != nil {
+		c.fail(ErrClosed)
+		return
+	}
+	_ = c.Close() // the work is over; a close error changes nothing
+}
+
 // fail ends the connection with err unless it already ended.
 func (c *Conn) fail(err error) {
 	if c.setErr(err) {
