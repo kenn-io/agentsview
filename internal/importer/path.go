@@ -2,7 +2,6 @@ package importer
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,9 +10,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 )
-
-// ErrGeminiAppsReplace rejects replace IDs, which Gemini Apps imports ignore.
-var ErrGeminiAppsReplace = errors.New("--replace is not supported for gemini-apps imports")
 
 // ImportPath imports the export at path, reading Gemini Apps zone
 // abbreviations against zone.
@@ -40,9 +36,6 @@ func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, mac
 	case "chatgpt":
 		return ImportChatGPTWithOptions(ctx, database, dir, assetsDir, cb, opts, machine)
 	case "gemini-apps":
-		if len(replace) > 0 {
-			return ImportStats{}, ErrGeminiAppsReplace
-		}
 		return importGeminiApps(ctx, database, dir, zone, cb, machine)
 	default:
 		return ImportStats{}, fmt.Errorf("unknown import type: %s (use claude-ai, chatgpt, or gemini-apps)", kind)

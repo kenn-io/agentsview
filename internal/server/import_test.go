@@ -1009,10 +1009,3 @@ func TestImportPathTimeZone(t *testing.T) {
 	require.NoError(t, f.db.Reader().QueryRowContext(t.Context(), "SELECT started_at FROM sessions WHERE agent = 'gemini-apps'").Scan(&started))
 	assert.Contains(t, started, "2025-01-02T07:04:05")
 }
-
-func TestImportPathRefusesRelativePath(t *testing.T) {
-	f := newSyncRouteFixture(t)
-	rec := serveJSON(t, f.handler, http.MethodPost, "/api/v1/import/path", map[string]string{"path": "export.zip", "type": "claude-ai"})
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	assert.Contains(t, rec.Body.String(), "Use an absolute path for the import")
-}

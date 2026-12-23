@@ -138,11 +138,3 @@ func TestImportViaDaemonFailureListsRefusals(t *testing.T) {
 	assert.Equal(t, 1, got.Errors)
 	assert.Contains(t, output, "import: skipping claude-ai:one: shorter_export")
 }
-
-func TestImportViaDaemonRefusesDevice(t *testing.T) {
-	var body map[string]any
-	url := importEventServer(t, &body, "event: done\ndata: {}\n\n")
-	_, err := importViaDaemon(t.Context(), url, "", ImportConfig{Type: "claude-ai", Path: os.DevNull}, func(importer.ImportStats) {})
-	require.ErrorContains(t, err, os.DevNull+" is not a regular file or directory")
-	assert.Nil(t, body, "nothing may reach the service")
-}

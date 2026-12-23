@@ -583,12 +583,8 @@ type importPathRequest struct {
 	TimeZone string `json:"time_zone,omitempty"`
 }
 
-// checkImportPathRequest validates a path import and returns the zone to read
-// its timestamps in.
+// checkImportPathRequest returns the time zone for imported timestamps.
 func checkImportPathRequest(body importPathRequest) (*time.Location, error) {
-	if !filepath.IsAbs(body.Path) {
-		return nil, apiError(http.StatusBadRequest, "Use an absolute path for the import")
-	}
 	if body.TimeZone == "" {
 		return timeutil.LocalLocation(), nil
 	}
