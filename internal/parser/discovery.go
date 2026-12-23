@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1520,14 +1521,24 @@ func extractIflowBaseSessionID(sessionID string) string {
 }
 
 // OpenCodeFormatDatabaseEntry reports whether name is the session database of an
-// OpenCode-family agent or the write-ahead log of one.
+// OpenCode-family agent or a companion that holds part of its content.
 func OpenCodeFormatDatabaseEntry(agent AgentType, name string) bool {
 	format := openCodeProviderSpecForAgent(agent).format
-	return format.dbName != "" && format.matchesDBName(strings.TrimSuffix(name, "-wal"))
+	return format.dbName != "" && format.matchesDBName(SQLiteMainName(name))
 }
 
-// IcodemateCLIRoot reports whether root has the terminal client's layout rather
-// than the OpenCode one.
-func IcodemateCLIRoot(root string) bool {
-	return resolveOpenCodeFormatSource(icodemateFmt, root).Mode == ""
+// SQLiteMainName returns the database name for the name of its write-ahead log or
+// rollback journal, and any other name unchanged. A copy of a live database needs
+// both companions; SQLite rebuilds the third one, -shm.
+func SQLiteMainName(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), "-journal")
+}
+
+// IcodemateCLISessionEntry reports whether an entry below a projects folder of the
+// IcodeMate terminal client is a transcript, or a saved tool result of one.
+func IcodemateCLISessionEntry(parts []string, dir bool) bool {
+	if dir {
+		return true
+	}
+	return len(parts) > 1 && (strings.HasSuffix(parts[len(parts)-1], ".jsonl") || slices.Contains(parts, "tool-results"))
 }

@@ -553,16 +553,15 @@ sessions never enter the manifest, the archive, or the mirror:
 - **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
   `projects.json` and `trustedFolders.json` for project attribution.
 - **OpenCode**, **Kilo**, **MiMoCode**, and **IcodeMate** export only their
-  session databases, the write-ahead logs, and the `storage/` directory. A
-  folder of the IcodeMate terminal client holds only sessions and is exported
-  whole.
+  session databases and the `storage/` directory. From a folder of the IcodeMate
+  terminal client, only transcripts and saved tool results are exported.
 - **Copilot** exports only `session-state/` and `session-store.db`.
-- **OpenClaw** and **QClaw** export only each agent's `sessions/` folder and
-  `agent/openclaw-agent.sqlite`.
+- **OpenClaw** and **QClaw** export only the transcripts in each agent's
+  `sessions/` folder. OpenClaw adds `agent/openclaw-agent.sqlite`.
 - **Reasonix** exports only `sessions/`, `archive/`, and `projects/`, and
   **Shelley** only `shelley.db`.
 - **Positron Assistant** exports only `workspaceStorage/<hash>/chatSessions/` and
-  the `workspace.json` beside it.
+  the `workspace.json` of each workspace.
 - **Antigravity** and **Antigravity CLI** export only `annotations/`,
   `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
   adds `implicit/`, `cache/`, and `history.jsonl`.
@@ -573,6 +572,8 @@ sessions never enter the manifest, the archive, or the mirror:
 - **RooCode** and **Kilo Legacy** export only their discovered per-task session
   files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
   exports the sanitized copy described above.
+
+A database in these lists includes its write-ahead log and rollback journal.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last

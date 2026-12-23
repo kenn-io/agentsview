@@ -1701,17 +1701,19 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		{parser.AgentAntigravity, "mcp_oauth_tokens.json", []string{"conversations/a.pb", "brain/a/log", "annotations/a.pb"}},
 		{parser.AgentAntigravityCLI, "antigravity-oauth-token", []string{"conversations/a.pb", "implicit/b.pb", "history.jsonl", "cache/last_conversations.json"}},
 		{parser.AgentOpenCode, "auth.json", []string{"storage/session/a.json", "opencode-dev.db", "opencode-dev.db-wal"}},
-		{parser.AgentKilo, "auth.json", []string{"storage/session/a.json", "kilo.db", "kilo.db-wal"}},
+		{parser.AgentKilo, "auth.json", []string{"storage/session/a.json", "kilo.db", "kilo.db-wal", "kilo.db-journal"}},
 		{parser.AgentMiMoCode, "auth.json", []string{"storage/session_diff/a.json", "mimocode.db", "mimocode.db-wal"}},
 		{parser.AgentIcodemate, "auth.json", []string{"storage/session_diff/a.json", "icodemate.db", "icodemate.db-wal"}},
-		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/sessions/sessions.json", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal"}},
-		{parser.AgentQClaw, "main/agent/models.json", []string{"main/sessions/a.jsonl"}},
-		{parser.AgentShelley, "shelley.json", []string{"shelley.db", "shelley.db-wal"}},
+		{parser.AgentIcodemate, "log/app.log", []string{"project/a.jsonl", "project/a/subagents/b.jsonl", "project/a/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "config.json", nil},
+		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal", "main/agent/openclaw-agent.sqlite-journal"}},
+		{parser.AgentQClaw, "main/agent/openclaw-agent.sqlite", []string{"main/sessions/a.jsonl"}},
+		{parser.AgentShelley, "shelley.json", []string{"shelley.db", "shelley.db-wal", "shelley.db-journal"}},
 		{parser.AgentCopilot, "config.json", []string{"session-state/a/events.jsonl", "session-state/b.jsonl", "session-store.db", "session-store.db-wal"}},
 		{parser.AgentReasonix, "config.toml", []string{"sessions/a.jsonl", "archive/b.jsonl", "projects/p/sessions/c.jsonl"}},
 		{parser.AgentPositron, "globalStorage/state.vscdb", []string{"workspaceStorage/h/workspace.json", "workspaceStorage/h/chatSessions/a.jsonl"}},
 	} {
-		t.Run(string(tc.agent), func(t *testing.T) {
+		t.Run(string(tc.agent)+"/"+tc.login, func(t *testing.T) {
 			root := t.TempDir()
 			var want []string
 			for _, name := range tc.inputs {
@@ -1733,28 +1735,25 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 			assert.ElementsMatch(t, want, got)
 			_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
 			assert.False(t, ok)
-			_, ok = remotesync.SelectAllowedFiles(targets, want)
+			selected, ok := remotesync.SelectAllowedFiles(targets, want)
 			assert.True(t, ok)
+			assert.ElementsMatch(t, want, selected)
 			var buf bytes.Buffer
 			require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
-			assert.NotContains(t, buf.String(), "private login")
+			var archived []string
+			for tr := tar.NewReader(&buf); ; {
+				hdr, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				if hdr.Typeflag == tar.TypeReg {
+					archived = append(archived, filepath.Join(root, strings.SplitN("/"+hdr.Name, filepath.ToSlash(root), 2)[1]))
+				}
+			}
+			assert.ElementsMatch(t, want, archived)
 		})
 	}
-}
-
-func TestResolveTargetsKeepsIcodemateCLIRootWhole(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	want := filepath.Join(root, "project", "session", "tool-results", "a.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(want), 0o700))
-	require.NoError(t, os.WriteFile(want, []byte("session"), 0o600))
-
-	targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentIcodemate: {root}}})
-	manifest, err := remotesync.BuildManifest(t.Context(), targets)
-
-	require.NoError(t, err)
-	require.Len(t, manifest.Files, 1)
-	assert.Equal(t, want, manifest.Files[0].Path)
 }
 
 func TestRemoteSyncOverlappingHomes(t *testing.T) {

@@ -1620,13 +1620,17 @@ func isAbsRemotePath(p string) bool {
 }
 
 // homeSessionEntries lists what remote sync takes from an agent home that holds
-// more than sessions. A name in dirs stands for its whole tree.
-type homeSessionEntries struct{ dirs, files []string }
+// more than sessions. A name in dirs stands for its whole tree, and database is
+// taken with its companions.
+type homeSessionEntries struct {
+	dirs     []string
+	database string
+}
 
 var sessionEntriesByAgent = map[parser.AgentType]homeSessionEntries{
-	parser.AgentCopilot:  {dirs: []string{"session-state"}, files: []string{"session-store.db", "session-store.db-wal"}},
+	parser.AgentCopilot:  {dirs: []string{"session-state"}, database: "session-store.db"},
 	parser.AgentReasonix: {dirs: []string{"sessions", "archive", "projects"}},
-	parser.AgentShelley:  {files: []string{"shelley.db", "shelley.db-wal"}},
+	parser.AgentShelley:  {database: "shelley.db"},
 }
 
 // sessionEntry reports whether remote sync takes the entry at path. It matches
@@ -1663,16 +1667,15 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		if len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0]) {
 			return true
 		}
-		// IcodeMate's terminal client keeps only session folders in its root.
-		return agent == parser.AgentIcodemate && parser.IcodemateCLIRoot(root)
+		return agent == parser.AgentIcodemate && parser.IcodemateCLISessionEntry(parts, dir)
 	case parser.AgentOpenClaw, parser.AgentQClaw:
-		return parser.OpenClawSessionEntry(parts, dir)
+		return parser.ClawSessionEntry(agent, parts, dir)
 	case parser.AgentPositron:
 		return parser.PositronSessionEntry(parts, dir)
 	default:
 		if slices.Contains(entries.dirs, parts[0]) {
 			return inside
 		}
-		return len(parts) == 1 && !dir && slices.Contains(entries.files, parts[0])
+		return len(parts) == 1 && !dir && entries.database != "" && parser.SQLiteMainName(parts[0]) == entries.database
 	}
 }
