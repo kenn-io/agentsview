@@ -350,7 +350,11 @@ func openClawResultContentCoversStored(cur, stored string) bool {
 			return false
 		}
 	}
-	return hasImage && caption.String() == stored
+	// JSON decoding restores control runes that SanitizeUTF8 stripped from
+	// the stored caption, so sanitize the decoded captions the same way before
+	// comparing; otherwise unchanged captions with escaped controls fail the
+	// comparison and the whole session is preserved without its images.
+	return hasImage && db.SanitizeUTF8(caption.String()) == stored
 }
 
 // ApplyBlockedResultCategories removes result text while retaining its length.

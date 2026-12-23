@@ -299,6 +299,89 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 	}
 }
 
+func TestOpenClawSQLiteInlineImageUpgradeKeepsEscapedControlCaption(t *testing.T) {
+	t.Parallel()
+	const (
+		id            = "control-caption"
+		sessionID     = "openclaw:main:" + id
+		legacyCaption = "Screenshot: workspace"
+		png           = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+	)
+	imageBytes, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	source, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, source.Close()) })
+	execSQL := func(query string, args ...any) {
+		t.Helper()
+		_, err := source.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+	execSQL(`CREATE TABLE transcript_events (
+		session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
+		created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
+		PRIMARY KEY (session_id, seq)
+	) STRICT`)
+	// The caption carries a bell rune that OpenClaw stores as a JSON escape;
+	// the write path strips it from archived text, so the stored caption
+	// reads "Screenshot: workspace" while parsed blocks decode the escape.
+	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+		(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
+		(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
+		id, `{"type":"session","version":3,"id":"control-caption","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+		id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
+		id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
+		id, `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: \u0007"},{"type":"text","text":"workspace"}]}}`,
+	)
+
+	database := dbtest.OpenTestDB(t)
+	assetsDir := t.TempDir()
+	database.SetAssetsDir(assetsDir)
+	database.SetToolResultImages(config.ToolResultImagesKeep)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+		Machine:          "local",
+		ToolResultImages: config.ToolResultImagesKeep,
+		AssetsDir:        assetsDir,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	msgs := fetchMessages(t, database, sessionID)
+	calls := toolCallsOf(msgs)
+	require.Len(t, calls, 1)
+	require.Equal(t, legacyCaption, calls[0].ResultContent)
+
+	require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
+	execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
+		`{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: \u0007"},{"type":"image","mimeType":"image/png","data":"`+png+`"},{"type":"text","text":"workspace"}]}}`, id)
+	const appended = "appended after screenshot"
+	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
+		id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Zero(t, stats.Failed)
+
+	msgs = fetchMessages(t, database, sessionID)
+	require.Len(t, msgs, 2)
+	require.Equal(t, appended, msgs[len(msgs)-1].Content)
+	calls = toolCallsOf(msgs)
+	require.Len(t, calls, 1)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
+	result := calls[0].ResultContent
+	assert.Contains(t, result, `"text":"Screenshot: \u0007"`)
+	assert.Contains(t, result, `"text":"workspace"`)
+	require.Len(t, db.RetainedToolResultImages(result), 1)
+	got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
+	require.NoError(t, err)
+	assert.Equal(t, imageBytes, got)
+}
+
 func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMixed(
 	t *testing.T,
 ) {

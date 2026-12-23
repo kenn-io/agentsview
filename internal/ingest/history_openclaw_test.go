@@ -160,6 +160,36 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 			wantContents:         []string{"saved prompt", "saved reply"},
 		},
 		{
+			name:        "escaped control in unchanged caption still covers archived text",
+			hasStripped: true,
+			stored: []db.Message{
+				{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
+					ToolCalls: []db.ToolCall{{
+						ToolUseID: "call_1", ToolName: "read", Category: "Read",
+						// The write path stripped the control rune when the caption
+						// was first archived.
+						ResultContent: "Screenshot: workspace", ResultContentLength: len("Screenshot: workspace"),
+					}},
+				},
+			},
+			parsed: []db.Message{
+				{
+					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
+					ToolCalls: []db.ToolCall{{
+						ToolUseID: "call_1", ToolName: "read", Category: "Read",
+						// JSON decoding restores the escaped control rune, which
+						// SanitizeUTF8 must strip again before comparing.
+						ResultContent:       `[{"type":"text","text":"Screenshot: \u0007"},{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="},{"type":"text","text":"workspace"}]`,
+						ResultContentLength: len(`[{"type":"text","text":"Screenshot: \u0007"},{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="},{"type":"text","text":"workspace"}]`),
+					}},
+				},
+			},
+			wantAction:           ingest.HistoryReplace,
+			wantPriorContributed: false,
+			wantContents:         []string{""},
+		},
+		{
 			name:        "longer earlier tool result does not overwrite shorter archived final result",
 			hasStripped: true,
 			stored: []db.Message{
