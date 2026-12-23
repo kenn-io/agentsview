@@ -436,7 +436,6 @@ func TestQwenStandaloneToolResult(t *testing.T) {
 	require.Len(t, msgs, 3)
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.False(t, msgs[2].IsSystem)
-
 }
 
 func TestQwenMainChatSkipsUsageOnly(t *testing.T) {

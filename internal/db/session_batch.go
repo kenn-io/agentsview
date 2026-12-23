@@ -1052,8 +1052,10 @@ func completeStoredMessagesTx(
 		}
 		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
 			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?`
-		args := []any{stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse}
+		args := []any{
+			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
+			dialogue, dialogueIsContent, isSystem, toolUse,
+		}
 		if usageChanged {
 			usageOutput, searches := storedMessageUsageCounters(usage)
 			update += `, token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
