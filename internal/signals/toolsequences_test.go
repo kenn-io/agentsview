@@ -431,3 +431,39 @@ func TestExtractToolSequences_UnknownTail(t *testing.T) {
 	}, true)
 	assert.Equal(t, []ToolSequence{{Start: 0, End: 2, ToolChanged: true, Ending: ToolSequenceEndingUnknown}}, got.Sequences)
 }
+
+func TestExtractToolSequencesParallelRecovery(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		ordinals [3]int
+		success  int
+		want     ToolSequenceEnding
+	}{
+		{"sequential", [3]int{3, 5, 7}, 2, ToolSequenceEndingRecovered},
+		{"all parallel", [3]int{3, 3, 3}, 2, ToolSequenceEndingUnknown},
+		{"success first", [3]int{3, 5, 5}, 1, ToolSequenceEndingRecovered},
+		{"success last", [3]int{3, 5, 5}, 2, ToolSequenceEndingRecovered},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []ToolCallRow
+			index := 0
+			for i, ordinal := range tt.ordinals {
+				if i > 0 && ordinal == tt.ordinals[i-1] {
+					index++
+				} else {
+					index = 0
+				}
+				call := ToolCallRow{MessageOrdinal: ordinal, CallIndex: index, ToolName: "Read", EventStatus: "errored"}
+				if i == tt.success {
+					call.EventStatus = ""
+					call.ResultContent = "region=west"
+				}
+				calls = append(calls, call)
+			}
+			got := ExtractToolSequences(calls, true)
+			require.NotEmpty(t, got.Sequences)
+			assert.Zero(t, got.Sequences[0].Start)
+			assert.Equal(t, tt.want, got.Sequences[0].Ending)
+		})
+	}
+}

@@ -123,3 +123,24 @@ func TestToolSequenceRepeatsIncludeSuccessfulCalls(t *testing.T) {
 	}
 	assert.Equal(t, 3, count)
 }
+
+func TestToolSequenceParallelRecovery(t *testing.T) {
+	calls := []ToolCallRow{
+		{MessageOrdinal: 3, ToolName: "Read", EventStatus: "errored"},
+		{MessageOrdinal: 5, ToolName: "Read", EventStatus: "errored"},
+		{MessageOrdinal: 5, CallIndex: 1, ToolName: "Read", ResultContent: "region=west"},
+	}
+	state := SeedIncrementalState(calls[:1], nil, "", "", nil, nil, 0, 0, 0)
+	_, changes := state.FoldToolSequences(calls[1:], nil, true)
+	start := CallPos{MessageOrdinal: 3}
+	want := sequenceObservationMap(calls, true)[start].ending
+	require.Equal(t, ToolSequenceEndingRecovered, want)
+	for _, change := range changes {
+		if change.Position == start {
+			require.NotNil(t, change.Ending)
+			assert.Equal(t, want, *change.Ending)
+			return
+		}
+	}
+	t.Fatal("missing recovery for the original read")
+}
