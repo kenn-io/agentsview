@@ -134,7 +134,7 @@ func AnalyticsMessageWindowPred(col, from, to, timestampParam string) (string, [
 
 // ClickHouse lengthUTF8 returns UInt64; match the signed content_length column.
 const ClickHouseVelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
-	toInt64(lengthUTF8(content) + if(startsWith(session_id, 'codebuddy:') OR session_id LIKE '%~codebuddy:%', lengthUTF8(thinking_text), 0))
+	toInt64(lengthUTF8(content) + if(position(content, '[Thinking]') = 0, lengthUTF8(thinking_text), 0))
 	ELSE content_length END`
 
 func analyticsCandidateMessagesSQL(ph string, includeContent bool, lengthExpr string) string {

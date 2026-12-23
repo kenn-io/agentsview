@@ -3446,10 +3446,10 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
-// CodeBuddy includes separate thinking text in its assistant output.
+// Count separate thinking text only when the reply omits the inline block.
 // Use the same expression for index maintenance and report reads.
 const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN length(content) +
-	CASE WHEN substr(session_id, 1, 10) = 'codebuddy:' OR session_id LIKE '%~codebuddy:%' THEN length(thinking_text) ELSE 0 END
+	CASE WHEN replace(content, '[Thinking]', '') = content THEN length(thinking_text) ELSE 0 END
 	ELSE content_length END`
 
 // queryVelocityMsgs fetches messages for a chunk of session IDs

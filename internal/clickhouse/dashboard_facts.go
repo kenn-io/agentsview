@@ -74,7 +74,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
 		if m.Role == "assistant" {
 			timing.ContentLength = utf8.RuneCountInString(m.Content)
-			if strings.HasPrefix(m.SessionID, "codebuddy:") || strings.Contains(m.SessionID, "~codebuddy:") {
+			if !strings.Contains(m.Content, "[Thinking]") {
 				timing.ContentLength += utf8.RuneCountInString(m.ThinkingText)
 			}
 		}

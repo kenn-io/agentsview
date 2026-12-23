@@ -460,6 +460,10 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 		_, err = conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
+	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER trg_dashboard_messages_update`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `DROP INDEX idx_messages_velocity`)
+	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(),
 		`ALTER TABLE messages DROP COLUMN thinking_text`,
 	)
