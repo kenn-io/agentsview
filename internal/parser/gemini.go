@@ -122,10 +122,7 @@ func parseGeminiJSONObject(
 			return
 		}
 		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = truncate(
-				strings.ReplaceAll(parsed.Content, "\n", " "),
-				300,
-			)
+			firstMessage = promptPreview(parsed.Content)
 		}
 		messages = append(messages, parsed)
 		ordinal++
@@ -232,10 +229,7 @@ func parseGeminiJSONL(
 			continue
 		}
 		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = truncate(
-				strings.ReplaceAll(parsed.Content, "\n", " "),
-				300,
-			)
+			firstMessage = promptPreview(parsed.Content)
 		}
 		messages = append(messages, parsed)
 	}
@@ -425,7 +419,11 @@ func extractGeminiContent(
 			parts = append(parts, t)
 		}
 	} else if content.IsArray() {
+		showImages := msg.Get("type").Str == "user" && !content.Get("#(functionResponse)").Exists()
 		content.ForEach(func(_, part gjson.Result) bool {
+			if showImages && geminiImagePart(part) {
+				parts = append(parts, imageMarker)
+			}
 			if t := part.Get("text").Str; t != "" {
 				parts = append(parts, t)
 			}
@@ -551,4 +549,9 @@ func GeminiSessionID(data []byte) string {
 		}
 	}
 	return ""
+}
+
+// Gemini CLI and Qwen Code use the same image part format.
+func geminiImagePart(part gjson.Result) bool {
+	return strings.HasPrefix(part.Get("inlineData.mimeType").Str, "image/") || strings.HasPrefix(part.Get("fileData.mimeType").Str, "image/")
 }

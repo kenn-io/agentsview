@@ -4221,3 +4221,46 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(246, 247)
+	assert.ElementsMatch(t, []parser.AgentType{
+		parser.AgentVibe, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
+		parser.AgentGemini, parser.AgentQwen, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline,
+		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
+	}, scope)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	ctx := t.Context()
+	root := t.TempDir()
+	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "gemini", chat))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, chat), body)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const id = "gemini:image-session"
+	before, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=%[1]d; PRAGMA user_version=%[1]d", version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	reopened, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	engine = sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	after, err := reopened.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, "[image]", after[0].Content)
+	assert.Equal(t, before[1].Content, after[1].Content)
+}

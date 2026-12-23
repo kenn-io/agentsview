@@ -117,7 +117,7 @@ func parseQwenSession(
 				continue
 			}
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
+			content := qwenJoinedParts(parts, false, !parts.Get("#(functionResponse)").Exists())
 			toolResults := qwenExtractToolResults(parts)
 			if strings.TrimSpace(content) == "" {
 				// Tool-result-only user entries are part of the
@@ -132,10 +132,7 @@ func parseQwenSession(
 			// A new user text turn closes any pending tool-call-only run.
 			flushPending()
 			if firstMessage == "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(content, "\n", " "),
-					300,
-				)
+				firstMessage = promptPreview(content)
 			}
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
@@ -154,8 +151,8 @@ func parseQwenSession(
 			}
 
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
-			thinking := qwenJoinedParts(parts, true)
+			content := qwenJoinedParts(parts, false, false)
+			thinking := qwenJoinedParts(parts, true, false)
 			hasThinking := qwenHasThought(parts)
 			toolCalls := qwenExtractToolCalls(parts)
 			if strings.TrimSpace(content) == "" && !hasThinking &&
@@ -224,7 +221,7 @@ func parseQwenSession(
 	return sess, messages, nil
 }
 
-func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
+func qwenJoinedParts(parts gjson.Result, thoughtsOnly, showImages bool) string {
 	if !parts.IsArray() {
 		return ""
 	}
@@ -234,6 +231,9 @@ func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
 		isThought := part.Get("thought").Bool()
 		if isThought != thoughtsOnly {
 			return true
+		}
+		if showImages && geminiImagePart(part) {
+			textParts = append(textParts, imageMarker)
 		}
 		text := part.Get("text").Str
 		if text != "" {

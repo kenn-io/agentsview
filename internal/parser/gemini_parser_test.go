@@ -716,3 +716,13 @@ func TestParseGeminiSession_ToolErrors(t *testing.T) {
 		assert.Equal(t, len(want.text), results[i].ContentLength)
 	}
 }
+
+func TestGeminiImagePrompt(t *testing.T) {
+	s, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-12-21T12-00-images.json", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.NotContains(t, s.FirstMessage, "[image]")
+}

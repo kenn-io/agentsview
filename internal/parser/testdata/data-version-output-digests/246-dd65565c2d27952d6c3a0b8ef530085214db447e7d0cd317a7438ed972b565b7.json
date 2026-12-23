@@ -1,0 +1,27 @@
+{
+  "version": 246,
+  "digest": "dd65565c2d27952d6c3a0b8ef530085214db447e7d0cd317a7438ed972b565b7",
+  "providers": {
+    "claude": {
+      "project/typed-skill.jsonl": "1c26dda552f97db9ec2181c6ac6aed49f5359b05737562720776a61bae037cfa"
+    },
+    "cline": {
+      "data/sessions/images/images.json": "bdca20f00dc9c00cb6158f9534f256bf65e020e46799a233f59d0105cee4dde9"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-12-21T12-00-images.json": "46e38dd56420d08c834f6db3babfcd3fd78b94188b7d50b0f9934a3f1df1cee2"
+    },
+    "opencode": {
+      "opencode-images.db#ses_images": "99be3b6f99bad5ea34ee1808a9ca555770894ca4e4459e924cc2d5a65d1f9286"
+    },
+    "pi": {
+      "encoded-cwd/session-image.jsonl": "015d23857b1c757105f314e1999232a0c990c410ef2f0cc1b5c13c3474cc6036"
+    },
+    "qwen": {
+      "project/chats/session-images.jsonl": "dfdb857ee31a6e22f4d400d9eb6896d259177c23a4117a9b4ad7dd29cf987c7b"
+    },
+    "vibe": {
+      "unified/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/CURRENT": "dde404430c90dad0cf587e0586646f830a333b8c662e6187350e1913ddd9f8f7"
+    }
+  }
+}

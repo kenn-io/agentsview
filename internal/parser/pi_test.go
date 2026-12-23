@@ -1982,3 +1982,20 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestPiImagePrompt(t *testing.T) {
+	s, msgs, err := parsePiTestSession(t, "testdata/data-version-corpus/pi/encoded-cwd/session-image.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.NotContains(t, s.FirstMessage, "[image]")
+}
+
+func TestPiSkillImagePrompt(t *testing.T) {
+	msgs := parsePiUserMessages(`{"message":{"content":[{"type":"text","text":"<skill name=\"review\" location=\"/skills/review/SKILL.md\">\nReview changes.\n</skill>"},{"type":"image"}]}}`, 0, "id", "")
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "/skill:review\n[image]", msgs[1].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[1].DirectSkills)
+}

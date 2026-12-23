@@ -1456,8 +1456,10 @@ func finishOpenCodeSessionContext(
 	firstMsg := ""
 	for _, m := range parsed {
 		if m.Role == RoleUser && !m.IsSystem {
-			firstMsg = truncate(strings.ReplaceAll(m.Content, "\n", " "), 300)
-			break
+			firstMsg = promptPreview(m.Content)
+			if firstMsg != "" {
+				break
+			}
 		}
 	}
 	if firstMsg == "" {
@@ -1732,6 +1734,17 @@ func buildOpenCodeMessage(
 	for _, p := range parts {
 		partType := extractOpenCodePartType(p.data)
 		switch partType {
+		case "file":
+			if role != RoleUser {
+				continue
+			}
+			mime := gjson.Get(p.data, "mime").Str
+			if strings.HasPrefix(mime, "image/") {
+				texts = append(texts, imageMarker)
+			} else {
+				name := firstNonEmptyJSONLString(gjson.Get(p.data, "filename").Str, mime)
+				texts = append(texts, "[Attachment: "+name+"]")
+			}
 		case "text":
 			text := extractOpenCodeText(p.data)
 			if text != "" {

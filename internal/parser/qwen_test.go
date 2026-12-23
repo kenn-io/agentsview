@@ -425,3 +425,13 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestQwenImagePrompt(t *testing.T) {
+	s, msgs, err := parseQwenTestSession(t, "testdata/data-version-corpus/qwen/project/chats/session-images.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.NotContains(t, s.FirstMessage, "[image]")
+}

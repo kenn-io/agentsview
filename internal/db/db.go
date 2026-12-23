@@ -830,9 +830,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 // (245: classify Gemini and Qwen read_many_files results as Read.)
 // (246: distinguish Aider prompts from assistant headings and decode empty turns.)
+// (247: retain shell exit codes, typed skills, and prompt attachments.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 246
+	dataVersion                         = 247
 )
 
 const archiveOnlyVersionBase = 1 << 20

@@ -2382,6 +2382,8 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
+- [File processing](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/utils/fileUtils.ts#L602-L610) emits image parts with `inlineData.mimeType`. The [Gen AI part format](https://github.com/googleapis/js-genai/blob/main/src/types.ts) also allows `fileData.mimeType`. A user turn with `functionResponse` carries tool output.
+
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
 - **Evidence:** `source`.
@@ -2975,6 +2977,8 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
+
+- [Message conversion](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/message-v2.ts) reads a user file part’s `mime` and optional `filename`. Images need no filename to identify them.
 
 **V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
 `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
@@ -3587,6 +3591,8 @@ schemas keep their existing ordering behavior.
 
 ## Cline CLI (`cline`)
 
+- [The message types](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/shared/src/llms/messages.ts#L29-L44) distinguish image blocks from file blocks with a `path`.
+
 - **Tool-result images (2026-09-28):** Rechecked the parser with synthetic
   image-only and mixed text/image results through ingestion and SQLite.
   Decoded result events retain an `[image]` marker for each image block,
@@ -4147,6 +4153,8 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- [UserMessage](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/ai/src/types.ts) accepts a string or an array of text and image blocks. Images can accompany a skill expansion.
+
 - **Tool results (2026-12-19):** Pi's
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
   writes `isError` on each `toolResult`. The
@@ -4590,6 +4598,8 @@ schemas keep their existing ordering behavior.
   derived from the catalog.
 
 ## Qwen Code (`qwen`)
+
+- [File processing](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/utils/fileUtils.ts#L1415-L1417) uses the Gemini part format for images. The recorder saves these parts and tool responses under `message.parts`.
 
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.
