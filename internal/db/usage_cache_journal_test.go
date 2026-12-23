@@ -1191,8 +1191,10 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 	other, err := OpenIsolatedContext(t.Context(), database.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, other.Close()) })
-	// Hold three readers on the same warm install. Otherwise a later reader
-	// can prepare while an earlier reader's write is still being installed.
+	// Hold three readers on the warm revision before any write. A fill
+	// started after the first write can extract the second write's facts
+	// under the first revision. A reader prepared at that revision then
+	// sees a matching install and needn't retry.
 	var ready, readers sync.WaitGroup
 	ready.Add(3)
 	installed := make(chan struct{})
