@@ -2711,6 +2711,11 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`, ownerMarker, staleIDs); err != nil {
 		return nil, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
 	}
+	for _, id := range staleIDs {
+		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit project-scope reconciliation: %w", err)
 	}

@@ -198,9 +198,9 @@ func TestPGPushConfigRequestOverrideSkipsDaemonEnvResolution(t *testing.T) {
 
 	got, err := s.replicaPushTarget(postgres.Backend{}, req)
 	require.NoError(t, err)
-	assert.Equal(t, "postgres://user:pass@host/db", got.URL)
-	assert.Equal(t, "mirror", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "postgres://user:pass@host/db", got.Target.URL)
+	assert.Equal(t, "mirror", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetRequestOverride(t *testing.T) {
@@ -216,9 +216,9 @@ func TestClickHousePushTargetRequestOverride(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-request", got.URL)
-	assert.Equal(t, "mirrordb", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "clickhouse://from-request", got.Target.URL)
+	assert.Equal(t, "mirrordb", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
@@ -228,8 +228,8 @@ func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
 	})
 	got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-config", got.URL)
-	assert.Equal(t, "agentsview", got.Schema)
+	assert.Equal(t, "clickhouse://from-config", got.Target.URL)
+	assert.Equal(t, "agentsview", got.Target.Schema)
 }
 
 func TestClickHousePushRejectsIncludeAndExcludeProjects(t *testing.T) {
@@ -1052,7 +1052,41 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(postgres.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushVectors)
+			assert.Equal(t, tt.want, got.Target.PushVectors)
+		})
+	}
+}
+
+func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	f.srv.cfg.PG = config.PGConfig{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+		ExcludeProjects: []string{"private"},
+	}
+	explicit := &daemonReplicaTarget{URL: f.srv.cfg.PG.URL, MachineName: "test"}
+	for _, tt := range []struct {
+		name          string
+		body          daemonPushRequest
+		want, exclude []string
+	}{
+		{"configured target", daemonPushRequest{}, nil, []string{"private"}},
+		{"request narrows the configured target", daemonPushRequest{Projects: []string{"a"}}, []string{"a"}, nil},
+		{"request excludes other projects", daemonPushRequest{ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+		{"target in the request", daemonPushRequest{Replica: explicit}, nil, nil},
+		{"target and filter in the request", daemonPushRequest{Replica: explicit, ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got storage.PusherOptions
+			replica := stubReplica{gotOptions: &got, newPusher: func() (storage.Pusher, error) { return failingPusher{}, nil }}
+			stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: tt.body})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+			stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
+			assert.Equal(t, tt.want, got.Projects)
+			assert.Equal(t, tt.exclude, got.ExcludeProjects)
 		})
 	}
 }
@@ -1075,7 +1109,7 @@ func TestReplicaPushTargetCarriesPushBatchSize(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushBatchSize)
+			assert.Equal(t, tt.want, got.Target.PushBatchSize)
 		})
 	}
 }
@@ -1138,12 +1172,16 @@ func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
 // stubReplica is a PostgreSQL replica whose pusher the test supplies.
 type stubReplica struct {
 	postgres.Backend
-	newPusher func() (storage.Pusher, error)
+	newPusher  func() (storage.Pusher, error)
+	gotOptions *storage.PusherOptions // when set, receives the options of each pusher
 }
 
 func (r stubReplica) NewPusher(
-	context.Context, storage.ReplicaTarget, *db.DB, storage.PusherOptions,
+	_ context.Context, _ storage.ReplicaTarget, _ *db.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
+	if r.gotOptions != nil {
+		*r.gotOptions = opts
+	}
 	return r.newPusher()
 }
 

@@ -262,18 +262,27 @@ func (s *Server) replicaPushVectorSource(
 }
 
 // replicaPushTarget resolves the target a replica push writes to: the one in
-// the request, else the daemon's own default configured target.
+// the request, else the daemon's own default configured target. Project filters
+// in the request replace the ones configured for that target, as the CLI's
+// flags do.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
-) (storage.ReplicaTarget, error) {
+) (storage.ConfiguredReplica, error) {
+	requested := storage.ConfiguredReplica{
+		Projects: req.Projects, ExcludeProjects: req.ExcludeProjects,
+	}
 	if req.Replica != nil {
-		return req.Replica.target(), nil
+		requested.Target = req.Replica.target()
+		return requested, nil
 	}
-	target, err := storage.DefaultTarget(replica, s.cfg)
+	configured, err := storage.DefaultTarget(replica, s.cfg)
 	if err != nil {
-		return storage.ReplicaTarget{}, err
+		return storage.ConfiguredReplica{}, err
 	}
-	return target.Target, nil
+	if len(req.Projects) > 0 || len(req.ExcludeProjects) > 0 {
+		configured.Projects, configured.ExcludeProjects = req.Projects, req.ExcludeProjects
+	}
+	return configured, nil
 }
 
 func (req daemonPushRequest) validateArchiveCopyScope() error {
@@ -669,10 +678,11 @@ func (s *Server) humaReplicaPush(
 	if local.WriterClosed() {
 		return nil, writerClosedError(s.archiveStale())
 	}
-	target, err := s.replicaPushTarget(replica, in.Body)
+	configured, err := s.replicaPushTarget(replica, in.Body)
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
+	target := configured.Target
 	if target.URL == "" {
 		return nil, apiError(http.StatusBadRequest, name+" push: url not configured")
 	}
@@ -707,8 +717,8 @@ func (s *Server) humaReplicaPush(
 			session := &archivepush.ReplicaSession{
 				Connect: func(c context.Context) (storage.Pusher, error) {
 					return replica.NewPusher(c, target, local, storage.PusherOptions{
-						Projects:               body.Projects,
-						ExcludeProjects:        body.ExcludeProjects,
+						Projects:               configured.Projects,
+						ExcludeProjects:        configured.ExcludeProjects,
 						SyncStateTarget:        body.SyncStateTarget,
 						MigrateLegacySyncState: body.MigrateLegacySyncState,
 						VectorSource:           vectorSource,

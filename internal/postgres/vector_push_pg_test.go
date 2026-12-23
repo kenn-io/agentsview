@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -2137,6 +2138,42 @@ func TestVectorPushProjectScope(t *testing.T) {
 		 WHERE generation_id = $1 AND session_id = $2`, genID, "beta",
 	).Scan(&betaHash))
 	assert.Equal(t, "hb", betaHash, "beta push state left at its original hash")
+}
+
+func TestPushRemovesVectorsOfSessionMovedOutOfScope(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	seedVectorSessionProject(t, localDB, "mover", "alpha")
+	seedVectorSessionProject(t, localDB, "stays", "alpha")
+	sync.vectorSource = &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-scope", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"mover": "h1", "stays": "h2"},
+		docs: map[string][]storage.VectorPushDoc{
+			"mover": {vdoc("mover", "mover#0", 0, "moved text", "hc1", []float32{1, 0, 0, 0})},
+			"stays": {vdoc("stays", "stays#0", 0, "kept text", "hc2", []float32{0, 1, 0, 0})},
+		},
+	}
+	sync.projects = []string{"alpha"}
+	_, err := sync.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	genID, _, ok, err := LookupVectorGeneration(t.Context(), pg, "fp-scope")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	require.NoError(t, localDB.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = 'mover'`,
+			time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+		return err
+	}))
+	_, err = sync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+
+	for _, table := range []string{"vector_documents", "vector_push_state"} {
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM `+table+` WHERE session_id = 'mover'`), table)
+		assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+table+` WHERE session_id = 'stays'`), table)
+	}
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genID)))
 }
 
 // TestVectorPushLocalProjectMoveOutOfScope pins that filtered pushes scope
