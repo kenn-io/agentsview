@@ -104,6 +104,48 @@ func TestCaptureIdentityContinuity(t *testing.T) {
 	}
 }
 
+func TestCaptureOmitsSettingsCopiesAndShellSnapshots(t *testing.T) {
+	opts := captureFixture(t)
+	root := t.TempDir()
+	opts.Roots = []RootSpec{{Provider: "files", Path: root}}
+	want := map[string]string{
+		"backups/.claude.json.backup.1735000000000": "credential or runtime settings file",
+		"settings.json.bak":                         "credential or runtime settings file",
+		"config.toml~":                              "credential or runtime settings file",
+		"shell-snapshots":                           "shell environment snapshots",
+		"shell_snapshots":                           "shell environment snapshots",
+	}
+	for name := range want {
+		if strings.HasPrefix(name, "shell") {
+			name += "/snapshot.sh"
+		}
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("synthetic setting"))
+	}
+	kept := []string{"config.toml-notes.md", "settings.jsonl", "projects/p/session.jsonl"}
+	for _, name := range kept {
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("retained"))
+	}
+
+	descriptor, err := Capture(t.Context(), opts)
+
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, omission := range descriptor.Omissions {
+		if omission.RootID == descriptor.Source.Roots[0].ID {
+			got[omission.Path] = omission.Reason
+		}
+	}
+	assert.Equal(t, want, got)
+	captured := filepath.Join(opts.Destination, descriptor.Source.Roots[0].Path)
+	for _, name := range kept {
+		assert.FileExists(t, filepath.Join(captured, filepath.FromSlash(name)))
+	}
+	for name := range want {
+		_, err := os.Lstat(filepath.Join(captured, filepath.FromSlash(name)))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
 func TestCaptureOmitsProviderCredentials(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, dir string

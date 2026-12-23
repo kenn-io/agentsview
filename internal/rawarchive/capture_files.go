@@ -49,6 +49,9 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 			reason = "Claude IDE runtime state"
 		} else if credentialCaptureName(entry.Name()) {
 			reason = "credential or runtime settings file"
+		} else if entry.IsDir() && (entry.Name() == "shell-snapshots" || entry.Name() == "shell_snapshots") {
+			// Claude Code and Codex save the user's shell environment here.
+			reason = "shell environment snapshots"
 		} else if !entry.IsDir() && !entry.Type().IsRegular() {
 			reason = "special file"
 		}
@@ -103,12 +106,21 @@ func captureEntryInfo(root *os.Root, name string, entry fs.DirEntry, missingIden
 	return info, info, nil
 }
 
+var credentialCaptureNames = []string{
+	"auth.json", ".credentials.json", "credentials.json", "credentials", ".git-credentials",
+	"settings.json", "settings.local.json", "mcp.json", "mcp_settings.json",
+	"config.toml", "config.json", ".claude.json", ".env",
+}
+
+// credentialCaptureName reports whether name is a credential or settings file, or
+// a copy of one that a tool or the user kept, such as .claude.json.backup.17,
+// settings.json.bak, or config.toml~.
 func credentialCaptureName(name string) bool {
-	switch strings.ToLower(name) {
-	case "auth.json", ".credentials.json", "credentials.json", "credentials", ".git-credentials", "settings.json", "settings.local.json", "mcp.json", "mcp_settings.json", "config.toml", "config.json", ".claude.json", ".env":
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(name), ".env.")
+	name = strings.ToLower(name)
+	return slices.ContainsFunc(credentialCaptureNames, func(known string) bool {
+		rest, ok := strings.CutPrefix(name, known)
+		return ok && (rest == "" || rest == "~" || rest[0] == '.')
+	})
 }
 
 func isSQLiteFile(f *os.File) bool {
