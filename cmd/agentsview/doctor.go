@@ -292,6 +292,8 @@ func doctorDebugLineRelevant(line string) bool {
 		"resync aborted",
 		"needs retry",
 		"need retry",
+		"startup sync",
+		"phase totals:",
 		"sync complete",
 		"failed",
 		"warning",
