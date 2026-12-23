@@ -97,20 +97,22 @@ func commitArgv(input string) (string, bool) {
 		return "", true
 	}
 	program := path.Base(strings.ReplaceAll(args[0], `\`, "/"))
-	if len(args) >= 3 && (program == "sh" || program == "bash" || program == "zsh") && (args[1] == "-c" || args[1] == "-lc") {
-		return args[2], true
+	isGit := program == "git" || strings.EqualFold(program, "git.exe")
+	args[0] = program
+	if isGit {
+		args[0] = "git"
 	}
-	if program != "git" && !strings.EqualFold(program, "git.exe") {
-		return "", true
-	}
-	args[0] = "git"
 	for i, arg := range args {
-		if strings.HasPrefix(arg, "~") {
+		if isGit && strings.HasPrefix(arg, "~") {
 			arg = "./" + arg
 		}
 		args[i] = shellquote.POSIX(arg)
 	}
-	return strings.Join(args, " "), true
+	command := strings.Join(args, " ")
+	if !isGit {
+		command, _ = parser.ShellScript(command)
+	}
+	return command, true
 }
 
 func commitCommandText(input string) string {

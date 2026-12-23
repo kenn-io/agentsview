@@ -360,6 +360,7 @@ func TestBranchPushCommandCandidates(t *testing.T) {
 	t.Parallel()
 	for _, input := range []string{
 		`{"command":"bash -lc 'git push --porcelain'"}`,
+		`{"command":["bash","-ec","git push --porcelain"]}`,
 		`{"command":"git -C \"$DIR\" push --porcelain"}`,
 	} {
 		assert.True(t, commitLinkCandidate(input, "Bash", "Bash"))
