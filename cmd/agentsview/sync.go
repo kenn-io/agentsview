@@ -250,7 +250,7 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 				ctx, appCfg, database, cfg,
 			)
 			if err != nil {
-				fatal("local sync before artifact exchange: %v", err)
+				fatal("%v", err)
 			}
 			printArtifactSyncSummary(os.Stdout, result)
 		}

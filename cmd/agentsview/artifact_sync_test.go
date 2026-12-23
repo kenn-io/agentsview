@@ -643,3 +643,40 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 	assert.Contains(t, output, "Artifacts: exported 1 session")
 	env.assertNoLocalDB(t)
 }
+
+func TestRunArtifactFolderSyncExplainsNonemptyTarget(t *testing.T) {
+	dataDir := t.TempDir()
+	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	target := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(target, ".stfolder"), 0o700))
+
+	_, err = runArtifactFolderSync(t.Context(), config.Config{DataDir: dataDir}, database, SyncConfig{Target: target})
+	require.ErrorContains(t, err, "must be empty")
+	assert.ErrorContains(t, err, `".stfolder"`)
+	assert.ErrorContains(t, err, "use a new empty subfolder")
+	assert.NotContains(t, err.Error(), target)
+}
+
+func TestRunDaemonArtifactExchangeTargetErrors(t *testing.T) {
+	message := (&artifact.TargetNotEmptyError{Names: []string{".stfolder"}}).Error()
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, want string
+	}{
+		{"nonempty", http.StatusUnprocessableEntity, message, message},
+		{"empty response", http.StatusUnprocessableEntity, "", "daemon artifact exchange failed"},
+		{"invalid request", http.StatusBadRequest, "invalid artifact exchange request", "daemon artifact exchange failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, tc.body, tc.status)
+			}))
+			t.Cleanup(ts.Close)
+			_, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", t.TempDir(), false)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}

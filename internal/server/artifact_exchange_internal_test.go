@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -349,4 +350,15 @@ func TestArtifactExchangeRejectsNonPost(t *testing.T) {
 			assert.Zero(t, calls)
 		})
 	}
+}
+
+func TestArtifactExchangeExplainsNonemptyTarget(t *testing.T) {
+	t.Parallel()
+	targetErr := &artifact.TargetNotEmptyError{Names: []string{".stfolder"}}
+	srv := testArtifactExchangeServer(t, func(context.Context, ArtifactExchangeRequest) (artifact.SyncResult, error) {
+		return artifact.SyncResult{}, fmt.Errorf("private path: %w", targetErr)
+	})
+	rec := serveArtifactExchange(t, srv, "127.0.0.1:43125", artifactExchangeBody(t, t.TempDir(), false))
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Equal(t, targetErr.Error()+"\n", rec.Body.String())
 }

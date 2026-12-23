@@ -136,7 +136,7 @@ func TestOpenFolderTransportRejectsMarkerTempLookalike(t *testing.T) {
 	transport, err := OpenFolderTransport(target, FolderTransportOptions{})
 	require.Error(t, err)
 	assert.Nil(t, transport)
-	require.ErrorContains(t, err, "not an agentsview artifact target")
+	require.ErrorContains(t, err, "must be empty")
 	assert.FileExists(t, lookalike)
 	assert.NoFileExists(t, filepath.Join(target, folderMarkerName))
 }
@@ -168,16 +168,31 @@ func TestCreateFolderMarkerExclusiveRemovesPartialFinal(t *testing.T) {
 func TestOpenFolderTransportRefusesUnmarkedNonemptyTarget(t *testing.T) {
 	t.Parallel()
 
-	target := t.TempDir()
-	unrelated := filepath.Join(target, "keep.txt")
-	require.NoError(t, os.WriteFile(unrelated, []byte("keep"), 0o600))
+	for _, count := range []int{1, 4} {
+		t.Run(fmt.Sprintf("%d entries", count), func(t *testing.T) {
+			target := t.TempDir()
+			names := []string{"keep.txt", "notes", "other", "last"}[:count]
+			for _, name := range names {
+				require.NoError(t, os.WriteFile(filepath.Join(target, name), []byte("keep"), 0o600))
+			}
 
-	transport, err := OpenFolderTransport(target, FolderTransportOptions{})
-	require.Error(t, err)
-	assert.Nil(t, transport)
-	require.ErrorContains(t, err, "not an agentsview artifact target")
-	assert.FileExists(t, unrelated)
-	assert.NoFileExists(t, filepath.Join(target, ".agentsview-artifacts.json"))
+			transport, err := OpenFolderTransport(target, FolderTransportOptions{})
+			require.ErrorIs(t, err, ErrArtifactInvalid)
+			assert.Nil(t, transport)
+			var targetErr *TargetNotEmptyError
+			require.ErrorAs(t, err, &targetErr)
+			assert.Len(t, targetErr.Names, min(count, 3))
+			for _, name := range targetErr.Names {
+				assert.Contains(t, names, name)
+				assert.ErrorContains(t, err, fmt.Sprintf("%q", name))
+			}
+			assert.Equal(t, count > 3, strings.Contains(err.Error(), ", and more"))
+			for _, name := range names {
+				assert.FileExists(t, filepath.Join(target, name))
+			}
+			assert.NoFileExists(t, filepath.Join(target, folderMarkerName))
+		})
+	}
 }
 
 func TestOpenFolderTransportRejectsInvalidMarker(t *testing.T) {

@@ -230,20 +230,17 @@ func (t *folderTransport) prepareMarker() error {
 		}
 	}
 	if !found {
-		empty, err := folderRootEmpty(t.root)
+		names, more, err := folderRootNames(t.root)
 		if err != nil {
 			return err
 		}
-		if !empty {
+		if len(names) > 0 {
 			recovered, err := recoverFolderMarkerTemporaries(t.root, false)
 			if err != nil {
 				return err
 			}
 			if !recovered {
-				return fmt.Errorf(
-					"%w: target is not an agentsview artifact target",
-					ErrArtifactInvalid,
-				)
+				return &TargetNotEmptyError{Names: names, More: more}
 			}
 		}
 	}
@@ -411,17 +408,40 @@ func folderMarkerExists(root *os.Root) (bool, error) {
 	}
 }
 
-func folderRootEmpty(root *os.Root) (bool, error) {
+// TargetNotEmptyError reports entries in an unmarked sync folder.
+type TargetNotEmptyError struct {
+	Names []string
+	More  bool
+}
+
+func (e *TargetNotEmptyError) Error() string {
+	quoted := make([]string, len(e.Names))
+	for i, name := range e.Names {
+		quoted[i] = fmt.Sprintf("%q", name)
+	}
+	if e.More {
+		quoted = append(quoted, "and more")
+	}
+	return "the target folder must be empty the first time you sync to it, but it contains " + strings.Join(quoted, ", ") + "; use a new empty subfolder"
+}
+
+func (e *TargetNotEmptyError) Unwrap() error { return ErrArtifactInvalid }
+
+func folderRootNames(root *os.Root) ([]string, bool, error) {
 	directory, err := root.Open(".")
 	if err != nil {
-		return false, fmt.Errorf("opening artifact target directory: %w", err)
+		return nil, false, fmt.Errorf("opening artifact target directory: %w", err)
 	}
 	defer directory.Close()
-	entries, err := directory.ReadDir(1)
+	entries, err := directory.ReadDir(4)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return false, fmt.Errorf("reading artifact target directory: %w", err)
+		return nil, false, fmt.Errorf("reading artifact target directory: %w", err)
 	}
-	return len(entries) == 0, nil
+	names := make([]string, min(len(entries), 3))
+	for i := range names {
+		names[i] = entries[i].Name()
+	}
+	return names, len(entries) > len(names), nil
 }
 
 func recoverFolderMarkerTemporaries(
