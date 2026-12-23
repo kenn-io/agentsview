@@ -37,7 +37,11 @@ func (s *Server) registerImportRoutes() {
 	localChrome := func(ctx huma.Context, next func(huma.Context)) {
 		r, _ := humago.Unwrap(ctx)
 		if !isLocalhostRequest(r) {
-			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Chrome Sync requires a local connection")
+			message := "Chrome Sync requires a local connection"
+			if r.URL.Path == "/api/v1/import/path" {
+				message = "Importing a path requires a local connection"
+			}
+			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, message)
 			return
 		}
 		next(ctx)
@@ -83,6 +87,8 @@ func (s *Server) registerImportRoutes() {
 			return &struct{}{}, nil
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
+	s.stream(group, http.MethodPost, "/path", "Import a local chat export", s.humaImportPath,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
 		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
@@ -278,13 +284,7 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if compatibilityErr != nil {
 			err = compatibilityErr
 		}
-		if stats.Imported+stats.Updated > 0 {
-			if s.broadcaster != nil {
-				s.broadcaster.Emit("sessions")
-			}
-			s.notifySessionMutation()
-			s.notifyRecallCorpusMutation()
-		}
+		s.notifyImport(stats)
 		if err != nil {
 			payload := map[string]string{"error": err.Error()}
 			if errors.Is(err, importer.ErrBrowserAuthRequired) {
@@ -557,4 +557,60 @@ func jsonStreamResponse(value any) *huma.StreamResponse {
 		hctx.SetHeader("Content-Type", "application/json")
 		_ = json.MarshalEncode(jsontext.NewEncoder(hctx.BodyWriter()), value)
 	}}
+}
+
+func (s *Server) notifyImport(stats importer.ImportStats) {
+	if stats.Imported+stats.Updated > 0 {
+		if s.broadcaster != nil {
+			s.broadcaster.Emit("sessions")
+		}
+		s.notifySessionMutation()
+		s.notifyRecallCorpusMutation()
+	}
+}
+
+type importPathRequest struct {
+	Type    string   `json:"type" enum:"claude-ai,chatgpt,gemini-apps"`
+	Path    string   `json:"path" minLength:"1"`
+	Replace []string `json:"replace,omitempty"`
+}
+
+func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPathRequest }) (*huma.StreamResponse, error) {
+	if s.db.ReadOnly() {
+		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
+	}
+	if err := s.rejectWriterClosedWrite(); err != nil {
+		return nil, err
+	}
+	if err := s.requireSourceSync(ctx); err != nil {
+		return nil, err
+	}
+	store, ok := s.db.(*db.DB)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
+	}
+
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		stream, ok := newHumaSSEStream(hctx)
+		if !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		ctx := s.importContext(hctx.Context())
+		var stats importer.ImportStats
+		err := s.SerializeArchiveWrite(ctx, func() error {
+			var err error
+			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, &importer.ImportCallbacks{
+				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
+			}, in.Body.Replace...)
+			return err
+		})
+		s.notifyImport(stats)
+		if err != nil {
+			stream.SendJSON("progress", stats)
+			stream.SendJSON("error", map[string]string{"error": err.Error()})
+			return
+		}
+		stream.SendJSON("done", stats)
+	}}, nil
 }

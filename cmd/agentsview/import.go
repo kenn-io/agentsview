@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
 )
@@ -37,31 +38,38 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	tr, err := detectClientTransportContext(ctx, &appCfg, startupWaitTimeout)
 	if err != nil {
-		return fmt.Errorf("opening database: %w", err)
-	}
-	defer closeWriteDB(database, writeLock)
-
-	if err := database.RequireSourceSync(ctx); err != nil {
 		return err
 	}
-
-	// Handle zip files.
-	dir, cleanup, err := resolveImportSource(cfg.Path)
-	if err != nil {
-		return fmt.Errorf("import source: %w", err)
+	progress := func(s importer.ImportStats) {
+		unit := "conversations"
+		if cfg.Type == "gemini-apps" {
+			unit = "records"
+		}
+		fmt.Fprintf(os.Stderr, "\r%d %s processed...", s.Imported+s.Updated+s.Skipped, unit)
 	}
-	if cleanup != nil {
-		defer cleanup()
-	}
+	var stats importer.ImportStats
+	if tr.Mode == transportHTTP && !tr.ReadOnly {
+		stats, err = importViaDaemon(ctx, tr.URL, appCfg.AuthToken, cfg, progress)
+	} else {
+		database, writeLock, openErr := openWriteDB(ctx, appCfg)
+		if openErr != nil {
+			return fmt.Errorf("opening database: %w", openErr)
+		}
+		defer closeWriteDB(database, writeLock)
 
-	assetsDir := filepath.Join(appCfg.DataDir, "assets")
-	stats, err := runImportDispatch(
-		ctx, database, cfg.Type, dir, assetsDir, appCfg.InstallationID, cfg.Replace...,
-	)
-	if errors.Is(err, errUnknownImportType) {
-		return fmt.Errorf("%w", err)
+		if err := database.RequireSourceSync(ctx); err != nil {
+			return err
+		}
+
+		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
+			OnProgress: progress,
+			OnIndexing: func() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") },
+		}, cfg.Replace...)
+	}
+	if errors.Is(err, importer.ErrUnknownImportType) {
+		return err
 	}
 
 	if err != nil {
@@ -81,106 +89,31 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	return nil
 }
 
-var errUnknownImportType = errors.New("unknown import type")
-
-func runImportDispatch(
-	ctx context.Context,
-	database *db.DB,
-	importType, path, assetsDir, machine string,
-	replace ...string,
-) (importer.ImportStats, error) {
-	switch importType {
-	case "claude-ai":
-		return runClaudeAIImport(ctx, database, path, machine, replace)
-	case "chatgpt":
-		return runChatGPTImport(ctx, database, path, assetsDir, machine, replace)
-	case "gemini-apps":
-		return runGeminiAppsImport(ctx, database, path, machine)
-	default:
-		return importer.ImportStats{}, fmt.Errorf(
-			"%w: %s (use claude-ai, chatgpt, or gemini-apps)",
-			errUnknownImportType, importType,
-		)
-	}
-}
-
-func runClaudeAIImport(
-	ctx context.Context, database *db.DB, path, machine string, replace []string,
-) (importer.ImportStats, error) {
-	jsonPath := path
-	info, err := os.Stat(path)
+func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, progress func(importer.ImportStats)) (importer.ImportStats, error) {
+	var stats importer.ImportStats
+	path, err := filepath.Abs(cfg.Path)
 	if err != nil {
-		return importer.ImportStats{}, err
+		return stats, err
 	}
-	if info.IsDir() {
-		jsonPath = filepath.Join(path, "conversations.json")
-	}
-
-	f, err := os.Open(jsonPath)
+	api, err := apiclient.NewHTTPClient(url, token, nil)
 	if err != nil {
-		return importer.ImportStats{},
-			fmt.Errorf("opening %s: %w", jsonPath, err)
+		return stats, err
 	}
-	defer f.Close()
-
-	return importer.ImportClaudeAIWithOptions(
-		ctx, database, f, &importer.ImportCallbacks{
-			OnProgress: func(s importer.ImportStats) {
-				n := s.Imported + s.Updated + s.Skipped
-				fmt.Fprintf(
-					os.Stderr,
-					"\r%d conversations processed...", n,
-				)
-			},
-			OnIndexing: func() {
-				fmt.Fprintf(
-					os.Stderr,
-					"\rRebuilding search index...   ",
-				)
-			},
-		}, importer.ImportOptions{Replace: replace}, machine,
-	)
-}
-
-func runChatGPTImport(
-	ctx context.Context, database *db.DB,
-	dir, assetsDir, machine string, replace []string,
-) (importer.ImportStats, error) {
-	return importer.ImportChatGPTWithOptions(
-		ctx, database, dir, assetsDir,
-		&importer.ImportCallbacks{
-			OnProgress: func(s importer.ImportStats) {
-				n := s.Imported + s.Skipped
-				fmt.Fprintf(
-					os.Stderr,
-					"\r%d conversations processed...", n,
-				)
-			},
-			OnIndexing: func() {
-				fmt.Fprintf(
-					os.Stderr,
-					"\rRebuilding search index...   ",
-				)
-			},
-		}, importer.ImportOptions{Replace: replace}, machine,
-	)
-}
-
-func runGeminiAppsImport(
-	ctx context.Context, database *db.DB, path, machine string,
-) (importer.ImportStats, error) {
-	return importer.ImportGeminiApps(
-		ctx, database, path,
-		&importer.ImportCallbacks{
-			OnProgress: func(s importer.ImportStats) {
-				n := s.Imported + s.Updated + s.Skipped
-				fmt.Fprintf(os.Stderr, "\r%d records processed...", n)
-			},
-			OnIndexing: func() {
-				fmt.Fprintf(os.Stderr, "\rRebuilding search index...   ")
-			},
-		}, machine,
-	)
+	response, err := api.PostAPIV1ImportPathStreamWithResponse(ctx, &apiclient.PostAPIV1ImportPathRequestOptions{Body: &apiclient.PostAPIV1ImportPathBody{
+		Path: path, Type: apiclient.ImportPathRequestType(cfg.Type), Replace: cfg.Replace,
+	}})
+	if err != nil && (response == nil || response.StatusCode == http.StatusOK) {
+		return stats, err
+	}
+	defer response.HTTPResponse.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
+	}
+	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
+	if err != nil {
+		return stats, err
+	}
+	return result, nil
 }
 
 func printImportSummary(stats importer.ImportStats) {
@@ -238,21 +171,4 @@ func refusalBreakdown(refusals []importer.ImportRefusal) string {
 		parts = append(parts, fmt.Sprintf("%d %s", counts[reason], reason))
 	}
 	return " (" + strings.Join(parts, ", ") + ")"
-}
-
-// resolveImportSource handles zip extraction. If the path is
-// a .zip file, it extracts to a temp dir and returns the dir
-// path with a cleanup function. Otherwise returns the original
-// path with nil cleanup.
-func resolveImportSource(
-	path string,
-) (string, func(), error) {
-	if strings.HasSuffix(strings.ToLower(path), ".zip") {
-		return importer.ExtractZip(path)
-	}
-	if _, err := os.Stat(path); err != nil {
-		return "", nil,
-			fmt.Errorf("cannot access %s: %w", path, err)
-	}
-	return path, nil, nil
 }

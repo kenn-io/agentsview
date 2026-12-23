@@ -933,3 +933,13 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 		})
 	}
 }
+
+func TestImportPathRequiresLocalConnection(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/path", nil)
+	req.RemoteAddr = "192.0.2.10:1234"
+	rec := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "local connection")
+}
