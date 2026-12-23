@@ -1054,8 +1054,7 @@ func pgDailyUsageAmounts(
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
 		if r.cost.Valid && r.costSource != db.CopilotReportedCostSource &&
-			inputTok == 0 && outputTok == 0 && reasoningTok == 0 &&
-			cacheCrTok == 0 && cacheRdTok == 0 && pgDailyUsageRowWebSearchRequests(r) == 0 {
+			!fact.HasBillableUsage() {
 			// A cost-only row whose recorded cost lost to the catalog is not
 			// a priced request.
 			pricing.RecordResolvedComputed(r.model, pricedModel, lookup)
@@ -1111,7 +1110,7 @@ func pgDailyUsageAmounts(
 		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing pg cache savings for model %q: %w", r.model, err)
 	}
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !lookup.OK && !reported.Valid, nil
+	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !lookup.OK && !reported.Valid && fact.HasBillableUsage(), nil
 }
 
 func pgDailyUsageRowFact(r pgDailyUsageScanRow) usagefacts.Fact {

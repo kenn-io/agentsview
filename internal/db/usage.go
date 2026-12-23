@@ -1734,7 +1734,7 @@ func dailyUsageAmounts(
 			inputTok, cacheCrTok, cacheRdTok,
 		)
 	}
-	unpriced = !priced.RateOK && priced.Reported == 0
+	unpriced = !priced.RateOK && priced.Reported == 0 && fact.HasBillableUsage()
 	cost = priced.Cost
 	savings = priced.Savings
 	return

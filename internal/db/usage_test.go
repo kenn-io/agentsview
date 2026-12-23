@@ -6079,6 +6079,7 @@ func TestCopilotPartialCredits(t *testing.T) {
 		}
 		events = append(events, UsageEvent{Source: "turn", Model: model, InputTokens: 1000, OccurredAt: fmt.Sprintf("2026-08-10T10:%02d:00Z", i), DedupKey: fmt.Sprintf("turn-%d", i)})
 	}
+	events = append(events, UsageEvent{Source: "turn", Model: "demo-empty", OccurredAt: "2026-08-10T10:09:00Z", DedupKey: "empty"})
 	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "copilot:partial", events))
 	insertSession(t, d, "claude:unknown", "proj", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2026-08-10T10:00:00Z") })
 	insertMessages(t, d, Message{SessionID: "claude:unknown", Role: "assistant", Timestamp: "2026-08-10T10:30:00Z", Model: "other-unknown", TokenUsage: jsontext.Value(`{"input_tokens":1000}`)})

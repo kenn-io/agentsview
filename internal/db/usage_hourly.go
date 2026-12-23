@@ -666,7 +666,7 @@ func aggregateHourlyUsageFacts(
 			trackSessionID, project, fact.Agent, machine, fact.Model, fact.Fact.ProviderID, ts,
 			int(fact.Fact.InputTokens), int(fact.Fact.OutputTokens),
 			int(fact.Fact.CacheCreationTokens), int(fact.Fact.CacheReadTokens),
-			priced.Cost, priced.Savings, auth, !priced.RateOK && priced.Reported == 0,
+			priced.Cost, priced.Savings, auth, !priced.RateOK && priced.Reported == 0 && fact.Fact.HasBillableUsage(),
 		); err != nil {
 			return HourlyUsageResult{}, err
 		}

@@ -234,7 +234,7 @@ func priceUsageFactWithMemo(
 			return usagePriceResult{}, fmt.Errorf("pricing usage row for model %q: %w", model, err)
 		}
 		switch {
-		case reported != nil && !copilot && usageFactHasNoBillableUsage(input.Fact):
+		case reported != nil && !copilot && !input.Fact.HasBillableUsage():
 			// A cost-only evidence row the catalog price beat charges nothing
 			// and is not a priced request.
 		case input.Fact.RequestScoped:
@@ -274,14 +274,6 @@ func priceUsageFactWithMemo(
 		return usagePriceResult{}, fmt.Errorf("pricing cache savings for model %q: %w", model, err)
 	}
 	return result, nil
-}
-
-// usageFactHasNoBillableUsage reports whether a fact carries no token or
-// web-search usage the catalog could charge.
-func usageFactHasNoBillableUsage(fact usagefacts.Fact) bool {
-	return fact.InputTokens == 0 && fact.OutputTokens == 0 &&
-		fact.ReasoningTokens == 0 && fact.CacheCreationTokens == 0 &&
-		fact.CacheReadTokens == 0 && fact.WebSearchRequests == 0
 }
 
 func usageRatesAndBandForFact(

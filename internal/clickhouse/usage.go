@@ -1819,7 +1819,7 @@ func chUsageGroupCost(
 ) (money.Money, money.Money, bool, error) {
 	if !r.Explicit {
 		cost, savings, err := chPricedUsageGroupCost(r, contexts, pricingDigest, pricing)
-		return cost, savings, !contexts[r.ContextID].OK && r.Kind != chUsagePriceKindReported, err
+		return cost, savings, !contexts[r.ContextID].OK && (r.Kind == chUsagePriceKindRequest || r.Kind == chUsagePriceKindAggregate), err
 	}
 	r.applyRecordedCost(pricing)
 	cost, savings, priced, _, err := chUsageAggregateResolvedCost(

@@ -414,3 +414,25 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
 }
+
+func TestCopilotMissingRate(t *testing.T) {
+	resolver := export.NewPricingResolver(nil)
+	contexts := map[string]chUsagePriceContext{"unknown": {ReportedModel: "demo-preview", PricedModel: "demo-preview"}, "free": {ReportedModel: "demo-free", PricedModel: "demo-free", OK: true}}
+	for _, tc := range []struct {
+		row     chDailyUsageGroupRow
+		missing bool
+	}{
+		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindRequest}, true},
+		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindAggregate}, true},
+		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindReported}, false},
+		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindZero}, false},
+		{chDailyUsageGroupRow{ContextID: "free", Kind: chUsagePriceKindRequest}, false},
+		{chDailyUsageGroupRow{Explicit: true, CHUsageAggregateRow: CHUsageAggregateRow{Model: "demo-preview", BillableInput: 1, InputTok: 1}}, true},
+		{chDailyUsageGroupRow{Explicit: true, CHUsageAggregateRow: CHUsageAggregateRow{Model: "demo-preview"}}, false},
+	} {
+		tc.row.Events = 1
+		_, _, missing, err := chUsageGroupCost(tc.row, contexts, "", resolver)
+		require.NoError(t, err)
+		assert.Equal(t, tc.missing, missing, "%+v", tc.row)
+	}
+}

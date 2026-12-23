@@ -252,7 +252,9 @@ func recordUsageFactsPricing(
 	}
 	// Day totals retain the rate hash but not RateOK. Use the same lookup
 	// that records this group's pricing, before the model is merged across agents.
-	if !computedLookup.OK {
+	if !computedLookup.OK && (group.InputTokens != 0 || group.OutputTokens != 0 ||
+		group.ReasoningTokens != 0 || group.CacheCreationTokens != 0 || group.CacheReadTokens != 0 ||
+		group.CostMicrodollars != 0) {
 		missing.Add(group.Agent, group.Model)
 	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
