@@ -225,10 +225,12 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 			continue
 		}
 		id := ""
-		if call.ToolName == "apply_patch" {
+		if call.ToolName == "patch" {
+			id = call.ToolUseID
+		} else if call.ToolName == "apply_patch" {
 			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
 		}
-		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
+		if id != "" && id == previousPatch && provider[len(provider)-1].ToolName == call.ToolName && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
 			mergePatchRow(&provider[len(provider)-1], call)
 			continue
 		}
