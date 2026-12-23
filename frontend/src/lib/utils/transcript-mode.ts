@@ -65,10 +65,10 @@ export function filterDisplayItemsByTranscriptMode(
       continue;
     }
 
-    // Mid-turn system rows are neither prompts nor answers. Focused mode
-    // drops them with the rest of the intermediate work; normal mode still
-    // renders them as boundary cards.
-    if (isMidTurnSystemMessage(item.message)) {
+    // Mid-turn system rows and attached output are neither prompts nor
+    // answers. Focused mode drops them with the rest of the intermediate
+    // work; normal mode still renders them.
+    if (item.message.role === "tool" || isMidTurnSystemMessage(item.message)) {
       continue;
     }
 

@@ -548,7 +548,7 @@ func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
 	require.NoError(t, err)
 	version, _, err := readUserVersion(ctx, d.getReader())
 	require.NoError(t, err)
-	assert.Greater(t, version, 248, "version 248 writers leave stale follower marks on independent moves")
+	assert.Greater(t, version, 249, "version 249 writers leave stale follower marks on independent moves")
 }
 
 func TestRebuildDetachedSubagentProjects(t *testing.T) {

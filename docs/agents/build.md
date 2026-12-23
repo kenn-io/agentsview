@@ -19,9 +19,10 @@ elsewhere made unused.
 
 ## Merge queue checks
 
-Every PR runs the full CI suite before it can join the merge queue, and every
-push to `main` runs it again. A merge group therefore runs only the checks that
-two PRs, each green on its own, are likely to break together:
+Every PR runs the CI suite, except the [race detector](#race-detector), before
+it can join the merge queue, and every push to `main` runs all of it. A merge
+group therefore runs only the checks that two PRs, each green on its own, are
+likely to break together:
 
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
@@ -49,6 +50,22 @@ drop an `include` entry by event, so split queue entries into their own job (as
 `test` and `test-extended` share steps through a YAML anchor), or list the
 matrix values in an expression (as `e2e` does). Branch protection requires
 `CI gate`, not individual CI jobs, so these changes need no ruleset update.
+
+## Race detector
+
+The `test-race` jobs repeat the regular Go tests with the race detector. They
+run on pushes to `main`, not on pull requests or merge groups, so a data race
+shows up after the merge. A newer push cancels a running `main` run, and the
+newer run then covers both. Nothing sends an alert: a failure appears as a
+failed `CI` run on the `main` commit. Before merging a change to goroutines or
+locking, run every job on its branch:
+
+```bash
+gh workflow run ci.yml --ref <branch>
+```
+
+A test that builds only with the `race` tag does not run on pull requests, so
+give it a second tag that a regular job builds.
 
 ## CI runner policy
 
