@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -7059,6 +7060,9 @@ func escapeLike(s string) string {
 func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, error) {
 	if !f.HasFilters() {
 		return nil, errors.New("at least one filter is required")
+	}
+	if f.Before != "" && !timeutil.IsValidDate(f.Before) {
+		return nil, fmt.Errorf("invalid --before %q: use a valid calendar date as YYYY-MM-DD", f.Before)
 	}
 
 	where := "deleted_at IS NULL"
