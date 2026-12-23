@@ -90,6 +90,12 @@ func ReconcileProviderHistory(
 	if agent == "" {
 		agent = parser.AgentType(candidate.Session.Agent)
 	}
+	if agent == parser.AgentQwenPaw && candidate.Parsed.Session.SourceVersion == "qwenpaw-2" {
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		return mergeQwenPawHistory(ctx, candidate, prior, options)
+	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
 	// candidate can match both predicates; the file path (not the agent
@@ -766,4 +772,80 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
 		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
+}
+
+// QwenPaw 2 saves a sliding window. Keep gaps in the archive, replacing
+// each overlapping message with its latest version.
+func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
+	fresh := candidate.Messages
+	byID := make(map[string]int, len(fresh))
+	type legacyKey struct{ role, timestamp string }
+	byTime := make(map[legacyKey][]int)
+	for i, m := range fresh {
+		byID[m.SourceUUID] = i
+		if m.Timestamp != "" {
+			key := legacyKey{m.Role, m.Timestamp}
+			byTime[key] = append(byTime[key], i)
+		}
+	}
+	merged := make([]db.Message, 0, len(prior.Messages))
+	next := 0
+	for _, old := range prior.Messages {
+		if err := ctx.Err(); err != nil {
+			return HistoryResult{}, err
+		}
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			found = false
+			for _, i := range byTime[legacyKey{old.Role, old.Timestamp}] {
+				if i >= next && slices.EqualFunc(old.ToolCalls, fresh[i].ToolCalls, func(a, b db.ToolCall) bool {
+					return a.ToolUseID == b.ToolUseID
+				}) {
+					at, found = i, true
+					db.SetLegacyPinOrdinal(&fresh[i], old.Ordinal)
+					if old.Content != fresh[i].Content {
+						fresh[i].PriorContent = old.Content
+					}
+					break
+				}
+			}
+		}
+		if !found {
+			merged = append(merged, old)
+			continue
+		}
+		if at < next {
+			continue
+		}
+		for i := range fresh[at].ToolCalls {
+			call := &fresh[at].ToolCalls[i]
+			if strings.HasPrefix(call.ResultContent, "[scroll folded]") || strings.HasPrefix(call.ResultContent, "[scroll recall folded]") {
+				for _, saved := range old.ToolCalls {
+					if saved.ToolUseID == call.ToolUseID && saved.ResultContent != "" {
+						call.ResultContent = saved.ResultContent
+						call.ResultContentLength = saved.ResultContentLength
+						break
+					}
+				}
+			}
+		}
+		merged = append(merged, fresh[next:at+1]...)
+		next = at + 1
+	}
+	merged = append(merged, fresh[next:]...)
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	for i := range merged {
+		merged[i].Ordinal = i
+	}
+	candidate.Messages = dropToolResultImagesIfPolicy(merged, options)
+	session := &candidate.Session
+	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
+	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
+	if prior.Session.FirstMessage != nil {
+		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, false); err != nil {
+		return HistoryResult{}, err
+	}
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }

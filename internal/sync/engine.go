@@ -13422,7 +13422,10 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok:
+		case parser.AgentGrok, parser.AgentQwenPaw:
+			if agent == parser.AgentQwenPaw && candidate.Parsed.Session.SourceVersion != "qwenpaw-2" {
+				break
+			}
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
