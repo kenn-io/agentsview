@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -675,6 +677,7 @@ func generateExportHTML(
 			role = label
 			contentHTML = html.EscapeString(content)
 		} else {
+			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
 			contentHTML = formatContentForExport(content) +
 				formatToolCallsForExport(m.ToolCalls)
 		}
@@ -853,6 +856,72 @@ func formatContentForExport(text string) string {
 	return s
 }
 
+// hideExportToolLabels drops the label a parser inlined for each call, so the
+// call's block is its only title. It deletes only whole lines that a renderer
+// produces from the call's own stored input, outside code fences and thinking;
+// any other text stays where it is.
+func hideExportToolLabels(content, agent string, calls []db.ToolCall) string {
+	var labels []string
+	for _, tc := range calls {
+		if tc.InputJSON == "" {
+			continue
+		}
+		label := ""
+		for _, pair := range parser.ToolUseRenderingCandidates(
+			parser.AgentType(agent), tc.Category, tc.ToolName, tc.InputJSON,
+		) {
+			full := strings.TrimRight(pair.Full, "\n")
+			if len(full) > len(label) && lastExportLabel(content, full) >= 0 {
+				label = full
+			}
+		}
+		if label != "" {
+			labels = append(labels, label)
+		}
+	}
+	// A short label must not take the first line of a longer one.
+	slices.SortStableFunc(labels, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
+	})
+	for _, label := range labels {
+		start := lastExportLabel(content, label)
+		if start < 0 {
+			continue
+		}
+		before, after := content[:start], content[start+len(label):]
+		if rest, ok := strings.CutPrefix(after, "\n"); ok {
+			after = rest
+		} else {
+			before = strings.TrimSuffix(before, "\n")
+		}
+		content = before + after
+	}
+	return content
+}
+
+// lastExportLabel returns where label last stands on its own lines, or -1.
+func lastExportLabel(content, label string) int {
+	excluded := scanCodeBlockSpans(content)
+	for _, m := range thinkingMarkedRe.FindAllStringIndex(content, -1) {
+		excluded = append(excluded, [2]int{m[0], m[1]})
+	}
+	for end := len(content); ; {
+		start := strings.LastIndex(content[:end], label)
+		if start < 0 {
+			return -1
+		}
+		after := content[start+len(label):]
+		if (start == 0 || content[start-1] == '\n') &&
+			(after == "" || after[0] == '\n') &&
+			// A command line below means this is only a longer label's header.
+			!strings.HasPrefix(after, "\n$ ") &&
+			!insideCodeBlockSpan(start, excluded) {
+			return start
+		}
+		end = start + len(label) - 1
+	}
+}
+
 // formatToolCallsForExport renders one collapsed block per stored call. Each
 // block is built from its call alone, never from the message text.
 func formatToolCallsForExport(calls []db.ToolCall) string {
@@ -864,31 +933,54 @@ func formatToolCallsForExport(calls []db.ToolCall) string {
 }
 
 func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
-	// A patch over several files is stored as one call per file, so FilePath
-	// picks this call's section.
-	diff := EditDiff(tc.Category, tc.InputJSON, tc.FilePath, nil, math.MaxInt)
-	shown := diff
-	if shown == "" {
-		shown = markdownToolBody(markdownSegment{ToolCall: &tc})
-	}
+	view, used := exportToolView(tc)
+
+	var params map[string]jsontext.Value
+	_ = json.Unmarshal([]byte(tc.InputJSON), &params)
+	var fields map[string]any
+	_ = json.Unmarshal([]byte(tc.InputJSON), &fields)
 
 	// The summary names the call's file, else the first line of its input.
-	var params map[string]any
-	_ = json.Unmarshal([]byte(tc.InputJSON), &params)
-	detail := firstString(params, "file_path", "path")
+	name := tc.ToolName
+	if desc := stringValue(fields["description"]); desc != "" &&
+		(tc.Category == "Bash" || normalizeMarkdownToolName(name) == "Bash") {
+		name += ": " + desc
+		used = append(used, "description")
+	}
+	pathKey, path := firstField(fields, "file_path", "path")
+	detail := path
 	if detail == "" {
-		detail, _, _ = strings.Cut(cmp.Or(shown, tc.InputJSON), "\n")
+		detail, _, _ = strings.Cut(cmp.Or(view,
+			markdownToolBody(markdownSegment{ToolCall: &tc}), tc.InputJSON), "\n")
 	}
-	summary := strings.TrimSpace("[" + tc.ToolName + "] " +
-		stringutil.TruncateRunes(detail, 100, "…"))
+	short := stringutil.TruncateRunes(detail, 100, "…")
+	if path != "" && short == path {
+		used = append(used, pathKey)
+	}
 	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>`,
-		html.EscapeString(summary))
+		html.EscapeString(strings.TrimSpace("["+name+"] "+short)))
 
-	writeExportToolText(b, shown)
-	if tc.InputJSON != "" && tc.InputJSON != shown {
-		b.WriteString(`<div class="tool-section">Arguments</div>`)
-		writeExportToolText(b, tc.InputJSON)
+	// Each input shows once: its readable view, then only the fields that
+	// neither the view nor the summary shows. Without a view, all of it.
+	switch view {
+	case "":
+		writeExportToolText(b, indentExportJSON(tc.InputJSON))
+	default:
+		if view != path || short != path {
+			writeExportToolText(b, view)
+		}
+		for _, key := range used {
+			delete(params, key)
+		}
+		if len(params) > 0 {
+			rest, err := json.Marshal(params, json.Deterministic(true))
+			if err == nil {
+				b.WriteString(`<div class="tool-section">Arguments</div>`)
+				writeExportToolText(b, indentExportJSON(string(rest)))
+			}
+		}
 	}
+
 	if tc.ResultContent != "" {
 		b.WriteString(`<div class="tool-section">Output</div>`)
 		writeExportToolText(b, exportToolOutput(tc.ToolName, tc.ResultContent))
@@ -903,6 +995,45 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		writeExportToolText(b, exportToolOutput(tc.ToolName, ev.Content))
 	}
 	b.WriteString("</details>")
+}
+
+// exportToolView returns a call's input as a diff, prompt, path, or command,
+// and the input fields that text shows. It returns "" for other tools.
+func exportToolView(tc db.ToolCall) (string, []string) {
+	// A patch over several files is stored as one call per file, so FilePath
+	// picks this call's section.
+	if diff, used := editDiff(
+		tc.Category, tc.InputJSON, tc.FilePath, nil, math.MaxInt,
+	); diff != "" {
+		return diff, used
+	}
+	if prompt := markdownToolPrompt(&tc); prompt != "" {
+		return prompt, []string{"prompt"}
+	}
+	var params map[string]any
+	if json.Unmarshal([]byte(tc.InputJSON), &params) != nil {
+		return "", nil
+	}
+	name := normalizeMarkdownToolName(tc.ToolName)
+	if name == "Read" {
+		if key, path := firstField(params, "path", "file_path"); path != "" {
+			return path, []string{key}
+		}
+	}
+	if name == "Bash" || tc.Category == "Bash" {
+		if key, command := firstField(params, "command", "cmd"); command != "" {
+			return "$ " + command, []string{key}
+		}
+	}
+	return "", nil
+}
+
+func indentExportJSON(text string) string {
+	value := jsontext.Value(text).Clone()
+	if value.Indent() != nil {
+		return text
+	}
+	return string(value)
 }
 
 func exportToolOutput(name, content string) string {

@@ -464,13 +464,41 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 	assertContainsAll(t, out, []string{
 		"Fixing it.",
 		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>` +
-			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre>",
-		`&#34;replace_all&#34;:true}`,
-		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
+			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre>" +
 			`<div class="tool-section">Arguments</div>` +
-			`<pre><code>{&#34;command&#34;:&#34;pytest -q&#34;}</code></pre>` +
+			"<pre><code>{\n\t&#34;replace_all&#34;: true\n}</code></pre></details>",
+		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
 			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
 	})
+}
+
+func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
+	t.Parallel()
+	content := "Checking.\n[Read: cart.py]\n[Bash: Run tests]\n$ pytest -q\n" +
+		"```\n[Read: cart.py]\n```\n" +
+		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
+	msgs := []db.Message{{
+		Role: "assistant", Content: content, HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"cart.py"}`},
+			{
+				ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"pytest -q","description":"Run tests"}`,
+			},
+			{ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"total"}`},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	kept := "Checking.\n```\n[Read: cart.py]\n```\n" +
+		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
+		`<details class="tool-block tool-call"><summary>[Read] cart.py</summary></details>`+
+		`<details class="tool-block tool-call"><summary>[Bash: Run tests] $ pytest -q</summary>`+
+		`<pre><code>$ pytest -q</code></pre></details>`+
+		`<details class="tool-block tool-call"><summary>[Grep] pattern: total</summary>`+
+		"<pre><code>{\n\t&#34;pattern&#34;: &#34;total&#34;\n}</code></pre></details></div>")
 }
 
 func TestExportCodeModeOutput(t *testing.T) {
@@ -541,6 +569,7 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 
 	out := generateExportHTML(testSession(), msgs)
 
+	assert.NotContains(t, out, `<div class="tool-section">Arguments</div>`)
 	assertContainsAll(t, out, []string{
 		"+last-written-line", "+replacement-line",
 		long + "end-of-body",
@@ -557,7 +586,7 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 	}
 }
 
-func TestGenerateExportHTML_ShowsEachCallsPatchSectionAndArguments(t *testing.T) {
+func TestGenerateExportHTML_ShowsEachCallsPatchSection(t *testing.T) {
 	t.Parallel()
 	patch := "*** Begin Patch\n*** Update File: a.go\n+only a\n" +
 		"*** Update File: b.go\n+only b\n*** End Patch"
@@ -576,11 +605,10 @@ func TestGenerateExportHTML_ShowsEachCallsPatchSectionAndArguments(t *testing.T)
 
 			out := generateExportHTML(testSession(), msgs)
 
-			arguments := `<div class="tool-section">Arguments</div><pre><code>` + escapeXMLText(input) + "</code></pre></details>"
 			for _, file := range []string{"a", "b"} {
 				header := "*** Update File: " + file + ".go"
 				assert.Contains(t, out, "<summary>[apply_patch] "+header+"</summary>"+
-					"<pre><code>"+header+"\n+only "+file+"</code></pre>"+arguments)
+					"<pre><code>"+header+"\n+only "+file+"</code></pre></details>")
 			}
 		})
 	}

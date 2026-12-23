@@ -542,6 +542,14 @@ func markdownToolFallback(tc *db.ToolCall) string {
 func EditDiff(
 	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
 ) string {
+	diff, _ := editDiff(toolName, inputJSON, filePath, redact, maxLines)
+	return diff
+}
+
+// editDiff is EditDiff plus the input fields the diff shows.
+func editDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) (string, []string) {
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
 	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
@@ -549,16 +557,16 @@ func EditDiff(
 			if redact != nil {
 				diff = redact(diff)
 			}
-			return capLines(diff, maxLines)
+			return capLines(diff, maxLines), []string{"diff"}
 		}
 	}
-	patch := ""
+	patch, patchKey := "", ""
 	if err != nil {
 		if strings.Contains(inputJSON, "*** Begin Patch") {
 			patch = inputJSON
 		}
 	} else if toolName != "Write" {
-		patch = firstString(params, "patch", "patch_text", "patchText", "input")
+		patchKey, patch = firstField(params, "patch", "patch_text", "patchText", "input")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
@@ -567,10 +575,10 @@ func EditDiff(
 		if redact != nil {
 			patch = redact(patch)
 		}
-		return capLines(patch, maxLines)
+		return capLines(patch, maxLines), []string{patchKey}
 	}
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	finish := func(text string) string {
 		if redact != nil {
@@ -580,10 +588,10 @@ func EditDiff(
 	}
 	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
 		if patch != "" {
-			return finish(patch)
+			return finish(patch), []string{patchKey}
 		}
-		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
-		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
+		oldKey, oldText := firstField(params, "old_string", "old_str", "oldString", "oldStr")
+		newKey, newText := firstField(params, "new_string", "new_str", "newString", "newStr")
 		if oldText != "" || newText != "" {
 			var oldLines, newLines []string
 			for line := range strings.Lines(oldText) {
@@ -606,7 +614,7 @@ func EditDiff(
 			for _, line := range newLines {
 				lines = append(lines, "+"+line)
 			}
-			return finish(strings.Join(lines, "\n"))
+			return finish(strings.Join(lines, "\n")), []string{oldKey, newKey}
 		}
 	}
 	if toolName == "Write" {
@@ -626,10 +634,10 @@ func EditDiff(
 			if len(show) != len(allLines) {
 				body = append(body, fmt.Sprintf("... (%d lines total)", len(allLines)))
 			}
-			return strings.Join(body, "\n")
+			return strings.Join(body, "\n"), []string{"content"}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func stringValue(v any) string {
@@ -638,12 +646,18 @@ func stringValue(v any) string {
 }
 
 func firstString(params map[string]any, keys ...string) string {
+	_, s := firstField(params, keys...)
+	return s
+}
+
+// firstField returns the first of keys that holds a non-empty string.
+func firstField(params map[string]any, keys ...string) (string, string) {
 	for _, key := range keys {
 		if s := stringValue(params[key]); s != "" {
-			return s
+			return key, s
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func truncateMarkdownFallback(s string, maximum int) string {
