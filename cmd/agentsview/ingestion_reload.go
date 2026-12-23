@@ -814,9 +814,6 @@ func (d *daemonIngestion) applySaved() {
 		d.engine.ReconfigureSources(engineSourceConfig(next))
 	}
 	d.cfg.Store(&next)
-	if sourcesChanged {
-		d.rawSync.Reload(next)
-	}
 	d.mu.Lock()
 	if sourcesChanged {
 		d.sourcesChangedAt = time.Now()
@@ -862,6 +859,11 @@ func (d *daemonIngestion) applySaved() {
 				oldLive.stop()
 			}
 		})
+	}
+
+	if sourcesChanged {
+		// Last, because it waits for a running capture to stop.
+		d.rawSync.Reload(next)
 	}
 
 	log.Printf("applied session provider settings: disabled=%v",

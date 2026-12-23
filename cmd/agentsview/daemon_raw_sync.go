@@ -87,6 +87,9 @@ func (d *daemonRawSync) Reload(next config.Config) {
 	}
 	d.cfg = next
 	if running {
+		d.board.SetState(rawwatch.StateStarting, "")
+		d.board.ClearError()
+		d.board.SetCaptureError("")
 		d.restart()
 	}
 }
