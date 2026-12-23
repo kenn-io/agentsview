@@ -7,12 +7,14 @@ import (
 	"database/sql/driver"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -839,9 +841,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (253: distinguish local Claude commands from unanswered prompts.)
 // (254: count visible replies using existing archive rows.)
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
+// (256: protect inherited project assignments from older writers.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 255
+	dataVersion                         = 256
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -2528,7 +2531,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 	if _, err := tx.ExecContext(ctx, exportIdentitySchemaSQL); err != nil {
 		return fmt.Errorf("initializing export identity schema: %w", err)
 	}
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		exportIdentityColumnMigrations,
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -2741,7 +2744,7 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 			return
 		}
 		defer conn.Close()
-		if _, err := conn.ExecContext(ctx, schemaSQL); err != nil {
+		if err := execSchemaBatches(ctx, conn.ExecContext); err != nil {
 			errReadOnlyRequiredSchema = fmt.Errorf(
 				"loading schema probe: %w", err,
 			)
@@ -2768,6 +2771,21 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 		out[table] = append([]string(nil), columns...)
 	}
 	return out, nil
+}
+
+func columnNames(queryRow func(string, ...any) rowScanner, table string) ([]string, error) {
+	var encoded []byte
+	err := queryRow(`SELECT json_group_array(c.name ORDER BY c.cid)
+ FROM sqlite_master AS t CROSS JOIN pragma_table_info(t.name) AS c
+ WHERE t.type = 'table' AND t.name = ?`, table).Scan(&encoded)
+	if err != nil {
+		return nil, fmt.Errorf("checking table %s: %w", table, err)
+	}
+	var names []string
+	if err := json.Unmarshal(encoded, &names); err != nil {
+		return nil, fmt.Errorf("reading columns of %s: %w", table, err)
+	}
+	return names, nil
 }
 
 func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[string][]string, error) {
@@ -3155,6 +3173,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"cursor_usage_events", "agent",
 			"ALTER TABLE cursor_usage_events ADD COLUMN agent TEXT NOT NULL DEFAULT 'cursor'",
+		},
+		{
+			"session_project_assignments", "inherited",
+			"ALTER TABLE session_project_assignments ADD COLUMN inherited INTEGER NOT NULL DEFAULT 0",
 		},
 		{
 			"session_project_assignments", "original_project",
@@ -3834,7 +3856,7 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 			"creating provider_freshness side-table: %w", err)
 	}
 
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		schemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -3874,48 +3896,41 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	return nil
 }
 
-func applyColumnMigrations(
+type migrationColumns map[string][]string
+
+func (columns migrationColumns) applyColumnMigrations(
 	migrations []schemaColumnMigration,
 	queryRow func(string, ...any) rowScanner,
 	exec func(string, ...any) (sql.Result, error),
 	progress OpenProgressFunc,
-) error {
+) (map[string]bool, error) {
+	var added map[string]bool
 	for _, m := range migrations {
-		var tableCount int
-		err := queryRow(
-			`SELECT count(*) FROM sqlite_master
-			 WHERE type = 'table' AND name = ?`, m.table,
-		).Scan(&tableCount)
-		if err != nil {
-			return fmt.Errorf("checking table %s: %w", m.table, err)
+		names, checked := columns[m.table]
+		if !checked {
+			var err error
+			names, err = columnNames(queryRow, m.table)
+			if err != nil {
+				return nil, err
+			}
+			columns[m.table] = names
 		}
-		if tableCount == 0 {
-			continue
-		}
-
-		var count int
-		err = queryRow(fmt.Sprintf(
-			"SELECT count(*) FROM pragma_table_info('%s')"+
-				" WHERE name = '%s'",
-			m.table, m.column,
-		)).Scan(&count)
-		if err != nil {
-			return fmt.Errorf(
-				"probing %s.%s: %w",
-				m.table, m.column, err,
-			)
-		}
-		if count == 0 {
+		if len(names) > 0 && !slices.Contains(names, m.column) {
 			progress.report(fmt.Sprintf("Adding column %s.%s", m.table, m.column))
 			if _, err := exec(m.ddl); err != nil {
-				return fmt.Errorf(
+				return nil, fmt.Errorf(
 					"adding %s.%s: %w",
 					m.table, m.column, err,
 				)
 			}
+			columns[m.table] = append(names, m.column)
+			if added == nil {
+				added = make(map[string]bool)
+			}
+			added[m.table+"."+m.column] = true
 			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
 				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
-					return err
+					return nil, err
 				}
 			}
 			log.Printf(
@@ -3924,7 +3939,7 @@ func applyColumnMigrations(
 			)
 		}
 	}
-	return nil
+	return added, nil
 }
 
 // pathEvidenceRepublishSQL republishes session paths and all tool summaries.
@@ -3985,7 +4000,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *writerHandle, progress
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		legacySchemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -4337,6 +4352,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			session_id       TEXT PRIMARY KEY,
 			project          TEXT NOT NULL,
 			original_project TEXT NOT NULL,
+			inherited        INTEGER NOT NULL DEFAULT 0,
 			created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
 			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 		);
@@ -4832,6 +4848,17 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 	return nil
 }
 
+func execSchemaBatches(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error)) error {
+	// The driver copies the remaining SQL after each statement. Split only
+	// at explicit boundaries so semicolons inside triggers stay intact.
+	for batch := range strings.SplitSeq(schemaSQL, "\n-- schema batch\n") {
+		if _, err := exec(ctx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // execSchemaScriptLocked applies schema.sql inside one write transaction.
 // The script drops and recreates the deletion-journal and identity-journal
 // triggers to propagate trigger-body updates on upgrade; without a
@@ -4866,7 +4893,7 @@ func execSchemaScriptLocked(ctx context.Context, w *writerHandle) error {
 			return fmt.Errorf("removing legacy image text schema: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+	if err := execSchemaBatches(ctx, tx.ExecContext); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -6577,7 +6604,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	}
 
 	// This additive search column requires no schema-repair rebuild.
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		[]schemaColumnMigration{{"messages", "dialogue_text", "ALTER TABLE messages ADD COLUMN dialogue_text TEXT"}},
 		func(query string, args ...any) rowScanner { return w.QueryRowContext(ctx, query, args...) },
 		func(query string, args ...any) (sql.Result, error) { return w.ExecContext(ctx, query, args...) },

@@ -169,11 +169,11 @@ func codexProjectIsSourceLabel(agent, sourcePath, project string) bool {
 func repositoryProjectCandidates(ctx context.Context, tx *sql.Tx, sessionID, project string) ([]repositoryProjectCandidate, error) {
 	query := `SELECT s.id, s.machine, s.cwd, s.project, snap.recorded_git_remote, s.agent, COALESCE(s.file_path, '')
 		FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
-		WHERE s.deleted_at IS NULL AND s.project = snap.project
+		WHERE (? != '' OR s.deleted_at IS NULL) AND s.project = snap.project
 		AND snap.recorded_git_remote != ''
 		AND snap.worktree_relationship IN ('', 'unknown')
 		AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)`
-	var args []any
+	args := []any{sessionID}
 	if sessionID != "" {
 		query += " AND s.id = ?"
 		args = append(args, sessionID)

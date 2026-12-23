@@ -159,6 +159,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	253: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	254: {}, // Reply analytics use existing archive rows.
 	255: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	256: {}, // older builds cannot maintain inherited project assignments
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

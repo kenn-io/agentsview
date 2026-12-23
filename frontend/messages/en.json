@@ -1302,7 +1302,7 @@
   "data_reclassify_session_preview_next_project": "After correction",
   "data_reclassify_session_preview_folder": "Session folder",
   "data_session_assignment_heading": "Session project",
-  "data_session_assignment_intro": "Changes only this session. Its folder and folder rules stay unchanged.",
+  "data_session_assignment_intro": "Moves subagents too, unless assigned separately. Folders and rules don't change.",
   "data_session_assignment_target": "Move this session to",
   "data_session_assignment_save": "Assign session",
   "data_session_assignment_saving": "Assigning…",
