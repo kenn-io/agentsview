@@ -343,7 +343,10 @@ func (f *Filer) lastSignal(ctx context.Context, p db.FrictionPattern, days daily
 }
 
 // dailySignals keeps one view of each day for a single automatic pass.
-// A rebuilt digest is visible on the next pass. Preview and File always read it afresh.
+// The pass won't see a digest rebuilt after it read that day. If the rebuild
+// moves a waiting pattern onto that day, the pass may mark it needs_person.
+// Later passes skip needs_person patterns. Filing or linking a pattern by
+// hand reads the day afresh.
 type dailySignals map[string][]friction.Signal
 
 func (days dailySignals) load(ctx context.Context, store Store, date string) ([]friction.Signal, error) {
