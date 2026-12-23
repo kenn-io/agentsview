@@ -261,6 +261,19 @@ func (f firstImportFailingFactory) NewProvider(parser.ProviderConfig) parser.Pro
 	return f.provider
 }
 
+func firstImportEngineWithListingFailure(t *testing.T, archive *db.DB, root string) *Engine {
+	t.Helper()
+	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
+	require.True(t, ok)
+	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
+	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	return NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories: []parser.ProviderFactory{claude, firstImportFailingFactory{provider}},
+	})
+}
+
 func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -272,15 +285,7 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	}
 	require.NoError(t, os.Chtimes(path, time.Unix(101, 0), time.Unix(101, 0)))
 	archive := openTestDB(t)
-	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
-	require.True(t, ok)
-	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	engine := NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{claude, firstImportFailingFactory{provider}},
-	})
+	engine := firstImportEngineWithListingFailure(t, archive, root)
 	t.Cleanup(engine.Close)
 
 	engine.syncNewest(t.Context(), nil, nil)
@@ -294,7 +299,7 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	require.NoError(t, err)
 	marker, err := archive.GetSyncState(t.Context(), "first_import_pending")
 	require.NoError(t, err)
-	require.Equal(t, "1", marker)
+	require.Equal(t, firstImportSynced, marker)
 }
 
 func TestFirstImportPublishesBatchesBeforeReconciliation(t *testing.T) {
@@ -872,6 +877,8 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	assert.LessOrEqual(t, len(commits), 3)
 }
 
+const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`
+
 func TestFirstImportToolIndex(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -886,7 +893,7 @@ func TestFirstImportToolIndex(t *testing.T) {
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.Mkdir(project, 0700))
-			const count = 250
+			const count = 450
 			session := testjsonl.NewSessionBuilder().
 				AddClaudeUser("2026-01-01T00:00:00Z", "findmessage").
 				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
@@ -927,13 +934,13 @@ func TestFirstImportToolIndex(t *testing.T) {
 			c, cancel := context.WithCancel(ctx)
 			defer cancel()
 			paused := false
-			err = run(c, func(p Progress) {
+			checkProgress := func(p Progress) {
 				if paused || p.Phase != PhaseSyncing || p.SessionsDone != 200 {
 					return
 				}
 				paused = true
 				var tables int
-				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='tool_result_trigram_fts'").Scan(&tables))
+				assert.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
 				assert.Zero(t, tables)
 				var committed int
 				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sessions").Scan(&committed))
@@ -943,7 +950,8 @@ func TestFirstImportToolIndex(t *testing.T) {
 				if tc.interrupt {
 					cancel()
 				}
-			})
+			}
+			err = run(c, checkProgress)
 			require.True(t, paused)
 			select {
 			case <-archive.SearchRepairQueued():
@@ -958,10 +966,13 @@ func TestFirstImportToolIndex(t *testing.T) {
 					require.NoError(t, err)
 				}
 				archive = open()
-				repaired := make(chan error, 1)
-				go func() { repaired <- archive.RepairMessageFTS(ctx) }()
-				err = run(ctx, nil)
-				require.NoError(t, <-repaired)
+				if tc.newer {
+					err = run(ctx, nil)
+				} else {
+					paused = false
+					err = run(ctx, checkProgress)
+					require.True(t, paused)
+				}
 			} else {
 				assert.True(t, archive.SearchRepairPending())
 			}
@@ -973,17 +984,18 @@ func TestFirstImportToolIndex(t *testing.T) {
 			if tc.newer {
 				assert.Equal(t, "2:ready", state)
 				var objects int
-				require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`).Scan(&objects))
+				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
 				assert.Equal(t, 12, objects)
 			} else {
 				assert.Equal(t, "1:ready", state)
+				assert.Equal(t, count, search("messages", "findmessage"))
 				assert.Equal(t, count, search("tool_result", "findoutput"))
 			}
 		})
 	}
 }
 
-func TestFirstImportKeepsRepairedToolIndexOnLaterStart(t *testing.T) {
+func TestFirstImportKeepsPartialToolIndexOnDiscoveryRetry(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
@@ -995,10 +1007,25 @@ func TestFirstImportKeepsRepairedToolIndexOnLaterStart(t *testing.T) {
 	require.NoError(t, err)
 	defer archive.Close()
 	require.NoError(t, archive.RepairMessageFTS(ctx))
-	require.NoError(t, archive.SetSyncState(ctx, FirstImportPendingKey, "1"))
-	engine := NewEngine(ctx, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
+	engine := firstImportEngineWithListingFailure(t, archive, root)
 	defer engine.Close()
 	_, _, err = engine.RunFirstImport(ctx, nil)
 	require.NoError(t, err)
-	assert.False(t, archive.SearchRepairPending())
+	marker, err := archive.GetSyncState(ctx, FirstImportPendingKey)
+	require.NoError(t, err)
+	require.Equal(t, firstImportSynced, marker)
+
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(ctx, "UPDATE stats SET value='1:0:1' WHERE key='tool_substring_index_ready'")
+	require.NoError(t, err)
+	_, _, err = engine.RunFirstImport(ctx, nil)
+	require.NoError(t, err)
+	var state string
+	require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+	assert.Equal(t, "1:0:1", state)
+	var objects int
+	require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
+	assert.Equal(t, 12, objects)
 }
