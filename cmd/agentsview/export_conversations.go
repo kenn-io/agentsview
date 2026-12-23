@@ -50,13 +50,13 @@ func newConversationChangesCommand() *cobra.Command {
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(command *cobra.Command, _ []string) error {
 			if options.Repositories && !options.ToolSummaries {
-				return cliUsageError(errors.New("--repositories requires --tool-summaries"), "")
+				return errors.New("--repositories requires --tool-summaries")
 			}
 			if options.Checkpoint != "" && options.Cursor != "" {
-				return cliUsageError(errors.New("--checkpoint and --cursor are mutually exclusive"), "")
+				return errors.New("--checkpoint and --cursor are mutually exclusive")
 			}
 			if options.Limit < 1 || options.Limit > db.MaxSessionLimit {
-				return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
+				return fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit)
 			}
 			result, err := exportConversationChanges(command, options)
 			if err != nil {
@@ -90,10 +90,10 @@ func newConversationMessageCommand() *cobra.Command {
 		Args:    cobra.ExactArgs(2), SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
 			if options.Revision == "" || options.DatabaseID == "" {
-				return cliUsageError(errors.New("--revision and --database-id are required; use the values from conversations changes"), "")
+				return errors.New("--revision and --database-id are required; use the values from conversations changes")
 			}
 			if options.Offset < 0 || options.MaxBytes < 4 {
-				return cliValidationError(errors.New("--offset must be non-negative and --max-bytes must be at least 4"), "")
+				return errors.New("--offset must be non-negative and --max-bytes must be at least 4")
 			}
 			options.SessionID, options.MessageID = args[0], args[1]
 			result, err := exportConversationMessage(command, options)
@@ -132,10 +132,10 @@ func newConversationSessionCommand() *cobra.Command {
 		Args: cobra.ExactArgs(1), SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
 			if options.Repositories && !options.ToolSummaries {
-				return cliUsageError(errors.New("--repositories requires --tool-summaries"), "")
+				return errors.New("--repositories requires --tool-summaries")
 			}
 			if options.MaxBytes < 4 {
-				return cliValidationError(errors.New("--max-bytes must be at least 4"), "")
+				return errors.New("--max-bytes must be at least 4")
 			}
 			options.SessionID = args[0]
 			encoder := jsontext.NewEncoder(command.OutOrStdout())

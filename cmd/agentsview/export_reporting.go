@@ -58,7 +58,7 @@ func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 
 func (f *reportingExportFlags) validate() (time.Duration, error) {
 	if !export.IsSupportedReportingSchemaVersion(f.schemaVersion) {
-		return 0, cliValidationError(fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion), "")
+		return 0, fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion)
 	}
 	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
 		return 0, err
@@ -134,7 +134,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			}
 			date, err := export.ParseReportingDate(args[0])
 			if err != nil {
-				return cliValidationError(err, "use a valid calendar date as YYYY-MM-DD")
+				return err
 			}
 			database, cleanup, err := deps.openDatabase(cmd)
 			if err != nil {
@@ -175,26 +175,26 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				return err
 			}
 			if fromValue == "" || toValue == "" {
-				return cliUsageError(errors.New("--from and --to are required"), "")
+				return errors.New("--from and --to are required")
 			}
 			from, err := export.ParseReportingDate(fromValue)
 			if err != nil {
-				return cliValidationError(fmt.Errorf("invalid --from: %w", err), "use a valid calendar date as YYYY-MM-DD")
+				return fmt.Errorf("invalid --from: %w", err)
 			}
 			to, err := export.ParseReportingDate(toValue)
 			if err != nil {
-				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid calendar date as YYYY-MM-DD")
+				return fmt.Errorf("invalid --to: %w", err)
 			}
 			if from.After(to) {
-				return cliValidationError(errors.New("--from must not be after --to"), "")
+				return errors.New("--from must not be after --to")
 			}
 			dayCount := int(to.Sub(from)/(24*time.Hour)) + 1
 			if dayCount > maxReportingDigestDays {
-				return cliValidationError(fmt.Errorf(
+				return fmt.Errorf(
 					"digest range contains %d dates; maximum is %d",
 					dayCount,
 					maxReportingDigestDays,
-				), "")
+				)
 			}
 
 			database, cleanup, err := deps.openDatabase(cmd)
