@@ -368,6 +368,11 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 }
 
 func TestResumeSession(t *testing.T) {
+	// Message-point forks write prompt files to os.UserCacheDir.
+	cacheHome := t.TempDir()
+	t.Setenv("HOME", cacheHome)           // macOS
+	t.Setenv("XDG_CACHE_HOME", cacheHome) // Linux
+	t.Setenv("LocalAppData", cacheHome)   // Windows
 	te := setup(t)
 
 	t.Run("remote launch guard", func(t *testing.T) {
@@ -377,6 +382,53 @@ func TestResumeSession(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 			assert.JSONEq(t, `{"error":"cannot resume remote session"}`, w.Body.String())
 		}
+	})
+
+	t.Run("transcript deleted by the agent", func(t *testing.T) {
+		claudeDir := filepath.Join(te.dataDir, "claude")
+		projectA := filepath.Join(claudeDir, "project-a")
+		projectB := filepath.Join(claudeDir, "project-b")
+		require.NoError(t, os.MkdirAll(projectA, 0o755))
+		require.NoError(t, os.MkdirAll(projectB, 0o755))
+		transcript := filepath.Join(projectA, "gone-transcript.jsonl")
+		moved := filepath.Join(projectB, "gone-transcript.jsonl")
+		require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
+		te.seedSession(t, "gone-transcript", "project", 1, func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = &transcript
+		})
+		te.seedMessages(t, "gone-transcript", 1)
+		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
+		url := "/api/v1/sessions/gone-transcript/resume"
+
+		require.NoError(t, os.Rename(transcript, moved))
+		assertStatus(t, te.post(t, url, `{"command_only":true}`), http.StatusOK)
+
+		require.NoError(t, os.Remove(moved))
+		for _, body := range []string{`{}`, `{"command_only":true}`, `{"opener_id":"claude-desktop"}`} {
+			w := te.post(t, url, body)
+			assert.Equal(t, http.StatusConflict, w.Code)
+			assert.JSONEq(t, `{"code":"transcript_missing","error":"original transcript is gone"}`, w.Body.String())
+		}
+		// A message-point fork is built from the archived messages.
+		assertStatus(t, te.post(t, url, `{"command_only":true,"fork_session":true,"from_ordinal":0}`), http.StatusOK)
+	})
+
+	t.Run("transcript in an unreadable project folder", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a folder the test user can't read")
+		}
+		project := filepath.Join(te.dataDir, "claude", "locked-project")
+		require.NoError(t, os.MkdirAll(project, 0o755))
+		transcript := filepath.Join(project, "locked-transcript.jsonl")
+		require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
+		te.seedSession(t, "locked-transcript", "project", 1, func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = &transcript
+		})
+		require.NoError(t, os.Chmod(project, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(project, 0o755)) })
+		assertStatus(t, te.post(t, "/api/v1/sessions/locked-transcript/resume", `{"command_only":true}`), http.StatusOK)
 	})
 
 	t.Run("remote unsupported agent", func(t *testing.T) {
@@ -413,8 +465,10 @@ func TestResumeSession(t *testing.T) {
 			thread = "11111111-1111-4111-8111-111111111111"
 			pageID = "codex:" + thread + "_22222222-2222-4222-8222-222222222222"
 		)
+		deleted := filepath.Join(t.TempDir(), "deleted-rollout.jsonl")
 		te.seedSession(t, pageID, "remote-project", 1, func(s *db.Session) {
 			s.Agent = "codex"
+			s.FilePath = &deleted
 		})
 		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
 		w := te.post(t, "/api/v1/sessions/"+pageID+"/resume", `{}`)

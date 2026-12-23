@@ -4223,7 +4223,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 }
 
 func TestQwenEmptyPartsUsageUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(247))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(248))
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "atlas", "chats", "session.jsonl")
@@ -4238,7 +4238,7 @@ func TestQwenEmptyPartsUsageUpgrade(t *testing.T) {
 	engine.Close()
 	require.Equal(t, 1, stats.Synced)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal > 0; UPDATE sessions SET message_count=1, data_version=246, total_output_tokens=0; PRAGMA user_version=246`)
+		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal > 0; UPDATE sessions SET message_count=1, data_version=247, total_output_tokens=0; PRAGMA user_version=247`)
 		return err
 	}))
 	path := d.Path()

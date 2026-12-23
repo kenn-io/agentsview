@@ -6,6 +6,7 @@ import type {
   SyncSyncStats as SyncStats,
   DbInsight as Insight,
   GenerateInsightRequest,
+  GetApiV1SessionsByIdMdHideItem,
 } from "./generated/index.js";
 import {
   SyncService,
@@ -272,16 +273,43 @@ export function watchEvents(
   return source;
 }
 
-/** Get markdown export URL for a session, with optional child depth. */
-export function getMarkdownExportUrl(sessionId: string, depth?: 1 | "all"): string {
+/** Get markdown export URL for a session, with optional child depth and hidden block types (pass them in View menu order). */
+export function getMarkdownExportUrl(
+  sessionId: string,
+  depth?: 1 | "all",
+  hide?: readonly GetApiV1SessionsByIdMdHideItem[],
+  visible?: boolean,
+): string {
   const url = new URL(
-    `${getGeneratedBase()}${SessionsService.getGetApiV1SessionsByIdMdUrl({ id: sessionId }, { depth: depth === 1 ? "1" : depth })}`,
+    `${getGeneratedBase()}${SessionsService.getGetApiV1SessionsByIdMdUrl(
+      { id: sessionId },
+      {
+        depth: depth === 1 ? "1" : depth,
+        hide: hide?.length ? [...hide] : undefined,
+        visible: visible || undefined,
+      },
+    )}`,
     window.location.origin,
   );
   if (isRemoteConnection()) {
     return url.toString();
   }
   return `${url.pathname}${url.search}`;
+}
+
+/** Fetch a session's Markdown export without the hidden block types. */
+export async function fetchMarkdownExport(
+  sessionId: string,
+  hide: readonly GetApiV1SessionsByIdMdHideItem[],
+): Promise<string> {
+  const res = await SessionsService.getApiV1SessionsByIdMd(
+    { id: sessionId },
+    { hide: hide.length ? [...hide] : undefined, visible: true },
+  );
+  if (!res.ok) {
+    throw new ApiError(res.status, `Markdown export failed: ${res.status}`);
+  }
+  return res.text();
 }
 
 /** Download a session export using fetch with auth headers,
