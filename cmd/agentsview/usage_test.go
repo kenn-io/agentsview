@@ -1857,7 +1857,7 @@ func TestCursorSyncRetryPreservesWindowAndCutoff(t *testing.T) {
 			starts = append(starts, request.Start)
 		}
 		var events []map[string]any
-		for _, date := range []string{"2026-10-31T10:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T22:03:00Z"} {
+		for _, date := range []string{"2026-10-31T10:00:00Z", "2026-11-01T10:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T22:03:00Z"} {
 			if date == "2026-11-30T22:03:00Z" && !laterEventExists {
 				continue
 			}
