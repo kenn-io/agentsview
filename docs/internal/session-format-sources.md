@@ -2380,10 +2380,6 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
-- **Subagents:** [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts)
-  writes `tmp/<project>/chats/<parent>/<id>.jsonl`. The recording supplies the
-  child's session ID and the containing directory names its parent.
-
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
 - **Evidence:** `source`.
@@ -2392,6 +2388,11 @@ fixtures retain this field; missing identities remain source-local.
   [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts)
   and
   [session management](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/docs/cli/session-management.md).
+- **Subagents:** Gemini CLI writes each subagent's recording to
+  `tmp/<project>/chats/<parent>/<id>.jsonl`; see
+  [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts).
+  Agentsview takes the subagent's session ID from the recording and its
+  parent's ID from the `<parent>` directory name.
 - **Usage and cost:** Message usage stores input, output, cached, thoughts,
   tool, and total tokens derived from Gemini API usage metadata. Some records
   are cumulative or streamed, so Agentsview normalizes deltas. Model IDs are
@@ -4593,12 +4594,6 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
-- **Subagents:** [Qwen Code](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts)
-  writes `<project>/subagents/<parent>/agent-<id>.jsonl`. Records repeat the
-  parent's ID, so the archive appends `:subagent:agent-<id>` to it. Tool-only
-  rounds can report usage with empty parts. The sibling `agent-<id>.meta.json`
-  supplies `model` or `persistedCliFlags.model` when the record omits it.
-
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/QwenLM/qwen-code.git` at
@@ -4606,6 +4601,15 @@ schemas keep their existing ordering behavior.
   [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/chatRecordingService.ts)
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
+- **Subagents:** Qwen Code writes each background subagent's transcript to
+  `<project>/subagents/<parent>/agent-<id>.jsonl`; see
+  [agent-transcript.ts](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts).
+  Its records carry the parent's session ID, so Agentsview builds a separate
+  ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
+  `qwen:<parent>`. When an assistant message has no model, Agentsview uses
+  `model` from the `agent-<id>.meta.json` beside the transcript, or
+  `persistedCliFlags.model` if that is empty. A record with token usage but no
+  text, thought, or tool call becomes a hidden usage-only row.
 - **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
   writes failures and cancellations to `functionResponse.response.error`.
   Agentsview reads that text when `response.output` is absent.
@@ -4992,10 +4996,6 @@ schemas keep their existing ordering behavior.
 
 ## Kimi CLI (`kimi`)
 
-- **Subagents:** [Kimi CLI](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py)
-  writes `<workspace>/<session>/subagents/<agent>/wire.jsonl`. The parent is
-  `kimi:<workspace>:<session>`. The separate `agents/` layout stays unlinked.
-
 - **Legacy prompts:**
   [TurnBegin and SteerInput](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
   both carry `user_input` as a string or a list of content parts.
@@ -5017,6 +5017,13 @@ schemas keep their existing ordering behavior.
     [wire-mode.md](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/docs/en/customization/wire-mode.md),
     and the
     [Kimi provider usage mapping](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/chat_provider/kimi.py).
+
+- **Subagents:** Kimi CLI writes each subagent's transcript to
+  `<workspace>/<session>/subagents/<agent>/wire.jsonl`; see
+  [store.py](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py).
+  Agentsview stores it as `kimi:<workspace>:subagents:<agent>:<session>` and
+  links it to `kimi:<workspace>:<session>`. Transcripts under
+  `<session>/agents/<agent>/` are also read, but get no parent link.
 
 - **Usage and cost:** Native usage distinguishes uncached/other input, output,
   cache read, and cache creation. The aggregate fallback exposes only output
