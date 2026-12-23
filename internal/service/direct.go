@@ -719,14 +719,14 @@ func (b *directBackend) Sync(
 			return detail, err
 		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
-		if err := sync.ValidateLocalSessionSync(in.ID, storedPath); err != nil {
-			return nil, err
-		}
 		if storedPath == "" {
 			if b.skipUnindexed {
 				return nil, noFilePathError(in.ID)
 			}
 			return b.syncUnindexed(ctx, in.ID)
+		}
+		if err := sync.ValidateLocalSessionSync(in.ID, storedPath); err != nil {
+			return nil, err
 		}
 		// Visual Studio Copilot stores file_path as a
 		// <traceFile>#<conversationID> virtual key. Stripping it to the
@@ -735,15 +735,10 @@ func (b *directBackend) Sync(
 		// nothing if the representative trace was deleted while the
 		// conversation lives on in a sibling. The single-session path keeps the
 		// conversation scope and follows it across sibling trace files.
-		if _, _, ok := parser.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
-			if err := b.engine.SyncSingleSessionContext(
-				ctx, in.ID,
-			); err != nil {
-				return nil, err
-			}
-			return b.Get(ctx, in.ID)
-		}
-		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok {
+		// S3 objects also need the single-session reader: local path discovery skips them.
+		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
+		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
+		if vsCopilot || windsurf || strings.HasPrefix(storedPath, "s3://") {
 			if err := b.engine.SyncSingleSessionContext(
 				ctx, in.ID,
 			); err != nil {

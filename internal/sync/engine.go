@@ -14962,6 +14962,9 @@ func ValidateLocalSessionSync(sessionID, storedPath string) error {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")
 	}
 	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("cannot sync remote session %s locally", sessionID)
+		}
 		return fmt.Errorf("cannot sync remote session %s locally; run agentsview source sync --host %s", sessionID, host)
 	}
 	return nil
