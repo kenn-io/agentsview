@@ -5747,3 +5747,46 @@ func TestGetAnalyticsVelocityCountsCharacters(t *testing.T) {
 		assert.InDelta(t, 6, v.Overall.CharsPerActiveMin, 0)
 	}
 }
+
+func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
+	for _, hidden := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hidden=%t", hidden), func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "turn", "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 3
+			})
+			progress := Message{SessionID: "turn", Ordinal: 1, Role: "assistant", Model: "flash", Timestamp: "2024-06-01T09:00:02Z", IsSystem: hidden, HasOutputTokens: true, OutputTokens: 7}
+			delay, flashCount := 60, 1
+			if !hidden {
+				progress.Content = "Checking."
+				progress.ContentLength = len(progress.Content)
+				delay, flashCount = 2, 2
+			}
+			insertMessages(t, d,
+				userMsgAt("turn", 0, "What's new?", "2024-06-01T09:00:00Z"),
+				progress,
+				Message{SessionID: "turn", Ordinal: 2, Role: "assistant", Model: "pro", Timestamp: "2024-06-01T09:01:00Z", Content: "Ready.", ContentLength: 6},
+			)
+			f := baseFilter()
+			for _, model := range []string{"", "flash,pro"} {
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, delay, v.Overall.FirstResponseSec.P50, 0)
+				assert.InDelta(t, delay, v.Overall.TurnCycleSec.P50, 0)
+			}
+			for model, count := range map[string]int{"flash": flashCount, "pro": 3 - flashCount} {
+				f.Model = model
+				scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"turn"}, f, false)
+				require.NoError(t, err)
+				stats := scope.StatsBySession(nil)["turn"]
+				assert.Equal(t, count, stats.Messages)
+				if model == "flash" {
+					assert.Equal(t, 7, stats.OutputTokens)
+				}
+			}
+		})
+	}
+}

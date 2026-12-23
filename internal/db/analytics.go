@@ -3469,6 +3469,7 @@ func (db *DB) queryVelocityMsgs(
 		COALESCE(timestamp, ''), ` + velocityCharsSQL + `
 		FROM messages
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
