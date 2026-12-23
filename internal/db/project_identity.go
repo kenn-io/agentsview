@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 const (
@@ -1869,7 +1870,7 @@ func normalizeProjectIdentityObservation(
 		return obs, errors.New("machine is required")
 	}
 	if obs.ObservedAt.IsZero() {
-		obs.ObservedAt = time.Now().UTC()
+		obs.ObservedAt = timeutil.Now().UTC()
 	}
 	if obs.WorktreeRelationship == "" {
 		obs.WorktreeRelationship = export.WorktreeUnknown

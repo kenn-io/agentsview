@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning is proof
@@ -486,4 +488,30 @@ func timingInsertToolResultEvent(
 		eventIndex)
 	require.NoError(t, err, "timingInsertToolResultEvent %s/%d", sessionID,
 		eventIndex)
+}
+
+func TestFixedNowGovernsTimingAndSessionStats(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+
+	_, err := d.getWriter().ExecContext(ctx, `
+		INSERT INTO sessions (id, project, agent, started_at, message_count, user_message_count)
+		VALUES ('open-session', 'proj-a', 'claude', '2026-10-20T11:30:00Z', 4, 2)
+	`)
+	require.NoError(t, err)
+
+	t.Setenv(timeutil.FixedNowEnv, "2026-10-20T12:00:00Z")
+
+	timing, err := d.GetSessionTiming(ctx, "open-session")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.True(t, timing.Running)
+	assert.Equal(t, int64(30*60*1000), timing.TotalDurationMs)
+
+	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "7d"})
+	require.NoError(t, err)
+	require.NotNil(t, stats)
+	assert.Equal(t, "2026-10-20T12:00:00Z", stats.GeneratedAt)
+	assert.Equal(t, "2026-10-13T12:00:00Z", stats.Window.Since)
+	assert.Equal(t, "2026-10-20T12:00:00Z", stats.Window.Until)
 }

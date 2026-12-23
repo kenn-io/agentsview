@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // SessionTiming is the payload of GET /api/v1/sessions/{id}/timing.
@@ -114,7 +115,7 @@ func (db *DB) GetSessionTiming(
 	if err != nil {
 		return nil, err
 	}
-	return AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
+	return AssembleTiming(sess, turnRows, callRows, timeutil.Now().UTC()), nil
 }
 
 func (db *DB) queryTurnRows(

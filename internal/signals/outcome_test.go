@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func TestClassifyOutcome(t *testing.T) {
@@ -210,4 +212,27 @@ func TestClassifyOutcome(t *testing.T) {
 			assert.Equal(t, tt.wantResult, got)
 		})
 	}
+}
+
+func TestClassifyOutcomeUsesFixedNow(t *testing.T) {
+	input := OutcomeInput{
+		MessageCount:      6,
+		EndedWithRole:     "assistant",
+		LastAssistantText: "All tests pass.",
+		LastActivity:      time.Date(2026, 10, 20, 11, 55, 0, 0, time.UTC),
+	}
+
+	t.Setenv(timeutil.FixedNowEnv, "2026-10-20T12:00:00Z")
+	assert.Equal(t, OutcomeResult{
+		Outcome:    "unknown",
+		Confidence: "low",
+		IsRecent:   true,
+	}, ClassifyOutcome(input))
+
+	t.Setenv(timeutil.FixedNowEnv, "2026-10-20T12:30:00Z")
+	assert.Equal(t, OutcomeResult{
+		Outcome:    "completed",
+		Confidence: "medium",
+		IsRecent:   false,
+	}, ClassifyOutcome(input))
 }

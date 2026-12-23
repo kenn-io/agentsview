@@ -42,6 +42,7 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/telemetry"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -4251,7 +4252,7 @@ func runRemoteHostSyncLoop(
 func recomputePendingSessions(
 	ctx context.Context, engine *sync.Engine, database *db.DB,
 ) {
-	cutoff := time.Now().Add(-signals.RecencyWindow).
+	cutoff := timeutil.Now().Add(-signals.RecencyWindow).
 		UTC().Format(time.RFC3339)
 	ids, err := database.PendingSignalSessions(
 		ctx, cutoff,

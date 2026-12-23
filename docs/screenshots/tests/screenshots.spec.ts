@@ -13,8 +13,10 @@ if (!Number.isFinite(CAPTURE_NOW.getTime())) throw new Error('Invalid capture cl
 const FULL = { width: 1440, height: 900 };
 // Query latency is measured with performance.now(), independently of the fixed clock.
 // Overlay scrollbars fade out 900ms after programmatic scrolls (such as revealing
-// the active session in the sidebar), so hide them for reproducible captures.
+// the active session in the sidebar), and focused inputs blink their text caret
+// independently of CSS animations, so hide both for reproducible captures.
 const CAPTURE_STYLE = `
+  *, *::before, *::after { caret-color: transparent !important; }
   .session-id, .kit-refresh-control__text, .kit-scrollbar { visibility: hidden !important; }
 `;
 const PG_BASE_URL = process.env.PG_BASE_URL || '';
@@ -39,7 +41,8 @@ test.beforeEach(async ({ page }) => {
 
 // Wait until the page has had no API request in flight for longer than the
 // 300ms live-refresh debounce, any visible sidebar has finished loading and
-// hydrating its visible rows, and fonts plus two rendered frames have painted.
+// hydrating its visible rows, async syntax highlighting and images have
+// finished loading, and fonts plus two rendered frames have painted.
 // Every screenshot waits for this, because captures run in parallel and a busy
 // server answers more slowly.
 async function settle(page: Page) {
@@ -50,21 +53,33 @@ async function settle(page: Page) {
     if (requests.size > 0) {
       quietSince = Date.now();
     } else if (Date.now() - quietSince >= 350) {
-      const sidebarPending = await sidebar.evaluateAll((nodes) =>
-        nodes.some(
-          (el) =>
-            el.getBoundingClientRect().height > 0 &&
-            (el.getAttribute('data-sidebar-loaded') !== 'true' ||
-              el.getAttribute('data-visible-hydrated') !== 'true')
-        )
-      );
-      if (!sidebarPending && requests.size === 0) break;
+      const [sidebarPending, asyncPending] = await Promise.all([
+        sidebar.evaluateAll((nodes) =>
+          nodes.some(
+            (el) =>
+              el.getBoundingClientRect().height > 0 &&
+              (el.getAttribute('data-sidebar-loaded') !== 'true' ||
+                el.getAttribute('data-visible-hydrated') !== 'true')
+          )
+        ),
+        page.evaluate(() => {
+          const highlightPending = Number(document.documentElement.dataset.highlightPending || '0');
+          if (highlightPending > 0) return true;
+          return Array.from(document.images).some((img) => !img.complete);
+        }),
+      ]);
+      if (!sidebarPending && !asyncPending && requests.size === 0) break;
       quietSince = Date.now();
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
+    await Promise.all(
+      Array.from(document.images)
+        .filter((img) => img.naturalWidth > 0)
+        .map((img) => img.decode().catch(() => {}))
+    );
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
 }
@@ -76,6 +91,21 @@ async function snap(page: Page, name: string) {
     style: CAPTURE_STYLE,
     path: join(DIR, `${name}.png`),
     type: 'png',
+  });
+}
+
+async function snapClip(
+  page: Page,
+  name: string,
+  clip: { x: number; y: number; width: number; height: number }
+) {
+  await settle(page);
+  await page.screenshot({
+    animations: 'disabled',
+    style: CAPTURE_STYLE,
+    path: join(DIR, `${name}.png`),
+    type: 'png',
+    clip,
   });
 }
 
@@ -222,14 +252,8 @@ async function openSessionWithMessages(item: Locator): Promise<boolean> {
   const list = page.locator('.message-list-scroll');
   await expect(list).toHaveAttribute('data-messages-session-id', id, { timeout: 10_000 });
   await expect(list).toHaveAttribute('data-loaded', 'true', { timeout: 10_000 });
-  return page
-    .locator('.message')
-    .first()
-    .waitFor({ timeout: 2_000 })
-    .then(
-      () => true,
-      () => false,
-    );
+  await settle(page);
+  return (await page.locator('.message').count()) > 0;
 }
 
 async function selectRichSession(page: Page) {
@@ -300,6 +324,10 @@ test.describe('Dashboard', () => {
       });
     });
     await page.reload();
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false', {
+      timeout: 15_000,
+    });
+    await settle(page);
     const panel = page.locator('.chart-panel:has(.outcome-container)');
     await panel.scrollIntoViewIfNeeded();
     await expect(panel.locator('.outcome-card')).toHaveCount(5);
@@ -309,6 +337,7 @@ test.describe('Dashboard', () => {
     await expect(panel.locator('.outcome-card', { hasText: 'Pull requests opened' })).toContainText('9');
     await expect(panel.locator('.outcome-card', { hasText: 'Pull requests merged' })).toContainText('7');
     expect(pullRequestLookups).toBe(1);
+    await page.mouse.move(0, 0);
     await snapEl(panel, 'dashboard-outcomes');
   });
 
@@ -337,7 +366,9 @@ test.describe('Dashboard', () => {
     if (await clickable.count() > 0) {
       await clickable.first().click();
       await page.mouse.move(0, 0);
-      await page.waitForTimeout(2000);
+      await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false', {
+        timeout: 15_000,
+      });
       await snap(page, 'heatmap-filtered');
       // Click again to deselect
       const selected = page.locator('.heatmap-cell.selected');
@@ -551,7 +582,9 @@ test.describe('Dashboard', () => {
     // claude-opus-4-6 runs root sessions throughout the corpus window.
     const rows = modelDropdown.locator('.kit-filter-dropdown__item');
     await rows.filter({ hasText: 'claude-opus-4-6' }).click();
-    await page.waitForTimeout(1500);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false', {
+      timeout: 15_000,
+    });
     await snap(page, 'analytics-model-filter');
 
     // Clean up: clicking the "All models" row clears the filter.
@@ -1374,17 +1407,11 @@ test.describe('Message viewer', () => {
     if (!box) {
       throw new Error('code-block has no bounding box');
     }
-    await settle(page);
-    await page.screenshot({
-      style: CAPTURE_STYLE,
-      path: join(DIR, 'code-block-copy-btn.png'),
-      type: 'png',
-      clip: {
-        x: Math.max(0, box.x),
-        y: Math.max(0, box.y),
-        width: Math.min(box.width, 1440 - box.x),
-        height: Math.min(box.height, 140),
-      },
+    await snapClip(page, 'code-block-copy-btn', {
+      x: Math.max(0, box.x),
+      y: Math.max(0, box.y),
+      width: Math.min(box.width, 1440 - box.x),
+      height: Math.min(box.height, 140),
     });
   });
 });
@@ -1414,7 +1441,9 @@ test.describe('Command palette', () => {
 
     const input = page.locator('.palette-input');
     await input.fill('implement');
-    await page.waitForTimeout(1500);
+    await expect(page.locator('.palette-results .palette-item').first()).toBeVisible({
+      timeout: 10_000,
+    });
     await snap(page, 'search-results');
   });
 
@@ -2019,7 +2048,9 @@ test.describe('In-session search', () => {
       ?? text.trim().split(/\s+/)[0];
     const input = page.locator('.kit-find-bar__input');
     await input.fill(query);
-    await page.waitForTimeout(1000);
+    await expect(page.locator('.kit-find-bar__counter')).toContainText(/\d+/, {
+      timeout: 10_000,
+    });
 
     await snap(page, 'in-session-search');
 
@@ -2115,6 +2146,7 @@ test.describe('Sub-agent tree', () => {
 
     let found = false;
     for (let i = 0; i < 30; i++) {
+      await waitForSidebarReady(page);
       if (await treeToggle.first().isVisible().catch(() => false)) {
         found = true;
         break;
@@ -2122,12 +2154,13 @@ test.describe('Sub-agent tree', () => {
       await scrollContainer.evaluate(
         (el) => { el.scrollTop += 400; }
       );
-      await page.waitForTimeout(150);
+      await settle(page);
     }
     expect(found).toBe(true);
 
     await treeToggle.first().click();
-    await page.waitForTimeout(500);
+    await page.mouse.move(0, 0);
+    await waitForSidebarReady(page);
 
     const sidebar = page.locator('.sidebar');
     await snapEl(sidebar, 'subagent-tree');
@@ -2158,23 +2191,17 @@ test.describe('Follow latest', () => {
     // whole 1440px header bar drowns it visually. Crop to a tight
     // ~240×56 box centered on the button so the active state and
     // its immediate neighbors (sort/layout) are both visible.
-    await settle(page);
     const box = await toggle.boundingBox();
     if (!box) {
       throw new Error('follow-latest toggle has no bounding box');
     }
     const padX = 100;
     const padY = 14;
-    await page.screenshot({
-      style: CAPTURE_STYLE,
-      path: join(DIR, 'follow-latest-toggle.png'),
-      type: 'png',
-      clip: {
-        x: Math.max(0, box.x - padX),
-        y: Math.max(0, box.y - padY),
-        width: box.width + padX * 2,
-        height: box.height + padY * 2,
-      },
+    await snapClip(page, 'follow-latest-toggle', {
+      x: Math.max(0, box.x - padX),
+      y: Math.max(0, box.y - padY),
+      width: box.width + padX * 2,
+      height: box.height + padY * 2,
     });
 
     // Reset state
@@ -2233,7 +2260,7 @@ test.describe('Machine labels', () => {
     await page.waitForSelector('.session-item', {
       timeout: 15_000,
     });
-    await page.waitForTimeout(2000);
+    await waitForSidebarReady(page);
 
     const machineTag = page.locator(
       '.machine-tag, .machine-label'
@@ -2405,7 +2432,6 @@ test.describe('Session Vital Signs', () => {
     );
     for (let i = 0; i < limit; i++) {
       if (!(await openSessionWithMessages(items.nth(i)))) continue;
-      await page.waitForTimeout(400);
       if (!(await vitalsBtn.count()) || !(await vitalsBtn.isVisible())) {
         continue;
       }
@@ -2413,7 +2439,8 @@ test.describe('Session Vital Signs', () => {
       const isOpen = (await aside.count()) > 0;
       if (!isOpen) {
         await vitalsBtn.click();
-        await page.waitForTimeout(600);
+        await expect(aside).toBeVisible({ timeout: 5_000 });
+        await settle(page);
       }
       const callRows = page.locator('aside.vitals .call');
       if ((await callRows.count()) >= 3) {
@@ -2422,7 +2449,7 @@ test.describe('Session Vital Signs', () => {
       // Close before trying the next session.
       if (!isOpen) {
         await vitalsBtn.click();
-        await page.waitForTimeout(150);
+        await expect(aside).toBeHidden({ timeout: 5_000 });
       }
     }
     throw new Error(
@@ -2463,7 +2490,6 @@ test.describe('Session intelligence', () => {
     const limit = Math.min(total, 25);
     for (let i = 0; i < limit; i++) {
       if (!(await openSessionWithMessages(items.nth(i)))) continue;
-      await page.waitForTimeout(400);
       const badge = page.locator('.grade-badge');
       if (
         (await badge.count()) > 0 &&
@@ -2490,7 +2516,6 @@ test.describe('Session intelligence', () => {
     let firstGradedIdx = -1;
     for (let i = 0; i < limit; i++) {
       if (!(await openSessionWithMessages(items.nth(i)))) continue;
-      await page.waitForTimeout(300);
       const badge = page.locator('.grade-badge').first();
       if (!(await badge.count()) || !(await badge.isVisible())) {
         continue;
@@ -2499,25 +2524,23 @@ test.describe('Session intelligence', () => {
       await badge.click();
       const panel = page.locator('.signal-panel');
       await expect(panel).toBeVisible({ timeout: 3_000 });
-      await page.waitForTimeout(200);
+      await settle(page);
       if ((await panel.locator('.penalty').count()) > 0) {
         return;
       }
       await badge.click(); // close and move on
-      await page.waitForTimeout(100);
+      await expect(panel).toBeHidden({ timeout: 3_000 });
     }
     if (firstGradedIdx < 0) {
       throw new Error('no graded session found in scan window');
     }
     // Fall back to the first graded session we saw.
-    await items.nth(firstGradedIdx).click();
-    await page.waitForSelector('.message', { timeout: 10_000 });
-    await page.waitForTimeout(300);
+    await openSessionWithMessages(items.nth(firstGradedIdx));
     await page.locator('.grade-badge').first().click();
     await expect(page.locator('.signal-panel')).toBeVisible({
       timeout: 3_000,
     });
-    await page.waitForTimeout(200);
+    await settle(page);
   }
 
   test('grade badge in session header', async ({ page }) => {

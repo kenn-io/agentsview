@@ -282,7 +282,7 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 // through today (UTC). It mirrors the server's defaultDateRange so the
 // seam and the analytics handlers default identically.
 func defaultUsageDateRange(from, to string) (string, string) {
-	now := time.Now().UTC()
+	now := timeutil.Now().UTC()
 	if to == "" {
 		to = now.Format("2006-01-02")
 	}
@@ -402,7 +402,7 @@ func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilte
 		if err != nil {
 			return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 		}
-		today := time.Now().In(loc).Format(time.DateOnly)
+		today := timeutil.Now().In(loc).Format(time.DateOnly)
 		normalized.From, normalized.To = today, today
 	case normalized.From == "":
 		normalized.From = normalized.To

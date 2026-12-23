@@ -3,9 +3,11 @@ package server
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type timezoneNoteStore struct {
@@ -37,4 +39,11 @@ func TestAnalyticsFilterNotesTimezoneOnlyForAcceptedRequests(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []string{"America/New_York"}, store.noted)
+}
+
+func TestDefaultDateRangeUsesFixedNow(t *testing.T) {
+	t.Setenv(timeutil.FixedNowEnv, "2026-10-20T12:00:00Z")
+	from, to := defaultDateRange("", "")
+	assert.Equal(t, "2026-09-20", from)
+	assert.Equal(t, "2026-10-20", to)
 }

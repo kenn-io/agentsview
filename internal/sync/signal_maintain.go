@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // incrementalSignalMaintainer folds one incremental write delta into a
@@ -362,7 +363,7 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 
 	var pendingSince *string
 	if outcomeResult.IsRecent {
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timeutil.Now().UTC().Format(time.RFC3339)
 		pendingSince = &now
 	}
 	var healthGrade *string

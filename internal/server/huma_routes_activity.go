@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 const (
@@ -85,7 +86,7 @@ func (s *Server) humaActivityReport(
 		return nil, serverError(err)
 	}
 	input.Machine = machine
-	selection, err := resolveActivitySelection(input, time.Now())
+	selection, err := resolveActivitySelection(input, timeutil.Now())
 	if err != nil {
 		return nil, err
 	}

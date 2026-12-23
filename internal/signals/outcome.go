@@ -3,6 +3,8 @@ package signals
 import (
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // RecencyWindow is the duration within which a session is
@@ -38,7 +40,7 @@ var giveUpPatterns = []string{
 // ClassifyOutcome classifies a session's outcome based on its
 // metadata. Pure computation, no DB access.
 func ClassifyOutcome(in OutcomeInput) OutcomeResult {
-	return ClassifyOutcomeAt(in, time.Now())
+	return ClassifyOutcomeAt(in, timeutil.Now())
 }
 
 // ClassifyOutcomeAt evaluates recency at an explicit observation time.

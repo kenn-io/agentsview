@@ -56,7 +56,7 @@ func (db *DB) GetSessionStats(
 	if err != nil {
 		return nil, &StatsInputError{Msg: "invalid timezone: " + f.Timezone}
 	}
-	from, to, days, err := windowBounds(f, time.Now())
+	from, to, days, err := windowBounds(f, timeutil.Now())
 	if err != nil {
 		return nil, &StatsInputError{Msg: err.Error()}
 	}
@@ -182,7 +182,7 @@ func newSessionStats(f StatsFilter, tz *time.Location, from, to time.Time, days 
 			ProjectsExcluded: nonNilSlice(f.ExcludeProjects),
 			Timezone:         tz.String(),
 		},
-		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		GeneratedAt: timeutil.Now().UTC().Format(time.RFC3339),
 	}
 }
 

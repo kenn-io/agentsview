@@ -340,3 +340,30 @@ func TestLocalLocation(t *testing.T) {
 	assert.Same(t, fallback, localLocation(
 		func() string { return "not/a-zone" }, fallback))
 }
+
+func TestNow(t *testing.T) {
+	t.Run("valid RFC3339 pins UTC timestamp", func(t *testing.T) {
+		t.Setenv(FixedNowEnv, "2026-10-20T12:00:00Z")
+		got := Now()
+		want := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("offset timestamp normalizes to UTC", func(t *testing.T) {
+		t.Setenv(FixedNowEnv, "2026-10-20T07:00:00.125-05:00")
+		got := Now()
+		want := time.Date(2026, 10, 20, 12, 0, 0, 125_000_000, time.UTC)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("empty or malformed value falls back to wall clock", func(t *testing.T) {
+		for _, value := range []string{"", "not-a-timestamp"} {
+			t.Setenv(FixedNowEnv, value)
+			before := time.Now().Add(-time.Second)
+			got := Now()
+			after := time.Now().Add(time.Second)
+			assert.False(t, got.Before(before), "Now() = %v before %v", got, before)
+			assert.False(t, got.After(after), "Now() = %v after %v", got, after)
+		}
+	})
+}

@@ -5,10 +5,31 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thlib/go-timezone-local/tzlocal"
 )
+
+// FixedNowEnv pins domain reference-time queries (default date windows,
+// signal recency, open session timing, and activity clamping) to an explicit
+// RFC3339 timestamp for deterministic captures and tests. Network deadlines,
+// cache TTLs, and retry timers continue to read time.Now() directly.
+const FixedNowEnv = "AGENTSVIEW_FIXED_NOW"
+
+// Now returns the reference time for domain queries and signal recency: the
+// parsed UTC timestamp from AGENTSVIEW_FIXED_NOW when set to a valid RFC3339
+// or RFC3339Nano timestamp, otherwise time.Now().
+func Now() time.Time {
+	raw := strings.TrimSpace(os.Getenv(FixedNowEnv))
+	if raw == "" {
+		return time.Now()
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t.UTC()
+	}
+	return time.Now()
+}
 
 // Ptr formats a time.Time to an RFC3339Nano string pointer
 // for DB storage. Returns nil for zero time.

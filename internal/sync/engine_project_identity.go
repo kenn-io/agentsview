@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type projectIdentityCacheEntry struct {
@@ -73,7 +74,7 @@ func (e *Engine) projectIdentityObservation(
 	cached := e.cachedProjectIdentity(machine, rootPath)
 	observedAt := cached.discoveredAt
 	if observedAt.IsZero() {
-		observedAt = time.Now().UTC()
+		observedAt = timeutil.Now().UTC()
 	}
 	obs := export.ProjectIdentityObservation{
 		SessionID:  s.ID,
