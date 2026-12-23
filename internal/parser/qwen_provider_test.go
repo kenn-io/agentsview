@@ -250,6 +250,8 @@ func TestQwenSubagentSources(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ body, model, parent string }{
 		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback", "qwen:parent01"},
+		{`{"parentAgentId":"a"}`, "", "qwen:parent01"},
+		{`{"parentAgentId":"bad/id"}`, "", "qwen:parent01"},
 		{`{"parentAgentId":"b","model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary", "qwen:parent01:subagent:agent-b"},
 	} {
 		writeSourceFile(t, meta, tc.body)
@@ -270,4 +272,14 @@ func TestQwenSubagentSources(t *testing.T) {
 		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
 		before = fp
 	}
+	worker := filepath.Join(root, "atlas", "subagents", "chats", "agent-worker.jsonl")
+	writeSourceFile(t, worker, usage)
+	refs, err = p.Discover(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, sourceDisplayPaths(refs), worker)
+	assert.Equal(t, "chats:subagent:agent-worker", qwenSessionIDFromPath(root, worker))
+	ref, found, err = outside.FindSource(t.Context(), FindSourceRequest{StoredFilePath: worker})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "atlas", ref.ProjectHint)
 }

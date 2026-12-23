@@ -46,7 +46,7 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 func qwenStoredPathRoot(storedPath string) (string, bool) {
 	path := filepath.Clean(storedPath)
 	chatsDir := filepath.Dir(path)
-	if filepath.Base(chatsDir) != "chats" && filepath.Base(filepath.Dir(chatsDir)) == "subagents" {
+	if isQwenChild(path) {
 		chatsDir = filepath.Dir(chatsDir)
 	}
 	root := filepath.Dir(filepath.Dir(chatsDir))
@@ -80,7 +80,7 @@ func qwenParseFile(
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
-		if parent := gjson.GetBytes(data, "parentAgentId").Str; parent != "" {
+		if parent := gjson.GetBytes(data, "parentAgentId").Str; IsValidSessionID(parent) && filepath.Base(path) != "agent-"+parent+".jsonl" {
 			sess.ParentSessionID += ":subagent:agent-" + parent
 		}
 		model := firstNonEmptyJSONLString(gjson.GetBytes(data, "model").Str, gjson.GetBytes(data, "persistedCliFlags.model").Str)
@@ -161,7 +161,7 @@ func isQwenAgentID(stem string) bool {
 
 func isQwenChild(path string) bool {
 	dir := filepath.Dir(path)
-	return filepath.Base(dir) != "chats" && filepath.Base(filepath.Dir(dir)) == "subagents" && isQwenAgentFile(filepath.Base(path))
+	return filepath.Base(filepath.Dir(dir)) == "subagents" && isQwenAgentFile(filepath.Base(path))
 }
 
 func qwenCompanions(path string) []string {

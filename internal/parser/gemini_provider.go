@@ -151,6 +151,9 @@ func (p *geminiProvider) Parse(
 	if rel, ok := relUnder(root, path); ok {
 		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) == 5 {
 			sess.ParentSessionID = "gemini:" + parts[3]
+			if sess.ID == sess.ParentSessionID {
+				return ParseOutcome{ResultSetComplete: true, SkipReason: SkipUnsupportedSource}, nil
+			}
 			sess.RelationshipType = RelSubagent
 		}
 	}
@@ -462,7 +465,7 @@ func (s geminiSourceSet) findSourceFile(root, sessionID string) string {
 			continue
 		}
 		for _, sf := range entries {
-			if sf.IsDir() && IsValidSessionID(sf.Name()) {
+			if sf.IsDir() && sf.Name() != sessionID && IsValidSessionID(sf.Name()) {
 				path := filepath.Join(chatsDir, sf.Name(), sessionID+".jsonl")
 				if IsRegularFile(path) && confirmGeminiSessionID(path, sessionID) {
 					return path
