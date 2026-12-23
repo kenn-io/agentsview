@@ -614,10 +614,7 @@ func (s geminiSourceSet) sourceRefForPathWithProjectMap(
 		return SourceRef{}, false
 	}
 	sepParts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(sepParts) != 4 ||
-		sepParts[0] != "tmp" ||
-		sepParts[2] != geminiChatsDir ||
-		!isGeminiSessionFilename(sepParts[3]) {
+	if len(sepParts) != 4 || !GeminiSessionEntry(sepParts, false) {
 		return SourceRef{}, false
 	}
 	if projectMap == nil {
@@ -726,4 +723,18 @@ func geminiProviderCapabilities() Capabilities {
 			FingerprintHashRequiredForFreshness: true,
 		},
 	}
+}
+
+// GeminiSessionEntry includes project metadata and paths to chat recordings.
+func GeminiSessionEntry(parts []string, dir bool) bool {
+	if len(parts) == 1 && !dir {
+		return IsGeminiProjectMetadataFile(parts[0])
+	}
+	if parts[0] != "tmp" || len(parts) > 4 || len(parts) >= 3 && parts[2] != geminiChatsDir {
+		return false
+	}
+	if len(parts) < 4 {
+		return dir
+	}
+	return !dir && isGeminiSessionFilename(parts[3])
 }

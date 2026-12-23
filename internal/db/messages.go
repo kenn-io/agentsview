@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -98,7 +97,7 @@ type ToolCall struct {
 	Category            string            `json:"category"`
 	ToolUseID           string            `json:"tool_use_id,omitempty"`
 	InputJSON           string            `json:"input_json,omitempty"`
-	FilePath            string            `json:"-"`
+	FilePath            string            `json:"file_path,omitempty"`
 	CallIndex           int               `json:"call_index"`
 	SkillName           string            `json:"skill_name,omitempty"`
 	ResultContentLength int               `json:"result_content_length,omitempty"`
@@ -2967,7 +2966,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
 				continue
 			}
-			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
 				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 			}
 		}
@@ -2975,7 +2974,39 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
 		return nil, err
 	}
+	for _, pin := range legacy {
+		if pin.sourceUUID == "" && pin.role == "assistant" {
+			pin.content = renderedPinContent(pin, incoming)
+		}
+	}
 	return pins, nil
+}
+
+// Use the new rendering only when the whole pinned group changed alike.
+// Restore still checks its size and occurrence rank against the inserted rows.
+func renderedPinContent(pin *savedPin, incoming []Message) string {
+	var content string
+	count := 0
+	for i := range incoming {
+		m := &incoming[i]
+		if m.IsSystem || m.Role != pin.role {
+			continue
+		}
+		if m.Content == pin.content {
+			return pin.content
+		}
+		if m.PriorContent != "" && (m.PriorContent == pin.content || parser.NormalizeUnicode(m.Content) == pin.content) {
+			if count > 0 && content != m.Content {
+				return pin.content
+			}
+			content = m.Content
+			count++
+		}
+	}
+	if count == pin.legacyIdentityCount {
+		return content
+	}
+	return pin.content
 }
 
 // LegacyVSCodeReplyAnchor identifies a request by its prompt and timestamp.

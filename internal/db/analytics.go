@@ -383,7 +383,23 @@ func (db *DB) getAnalyticsFilteredMessageStats(
 	if scope == nil {
 		return map[string]MessageStats{}, nil
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
+}
+
+func (db *DB) summaryMessageStats(
+	ctx context.Context,
+	sessionIDs []string,
+	f AnalyticsFilter,
+) (map[string]MessageStats, error) {
+	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	if err != nil {
+		return nil, err
+	}
+	output, err := db.analyticsUsageOutput(ctx, scope, f)
+	if err != nil {
+		return nil, err
+	}
+	return scope.StatsBySession(output), nil
 }
 
 func (f AnalyticsFilter) buildWhereWithDate(dateCol string, includeDate bool, sessionIDExpr string) (string, []any) {
@@ -1156,7 +1172,7 @@ func (db *DB) getAnalyticsSummaryGo(
 		for _, r := range all {
 			ids = append(ids, r.id)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		stats, err := db.summaryMessageStats(ctx, ids, f)
 		if err != nil {
 			return AnalyticsSummary{}, err
 		}
@@ -1766,7 +1782,11 @@ func (db *DB) GetAnalyticsHeatmap(
 		for _, row := range heatmapRows {
 			ids = append(ids, row.id)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		messageStats := db.getAnalyticsFilteredMessageStats
+		if metric == "output_tokens" {
+			messageStats = db.summaryMessageStats
+		}
+		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
 			return HeatmapResponse{}, err
 		}
@@ -4746,7 +4766,7 @@ func firstFrustrationPrompt(
 func firstShortPrompt(
 	messages []SignalMessage,
 ) (string, *int, bool) {
-	firstUserOrdinal, ok := firstSubstantiveUserOrdinal(messages)
+	_, firstUserOrdinal, ok := firstSubstantiveUserMessage(messages)
 	if !ok {
 		return "", nil, false
 	}
@@ -4767,15 +4787,16 @@ func firstShortPrompt(
 			continue
 		}
 		firstAfterAssistant := !userSinceLastAssistant
-		normalized := normalizeEvidenceText(m.Content)
-		if isControlEvidencePrompt(normalized) {
+		text := parser.PromptText(m.Content)
+		normalized := normalizeEvidenceText(text)
+		if normalized == "" || signals.IsControlPrompt(normalized) {
 			continue
 		}
 		userSinceLastAssistant = true
-		if len(normalized) >= 30 {
+		if len(normalized) >= 30 || signals.IsTicketLookup(text) {
 			continue
 		}
-		if m.Ordinal == firstUserOrdinal ||
+		if m.Ordinal == *firstUserOrdinal ||
 			(firstAfterAssistant &&
 				hasStaleEvidenceAssistantBefore(
 					m.Timestamp,
@@ -4787,21 +4808,6 @@ func firstShortPrompt(
 		}
 	}
 	return "", nil, false
-}
-
-func firstSubstantiveUserOrdinal(
-	messages []SignalMessage,
-) (int, bool) {
-	for _, m := range messages {
-		if !isUserEvidenceMessage(m) {
-			continue
-		}
-		if isControlEvidencePrompt(normalizeEvidenceText(m.Content)) {
-			continue
-		}
-		return m.Ordinal, true
-	}
-	return 0, false
 }
 
 func hasStaleEvidenceAssistantBefore(
@@ -4913,6 +4919,10 @@ func firstSubstantiveUserMessage(
 		if !isUserEvidenceMessage(m) {
 			continue
 		}
+		normalized := normalizeEvidenceText(parser.PromptText(m.Content))
+		if normalized == "" || signals.IsControlPrompt(normalized) {
+			continue
+		}
 		content, ordinal := messageEvidence(m)
 		return content, ordinal, true
 	}
@@ -4931,8 +4941,8 @@ func isSubstantiveEvidence(content string) bool {
 }
 
 func evidencePromptKey(content string) string {
-	key := normalizeEvidenceText(content)
-	if len(key) < 20 || isControlEvidencePrompt(key) {
+	key := normalizeEvidenceText(parser.PromptText(content))
+	if len(key) < 20 || signals.IsControlPrompt(key) {
 		return ""
 	}
 	return key
@@ -4965,18 +4975,6 @@ func evidenceJaccard(a, b []string) float64 {
 		return 0
 	}
 	return float64(intersections) / float64(union)
-}
-
-func isControlEvidencePrompt(normalized string) bool {
-	switch normalized {
-	case "yes", "y", "no", "n", "ok", "okay",
-		"continue", "go ahead", "proceed",
-		"do it", "done", "thanks", "thank you",
-		"please continue", "keep going":
-		return true
-	default:
-		return false
-	}
 }
 
 func messageEvidence(m SignalMessage) (string, *int) {
@@ -5708,8 +5706,9 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhere(dateCol)
 
+	scoped := strings.TrimSpace(f.Model) != ""
 	var timeIDs map[string]bool
-	if f.HasTimeFilter() {
+	if f.HasTimeFilter() && !scoped {
 		var err error
 		timeIDs, err = db.filteredSessionIDs(ctx, f)
 		if err != nil {
@@ -5721,7 +5720,9 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	needsGoSort := metric == "duration"
 	switch metric {
 	case "output_tokens":
-		where += " AND has_total_output_tokens = TRUE"
+		if !scoped {
+			where += " AND has_total_output_tokens = TRUE"
+		}
 		orderExpr = "total_output_tokens DESC, id ASC"
 	case "duration":
 		orderExpr = `(julianday(ended_at) -
@@ -5735,9 +5736,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	}
 
 	limitClause := " LIMIT 200"
-	if f.HasTimeFilter() || needsGoSort ||
-		(strings.TrimSpace(f.Model) != "" &&
-			(metric == "messages" || metric == "output_tokens")) {
+	if f.HasTimeFilter() || needsGoSort || scoped {
 		limitClause = ""
 	}
 
@@ -5748,7 +5747,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	// unbounded N+1 that could exhaust the capped reader pool and deadlock
 	// under concurrent requests.
 	activeDurationSelectExpr := "0.0"
-	if needsGoSort {
+	if needsGoSort && !scoped {
 		activeDurationSelectExpr = sqliteActiveDurationExpr("sessions.id")
 	}
 	query := `SELECT id, ` + dateCol + `, project,
@@ -5818,49 +5817,35 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			fmt.Errorf("iterating top sessions: %w", err)
 	}
 
-	if strings.TrimSpace(f.Model) != "" &&
-		(metric == "messages" || metric == "output_tokens") {
+	if scoped {
 		sessionIDs := make([]string, 0, len(sessions))
 		for _, session := range sessions {
 			sessionIDs = append(sessionIDs, session.ID)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, sessionIDs, f)
+		if needsGoSort {
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			if err != nil {
+				return TopSessionsResponse{}, err
+			}
+			sessions = timing.RankTopSessions(sessions, metric, nil)
+			sessionIDs = sessionIDs[:0]
+			for _, session := range sessions {
+				sessionIDs = append(sessionIDs, session.ID)
+			}
+		}
+		scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 		if err != nil {
 			return TopSessionsResponse{}, err
 		}
-		filtered := sessions[:0]
-		for i := range sessions {
-			stat := stats[sessions[i].ID]
-			sessions[i].MessageCount = stat.Messages
-			sessions[i].OutputTokens = stat.OutputTokens
-			if metric == "output_tokens" && !stat.HasOutputTokens {
-				continue
-			}
-			filtered = append(filtered, sessions[i])
+		output, err := db.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return TopSessionsResponse{}, err
 		}
-		sessions = filtered
-		sort.SliceStable(sessions, func(i, j int) bool {
-			if metric == "output_tokens" {
-				if sessions[i].OutputTokens != sessions[j].OutputTokens {
-					return sessions[i].OutputTokens >
-						sessions[j].OutputTokens
-				}
-			} else if sessions[i].MessageCount != sessions[j].MessageCount {
-				return sessions[i].MessageCount >
-					sessions[j].MessageCount
-			}
-			return sessions[i].ID < sessions[j].ID
-		})
+		sessions = scope.RankTopSessions(sessions, metric, output)
+	} else {
+		sessions = rankTopSessions(sessions, needsGoSort)
+		sessions = sessions[:min(10, len(sessions))]
 	}
-
-	if sessions == nil {
-		sessions = []TopSession{}
-	}
-	sessions = rankTopSessions(sessions, needsGoSort)
-	if len(sessions) > 10 {
-		sessions = sessions[:10]
-	}
-
 	return TopSessionsResponse{
 		Metric:   metric,
 		Sessions: sessions,

@@ -1770,7 +1770,7 @@ func buildOpenCodeMessage(
 		HasThinking:   hasThinking,
 		HasToolUse:    hasToolUse,
 		ContentLength: len(content),
-		ToolCalls:     toolCalls,
+		ToolCalls:     expandPatchCalls(toolCalls, "patchText"),
 	}
 }
 

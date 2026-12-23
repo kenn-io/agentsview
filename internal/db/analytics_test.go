@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type seedStats struct {
@@ -4848,6 +4850,48 @@ func TestBuildSignalExamplesUsesObservedOrdinal(t *testing.T) {
 			want: 3,
 		},
 		{
+			name:   "short prompts skip session commands",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "clear", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "clear", Ordinal: 0, Role: "user", Content: "/clear"},
+				{SessionID: "clear", Ordinal: 1, Role: "user", Content: "fix bug"},
+			},
+			want: 1,
+		},
+		{
+			name:   "short prompts skip command envelopes and their output",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "envelope", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "envelope", Ordinal: 0, Role: "user", Content: "<command-name>/model</command-name>\n<command-args></command-args>"},
+				{SessionID: "envelope", Ordinal: 1, Role: "user", Content: "<local-command-stdout>Set model to opus</local-command-stdout>"},
+				{SessionID: "envelope", Ordinal: 2, Role: "user", Content: "fix bug"},
+			},
+			want: 2,
+		},
+		{
+			name:   "short prompts skip ticket lookups",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "ticket", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "ticket", Ordinal: 0, Role: "user", Content: "check ENG-123", Timestamp: "2026-05-27T10:00:00Z"},
+				{SessionID: "ticket", Ordinal: 1, Role: "assistant", Content: "Read it.", Timestamp: "2026-05-27T10:01:00Z"},
+				{SessionID: "ticket", Ordinal: 2, Role: "user", Content: "fix docs", Timestamp: "2026-05-27T11:00:00Z"},
+			},
+			want: 2,
+		},
+		{
+			name:   "unstructured start skips session commands",
+			signal: "unstructured_start",
+			row:    SignalRow{ID: "start", UnstructuredStart: true},
+			msgs: []SignalMessage{
+				{SessionID: "start", Ordinal: 0, Role: "user", Content: "/clear"},
+				{SessionID: "start", Ordinal: 1, Role: "user", Content: "Fix the backend bug in the parser."},
+			},
+			want: 1,
+		},
+		{
 			name:   "repeated prompts point at repeat",
 			signal: "duplicate_prompt_count",
 			row: SignalRow{
@@ -5644,4 +5688,40 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 			assert.Less(t, strings.Index(plan, "sessions"), strings.Index(plan, "idx_tool_calls_session"), plan)
 		}
 	}
+}
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	ctx := t.Context()
+	store := testDB(t)
+	for id, chat := range testutil.ModelTimeChats() {
+		var msgs []Message
+		for i, m := range chat {
+			msg := Message{SessionID: id, Ordinal: i, Timestamp: m.Timestamp, Role: m.Role, Model: m.Model, Content: "q", ContentLength: 1}
+			msg.HasOutputTokens, msg.OutputTokens = m.Output > 0, m.Output
+			msgs = append(msgs, msg)
+		}
+		insertSession(t, store, id, "proj", func(s *Session) {
+			s.StartedAt = &msgs[0].Timestamp
+			s.EndedAt = &msgs[len(msgs)-1].Timestamp
+			s.MessageCount = len(msgs)
+			s.UserMessageCount = len(msgs) / 2
+		})
+		insertMessages(t, store, msgs...)
+	}
+	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	for i, want := range []float64{3, 1} {
+		row := top.Sessions[i]
+		assert.InDelta(t, want, row.ActiveDurationMin, 1e-9)
+		assert.Equal(t, 2, row.MessageCount)
+		assert.Equal(t, int(want), row.OutputTokens)
+	}
+	filter.Model = "alpha,beta"
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
+	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }

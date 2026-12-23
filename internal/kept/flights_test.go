@@ -96,6 +96,41 @@ func TestFlightsCancelsAbandonedBuild(t *testing.T) {
 	})
 }
 
+func TestFlightsStopWaitsForAbandonedBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		group := &Flights[int]{}
+		started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := group.Do(ctx, "cache", func(ctx context.Context) (int, error) {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				<-release
+				return 0, ctx.Err()
+			})
+			result <- err
+		}()
+		<-started
+		cancel()
+		require.ErrorIs(t, <-result, context.Canceled)
+		<-canceled
+		stopped := make(chan error, 1)
+		go func() { stopped <- group.Stop(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			require.FailNow(t, "Stop returned before the abandoned load finished")
+		default:
+		}
+		_, err := group.Do(t.Context(), "new", func(context.Context) (int, error) { return 0, nil })
+		require.ErrorIs(t, err, ErrStopped)
+		close(release)
+		require.NoError(t, <-stopped)
+	})
+}
+
 func TestFlightsStartsFreshAfterLastWaiterCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		group := &Flights[activity.CandidateArtifacts]{}

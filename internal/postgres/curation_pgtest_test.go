@@ -96,6 +96,18 @@ func TestStoreStarsAndPins(t *testing.T) {
 	for _, id := range ids {
 		assert.True(t, wantStars[id], "unexpected starred id %q in %v", id, ids)
 	}
+	// Hiding a trashed session must not clear its persisted star.
+	require.NoError(t, store.SoftDeleteSession(ctx, "cur-star-1"))
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cur-star-2"}, ids)
+	restored, err := store.RestoreSession(ctx, "cur-star-1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"cur-star-1", "cur-star-2"}, ids)
+
 	require.NoError(t, store.UnstarSession(t.Context(), "cur-star-1"), "UnstarSession")
 	ids, err = store.ListStarredSessionIDs(ctx)
 	require.NoError(t, err, "ListStarredSessionIDs after unstar")

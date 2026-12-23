@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ type chatGPTNode struct {
 type chatGPTMessage struct {
 	ID         string         `json:"id"`
 	CreateTime *float64       `json:"create_time"`
+	Recipient  string         `json:"recipient"`
 	Author     chatGPTAuthor  `json:"author"`
 	Content    chatGPTContent `json:"content"`
 	Status     string         `json:"status"`
@@ -230,7 +232,49 @@ func convertChatGPTConversation(
 		UserMessageCount: userCount,
 	}
 
-	return ParseResult{Session: sess, Messages: msgs, ChatGPTOmittedReplies: omitted}, true
+	return withUnvoicedChatGPTRows(ParseResult{Session: sess, Messages: msgs, ChatGPTOmittedReplies: omitted}, nodes, assets), true
+}
+
+// withUnvoicedChatGPTRows adds the rows imports saved before voice
+// transcripts were read, so a re-import can recognize them.
+func withUnvoicedChatGPTRows(result ParseResult, nodes []chatGPTNode, assets AssetResolver) ParseResult {
+	unvoiced := unvoicedChatGPTNodes(nodes)
+	if unvoiced == nil {
+		return result
+	}
+	msgs, _ := buildChatGPTMessages(unvoiced, assets)
+	msgs, omitted := dropEmptyChatGPTReplies(msgs)
+	result.ChatGPTUnvoiced = &ParseResult{Session: result.Session, Messages: msgs, ChatGPTOmittedReplies: omitted}
+	return result
+}
+
+// unvoicedChatGPTNodes returns nodes with their voice transcripts removed,
+// or nil when there are none.
+func unvoicedChatGPTNodes(nodes []chatGPTNode) []chatGPTNode {
+	var out []chatGPTNode
+	for i, node := range nodes {
+		if node.Message == nil {
+			continue
+		}
+		parts := slices.DeleteFunc(slices.Clone(node.Message.Content.Parts), isChatGPTTranscript)
+		if len(parts) == len(node.Message.Content.Parts) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(nodes)
+		}
+		msg := *node.Message
+		msg.Content.Parts = parts
+		out[i].Message = &msg
+	}
+	return out
+}
+
+func isChatGPTTranscript(part jsontext.Value) bool {
+	var obj struct {
+		ContentType string `json:"content_type"`
+	}
+	return json.Unmarshal(part, &obj) == nil && obj.ContentType == "audio_transcription"
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
@@ -297,6 +341,7 @@ func buildChatGPTMessages(
 				Ordinal:       ordinal,
 				Role:          RoleUser,
 				Content:       content,
+				PriorContent:  prior,
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
 				SourceUUID:    msg.ID,
@@ -322,6 +367,9 @@ func buildChatGPTMessages(
 			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
+			if msg.Content.ContentType == "code" && (msg.Recipient == "python" || msg.Recipient == "python_user_visible") {
+				attachToolToAssistant(&msgs, lastAsstID, msg, content)
+			}
 			ordinal++
 
 		case "system":
@@ -385,9 +433,14 @@ func attachToolToAssistant(
 
 	switch ct {
 	case "code":
+		var input []byte
+		if msg.Content.Text != "" {
+			input, _ = json.Marshal(map[string]string{"command": msg.Content.Text})
+		}
 		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
-			ToolName: "code_interpreter",
-			Category: NormalizeToolCategory("code_interpreter"),
+			ToolName:  "code_interpreter",
+			InputJSON: string(input),
+			Category:  NormalizeToolCategory("code_interpreter"),
 		})
 
 	case "execution_output":
@@ -446,7 +499,7 @@ func assembleContent(
 		var parts []string
 		for _, t := range c.Thoughts {
 			if t.Content != "" {
-				parts = append(parts, normalizeUnicode(t.Content))
+				parts = append(parts, NormalizeUnicode(t.Content))
 			}
 		}
 		if len(parts) == 0 {
@@ -455,9 +508,9 @@ func assembleContent(
 		return "[Thinking]\n" + strings.Join(parts, "\n") + "\n[/Thinking]", ""
 
 	case "tether_quote":
-		line := "> " + normalizeUnicode(c.Text)
+		line := "> " + NormalizeUnicode(c.Text)
 		if c.Title != "" || c.URL != "" {
-			line += "\n> -- [" + normalizeUnicode(c.Title) + "](" + c.URL + ")"
+			line += "\n> -- [" + NormalizeUnicode(c.Title) + "](" + c.URL + ")"
 		}
 		return line, ""
 
@@ -465,7 +518,7 @@ func assembleContent(
 		return "", ""
 
 	case "system_error":
-		return normalizeUnicode(c.Text), ""
+		return NormalizeUnicode(c.Text), ""
 
 	default:
 		return assembleFallbackParts(c.Parts), ""
@@ -487,22 +540,27 @@ func assembleTextParts(
 		if len(run) == 0 {
 			return
 		}
-		if text := cleanChatGPTMarkup(strings.Join(run, "\n"), refs); text != "" {
-			out = append(out, normalizeUnicode(text))
+		text := strings.Join(run, "\n")
+		if markup {
+			text = cleanChatGPTMarkup(text, refs)
+		}
+		if text != "" {
+			out = append(out, text)
 		}
 		run = run[:0]
 	}
 
+	addText := func(s string) {
+		if s == "" {
+			return
+		}
+		before = append(before, NormalizeUnicode(s))
+		run = append(run, s)
+	}
 	for _, raw := range parts {
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
-			if s == "" {
-				continue
-			}
-			before = append(before, normalizeUnicode(s))
-			if markup {
-				run = append(run, s)
-			}
+			addText(s)
 			continue
 		}
 
@@ -510,26 +568,30 @@ func assembleTextParts(
 		var obj struct {
 			ContentType  string `json:"content_type"`
 			AssetPointer string `json:"asset_pointer"`
+			Text         string `json:"text"`
 		}
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			continue
 		}
 
-		if obj.ContentType == "image_asset_pointer" {
+		switch obj.ContentType {
+		case "audio_transcription":
+			addText(obj.Text)
+		case "image_asset_pointer":
 			flush()
 			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
 			before = append(before, image)
-			if markup {
-				out = append(out, image)
-			}
+			out = append(out, image)
 		}
 	}
 	prior = strings.Join(before, "\n")
-	if !markup {
-		return prior, ""
-	}
 	flush()
 	content = strings.Join(out, "\n")
+	if markup || userMessage {
+		content = normalizeChatGPTProse(content)
+	} else {
+		content = NormalizeUnicode(content)
+	}
 	if prior == content {
 		prior = ""
 	}
@@ -577,8 +639,6 @@ func resolveImageAsset(
 	return "![image](" + ref + ")"
 }
 
-// normalizeUnicode replaces decorative Unicode characters with
-// their plain ASCII equivalents.
 var unicodeReplacer = strings.NewReplacer(
 	"\u275D", `"`, // HEAVY DOUBLE TURNED COMMA QUOTATION MARK ORNAMENT
 	"\u275E", `"`, // HEAVY DOUBLE COMMA QUOTATION MARK ORNAMENT
@@ -593,7 +653,9 @@ var unicodeReplacer = strings.NewReplacer(
 	"\u2026", "...", // HORIZONTAL ELLIPSIS
 )
 
-func normalizeUnicode(s string) string {
+// NormalizeUnicode replaces decorative Unicode characters with
+// their plain ASCII equivalents.
+func NormalizeUnicode(s string) string {
 	return unicodeReplacer.Replace(s)
 }
 

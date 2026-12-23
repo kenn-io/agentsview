@@ -15,6 +15,9 @@ func TestEditDiffFileHistory(t *testing.T) {
 	data, err := json.Marshal(map[string]string{"patch": patch})
 	require.NoError(t, err)
 	assert.Equal(t, "*** Update File: a\n+only a", EditDiff("Edit", string(data), "a", secrets.Redact, 200))
+	data, err = json.Marshal(map[string]string{"input": patch})
+	require.NoError(t, err)
+	assert.Equal(t, "*** Update File: b\n+only b", EditDiff("apply_patch", string(data), "b", secrets.Redact, 200))
 	secret := "AKIA7QHWN2DKR4FYPLJM"
 	input, err := json.Marshal(map[string]string{"old_string": secret, "new_string": "new"})
 	require.NoError(t, err)
