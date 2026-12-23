@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -1441,4 +1442,68 @@ func TestSyncChatGPTRetriesRecentDetailAheadOfList(t *testing.T) {
 	_, fresh, err := d.GetProviderStatHash(t.Context(), parser.AgentChatGPT, "chatgpt:"+chatGPTSyncID)
 	require.NoError(t, err)
 	assert.False(t, fresh)
+}
+
+func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
+	for _, role := range []string{"assistant", "tool"} {
+		for _, source := range []string{"export", "browser"} {
+			t.Run(role+"/"+source, func(t *testing.T) {
+				d := testDB(t)
+				ctx := t.Context()
+				dir := t.TempDir()
+				body := strings.ReplaceAll(chatGPTToolRunConv("42", false), "cg-tool", chatGPTSyncID)
+				if role == "assistant" {
+					body = strings.Replace(body, `"author":{"role":"tool"},"content":{"content_type":"code"`, `"author":{"role":"assistant"},"recipient":"python","content":{"content_type":"code"`, 1)
+				}
+				id := "chatgpt:" + chatGPTSyncID
+				details := 0
+				load := func() {
+					t.Helper()
+					if source == "browser" {
+						_, err := syncChatGPT(ctx, d, chatGPTSyncFetch(t, "1706745710", strings.Trim(body, "[]"), &details), BrowserSyncOptions{}, nil)
+						require.NoError(t, err)
+					} else {
+						require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(body), 0o600))
+						stats, err := ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
+						require.NoError(t, err)
+						require.Zero(t, stats.Errors)
+					}
+				}
+				read := func() db.Message {
+					t.Helper()
+					rows, err := d.GetAllMessages(ctx, id)
+					require.NoError(t, err)
+					require.NotEmpty(t, rows)
+					row := rows[len(rows)-1]
+					require.Len(t, row.ToolCalls, 1)
+					assert.JSONEq(t, `{"command":"print(42)"}`, row.ToolCalls[0].InputJSON)
+					assert.Contains(t, row.ToolCalls[0].ResultContent, "42")
+					return row
+				}
+				load()
+				before := read()
+				// Recreate the earlier parser's rows and browser freshness marker.
+				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+					query := "UPDATE tool_calls SET input_json = NULL WHERE session_id = ?"
+					if role == "assistant" {
+						query = "DELETE FROM tool_calls WHERE session_id = ?"
+					}
+					_, err := tx.ExecContext(ctx, query, id)
+					return err
+				}))
+				if source == "browser" {
+					session, err := d.GetSessionFull(ctx, id)
+					require.NoError(t, err)
+					require.NoError(t, d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745709000", session)))
+				}
+				load()
+				assert.Equal(t, before.ID, read().ID)
+				for source, pattern := range map[string]string{"tool_input": "print(42)", "tool_result": "42"} {
+					hits, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: pattern, Mode: "substring", Sources: []string{source}, Limit: 10, IncludeOneShot: true})
+					require.NoError(t, err)
+					assert.Len(t, hits.Matches, 1)
+				}
+			})
+		}
+	}
 }

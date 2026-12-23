@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -2000,6 +2001,10 @@ func (s *Server) humaResumeSession(
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
 	}
+	if s.transcriptGone(ctx, session, host) {
+		return nil, apiErrorWithCode(http.StatusConflict,
+			"transcript_missing", "original transcript is gone")
+	}
 	model := ""
 	if resumeAgentNeedsModel(session.Agent) {
 		counts, err := s.db.GetResumeModelCounts(ctx, session.ID)
@@ -2134,6 +2139,26 @@ func (s *Server) humaResumeSession(
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+// transcriptGone reports whether Claude Code's transcript for a local session
+// has been deleted. A transcript that can't be read doesn't count, and neither
+// does a source that lives elsewhere: remote sessions and mirrored or hosted
+// archives.
+func (s *Server) transcriptGone(
+	ctx context.Context, session *db.Session, host string,
+) bool {
+	local, ok := s.db.(*db.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
+		session.Agent != "claude" ||
+		session.FilePath == nil || *session.FilePath == "" {
+		return false
+	}
+	if s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) != "" {
+		return false
+	}
+	_, err := os.Stat(*session.FilePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
