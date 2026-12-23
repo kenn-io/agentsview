@@ -6342,6 +6342,8 @@ components:
     ImporterImportRefusal:
       additionalProperties: false
       properties:
+        detail:
+          type: string
         reason:
           enum:
             - diverged

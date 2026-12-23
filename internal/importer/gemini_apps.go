@@ -11,23 +11,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-// ImportGeminiApps reads a Google Takeout Gemini Apps HTML export and upserts
-// each Prompted activity through the shared import persistence path.
-func ImportGeminiApps(
-	ctx context.Context,
-	store db.Store,
-	root string,
-	cb *ImportCallbacks,
-	machine ...string,
-) (ImportStats, error) {
-	return importGeminiApps(ctx, store, root, timeutil.LocalLocation(), cb, machine...)
-}
-
-// importGeminiApps is ImportGeminiApps reading timestamp zone abbreviations
-// against zone.
+// importGeminiApps reads Google Takeout timestamps in zone.
 func importGeminiApps(ctx context.Context, store db.Store, root string, zone *time.Location, cb *ImportCallbacks, machine ...string) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {

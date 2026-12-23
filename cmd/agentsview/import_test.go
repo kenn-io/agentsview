@@ -76,7 +76,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	short := ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 1)}
 	output := captureStderr(t, func() { err = importSessions(t.Context(), short) })
 	require.ErrorContains(t, err, "import completed with 1 errors")
-	assert.Contains(t, output, "import: skipping claude-ai:replace-001: shorter_export")
+	assert.Contains(t, output, "import: skipping claude-ai:replace-001: export has 1 messages, archive has 2")
 }
 
 func TestAbsoluteImportPathSymlinkedWorkingDirectory(t *testing.T) {
@@ -126,15 +126,15 @@ func TestImportViaDaemonSendsTimeZone(t *testing.T) {
 }
 
 func TestImportViaDaemonFailureListsRefusals(t *testing.T) {
-	stats, err := json.Marshal(importer.ImportStats{Errors: 1, Refusals: []importer.ImportRefusal{{SessionID: "claude-ai:one", Reason: "shorter_export"}}})
-	require.NoError(t, err)
+	const stats = `{"errors":1,"refusals":[{"session_id":"claude-ai:one","reason":"shorter_export","detail":"export has 2 messages, archive has 4"}]}`
+	var err error
 	var body map[string]any
-	url := importEventServer(t, &body, "event: progress\ndata: "+string(stats)+"\n\nevent: error\ndata: {\"error\":\"index failed\"}\n\n")
+	url := importEventServer(t, &body, "event: progress\ndata: "+stats+"\n\nevent: error\ndata: {\"error\":\"index failed\"}\n\n")
 	var got importer.ImportStats
 	output := captureStderr(t, func() {
 		got, err = importViaDaemon(t.Context(), url, "", ImportConfig{Type: "claude-ai", Path: t.TempDir()}, func(importer.ImportStats) {})
 	})
 	require.ErrorContains(t, err, "index failed")
 	assert.Equal(t, 1, got.Errors)
-	assert.Contains(t, output, "import: skipping claude-ai:one: shorter_export")
+	assert.Contains(t, output, "import: skipping claude-ai:one: export has 2 messages, archive has 4")
 }

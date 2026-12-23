@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -136,7 +137,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 		stats = result
 	}
 	for _, r := range stats.Refusals {
-		fmt.Fprintf(os.Stderr, "\rimport: skipping %s: %s\n", r.SessionID, r.Reason)
+		fmt.Fprintf(os.Stderr, "\rimport: skipping %s: %s\n", r.SessionID, cmp.Or(r.Detail, string(r.Reason)))
 	}
 	return stats, err
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,8 +32,8 @@ func TestImportGeminiApps(t *testing.T) {
 	))
 
 	d := testDB(t)
-	stats, err := ImportGeminiApps(
-		t.Context(), d, root, nil, "test-machine",
+	stats, err := importGeminiApps(
+		t.Context(), d, root, time.UTC, nil, "test-machine",
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stats.Imported)
@@ -67,7 +68,7 @@ func TestImportGeminiAppsIgnoresOtherProductsThroughPublicPath(t *testing.T) {
 	))
 
 	d := testDB(t)
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
 	assert.Zero(t, stats.Skipped)
@@ -105,7 +106,7 @@ func TestImportGeminiAppsReimportUpdatesResponseWithStableID(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
 
 	d := testDB(t)
-	first, err := ImportGeminiApps(t.Context(), d, root, nil)
+	first, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, first.Imported)
 	initialPage, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
@@ -115,7 +116,7 @@ func TestImportGeminiAppsReimportUpdatesResponseWithStableID(t *testing.T) {
 
 	updated := strings.ReplaceAll(initial, "first answer", "updated answer")
 	require.NoError(t, os.WriteFile(path, []byte(updated), 0o644))
-	second, err := ImportGeminiApps(t.Context(), d, root, nil)
+	second, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 0, second.Imported)
 	assert.Equal(t, 1, second.Updated)
@@ -169,13 +170,13 @@ func TestImportGeminiAppsReimportAfterPrependKeepsExistingSessions(t *testing.T)
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, second)), 0o644))
 
 	d := testDB(t)
-	initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+	initial, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, initial.Imported)
 	initialIDs := geminiAppsSessionIDs(t, d)
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(prepended, first, second)), 0o644))
-	secondImport, err := ImportGeminiApps(t.Context(), d, root, nil)
+	secondImport, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, secondImport.Imported)
 	assert.Zero(t, secondImport.Updated)
@@ -302,13 +303,13 @@ func TestImportGeminiAppsReimportAfterReorderKeepsExistingSessions(t *testing.T)
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, second)), 0o644))
 
 	d := testDB(t)
-	initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+	initial, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, initial.Imported)
 	initialIDs := geminiAppsSessionIDs(t, d)
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(second, first)), 0o644))
-	reordered, err := ImportGeminiApps(t.Context(), d, root, nil)
+	reordered, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Zero(t, reordered.Imported)
 	assert.Zero(t, reordered.Updated)
@@ -350,7 +351,7 @@ func TestImportGeminiAppsUnknownZoneDoesNotWriteSession(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(html), 0o644))
 
 	d := testDB(t)
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.Error(t, err)
 	assert.Zero(t, stats.Errors)
 	page, listErr := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
@@ -370,7 +371,7 @@ func TestImportGeminiAppsWholeHourZonePersistsCorrectTimestamp(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(valid)), 0o644))
 
 	d := testDB(t)
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
 
@@ -389,7 +390,7 @@ func TestImportGeminiAppsWholeHourZonePersistsCorrectTimestamp(t *testing.T) {
 	assert.Equal(t, *stored.StartedAt, messages[0].Timestamp)
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(malformed)), 0o644))
-	stats, err = ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err = importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.Error(t, err)
 	assert.Zero(t, stats.Imported)
 	assert.Zero(t, stats.Updated)
@@ -424,7 +425,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		d := testDB(t)
 		require.True(t, d.HasFTS(t.Context()))
 		indexing := 0
-		first, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{
+		first, err := importGeminiApps(t.Context(), d, root, time.UTC, &ImportCallbacks{
 			OnIndexing: func() { indexing++ },
 		})
 		require.NoError(t, err)
@@ -441,7 +442,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		revision := *stored.TranscriptRevision
 
 		indexing = 0
-		unchanged, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{
+		unchanged, err := importGeminiApps(t.Context(), d, root, time.UTC, &ImportCallbacks{
 			OnIndexing: func() { indexing++ },
 		})
 		require.NoError(t, err)
@@ -454,7 +455,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 
 		require.NoError(t, os.WriteFile(path, []byte(sanitizedGeminiAppsImportHTML), 0o644))
 		indexing = 0
-		superset, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{
+		superset, err := importGeminiApps(t.Context(), d, root, time.UTC, &ImportCallbacks{
 			OnIndexing: func() { indexing++ },
 		})
 		require.NoError(t, err)
@@ -473,7 +474,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		fixture := geminiAppsSinglePromptHTML()
 		require.NoError(t, os.WriteFile(path, []byte(fixture), 0o644))
 		d := testDB(t)
-		_, err := ImportGeminiApps(t.Context(), d, root, nil)
+		_, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 		require.NoError(t, err)
 		page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 		require.NoError(t, err)
@@ -483,7 +484,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		assert.True(t, d.IsSessionExcluded(t.Context(), id))
 
 		indexing := 0
-		stats, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{
+		stats, err := importGeminiApps(t.Context(), d, root, time.UTC, &ImportCallbacks{
 			OnIndexing: func() { indexing++ },
 		})
 		require.NoError(t, err)
@@ -555,7 +556,7 @@ func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsSinglePromptHTML()), 0o644))
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := ImportGeminiApps(ctx, d, root, nil)
+	_, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	before, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
 	require.NoError(t, err)
@@ -573,7 +574,7 @@ func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
 	failMessageWrites(t, d)
 	input := strings.ReplaceAll(sanitizedGeminiAppsImportHTML, "first answer", "updated answer")
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o644))
-	stats, err := ImportGeminiApps(ctx, d, root, nil)
+	stats, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stats.Errors)
 	assert.Len(t, stats.Refusals, 2)
@@ -598,17 +599,17 @@ func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644))
 	d := testDB(t)
-	_, err := ImportGeminiApps(t.Context(), d, root, nil)
+	_, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
 	id := page.Sessions[0].ID
 	require.NoError(t, d.SoftDeleteSession(t.Context(), id))
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Errors)
-	assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
+	assertImportRefusal(t, stats, id, RefusalTrashed)
 }
 
 func TestImportGeminiAppsTakeoutFixture(t *testing.T) {
@@ -620,7 +621,7 @@ func TestImportGeminiAppsTakeoutFixture(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(activityDir, "MyActivity.html"), fixture, 0o644))
 
 	d := testDB(t)
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, stats.Imported)
 	assert.Equal(t, 1, stats.Skipped)
@@ -660,7 +661,7 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 		return []byte(`<!doctype html><html><head><title>My Activity History</title></head><body>` + s + `</body></html>`)
 	}
 	require.NoError(t, os.WriteFile(path, wrap(cells.String()), 0o644))
-	stats, err := ImportGeminiApps(ctx, d, root, nil)
+	stats, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 5, stats.Imported)
 	check := func() {
@@ -677,7 +678,7 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 	check()
 	updatedCells := strings.ReplaceAll(cells.String(), `</div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`, `<p>Detailed response.</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`)
 	require.NoError(t, os.WriteFile(path, wrap(updatedCells), 0o644))
-	stats, err = ImportGeminiApps(ctx, d, root, nil)
+	stats, err = importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 5, stats.Updated)
 	sessions, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})

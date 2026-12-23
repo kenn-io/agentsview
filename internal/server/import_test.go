@@ -635,12 +635,12 @@ func postChatGPTExport(t *testing.T, srv *Server, conversations string) map[stri
 
 func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		data   string
-		reason string
+		name           string
+		data           string
+		reason, detail string
 	}{
-		{name: "diverged", data: strings.Replace(chatGPTRefusalConvWithAppend, `"Hello"`, `"Changed archived message"`, 1), reason: "diverged"},
-		{name: "shorter_export", data: chatGPTRefusalConv, reason: "shorter_export"},
+		{name: "diverged", data: strings.Replace(chatGPTRefusalConvWithAppend, `"Hello"`, `"Changed archived message"`, 1), reason: "diverged", detail: "export history diverges from the archived messages"},
+		{name: "shorter_export", data: chatGPTRefusalConv, reason: "shorter_export", detail: "export has 1 messages, archive has 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -650,7 +650,7 @@ func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 			wire := postChatGPTExport(t, srv, tc.data)
 			assert.InDelta(t, float64(1), wire["errors"], 0)
 			assert.Equal(t, []any{
-				map[string]any{"session_id": "chatgpt:cg-1", "reason": tc.reason},
+				map[string]any{"session_id": "chatgpt:cg-1", "reason": tc.reason, "detail": tc.detail},
 			}, wire["refusals"])
 		})
 	}
@@ -713,7 +713,7 @@ func TestHandleImportClaudeAIStreamsRefusalsOnlyWhenDone(t *testing.T) {
 	require.NotNil(t, done, "body: %s", rec.Body.String())
 	assert.Equal(t, 1, done.Errors)
 	assert.Equal(t, []importer.ImportRefusal{
-		{SessionID: "claude-ai:refusal-sse-001", Reason: importer.RefusalShorterExport},
+		{SessionID: "claude-ai:refusal-sse-001", Reason: importer.RefusalShorterExport, Detail: "export has 1 messages, archive has 2"},
 	}, done.Refusals)
 }
 
@@ -994,7 +994,7 @@ func TestImportPathTimeZone(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	f := newSyncRouteFixture(t)
 	path := filepath.Join(t.TempDir(), "activity.html")
-	dbtest.WriteTestFile(t, path, []byte(`<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM CST<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`))
+	dbtest.WriteTestFile(t, path, []byte(dbtest.GeminiAppsHTML("CST")))
 	for _, tc := range []struct {
 		zone   string
 		status int
