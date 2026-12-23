@@ -73,6 +73,21 @@ func TestFileHistory(t *testing.T) {
 	require.Len(t, writes.Calls, 1)
 	assert.Equal(t, "old", writes.Calls[0].SessionID)
 	assert.False(t, writes.HasMore)
+	p.Offset = 0
+	p.WritesOnly = false
+	p.Since = time.Date(2024, 1, 1, 10, 0, 5, 0, time.UTC)
+	seedEdit(t, d, "project", "recent-end", 1, 0, "/w/cfg.toml", "")
+	seedEdit(t, d, "project", "early-end", 1, 0, "/w/cfg.toml", "")
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET started_at='2023-12-01T00:00:00Z',
+		ended_at=CASE id WHEN 'recent-end' THEN '2024-01-02T00:00:00Z' ELSE '2024-01-01T00:00:00Z' END
+		WHERE id IN ('recent-end','early-end')`)
+	require.NoError(t, err)
+	filtered, err := d.FileHistory(t.Context(), p)
+	require.NoError(t, err)
+	assert.Equal(t, 4, filtered.Total)
+	require.NotEmpty(t, filtered.Calls)
+	assert.Equal(t, "recent-end", filtered.Calls[0].SessionID)
+	assert.Empty(t, filtered.Calls[0].Timestamp)
 }
 
 func TestFileHistoryNetworkPaths(t *testing.T) {
