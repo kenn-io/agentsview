@@ -6,7 +6,8 @@ import (
 )
 
 // CaseInsensitiveSpan returns the byte range of the first match under
-// Unicode uppercasing followed by lowercasing. Both offsets index the original string because
+// Unicode lowercasing with both forms of lowercase sigma treated alike.
+// Both offsets index the original string because
 // lowercasing can change the byte length of the prefix or the match.
 func CaseInsensitiveSpan(s, sub string) (int, int, bool) {
 	if sub == "" {
@@ -20,8 +21,8 @@ func CaseInsensitiveSpan(s, sub string) (int, int, bool) {
 	return 0, 0, false
 }
 
-// foldPrefixEnd reports whether s[i:] begins with sub under simple Unicode
-// case folding and, when it does, the offset in s just past the match.
+// foldPrefixEnd reports whether s[i:] begins with sub under the same rules
+// as SQLite substring search and returns the byte offset past the match.
 // The two strings are compared rune by rune so a case mapping that changes
 // UTF-8 byte length cannot desynchronize the cursors, which is also what
 // leaves the returned end on a rune boundary of s.
@@ -31,10 +32,17 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 			return 0, false
 		}
 		got, size := utf8.DecodeRuneInString(s[i:])
-		if got != want && unicode.ToLower(unicode.ToUpper(got)) != unicode.ToLower(unicode.ToUpper(want)) {
+		if got != want && lowerSearchRune(got) != lowerSearchRune(want) {
 			return 0, false
 		}
 		i += size
 	}
 	return i, true
+}
+
+func lowerSearchRune(r rune) rune {
+	if r == 'ς' {
+		return 'σ'
+	}
+	return unicode.ToLower(r)
 }

@@ -131,7 +131,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		return strings.Contains(strings.ToLower(strings.ToUpper(text)), strings.ToLower(strings.ToUpper(term)))
+		text = strings.ReplaceAll(strings.ToLower(text), "ς", "σ")
+		term = strings.ReplaceAll(strings.ToLower(term), "ς", "σ")
+		return strings.Contains(text, term)
 	}, true); err != nil {
 		return err
 	}

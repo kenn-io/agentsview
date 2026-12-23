@@ -1240,7 +1240,7 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Truncated bool   `json:"truncated,omitzero" jsonschema:"True when content was shortened to 500 characters."`
+	Truncated bool   `json:"truncated,omitzero"`
 	Ordinal   int    `json:"ordinal"`
 	Role      string `json:"role"`
 	Content   string `json:"content"`

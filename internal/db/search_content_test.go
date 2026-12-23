@@ -1815,19 +1815,22 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 
 func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 	d := testDB(t)
-	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ"}})
-	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος"} {
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ ΛΌΓΟΣ IŞIK"}})
+	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος", "λόγος"} {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
 		require.NoError(t, err)
 		assert.Len(t, page.Matches, 1, pattern)
 	}
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "ışık", SessionID: "demo"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
 }
 
-func TestTermsContainsPredicateSQLite(t *testing.T) {
+func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	d := testDB(t)
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	positive := termsContainsPredicate(b, "input", "CAFÉ")
-	negative := termsContainsPredicate(b, "result", "CAFÉ")
+	positive := substringContainsPredicate(b, "input", "CAFÉ")
+	negative := substringContainsPredicate(b, "result", "CAFÉ")
 	var found, absent bool
 	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
 	require.NoError(t, err)
@@ -1835,8 +1838,13 @@ func TestTermsContainsPredicateSQLite(t *testing.T) {
 	assert.True(t, absent)
 
 	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
-	predicate := termsContainsPredicate(b, "body", "数据istanbul")
+	predicate := substringContainsPredicate(b, "body", "数据istanbul")
 	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.False(t, found)
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate = termsContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.True(t, found)
 }

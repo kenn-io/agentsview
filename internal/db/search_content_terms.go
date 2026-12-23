@@ -70,8 +70,16 @@ func isASCIITerm(term string) bool {
 	return strings.IndexFunc(term, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }
 
-// termsContainsPredicate uses LIKE unless SQLite would miss a case variant.
+// termsContainsPredicate keeps SQLite's native LIKE path for ASCII terms.
 func termsContainsPredicate(b *QueryBuilder, col, term string) string {
+	if b.dialect.name == "sqlite" && !isASCIITerm(term) {
+		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
+	}
+	return b.ContainsPredicate(col, term)
+}
+
+// substringContainsPredicate keeps LIKE for terms without cased non-ASCII letters.
+func substringContainsPredicate(b *QueryBuilder, col, term string) string {
 	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
 		// Dotted I lowercases to i but has no SimpleFold partner.
 		return r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r)

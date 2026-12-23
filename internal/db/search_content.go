@@ -644,7 +644,7 @@ func substringUnion(
 
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	contains := func(column string) string {
-		return termsContainsPredicate(b, column, f.Pattern)
+		return substringContainsPredicate(b, column, f.Pattern)
 	}
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
@@ -758,7 +758,7 @@ func substringUnion(
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
 		// Both branches use the same predicate, once per call and once per event.
 		image := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		imagePredicate := termsContainsPredicate(image, "c.text", f.Pattern)
+		imagePredicate := substringContainsPredicate(image, "c.text", f.Pattern)
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
 		b.args = append(b.args, image.args...)
 		b.args = append(b.args, scopeArgs...)

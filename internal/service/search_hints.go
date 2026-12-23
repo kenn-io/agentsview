@@ -126,8 +126,10 @@ func (p hintProbe) decide(rows map[string]db.Session, id string, tree, exemptChi
 
 // Automated sessions use their own inclusion flag regardless of message count.
 func hiddenOneShot(s db.Session, exemptChildren bool) bool {
-	return !s.IsAutomated && s.UserMessageCount <= 1 &&
-		!(exemptChildren && db.IsSidebarChildRelationship(s.RelationshipType) && len(hintParentIDs(s)) > 0)
+	if s.IsAutomated || s.UserMessageCount > 1 {
+		return false
+	}
+	return !exemptChildren || !db.IsSidebarChildRelationship(s.RelationshipType) || len(hintParentIDs(s)) == 0
 }
 
 // hintParentIDs returns every parent a session lists. Hosted reads fill

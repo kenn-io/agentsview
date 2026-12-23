@@ -2059,7 +2059,7 @@ func (db *DB) searchContentWords(
 				return nil, err
 			}
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			filter.where += " AND NOT (" + termsContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
 			filter.args = append(filter.args, b.args...)
 		}
 		if len(matches) > f.Limit {
