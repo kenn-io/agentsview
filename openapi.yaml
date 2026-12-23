@@ -571,6 +571,17 @@ components:
       required:
         - target
       type: object
+    ArtifactSessionOmission:
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+        session_id:
+          type: string
+      required:
+        - session_id
+        - reason
+      type: object
     ArtifactSessionPushEnvelope:
       additionalProperties: false
       properties:
@@ -621,6 +632,10 @@ components:
           type: integer
         more:
           type: boolean
+        omitted:
+          items:
+            $ref: "#/components/schemas/ArtifactSessionOmission"
+          type: array
         origin:
           type: string
         published_artifacts:

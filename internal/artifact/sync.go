@@ -255,7 +255,7 @@ func drainArtifactSyncExportsWithRounds(
 			store,
 			ExportOptions{Origin: origin, Full: true},
 		)
-		mergeSyncExportResult(&result, exported)
+		mergeArtifactExportResult(&result, exported)
 		if errors.Is(err, ErrArtifactExportUnsettled) {
 			return result, true, nil
 		}
@@ -271,7 +271,7 @@ func drainArtifactSyncExportsWithRounds(
 		if err != nil {
 			return result, false, err
 		}
-		mergeSyncExportResult(&result, exported)
+		mergeArtifactExportResult(&result, exported)
 		pending, err := database.CountPendingArtifactExports(ctx)
 		if err != nil {
 			return result, false, err
@@ -281,17 +281,6 @@ func drainArtifactSyncExportsWithRounds(
 		}
 	}
 	return result, true, nil
-}
-
-func mergeSyncExportResult(target *ExportResult, page ExportResult) {
-	target.ExportedSessions += page.ExportedSessions
-	target.RejectedSessions += page.RejectedSessions
-	target.Omitted = append(target.Omitted, page.Omitted...)
-	target.CheckpointCreated = target.CheckpointCreated ||
-		page.CheckpointCreated
-	if page.CheckpointSequence > target.CheckpointSequence {
-		target.CheckpointSequence = page.CheckpointSequence
-	}
 }
 
 func drainArtifactSyncImports(

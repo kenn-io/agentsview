@@ -162,9 +162,6 @@ func loadImportedSession(
 		)
 	}
 	write := rewriteManifestForImport(m, messages)
-	if err := ingest.ApplySessionMessageDerivedFieldsContext(ctx, &write.Session, messages, false); err != nil {
-		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
-	}
 	return write, importClosureOutcome{state: importClosureComplete}, nil
 }
 

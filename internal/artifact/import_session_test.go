@@ -168,25 +168,6 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 	assert.NotContains(t, call.ResultEvents[0].Content, "image_ref")
 }
 
-func TestLoadImportedSessionDerivesCountsFromStoredMessages(t *testing.T) {
-	t.Parallel()
-	store := newTestArtifactStore(t)
-	m := importTestManifest("session")
-	createImportTestClosure(t, store, &m, []db.Message{
-		{Ordinal: 0, Role: "user", Content: "hello"},
-		{Ordinal: 1, Role: "user", SourceSubtype: "tool_result", Content: "tool output"},
-		{Ordinal: 2, Role: "user", IsSystem: true, Content: "system"},
-	})
-	m.Session.MessageCount = 4
-	m.Session.UserMessageCount = 2
-	hash := createImportTestManifest(t, store, m, false)
-	write, outcome, err := loadImportedSession(t.Context(), testExportDB(t), store, contractOrigin, contractOrigin+"~session", hash, productionArtifactLimits())
-	require.NoError(t, err)
-	require.Equal(t, importClosureComplete, outcome.state)
-	assert.Equal(t, 3, write.Session.MessageCount)
-	assert.Equal(t, 1, write.Session.UserMessageCount)
-}
-
 func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	t.Parallel()
 
@@ -196,7 +177,10 @@ func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	messages := []db.Message{{
 		Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5,
 	}}
-	manifestHash := createImportTestClosure(t, store, &m, messages)
+	createImportTestClosure(t, store, &m, messages)
+	m.Session.MessageCount = 12
+	m.Session.UserMessageCount = 5
+	manifestHash := createImportTestManifest(t, store, m, false)
 
 	write, outcome, err := loadImportedSession(
 		t.Context(), database, store, contractOrigin,
@@ -206,6 +190,8 @@ func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, importClosureComplete, outcome.state)
 	assert.Equal(t, contractOrigin+"~session", write.Session.ID)
+	assert.Equal(t, 12, write.Session.MessageCount)
+	assert.Equal(t, 5, write.Session.UserMessageCount)
 	require.Len(t, write.Messages, 1)
 	assert.Equal(t, "hello", write.Messages[0].Content)
 }

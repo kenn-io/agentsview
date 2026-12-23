@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -534,6 +535,12 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			}
 			return err
 		}
+		// Quarantine removes the dependency, so retries only see a missing file.
+		if outcome.state == importClosureInvalid {
+			staged.QuarantineReason = outcome.reason
+		} else if outcome.state == importClosureDeferred && staged.QuarantineReason != "" {
+			outcome.reason = staged.QuarantineReason
+		}
 		if outcome.reason != "" {
 			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, outcome.reason})
 		}
@@ -558,6 +565,11 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		case importClosureComplete:
 		default:
 			return errors.New("artifact import closure returned invalid outcome")
+		}
+		for _, parent := range []*string{write.Session.ParentSessionID, write.ExternalParentSessionID} {
+			if parent != nil {
+				*parent = strings.TrimPrefix(*parent, c.localOrigin+"~")
+			}
 		}
 		applied, err := c.database.ApplyStagedArtifactImportedSession(
 			ctx, landing, staged,

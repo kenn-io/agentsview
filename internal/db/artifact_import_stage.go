@@ -12,8 +12,9 @@ const maxArtifactImportSessionPageSize = 128
 
 // ArtifactCheckpointSession is one exact checkpoint-map entry.
 type ArtifactCheckpointSession struct {
-	GID          string
-	ManifestHash string
+	GID              string
+	ManifestHash     string
+	QuarantineReason string
 }
 
 // ArtifactCheckpointStageState is the durable bounded-decode cursor for one
@@ -384,7 +385,7 @@ func (db *DB) PendingArtifactCheckpointSessions(
 		)
 	}
 	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT sessions.gid, sessions.manifest_hash
+		SELECT sessions.gid, sessions.manifest_hash, sessions.quarantine_reason
 		FROM artifact_checkpoint_stage_sessions sessions
 		JOIN artifact_checkpoint_stages stage
 		  ON stage.origin = sessions.origin
@@ -409,7 +410,7 @@ func (db *DB) PendingArtifactCheckpointSessions(
 	entries := make([]ArtifactCheckpointSession, 0, min(limit, 64))
 	for rows.Next() {
 		var entry ArtifactCheckpointSession
-		if err := rows.Scan(&entry.GID, &entry.ManifestHash); err != nil {
+		if err := rows.Scan(&entry.GID, &entry.ManifestHash, &entry.QuarantineReason); err != nil {
 			return nil, fmt.Errorf("scanning pending artifact checkpoint session: %w", err)
 		}
 		entries = append(entries, entry)
@@ -472,14 +473,14 @@ func (db *DB) MarkArtifactCheckpointSessionAttempted(
 	defer db.mu.Unlock()
 	result, err := db.getWriter().ExecContext(ctx, `
 		UPDATE artifact_checkpoint_stage_sessions
-		SET attempt_generation = max(attempt_generation, ?)
+		SET attempt_generation = max(attempt_generation, ?), quarantine_reason = ?
 		WHERE origin = ? AND sequence = ? AND gid = ? AND manifest_hash = ?
 		  AND EXISTS (
 			SELECT 1 FROM artifact_checkpoint_stages
 			WHERE origin = ? AND sequence = ?
 			  AND checkpoint_sha256 = ? AND checkpoint_size = ?
 		  )`,
-		attemptGeneration,
+		attemptGeneration, entry.QuarantineReason,
 		landing.Origin, landing.Sequence, entry.GID, entry.ManifestHash,
 		landing.Origin, landing.Sequence,
 		landing.CheckpointSHA256, landing.CheckpointSize,
