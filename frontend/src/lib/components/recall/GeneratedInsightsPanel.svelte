@@ -136,7 +136,7 @@
   function handleGenerate() {
     if (generationUnavailable) return;
     insights.setType("llm_canned");
-    insights.generate();
+    insights.generate(sessions.filters.includeOneShot);
   }
 
   function generatedParams(
@@ -391,6 +391,9 @@
 
       <!-- The action row: why Generate is unavailable, beside it. -->
       <div class="scope-actions">
+        {#if !sessions.filters.includeOneShot}
+          <p class="generate-reason">{m.shared_active_filters_single_turn_hidden()}</p>
+        {/if}
         {#if generationReason}
           <p class="generate-reason" id="generate-reason">
             <InfoIcon size="14" strokeWidth="2" aria-hidden="true" />
