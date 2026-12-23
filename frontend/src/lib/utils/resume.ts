@@ -93,7 +93,7 @@ export function stripIdPrefix(id: string, agent?: string): string {
 }
 
 function stripHostPrefix(id: string): string {
-  return id.slice(id.indexOf("~") + 1);
+  return id.replace(/~[0-9a-f]{64}$/i, "").replace(/^[^~]*~/, "");
 }
 
 /**
