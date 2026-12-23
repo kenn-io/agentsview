@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -185,9 +184,8 @@ var dataVersionSessionScopes = map[int]string{
 	230: transcriptContains(`"type":"usage"`),
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
-	258: "agent <> 'claude' OR " + transcriptContains("PowerShell") + " OR " + transcriptContains("sys_os_shell") +
-		" OR " + transcriptContains("invoke_agent") + " OR " + transcriptContains("absolute_path") +
-		" OR " + transcriptContains("AbsolutePath") + " OR " + transcriptContains(`"Path"`),
+	258: "agent <> 'claude' OR " + transcriptContains("PowerShell", "sys_os_shell",
+		"invoke_agent", "absolute_path", "AbsolutePath", `"Path"`),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -209,15 +207,24 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 	return dataVersionScopes[version]
 }
 
-// transcriptContains matches transcript bytes after decoding JSON's ASCII
-// Unicode escapes. Use plain ASCII without JSON escape characters, and test any
-// other encoded forms a provider may write.
-func transcriptContains(text string) string {
-	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
+// transcriptContains matches any of the texts in one read of the transcript,
+// after decoding JSON's ASCII Unicode escapes. Use plain ASCII without JSON
+// escape characters, and test any other encoded forms a provider may write.
+func transcriptContains(texts ...string) string {
+	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, '')" + sqlTextArgs(texts) + ")"
+}
+
+// sqlTextArgs renders each text as a further SQL function argument.
+func sqlTextArgs(texts []string) string {
+	var args strings.Builder
+	for _, text := range texts {
+		fmt.Fprintf(&args, ", CAST(x'%x' AS TEXT)", text)
+	}
+	return args.String()
 }
 
 // transcriptMayContain returns false only after reading a plain file to EOF.
-func transcriptMayContain(agent, path, text string) bool {
+func transcriptMayContain(agent, path string, texts ...string) bool {
 	agentType := parser.AgentType(agent)
 	if exts, ok := plainTranscripts[agentType]; !ok || !slices.Contains(exts, filepath.Ext(path)) {
 		return true
@@ -240,10 +247,13 @@ func transcriptMayContain(agent, path, text string) bool {
 		return true
 	}
 	defer f.Close()
-	needle := []byte(text)
-	maxNeedleLen := len(needle)
-	for _, marker := range transcriptDependencyMarkers[agentType] {
-		maxNeedleLen = max(maxNeedleLen, len(marker))
+	needles := slices.Clone(transcriptDependencyMarkers[agentType])
+	maxNeedleLen := 0
+	for _, text := range texts {
+		needles = append(needles, []byte(text))
+	}
+	for _, needle := range needles {
+		maxNeedleLen = max(maxNeedleLen, len(needle))
 	}
 	readSize := 32*1024 + maxNeedleLen
 	overlap := max(0, 6*maxNeedleLen-1)
@@ -253,13 +263,8 @@ func transcriptMayContain(agent, path, text string) bool {
 		n, err := f.Read(buf[kept : kept+readSize])
 		data := buf[:kept+n]
 		decoded := decodeASCIIUnicodeEscapes(data)
-		if bytes.Contains(decoded, needle) {
+		if slices.ContainsFunc(needles, func(needle []byte) bool { return bytes.Contains(decoded, needle) }) {
 			return true
-		}
-		for _, marker := range transcriptDependencyMarkers[agentType] {
-			if bytes.Contains(decoded, marker) {
-				return true
-			}
 		}
 		if err != nil {
 			return err != io.EOF
