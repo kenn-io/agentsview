@@ -831,10 +831,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (245: classify Gemini and Qwen read_many_files results as Read.)
 // (246: distinguish Aider prompts from assistant headings and decode empty turns.)
 // (247: attribute gptme tool output to the active model.)
-// (248: retain Aider, Copilot, and Gemini working directories.)
+// (248: index notebook, patch, and legacy editor calls.)
+// (249: retain Aider, Copilot, and Gemini working directories.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 248
+	dataVersion                         = 249
 )
 
 const archiveOnlyVersionBase = 1 << 20
