@@ -41,7 +41,11 @@ import (
 // (unmarked manual --fork-session copies, missing or divergent
 // siblings, several branches at the replay boundary) fails open: no
 // trim and no relationship is emitted, leaving the status-quo
-// duplicate rather than risking a wrongly-oriented trim.
+// duplicate rather than risking a wrongly-oriented trim. A bg sibling
+// holding any uuid outside the fork's replayed leading run, such as
+// another fork that adds its own turns, can't be shown to be an
+// ancestor: it elects by stem like an equal twin, so the larger stem
+// trims against the smaller and the shared opening is stored once.
 //
 // Newer Claude Code versions record the link themselves: a
 // derived-from record ahead of the replayed chain names the original
@@ -518,20 +522,25 @@ func claudeResolveSiblingLineage(
 	// leading run of the fork: with chained ancestors sharing one
 	// root, the nearest ancestor is the one the fork replayed. A bg
 	// candidate that fully covers the fork is its descendant or twin,
-	// where content gives no direction. A strict superset never wins.
-	// Equal-set twins elect direction deterministically by stem: the
+	// where content gives no direction. A strict superset never wins. A
+	// bg candidate holding a uuid the fork's leading run lacks is a
+	// divergent sibling or an ancestor that outlived the fork point;
+	// content gives no direction there either. Such candidates and
+	// equal-set twins elect direction deterministically by stem: the
 	// larger stem trims against the smaller, never the reverse, so
 	// the smaller twin keeps the content and no cycle can form.
 	forkStem := strings.TrimSuffix(base, ".jsonl")
-	forkUUIDs := make(map[string]struct{}, len(forkSeq))
-	for _, line := range forkSeq {
-		forkUUIDs[line.uuid] = struct{}{}
+	// distinct[n] counts the distinct uuids in the fork's first n rows.
+	distinct := make([]int, len(forkSeq)+1)
+	seen := make(map[string]struct{}, len(forkSeq))
+	for i, line := range forkSeq {
+		seen[line.uuid] = struct{}{}
+		distinct[i+1] = len(seen)
 	}
 	bestRun := 0
 	bestStem := ""
 	var bestSet map[string]struct{}
-	bestTied := false
-	bestBG := false
+	var bestTied, bestBG, covered bool
 	for _, c := range candidates {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -553,8 +562,9 @@ func claudeResolveSiblingLineage(
 			}
 			run++
 		}
-		if c.bg && run == len(forkSeq) &&
-			(len(set) != len(forkUUIDs) || forkStem < c.stem) {
+		covered = covered || c.bg && run == len(forkSeq) && len(set) > distinct[run]
+		if c.bg && (len(set) > distinct[run] && (run == len(forkSeq) || forkStem < c.stem) ||
+			run == len(forkSeq) && forkStem < c.stem) {
 			continue
 		}
 		if run > bestRun {
@@ -567,9 +577,9 @@ func claudeResolveSiblingLineage(
 			bestTied = true
 		}
 	}
-	// Different UUID sets sharing a maximum do not identify an ancestor:
-	// they may be independent forks. Identical sets keep the smallest stem.
-	if bestRun == 0 || bestTied {
+	// Differing sets sharing a maximum may be independent forks; identical
+	// sets keep the smallest stem. A covered fork takes no divergent bg parent.
+	if bestRun == 0 || bestTied || covered && bestBG && len(bestSet) > distinct[bestRun] {
 		return nil, nil
 	}
 	dropUUIDs, ok := claudeReplayTrim(forkSeq, bestRun)
