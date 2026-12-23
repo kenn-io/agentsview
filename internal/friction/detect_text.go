@@ -185,6 +185,6 @@ func workaroundEvidence(text string, match int) string {
 			offset += space
 		}
 	}
-	excerpt := secrets.RedactWindow(text, offset, len(text))
+	excerpt := secrets.RedactWindow(text, offset, end)
 	return TruncateRunes(strings.TrimLeftFunc(excerpt, unicode.IsSpace), workaroundContextRunes)
 }

@@ -222,6 +222,17 @@ func TestPreviewMasksSecretsThatTruncationOrQuotingWouldHide(t *testing.T) {
 	}
 }
 
+func TestPreviewKeepsUnspacedWorkaround(t *testing.T) {
+	const action = "Workaround:切换打印机。"
+	text := strings.Repeat("a", 226) + ". " + action + strings.Repeat("日", 200)
+	got := friction.DetectWorkarounds([]friction.Message{{Role: "assistant", Text: text}}, "s1")
+	require.Len(t, got, 1)
+	f, _ := newFiler(t, katatest.New(t), katatest.DefaultProjectName, got[0])
+	req, err := f.Preview(t.Context(), got[0].Fingerprint())
+	require.NoError(t, err)
+	assert.Contains(t, req.Body, action)
+}
+
 func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 	const (
 		pemBody = "MC4CAQAwBQYDK2VwBCIEIHNhJUCu8VvJCV4O++0jHhjsfn4SwMjf3+3zctpGdZMe"
