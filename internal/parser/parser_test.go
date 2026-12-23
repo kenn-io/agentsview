@@ -442,16 +442,19 @@ func TestNativeInlineToolResultImagePackageRegression(t *testing.T) {
 	}
 
 	parsePi := func(t *testing.T) []ParsedMessage {
+		t.Helper()
 		_, messages := runPiParserTest(t, strings.Join(lines, "\n")+"\n")
 		return messages
 	}
 	parseOpenClawJSONL := func(t *testing.T) []ParsedMessage {
+		t.Helper()
 		path, _ := writeOpenClawTestFile(t, "main", lines...)
 		_, messages, err := parseOpenClawSessionForTest(t, path, "", "test")
 		require.NoError(t, err)
 		return messages
 	}
 	parseOpenClawSQLite := func(t *testing.T) []ParsedMessage {
+		t.Helper()
 		root := t.TempDir()
 		createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 			"native-image-session": lines,
