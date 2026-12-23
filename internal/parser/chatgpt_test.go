@@ -631,6 +631,7 @@ func TestAssembleContent(t *testing.T) {
 }
 
 func TestAssembleContent_Voice(t *testing.T) {
+	t.Parallel()
 	c := chatGPTContent{
 		ContentType: "multimodal_text",
 		Parts: []jsontext.Value{
