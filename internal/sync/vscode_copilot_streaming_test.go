@@ -146,10 +146,10 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 					info, err := os.Stat(path)
 					require.NoError(t, err)
 					require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-						if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 258 WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), id); err != nil {
+						if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 259 WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), id); err != nil {
 							return err
 						}
-						_, err := tx.ExecContext(ctx, "PRAGMA user_version = 258")
+						_, err := tx.ExecContext(ctx, "PRAGMA user_version = 259")
 						return err
 					}))
 					engine.Close()
@@ -158,7 +158,7 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 					database, err = db.OpenIsolated(ctx, dbPath)
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, database.Close()) })
-					require.Equal(t, 258, database.GetSessionDataVersion(ctx, id))
+					require.Equal(t, 259, database.GetSessionDataVersion(ctx, id))
 					engine = NewEngine(ctx, database, cfg)
 					t.Cleanup(engine.Close)
 					require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{root}, false))
