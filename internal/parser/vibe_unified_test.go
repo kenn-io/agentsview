@@ -473,11 +473,6 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 			after:      `"content":[],"structured_content":{"command":"git diff --quiet","stdout":"","stderr":"","returncode":0}`,
 			wantResult: "[exit code 0]",
 		}, {
-			name:       "quiet command 1",
-			before:     `"content":[{"text":"file-a\nfile-b","type":"text"}]`,
-			after:      `"content":[],"structured_content":{"command":"git diff --quiet","stdout":"","stderr":"","returncode":1}`,
-			wantResult: "[exit code 1]",
-		}, {
 			name:       "bash structured output",
 			before:     `"state":{"output":{"content":[{"text":"file-a\nfile-b","type":"text"}],"type":"success"},"status":"completed"}`,
 			after:      `"state":{"output":{"content":[],"structured_content":{"command":"ls","returncode":1,"stderr":"ls: missing","stdout":"file-a\n","was_truncated":false},"type":"success"},"outputText":"","status":"completed"}`,

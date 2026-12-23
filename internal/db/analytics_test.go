@@ -5443,15 +5443,20 @@ func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
 func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
+	m := asstMsgAt("direct", 1, "skill", "2026-03-02T00:00:01Z")
+	m.ToolCalls = []ToolCall{{SessionID: "direct", ToolName: "Skill", SkillName: "at-prompt"}}
 	insertMessages(t, d, Message{
 		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
 		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
-	})
-	for date, name := range map[string]string{"2026-03-01": "before", "2026-03-02": "at-prompt"} {
-		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: date, To: date, Timezone: "UTC"}, "day")
+	}, m)
+	for _, tc := range []struct {
+		date, name string
+		count      int
+	}{{"2026-03-01", "before", 1}, {"2026-03-02", "at-prompt", 2}} {
+		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: tc.date, To: tc.date, Timezone: "UTC"}, "day")
 		require.NoError(t, err)
-		assert.Equal(t, 1, got.TotalSkillCalls)
-		assert.Equal(t, []SkillTrendEntry{{Date: date, BySkill: map[string]int{name: 1}}}, got.Trend)
+		assert.Equal(t, tc.count, got.TotalSkillCalls)
+		assert.Equal(t, []SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{tc.name: tc.count}}}, got.Trend)
 	}
 }
 
@@ -5688,18 +5693,6 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 			assert.Less(t, strings.Index(plan, "sessions"), strings.Index(plan, "idx_tool_calls_session"), plan)
 		}
 	}
-}
-
-func TestGetAnalyticsSkillsTypedAndTool(t *testing.T) {
-	d := testDB(t)
-	const ts = "2026-03-02T00:00:01Z"
-	insertSession(t, d, "skills", "window", func(s *Session) { s.StartedAt = new(ts) })
-	m := asstMsgAt("skills", 1, "skill", ts)
-	m.ToolCalls = []ToolCall{{SessionID: "skills", ToolName: "Skill", SkillName: "deploy-it"}}
-	insertMessages(t, d, Message{SessionID: "skills", Role: "user", Content: "/deploy-it", Timestamp: ts, DirectSkills: SkillInvocations{{SkillName: "deploy-it"}}}, m)
-	got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: "2026-03-02", To: "2026-03-02", Timezone: "UTC"}, "day")
-	require.NoError(t, err)
-	assert.Equal(t, []SkillTrendEntry{{Date: "2026-03-02", BySkill: map[string]int{"deploy-it": 2}}}, got.Trend)
 }
 
 func TestTopSessionsSelectedModelTime(t *testing.T) {

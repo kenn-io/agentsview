@@ -371,14 +371,18 @@ func TestPiProviderParsesUserMessageCount(t *testing.T) {
 // with non-text or empty payloads are still counted.
 func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
 	fixture := `{"type":"session","id":"sess-1","cwd":"/tmp","timestamp":"2025-01-01T10:00:00Z"}
-{"type":"message","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]},"id":"1"}
-{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"image","source":{"data":"abc"}}]},"id":"2"}
+{"type":"message","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"image","source":{"data":"abc"}}]},"id":"1"}
+{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]},"id":"2"}
 {"type":"message","timestamp":"2025-01-01T10:00:02Z","message":{"role":"user","content":""},"id":"3"}
 {"type":"message","timestamp":"2025-01-01T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"response"}]},"id":"4"}`
 
 	fixturePath := createTestFile(t, "pi-empty-content.jsonl", fixture)
-	sess, _, err := parsePiTestSession(t, fixturePath, "", "local")
+	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
+
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, "[image]", sess.FirstMessage)
 
 	// All 3 user messages should be counted, even those without text content.
 	assert.Equal(t, 3, sess.UserMessageCount,
@@ -1696,6 +1700,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 		want          []piWantMessage
 		wantFirst     string
 		wantUserCount int
+		wantSkills    []SkillInvocation
 	}{
 		{
 			name: "string content with args",
@@ -1752,6 +1757,21 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 			},
 			wantFirst:     "/skill:review",
 			wantUserCount: 1,
+		},
+		{
+			name: "bare skill with an image",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"` + skillTag + `"},{"type":"image"}]}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review\n[image]", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "/skill:review [image]",
+			wantUserCount: 1,
+			wantSkills:    []SkillInvocation{{SkillName: "review"}},
 		},
 		{
 			name: "whitespace-only args are treated as bare",
@@ -1895,6 +1915,9 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 			sess, msgs := runPiParserTest(t, content)
 
 			require.Len(t, msgs, len(tt.want))
+			if tt.wantSkills != nil {
+				assert.Equal(t, tt.wantSkills, msgs[1].DirectSkills)
+			}
 			for i, want := range tt.want {
 				got := msgs[i]
 				assert.Equal(t, i, got.Ordinal, "ordinal %d", i)
@@ -1981,21 +2004,4 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 			assert.Equal(t, tc.want, rows[1].Content)
 		})
 	}
-}
-
-func TestPiImagePrompt(t *testing.T) {
-	s, msgs, err := parsePiTestSession(t, "testdata/data-version-corpus/pi/encoded-cwd/session-image.jsonl", "project", "local")
-	require.NoError(t, err)
-	require.NotNil(t, s)
-	require.NotEmpty(t, msgs)
-	assert.Equal(t, "[image]", msgs[0].Content)
-	assert.Equal(t, 1, s.UserMessageCount)
-	assert.Equal(t, "[image]", s.FirstMessage)
-}
-
-func TestPiSkillImagePrompt(t *testing.T) {
-	msgs := parsePiUserMessages(`{"message":{"content":[{"type":"text","text":"<skill name=\"review\" location=\"/skills/review/SKILL.md\">\nReview changes.\n</skill>"},{"type":"image"}]}}`, 0, "id", "")
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "/skill:review\n[image]", msgs[1].Content)
-	assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[1].DirectSkills)
 }

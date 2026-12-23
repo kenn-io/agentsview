@@ -3411,22 +3411,19 @@ func TestClaudeTypedSkill(t *testing.T) {
 	data, err := os.ReadFile("testdata/data-version-corpus/claude/project/typed-skill.jsonl")
 	require.NoError(t, err)
 	_, msgs := runClaudeParserTest(t, "", string(data))
-	require.Len(t, msgs, 2)
+	require.Len(t, msgs, 1)
 	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
-	assert.Empty(t, msgs[1].DirectSkills)
 	path := createTestFile(t, "skill.jsonl", string(data))
 	appended, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
 	require.NoError(t, err)
-	require.Len(t, appended, 2)
+	require.Len(t, appended, 1)
 	assert.Equal(t, msgs[0].DirectSkills, appended[0].DirectSkills)
 	_, _, _, err = callParseClaudeSessionFrom(path, int64(strings.IndexByte(string(data), '\n')+1), 1, "u1")
 	require.ErrorIs(t, err, ErrClaudeIncrementalNeedsFullParse)
 	_, msgs = runClaudeParserTest(t, "", strings.Replace(string(data), `"isMeta":true`, `"isMeta":true,"sourceToolUseID":"tool"`, 1))
-	require.Len(t, msgs, 2)
+	require.Len(t, msgs, 1)
 	assert.Empty(t, msgs[0].DirectSkills)
-}
 
-func TestClaudeTypedSkillParent(t *testing.T) {
 	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":[{"type":"text","text":"Base directory for this skill: /skills/deploy-it"}]}}`}
 	for _, tc := range []struct {
 		name     string

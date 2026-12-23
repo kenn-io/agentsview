@@ -1,3 +1,2 @@
 {"type":"user","timestamp":"2026-12-21T12:00:00Z","uuid":"u1","message":{"role":"user","content":"<command-name>/deploy-it</command-name><command-args>stage</command-args>"}}
 {"type":"user","timestamp":"2026-12-21T12:00:00Z","uuid":"u2","parentUuid":"u1","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /skills/deploy-it"}]}}
-{"type":"user","timestamp":"2026-12-21T12:00:00Z","uuid":"u3","parentUuid":"u2","message":{"role":"user","content":"<command-name>/cost</command-name>"}}

@@ -2849,7 +2849,7 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
 	s := sessions[0]
-	require.Len(t, s.Messages, 2)
+	require.Len(t, s.Messages, 1)
 	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
 	assert.Equal(t, 1, s.Session.UserMessageCount)
 	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)

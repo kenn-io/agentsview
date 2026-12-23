@@ -1,7 +1,7 @@
 {
   "version": 249,
   "bump": true,
-  "digest": "0f80e1b470bbef853d920fec94049691d58bc7923e13bedf0e88e040756a62ac",
+  "digest": "a58afce9b479f7cdb898e1f7059644bb4149ca3424d2c00012819a32d208634e",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -55,7 +55,7 @@
       "project/stop_sequence.jsonl": "9a202011cc7fda683f614f9ef29eed14e1e2c8edb9d58d95d7a253883c4d79ee",
       "project/system_messages.jsonl": "bb77fe4045180a8971a3fff177bc77f1d2cda12bfc33bd2dc89d27b2af5abcb8",
       "project/tool_call_pending.jsonl": "f9724172fd0d32a577513f5a002a260f9ffc6f6102e0c9077fd04272ff5d110f",
-      "project/typed-skill.jsonl": "b8b5041099b5254ae15e5725163a632efff97a1e8c36a0790ab81927bc7f5e43",
+      "project/typed-skill.jsonl": "77951e7629c923fc3c4f0acf9c9251613258d085c51ae8d69ecc999a154ad163",
       "project/usage_peer_conversation.jsonl": "147a16d9e29943f44cdf9aed854d894ad7f1c531a4a3d584cacac5b3b152b8c5",
       "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
       "project/valid_session.jsonl": "f7581fcf792ec242ff67af5ff61d5116c2468dba92928115aaa16d8e9db5f88d",
@@ -245,7 +245,7 @@
       "main/sessions/abc-123.jsonl": "208d8f6f02815e95da4c74d0fcba1939fb643214074283d2d5008fcd8d04f152"
     },
     "opencode": {
-      "opencode-images.db#ses_images": "770a39ff9bf765734755057df3c79aa8153a51054238d33cac5e53fa366798df",
+      "opencode-images.db#ses_images": "fc4a42ab96a786bd7ffbd5cc66e593654ecf90b08fa9966ba87bbbe2554f10d3",
       "opencode-reasoning.db#ses_edit": "c0c3a05929dbefba4d31e4f8a153c4135a3521c5c2751a818e2826deb9625042",
       "opencode-reasoning.db#ses_reason": "7da535178f586983a912ada06942f2ecc502c0a38e089e57c26bb4f5a586183b",
       "opencode-v2-cost.db#ses_cost": "5b3167e50f990ea035c5d99f37b4001cfca7f390891c4df7d7a62642da41ede8",
@@ -296,7 +296,7 @@
     "qwen": {
       "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4",
       "project/chats/session-error.jsonl": "b0950b0ca570b1c443321fd8b79aeb432672051512d800856325385e0803c90a",
-      "project/chats/session-images.jsonl": "f9a2e0d28273c4219db8272e46019d2f178c6c246259b39ea20f90ad0bcc5ce7",
+      "project/chats/session-images.jsonl": "af7ed4b1aac96f74d34ba357f14110f53b6ea575b6ad99789c88b79e98173414",
       "project/chats/session-tools.jsonl": "8d3a58397a930a3ef7a819b300d51d098607efd63a05d5f7ff8003fa806f0d9f"
     },
     "qwenpaw": {

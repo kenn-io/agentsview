@@ -4258,9 +4258,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
-	scope := db.ScopedDataVersionProviders(248, 249)
-	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(249))
 	ctx := t.Context()
 	root := t.TempDir()
 	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
@@ -4277,7 +4275,7 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=%[1]d; PRAGMA user_version=%[1]d", version-1))
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=248; PRAGMA user_version=248")
 		return err
 	}))
 	path := database.Path()
@@ -4285,6 +4283,10 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	reopened, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
 	engine = sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
