@@ -46,10 +46,6 @@ func isRemoteAuth(r *http.Request) bool {
 // genuinely local attacker spoofing these headers only denies themselves, so
 // the check fails closed.
 func isLocalhostRequest(r *http.Request) bool {
-	return isLocalConnection(r, false)
-}
-
-func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
 	if restrictedIngress(r.Context()) || hasForwardingHeader(r) {
 		return false
 	}
@@ -61,8 +57,7 @@ func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
 	if ip == nil {
 		return false
 	}
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
-	return ip.IsLoopback() || (allowSameAddress && ok && ip.Equal(local.IP))
+	return ip.IsLoopback()
 }
 
 // hasForwardingHeader reports whether the request carries any header a reverse

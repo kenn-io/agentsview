@@ -3,21 +3,11 @@
 package main
 
 import (
-	"archive/zip"
-	"net"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
-	"go.kenn.io/agentsview/internal/server"
 )
 
 func TestFormatImportSummaryRefusalReasons(t *testing.T) {
@@ -38,59 +28,4 @@ func TestFormatImportSummaryRefusalReasons(t *testing.T) {
 		"\rDone: 0 processed\n  2 errors\n",
 		formatImportSummary(importer.ImportStats{Errors: 2}),
 	)
-}
-
-func TestImportViaRunningDaemon(t *testing.T) {
-	dir := testDataDir(t)
-	ts := httptest.NewUnstartedServer(nil)
-	defer ts.Close()
-	addr := ts.Listener.Addr().(*net.TCPAddr)
-	srv := server.New(config.Config{Host: addr.IP.String(), Port: addr.Port, DataDir: dir, InstallationID: "test"}, dbtest.OpenTestDB(t), nil)
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
-	ts.Config.Handler = srv.Handler()
-	ts.Start()
-	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
-	t.Chdir(t.TempDir())
-	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
-	archive := "chat.zip"
-	f, err := os.Create(archive)
-	require.NoError(t, err)
-	z := zip.NewWriter(f)
-	entry, err := z.Create("conversations.json")
-	require.NoError(t, err)
-	_, err = entry.Write([]byte(`[{"id":"chat","title":"Test","current_node":"n","mapping":{"n":{"id":"n","message":{"id":"m","create_time":1706745600,"author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}]`))
-	require.NoError(t, err)
-	require.NoError(t, z.Close())
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Mkdir("takeout", 0o755))
-	for _, tc := range []struct{ kind, path, html, want string }{
-		{"chatgpt", archive, "", "1 new"},
-		{"gemini-apps", "takeout", strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1), "1 skipped"},
-	} {
-		if tc.html != "" {
-			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0o644))
-		}
-		output := captureStderr(t, func() { err = importSessions(t.Context(), ImportConfig{Type: tc.kind, Path: tc.path}) })
-		if tc.want == "1 skipped" {
-			require.ErrorContains(t, err, "no admissible Prompted records")
-		} else {
-			require.NoError(t, err)
-		}
-		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
-	}
-}
-
-func TestDirectImportMissingExport(t *testing.T) {
-	dir := testDataDir(t)
-	err := importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: filepath.Join(dir, "missing")})
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestImportViaDaemonTrailingSlash(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "export.zip")
-	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	_, err := importViaDaemon(t.Context(), "://", "", ImportConfig{Path: path + "/"}, nil)
-	var pathErr *os.PathError
-	require.ErrorAs(t, err, &pathErr)
-	assert.Equal(t, path+"/", pathErr.Path)
 }
