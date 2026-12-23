@@ -312,3 +312,30 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		assert.Equal(t, sources[0].Key, changed[0].Key)
 	})
 }
+
+func TestKimiSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	p, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	for _, layout := range []string{"agents", "subagents"} {
+		writeSourceFile(t, filepath.Join(root, "atlas", "parent01", layout, "worker", "wire.jsonl"), kimiProviderFixture("question"))
+	}
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	for _, tc := range []struct{ layout, id, parent string }{
+		{"agents", "atlas:worker:parent01", ""},
+		{"subagents", "atlas:subagents:worker:parent01", "kimi:atlas:parent01"},
+	} {
+		ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: tc.id})
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, filepath.Join(root, "atlas", "parent01", tc.layout, "worker", "wire.jsonl"), ref.DisplayPath)
+		out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		sess := out.Results[0].Result.Session
+		assert.Equal(t, "kimi:"+tc.id, sess.ID)
+		assert.Equal(t, tc.parent, sess.ParentSessionID)
+	}
+}

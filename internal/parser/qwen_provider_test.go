@@ -206,3 +206,67 @@ func qwenProviderFixture(sessionID string) string {
 		`{"uuid":"u2","sessionId":"` + sessionID + `","timestamp":"2026-05-05T11:08:46.529Z","type":"assistant","cwd":"/Users/alice/code/sample-project","model":"qwen","message":{"role":"model","parts":[{"text":"The user wants multiplication.","thought":true},{"text":"0.089 times 7.85788 is 0.69935132"}]},"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"cachedContentTokenCount":5}}`,
 	}, "\n")
 }
+
+func TestQwenSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "atlas", "subagents", "parent01")
+	usage := `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}` + "\n"
+	tool := `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"name":"read","args":{}}}]}}` + "\n"
+	path := filepath.Join(dir, "agent-a.jsonl")
+	meta := filepath.Join(dir, "agent-a.meta.json")
+	writeSourceFile(t, path, usage+tool)
+	writeSourceFile(t, filepath.Join(dir, "agent-b.jsonl"), usage)
+	writeSourceFile(t, path+".stream", usage)
+	writeSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
+	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	for _, id := range []string{"agent-a", "agent-b"} {
+		raw := "parent01:subagent:" + id
+		ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: raw})
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, filepath.Join(dir, id+".jsonl"), ref.DisplayPath)
+		out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		r := out.Results[0].Result
+		assert.Equal(t, "qwen:"+raw, r.Session.ID)
+		require.Len(t, r.Messages, 1)
+		msg := r.Messages[0]
+		assert.Empty(t, msg.Model)
+		assert.Equal(t, 12, msg.OutputTokens)
+		assert.Equal(t, id == "agent-a", msg.HasToolUse)
+		assert.Equal(t, id == "agent-b", msg.IsSystem)
+	}
+	outside := newQwenSourceSet([]string{t.TempDir()})
+	ref, found, err := outside.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "atlas", ref.ProjectHint)
+	before, err := p.Fingerprint(t.Context(), refs[0])
+	require.NoError(t, err)
+	for _, tc := range []struct{ body, model string }{
+		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback"},
+		{`{"model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary"},
+	} {
+		writeSourceFile(t, meta, tc.body)
+		changed, err := p.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: meta, WatchRoot: root})
+		require.NoError(t, err)
+		require.Equal(t, []string{path}, sourceDisplayPaths(changed))
+		fp, err := p.Fingerprint(t.Context(), changed[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, before.Hash, fp.Hash)
+		out, err := p.Parse(t.Context(), ParseRequest{Source: changed[0], Fingerprint: fp})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		r := out.Results[0].Result
+		require.Len(t, r.Messages, 1)
+		assert.Equal(t, tc.model, r.Messages[0].Model)
+		assert.Equal(t, fp.Size, r.Session.File.Size)
+		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
+		before = fp
+	}
+}

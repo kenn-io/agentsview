@@ -1737,8 +1737,8 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 	ide := filepath.Join(root, "antigravity")
 	cli := filepath.Join(root, "antigravity-cli")
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {ide}, parser.AgentAntigravityCLI: {cli}}}
-	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
-	excluded := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
+	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "tmp/project/chats/parent/worker.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
+	excluded := []string{"tmp/project/chats/parent/notes.json", "oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
 	for _, names := range [][]string{inputs, excluded} {
 		for i, name := range names {
 			path := filepath.Join(root, name)

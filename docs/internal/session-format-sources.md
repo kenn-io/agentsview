@@ -2380,6 +2380,10 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
+- **Subagents:** [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts)
+  writes `tmp/<project>/chats/<parent>/<id>.jsonl`. The recording supplies the
+  child's session ID and the containing directory names its parent.
+
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
 - **Evidence:** `source`.
@@ -4589,6 +4593,12 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
+- **Subagents:** [Qwen Code](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts)
+  writes `<project>/subagents/<parent>/agent-<id>.jsonl`. Records repeat the
+  parent's ID, so the archive appends `:subagent:agent-<id>` to it. Tool-only
+  rounds can report usage with empty parts. The sibling `agent-<id>.meta.json`
+  supplies `model` or `persistedCliFlags.model` when the record omits it.
+
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/QwenLM/qwen-code.git` at
@@ -4981,6 +4991,10 @@ schemas keep their existing ordering behavior.
   2026-11-11).
 
 ## Kimi CLI (`kimi`)
+
+- **Subagents:** [Kimi CLI](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py)
+  writes `<workspace>/<session>/subagents/<agent>/wire.jsonl`. The parent is
+  `kimi:<workspace>:<session>`. The separate `agents/` layout stays unlinked.
 
 - **Legacy prompts:**
   [TurnBegin and SteerInput](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)

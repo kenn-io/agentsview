@@ -14,7 +14,7 @@ import (
 )
 
 // Kimi stores each session as a wire.jsonl transcript under a per-workspace
-// directory, with subagent transcripts nested under an "agents" subdirectory.
+// directory, with nested wires in agents/ and subagents/.
 // It is a directory-of-files provider: discovery, watching, change
 // classification, and fingerprinting come from JSONLSourceSet. The ParseFile
 // option makes that source set a full SourceSet so it rides the generic
@@ -64,6 +64,10 @@ func kimiParseFile(
 	if sess == nil {
 		return nil, nil, nil
 	}
+	if parts := strings.Split(sess.ID, ":"); len(parts) == 5 && parts[2] == "subagents" {
+		sess.ParentSessionID = "kimi:" + parts[1] + ":" + parts[4]
+		sess.RelationshipType = RelSubagent
+	}
 	title, err := kimiSessionTitle(path)
 	if err != nil {
 		return nil, nil, err
@@ -96,7 +100,8 @@ func kimiParseFile(
 // kimiRawSessionIDSourceFiles reconstructs wire.jsonl candidate paths from a
 // colon-joined raw ID. A two-part ID maps to <root>/<workspace>/<session>/
 // wire.jsonl; a three-part ID adds the agents/ subagent layout
-// <root>/<workspace>/<session>/agents/<agent>/wire.jsonl.
+// <root>/<workspace>/<session>/agents/<agent>/wire.jsonl. Four-part IDs
+// retain the subagents marker to distinguish otherwise identical paths.
 func kimiRawSessionIDSourceFiles(roots []string, rawID string) []string {
 	parts := strings.Split(rawID, ":")
 	if !kimiIDComponentsValid(parts...) {
@@ -113,6 +118,10 @@ func kimiRawSessionIDSourceFiles(roots []string, rawID string) []string {
 				candidates,
 				filepath.Join(root, parts[0], parts[1], "wire.jsonl"),
 			)
+		case 4:
+			if parts[1] == "subagents" {
+				candidates = append(candidates, filepath.Join(root, parts[0], parts[3], "subagents", parts[2], "wire.jsonl"))
+			}
 		case 3:
 			candidates = append(candidates, filepath.Join(
 				root, parts[0], parts[2], "agents", parts[1], "wire.jsonl",
@@ -131,7 +140,7 @@ func isKimiSourcePath(root, path string) bool {
 	case 3:
 		return kimiIDComponentsValid(parts[0], parts[1])
 	case 5:
-		return parts[2] == "agents" &&
+		return (parts[2] == "agents" || parts[2] == "subagents") &&
 			kimiIDComponentsValid(parts[0], parts[1], parts[3])
 	default:
 		return false
@@ -164,11 +173,13 @@ func kimiProviderCapabilities() Capabilities {
 	return Capabilities{
 		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{
-			FirstMessage: CapabilitySupported,
-			Thinking:     CapabilitySupported,
-			ToolCalls:    CapabilitySupported,
-			ToolResults:  CapabilitySupported,
-			Cwd:          CapabilitySupported,
+			Relationships: CapabilitySupported,
+			Subagents:     CapabilitySupported,
+			FirstMessage:  CapabilitySupported,
+			Thinking:      CapabilitySupported,
+			ToolCalls:     CapabilitySupported,
+			ToolResults:   CapabilitySupported,
+			Cwd:           CapabilitySupported,
 		},
 	}
 }

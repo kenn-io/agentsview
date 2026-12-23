@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // Qwen stores each chat as a JSONL transcript under a per-project
@@ -29,6 +31,9 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 		WithSessionIDFromPath(qwenSessionIDFromPath),
 		WithStoredPathFallbackRoot(qwenStoredPathRoot),
 		WithParseFile(qwenParseFile),
+		WithLookupIDValid(isQwenLookupID),
+		WithCompanionFiles(qwenCompanions),
+		WithCompanionTranscript(qwenCompanionTranscript),
 		// Qwen persisted a full-file content hash (file_hash) in the legacy
 		// processQwen path. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
@@ -36,20 +41,13 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 	)
 }
 
-// qwenStoredPathRoot synthesizes the configured root for a stored Qwen source
-// path that is no longer under any configured QWEN_PROJECTS_DIR. The Qwen
-// layout is <root>/<encoded-project>/chats/<stem>.jsonl, so the root is the
-// grandparent of the chats/ directory. It validates the path is a real Qwen
-// source shape and still exists so a stale DB row does not resolve to a missing
-// file. This restores the legacy processQwen single-session resync, which
-// parsed the DB-stored file_path directly without a root-containment check; the
-// provider FindSource path otherwise fails such a resync with "provider source
-// not found". Mirrors qwenPawStoredPathRoot for the QwenPaw sibling.
+// Recover the former project root for single-session resync after the
+// configured roots change. Subagents sit one level deeper than chats.
 func qwenStoredPathRoot(storedPath string) (string, bool) {
 	path := filepath.Clean(storedPath)
 	chatsDir := filepath.Dir(path)
-	if filepath.Base(chatsDir) != "chats" {
-		return "", false
+	if filepath.Base(chatsDir) != "chats" && filepath.Base(filepath.Dir(chatsDir)) == "subagents" {
+		chatsDir = filepath.Dir(chatsDir)
 	}
 	root := filepath.Dir(filepath.Dir(chatsDir))
 	if root == "" || root == "." {
@@ -74,6 +72,27 @@ func qwenParseFile(
 	if sess == nil {
 		return nil, nil, nil
 	}
+	if files := qwenCompanions(path); len(files) > 0 {
+		sess.ID = "qwen:" + qwenChildID(path)
+		sess.ParentSessionID = "qwen:" + filepath.Base(filepath.Dir(path))
+		sess.RelationshipType = RelSubagent
+		data, err := os.ReadFile(files[0])
+		if err != nil && !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		model := firstNonEmptyJSONLString(gjson.GetBytes(data, "model").Str, gjson.GetBytes(data, "persistedCliFlags.model").Str)
+		for i := range msgs {
+			if msgs[i].Role == RoleAssistant && msgs[i].Model == "" {
+				msgs[i].Model = model
+			}
+		}
+		if req.Fingerprint.Size > 0 {
+			sess.File.Size = req.Fingerprint.Size
+		}
+		if req.Fingerprint.MTimeNS > 0 {
+			sess.File.Mtime = req.Fingerprint.MTimeNS
+		}
+	}
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
@@ -86,6 +105,9 @@ func isQwenSourcePath(root, path string) bool {
 		return false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) == 4 && parts[0] != ".." && parts[1] == "subagents" {
+		return IsValidSessionID(parts[2]) && isQwenChild(path)
+	}
 	return len(parts) == 3 &&
 		parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
 		parts[1] == "chats" &&
@@ -99,7 +121,7 @@ func qwenProjectHintFromPath(root, path string) string {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 3 {
+	if len(parts) != 3 && len(parts) != 4 {
 		return ""
 	}
 	return GetProjectName(parts[0])
@@ -109,13 +131,54 @@ func qwenSessionIDFromPath(root, path string) string {
 	if !isQwenSourcePath(root, path) {
 		return ""
 	}
+	if isQwenChild(path) {
+		return qwenChildID(path)
+	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+func qwenChildID(path string) string {
+	return filepath.Base(filepath.Dir(path)) + ":subagent:" + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+func isQwenLookupID(id string) bool {
+	parent, child, ok := strings.Cut(id, ":subagent:")
+	return IsValidSessionID(parent) && (!ok || isQwenAgentID(child))
+}
+
+func isQwenAgentFile(name string) bool {
+	stem, ok := strings.CutSuffix(name, ".jsonl")
+	return ok && isQwenAgentID(stem)
+}
+
+func isQwenAgentID(stem string) bool {
+	id, ok := strings.CutPrefix(stem, "agent-")
+	return ok && IsValidSessionID(id)
+}
+
+func isQwenChild(path string) bool {
+	dir := filepath.Dir(path)
+	return filepath.Base(dir) != "chats" && filepath.Base(filepath.Dir(dir)) == "subagents" && isQwenAgentFile(filepath.Base(path))
+}
+
+func qwenCompanions(path string) []string {
+	if !isQwenChild(path) {
+		return nil
+	}
+	return []string{strings.TrimSuffix(path, ".jsonl") + ".meta.json"}
+}
+
+func qwenCompanionTranscript(path string) (string, bool) {
+	stem, ok := strings.CutSuffix(path, ".meta.json")
+	return stem + ".jsonl", ok
 }
 
 func qwenProviderCapabilities() Capabilities {
 	return withPollMetadataScan(Capabilities{
 		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{
+			Relationships:        CapabilitySupported,
+			Subagents:            CapabilitySupported,
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Cwd:                  CapabilitySupported,

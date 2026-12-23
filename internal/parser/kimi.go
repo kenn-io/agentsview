@@ -60,13 +60,16 @@ func kimiSessionIDFromPath(path string) string {
 	dir := filepath.Dir(path)
 	base := filepath.Base(dir)
 	parent := filepath.Dir(dir)
-	if filepath.Base(parent) == "agents" {
+	if layout := filepath.Base(parent); layout == "agents" || layout == "subagents" {
 		// New layout: .../<workdir>_<hash>/session_<uuid>/agents/<agent>/wire.jsonl
 		agentID := base
 		sessionDir := filepath.Dir(parent)
 		sessionUUID := filepath.Base(sessionDir)
 		workdirDir := filepath.Dir(sessionDir)
 		projHash := filepath.Base(workdirDir)
+		if layout == "subagents" {
+			return projHash + ":subagents:" + agentID + ":" + sessionUUID
+		}
 		return projHash + ":" + agentID + ":" + sessionUUID
 	}
 
