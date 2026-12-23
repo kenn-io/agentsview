@@ -422,7 +422,7 @@ func (e *TargetNotEmptyError) Error() string {
 	if e.More {
 		quoted = append(quoted, "and more")
 	}
-	return "the target folder must be empty the first time you sync to it, but it contains " + strings.Join(quoted, ", ") + "; use a new empty subfolder"
+	return "the target folder must be empty the first time you sync to it, but it contains " + strings.Join(quoted, ", ") + "; if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder"
 }
 
 func (e *TargetNotEmptyError) Unwrap() error { return ErrArtifactInvalid }

@@ -655,7 +655,7 @@ func TestRunArtifactFolderSyncExplainsNonemptyTarget(t *testing.T) {
 	_, err = runArtifactFolderSync(t.Context(), config.Config{DataDir: dataDir}, database, SyncConfig{Target: target})
 	require.ErrorContains(t, err, "must be empty")
 	assert.ErrorContains(t, err, `".stfolder"`)
-	assert.ErrorContains(t, err, "use a new empty subfolder")
+	assert.ErrorContains(t, err, "if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder")
 	assert.NotContains(t, err.Error(), target)
 }
 
