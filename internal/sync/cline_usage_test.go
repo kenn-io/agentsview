@@ -31,8 +31,10 @@ func clineCostFixture(t *testing.T) sync.EngineConfig {
 	}
 	writeJSONFile(t, filepath.Join(dir, "cost.messages.json"), map[string]any{
 		"messages": []map[string]any{
-			{"id": "1", "role": "user", "ts": 1789034400000,
-				"content": []map[string]string{{"type": "text", "text": "hello"}}},
+			{
+				"id": "1", "role": "user", "ts": 1789034400000,
+				"content": []map[string]string{{"type": "text", "text": "hello"}},
+			},
 			reply,
 		},
 	})

@@ -236,7 +236,9 @@ describe("UsageSummaryCards", () => {
       s.to = "2026-12-07";
       s.totals.totalCost = testMoney(0.07);
       s.totals.outputTokens = 7000;
-      s.daily = [{ ...s.daily[0]!, date: "2026-12-01", outputTokens: 7000, totalCost: testMoney(0.07) }];
+      s.daily = [
+        { ...s.daily[0]!, date: "2026-12-01", outputTokens: 7000, totalCost: testMoney(0.07) },
+      ];
       usage.summary = s;
       component = mount(UsageSummaryCards, { target: document.body });
       await tick();
