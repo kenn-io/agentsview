@@ -56,7 +56,8 @@ type FrictionDigestSubject struct {
 }
 
 // FrictionPatternUpdate is one (fingerprint, subject) contribution to local
-// recurrence counts for a digest date.
+// recurrence counts for a digest date. SubjectID and Ordinal identify the
+// day's latest example, which may come from another subject.
 type FrictionPatternUpdate struct {
 	Fingerprint, Kind, Title, Date, SubjectID string
 	Ordinal                                   *int

@@ -135,24 +135,32 @@ func signalFromFinding(f db.FrictionFinding, s db.FrictionSubject) friction.Sign
 func patternUpdates(date string, sigs []friction.Signal, skip map[string]bool) []db.FrictionPatternUpdate {
 	type key struct{ fp, subject string }
 	idx := map[key]int{}
+	latest := map[string]friction.Signal{}
 	out := []db.FrictionPatternUpdate{}
 	for _, s := range sigs {
-		if skip[s.SubjectID] || s.SubjectKind == friction.SubjectDiagnostic {
+		if s.SubjectKind == friction.SubjectDiagnostic {
 			continue
 		}
 		k := key{s.Fingerprint(), s.SubjectID}
+		if best := latest[k.fp]; !s.OccurredAt.Before(best.OccurredAt) {
+			latest[k.fp] = s
+		}
+		if skip[s.SubjectID] {
+			continue
+		}
 		if i, ok := idx[k]; ok {
 			out[i].Occurrences++
-			if s.Ordinal != nil {
-				out[i].Ordinal = s.Ordinal
-			}
 			continue
 		}
 		idx[k] = len(out)
 		out = append(out, db.FrictionPatternUpdate{
 			Fingerprint: k.fp, Kind: string(s.Kind), Title: s.Title(), Date: date,
-			SubjectID: s.SubjectID, Ordinal: s.Ordinal, Occurrences: 1,
+			Occurrences: 1,
 		})
+	}
+	for i, u := range out {
+		best := latest[u.Fingerprint]
+		out[i].SubjectID, out[i].Ordinal = best.SubjectID, best.Ordinal
 	}
 	return out
 }

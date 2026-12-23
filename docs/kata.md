@@ -95,7 +95,8 @@ agentsview friction unlink <fingerprint>
   pattern again returns its existing link. If Kata returns more than one
   candidate, filing stops so you can pick one with `friction link`.
 - Pass `--dry-run` to print the issue without contacting Kata.
-- The issue title and body describe the finding the pattern was last seen as,
+- The issue title and body describe the latest timed finding on the day
+  the pattern was last seen,
   along with how often it recurred. Before anything leaves the machine,
   AgentsView masks secrets and shortens home directories to `~`. When
   `public_url` is set, the body includes links to the session and the digest.

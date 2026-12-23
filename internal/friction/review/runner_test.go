@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -486,6 +487,48 @@ func TestBuildDateDoesNotSaveAfterUsageCancellation(t *testing.T) {
 			_, gotErr := r.BuildDate(t.Context(), "2026-09-15", review.BuildOptions{})
 			require.ErrorIs(t, gotErr, err)
 			assert.Nil(t, stored(t, d, "2026-09-15"))
+		})
+	}
+}
+
+func TestPatternLatestExample(t *testing.T) {
+	const day = "2026-09-15"
+	for _, tc := range []struct {
+		name, morning, evening string
+		late                   bool
+	}{
+		{"morning_first", "a", "b", false},
+		{"evening_first", "b", "a", false},
+		{"evening_path_first", "a", "a", false},
+		{"late_morning", "a", "b", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			r := newRunner(d)
+			session := func(name, machine string, hour, ordinal int) subject {
+				id := "codex:" + name
+				at := time.Date(2026, 9, 15, hour, 0, 0, 0, time.UTC)
+				f := finding(id, friction.KindError, "error", strings.Repeat("sample output ", 6)+name, "", "Bash", ordinal, 0)
+				f.OccurredAt = &at
+				return subject{id: id, machine: machine, agent: "codex", path: name, ended: at.Add(time.Minute).Format(time.RFC3339), findings: []db.FrictionFinding{f}}
+			}
+			seed(t, d, session("evening", tc.evening, 18, 11))
+			if tc.late {
+				_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+				require.NoError(t, err)
+			}
+			seed(t, d, session("morning", tc.morning, 8, 3))
+			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: tc.late})
+			require.NoError(t, err)
+			rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: 2})
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "codex:evening", rows[0].LastSubjectID)
+			filer := filing.Filer{Store: d, PublicURL: "https://av.example.test"}
+			req, err := filer.Preview(t.Context(), rows[0].Fingerprint)
+			require.NoError(t, err)
+			assert.Contains(t, req.Body, "sample output evening")
+			assert.Contains(t, req.Body, "/sessions/codex/evening?msg=11")
 		})
 	}
 }
