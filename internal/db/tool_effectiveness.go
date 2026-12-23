@@ -52,6 +52,8 @@ const sqlitePatchID = `CASE WHEN tc.tool_use_id GLOB '*[0-9]' AND substr(rtrim(t
 	THEN substr(tc.tool_use_id, 1, length(rtrim(tc.tool_use_id, '0123456789')) - 1)
 	ELSE tc.tool_use_id END`
 
+var sqliteToolCallCount = fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id")
+
 // ToolEffectivenessSQL extends a store's existing grouped call query.
 func ToolEffectivenessSQL(alias, versionColumn string) string {
 	fresh := toolObservationFreshSQL(versionColumn)

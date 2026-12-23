@@ -161,7 +161,7 @@ func (s analyticsSQL) VisitSessionIDSets(ctx context.Context, ids []string, visi
 
 func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 	return `
-			SELECT tc.session_id, m.model, m.timestamp, toInt64(COUNT(*))
+			SELECT tc.session_id, m.model, m.timestamp, toInt64(` + chToolCallCount + `)
 			FROM tool_calls tc
 			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
@@ -375,8 +375,8 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		FROM sessions s
 		WHERE `+known+` AND s.fact_tool_calls > 0
 		UNION ALL
-		SELECT session_id, toInt64(COUNT(*))
-		FROM tool_calls
+		SELECT session_id, toInt64(`+chToolCallCount+`)
+		FROM tool_calls tc
 		WHERE `+sessionIn+`
 		GROUP BY session_id`,
 		slices.Concat(knownArgs, args)...,

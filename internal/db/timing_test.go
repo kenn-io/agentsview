@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -486,4 +487,19 @@ func timingInsertToolResultEvent(
 		eventIndex)
 	require.NoError(t, err, "timingInsertToolResultEvent %s/%d", sessionID,
 		eventIndex)
+}
+
+func TestAssembleTimingPatchPaths(t *testing.T) {
+	t.Parallel()
+	turns := []TurnRow{{MessageID: 1, HasToolUse: true}}
+	calls := make([]CallRow, 6)
+	for i := range calls {
+		calls[i] = CallRow{MessageID: 1, ToolName: "apply_patch", Category: "Edit", ToolUseID: fmt.Sprintf("patch#%d", i)}
+	}
+	got := AssembleTiming(&Session{}, turns, calls, time.Now())
+	assert.Equal(t, 1, got.ToolCallCount)
+	require.Len(t, got.ByCategory, 1)
+	assert.Equal(t, CategoryTotal{Category: "Edit", CallCount: 1}, got.ByCategory[0])
+	require.Len(t, got.Turns, 1)
+	assert.Len(t, got.Turns[0].Calls, 6)
 }

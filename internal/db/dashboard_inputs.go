@@ -11,7 +11,7 @@ var (
 	DashboardVelocityMessageInputs = []string{"session_id", "ordinal", "role", "timestamp", "content_length", "content", "thinking_text", "source_subtype", "model", "is_system"}
 	DashboardSignalsMessageInputs  = []string{"session_id", "content", "role", "source_subtype", "is_system"}
 	DashboardToolsCallInputs       = []string{"session_id", "category", "tool_name", "observed_outcome", "observed_repeat", "sequence_ending"}
-	DashboardVelocityCallInputs    = []string{"session_id"}
+	DashboardVelocityCallInputs    = []string{"session_id", "tool_name", "tool_use_id"}
 )
 
 func DashboardUsesMessageScope(f AnalyticsFilter) bool {

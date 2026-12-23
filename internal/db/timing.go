@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -343,7 +344,11 @@ func AssembleTiming(
 				t.DurationMs = &v
 			}
 		}
+		patches := signals.SeenPatches{}
 		for i := range turnCalls {
+			if !patches.Duplicate(t.MessageID, turnCalls[i].ToolName, turnCalls[i].ToolUseID) {
+				out.ToolCallCount++
+			}
 			turnCalls[i].IsParallel = len(turnCalls) > 1
 			if turnCalls[i].SubagentSessionID != nil {
 				out.SubagentCount++
@@ -353,7 +358,6 @@ func AssembleTiming(
 				out.SlowestCall = &c
 			}
 		}
-		out.ToolCallCount += len(turnCalls)
 		out.Turns = append(out.Turns, TurnTiming{
 			MessageID:       t.MessageID,
 			Ordinal:         int(t.Ordinal),
