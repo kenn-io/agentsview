@@ -96,7 +96,7 @@ func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVS
 
 func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *testing.T) {
 	t.Parallel()
-	const members = 100
+	const members = 40
 	root := t.TempDir()
 	tracePath := filepath.Join(
 		root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl",
@@ -120,11 +120,11 @@ func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
+	// Two workers hold few conversations at once, so a small trace is enough to
+	// tell memory bounded by conversations from memory bounded by the trace.
+	const overlapTarget = 2
+	sync.SetWorkerCount(engine, overlapTarget)
 
-	// Production uses at least two workers and caps above this desired overlap,
-	// so this target cannot exceed the workers available on low-CPU hosts.
-	overlapTarget := min(4, max(runtime.NumCPU(), 2))
-	require.GreaterOrEqual(t, overlapTarget, 2)
 	probe := newVSRetainedOverlapProbe(parser.AgentVSCopilot, overlapTarget)
 	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
 	done := make(chan error, 1)
