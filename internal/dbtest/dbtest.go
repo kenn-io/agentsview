@@ -74,8 +74,13 @@ func OpenTestDB(tb testing.TB) *db.DB {
 // database is automatically closed when the test completes.
 func OpenTestDBAt(tb testing.TB, path string) *db.DB {
 	tb.Helper()
-	EnsureTestDBAt(tb, path)
-	d, err := db.Open(tb.Context(), path)
+	open := func(path string) (*db.DB, error) { return db.Open(tb.Context(), path) }
+	if EnsureTestDBAt(tb, path) {
+		// A fresh template copy is current, so migrating it again would only
+		// repeat the work that built the template.
+		open = db.OpenPreparedTestDB
+	}
+	d, err := open(path)
 	require.NoError(tb, err, "opening test db")
 	tb.Cleanup(func() { d.Close() })
 	return d
@@ -83,21 +88,22 @@ func OpenTestDBAt(tb testing.TB, path string) *db.DB {
 
 // EnsureTestDBAt creates a current-schema SQLite test database at path when it
 // does not already exist. Existing files are left intact so callers can reopen
-// and add more fixture rows without losing earlier writes.
-func EnsureTestDBAt(tb testing.TB, path string) {
+// and add more fixture rows without losing earlier writes. It reports whether it
+// created the database from the template.
+func EnsureTestDBAt(tb testing.TB, path string) bool {
 	tb.Helper()
-	ensureTestDBAtWith(tb, path, func(path string) error {
+	return ensureTestDBAtWith(tb, path, func(path string) error {
 		return copyTestDBTemplate(tb.Context(), path)
 	})
 }
 
 func ensureTestDBAtWith(
 	tb testing.TB, path string, copyTemplate func(string) error,
-) {
+) bool {
 	tb.Helper()
 	_, err := os.Stat(path)
 	if err == nil {
-		return
+		return false
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		require.NoError(tb, err, "checking test db %s", path)
@@ -116,7 +122,9 @@ func ensureTestDBAtWith(
 		if closeErr := d.Close(); closeErr != nil {
 			require.NoError(tb, closeErr, "closing scratch test db")
 		}
+		return false
 	}
+	return true
 }
 
 var (

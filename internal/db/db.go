@@ -6115,6 +6115,20 @@ func openAndInit(
 	return openAndInitDSN(ctx, path, schemaRepairNeeded, options, progress, "", "")
 }
 
+// newWritableDB returns the in-memory state of a writable archive that has no
+// connections yet.
+func newWritableDB(path string) *DB {
+	db := &DB{
+		path: path, usageCache: newUsageCacheManager(path),
+		searchRepairQueued: make(chan struct{}, 1),
+		usageKept:          newDailyUsageMemo(),
+		activityKept:       newActivityKeptMemo(),
+		sessionStatsFacts:  newSessionStatsFactsMemo(),
+	}
+	db.analyticsKept.Hold = db.holdFill
+	return db
+}
+
 func openAndInitDSN(
 	ctx context.Context,
 	path string,
@@ -6137,15 +6151,8 @@ func openAndInitDSN(
 		return nil, fmt.Errorf("configuring wal: %w", err)
 	}
 
-	db := &DB{
-		path: path, usageCache: newUsageCacheManager(path),
-		deferToolIndex:     options.deferToolIndex,
-		searchRepairQueued: make(chan struct{}, 1),
-		usageKept:          newDailyUsageMemo(),
-		activityKept:       newActivityKeptMemo(),
-		sessionStatsFacts:  newSessionStatsFactsMemo(),
-	}
-	db.analyticsKept.Hold = db.holdFill
+	db := newWritableDB(path)
+	db.deferToolIndex = options.deferToolIndex
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
