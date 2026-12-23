@@ -5336,8 +5336,9 @@ type StoredSourcePathHintScope struct {
 
 // WatchReconcileSourcePageSize bounds each watcher reconciliation ownership
 // page. The engine releases every page before requesting the next one, so its
-// live Go memory does not scale with the number of archived sessions.
-const WatchReconcileSourcePageSize = 128
+// live Go memory does not scale with the number of archived sessions. It is a
+// variable so tests can span several pages with a few sessions.
+var WatchReconcileSourcePageSize = 128
 
 // watchReconcileOwnershipScopeBatchSize bounds the SQL expression and bind
 // parameter count independently of the number of configured provider roots.

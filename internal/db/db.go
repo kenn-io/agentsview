@@ -862,21 +862,22 @@ const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 
 const (
-	walJournalSizeLimitBytes = 256 * 1024 * 1024
-	walCheckpointThreshold   = 512 * 1024 * 1024
-	walCheckpointInterval    = 5 * time.Minute
-	walCheckpointAttempts    = 3
-	walCheckpointRetryDelay  = 250 * time.Millisecond
-	sqliteCacheSizeKiB       = -8 * 1024
-	bulkReadSlots            = 3
-	quickReadReserve         = 2
-	ftsSearchSlots           = 3
-	contentScanSlots         = 3
-	readAheadSlots           = 16
-	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
-	usageCacheReaderConns    = 4
-	readerConnMaxIdleTime    = 5 * time.Minute
+	walCheckpointThreshold  = 512 * 1024 * 1024
+	walCheckpointInterval   = 5 * time.Minute
+	walCheckpointAttempts   = 3
+	walCheckpointRetryDelay = 250 * time.Millisecond
+	sqliteCacheSizeKiB      = -8 * 1024
+	bulkReadSlots           = 3
+	quickReadReserve        = 2
+	ftsSearchSlots          = 3
+	contentScanSlots        = 3
+	readAheadSlots          = 16
+	readerMaxOpenConns      = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
+	usageCacheReaderConns   = 4
+	readerConnMaxIdleTime   = 5 * time.Minute
 )
+
+var walJournalSizeLimitBytes = 256 * 1024 * 1024
 
 // ErrWALCheckpointBusy reports that a truncate checkpoint could not reset
 // the WAL because another connection still had pages pinned.

@@ -69,8 +69,11 @@ type ProviderConfig struct {
 	// directory inside its home also watches that home's database. Raw sync
 	// sets it at runtime; local sync keeps its resolved roots.
 	RawCaptureHermesSpellings bool
-	Roots                     []string
-	Machine                   string
+	// RawCaptureMaxEntries replaces the RawCaptureMaxEntries default for
+	// custody with other manifest limits. Zero keeps the default.
+	RawCaptureMaxEntries int
+	Roots                []string
+	Machine              string
 	// StableSourceSnapshots reports that source files cannot change during
 	// parsing. Bounded capture enables it after copying quiescent transcripts
 	// so providers can classify an invalid end-of-file record as durable.

@@ -1317,7 +1317,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		for _, mode := range []string{"full sync", "state event", "WAL event", "transcript event"} {
 			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
-				for _, members := range []int{2, 30} {
+				for _, members := range []int{2, 8} {
 					t.Run(strconv.Itoa(members), func(t *testing.T) {
 						root := t.TempDir()
 						stateDB := writeHermesArchiveStateDB(t, root)
