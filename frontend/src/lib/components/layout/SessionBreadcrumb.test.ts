@@ -1019,38 +1019,43 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it("says the transcript is gone instead of building a resume command", async () => {
-    vi.mocked(copyToClipboard).mockClear();
-    const flash = vi.spyOn(kit, "showFlash");
-    onTestFinished(() => flash.mockRestore());
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new ApiError(409, "original transcript is gone", "transcript_missing"),
-    );
-
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("claude"),
-        onBack: () => {},
-      },
-    });
-
-    await tick();
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    await tick();
-    const copyCommand = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Copy command"));
-    copyCommand?.click();
-    await vi.waitFor(() => {
-      expect(flash).toHaveBeenCalledWith("Can't resume: original transcript is gone", {
-        tone: "danger",
+  it.each(["Copy command", "Default terminal", "Test Terminal"])(
+    "says the transcript is gone instead of building a resume command from %s",
+    async (item) => {
+      vi.mocked(copyToClipboard).mockClear();
+      const flash = vi.spyOn(kit, "showFlash");
+      onTestFinished(() => flash.mockRestore());
+      openersService.getApiV1Openers.mockResolvedValue({
+        openers: [{ id: "test-terminal", name: "Test Terminal", kind: "terminal", bin: "wt.exe" }],
       });
-    });
-    expect(copyToClipboard).not.toHaveBeenCalled();
+      sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+        new ApiError(409, "original transcript is gone", "transcript_missing"),
+      );
 
-    unmount(component);
-  });
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude"),
+          onBack: () => {},
+        },
+      });
+
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+        .find((button) => button.textContent?.includes(item))!
+        .click();
+      await vi.waitFor(() => {
+        expect(flash).toHaveBeenCalledWith("Can't resume: original transcript is gone", {
+          tone: "danger",
+        });
+      });
+      expect(copyToClipboard).not.toHaveBeenCalled();
+
+      unmount(component);
+    },
+  );
 
   it("keeps backend command-only responses authoritative when a local model exists", async () => {
     vi.mocked(copyToClipboard).mockClear();

@@ -328,15 +328,12 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 		assert.Contains(t, resp.Command, workspace)
 	}
 	const conversation = "11111111-2222-4333-8444-555555555555.db"
-	const windowsProfile = `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation
-	defaultProfile := filepath.Join(t.TempDir(), ".gemini", "antigravity-cli", "conversations", conversation)
-	require.NoError(t, os.MkdirAll(filepath.Dir(defaultProfile), 0o755))
-	require.NoError(t, os.WriteFile(defaultProfile, nil, 0o600))
 	for _, tc := range []struct {
 		name, path, body string
 		status           int
 	}{
-		{"copy default profile", defaultProfile, `{"command_only":true}`, http.StatusOK},
+		{"copy default profile", "/home/example/.gemini/antigravity-cli/conversations/" + conversation, `{"command_only":true}`, http.StatusOK},
+		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation, `{"command_only":true}`, http.StatusOK},
 		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{"command_only":true}`, http.StatusConflict},
 		{"launch isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{}`, http.StatusConflict},
 		{"copy isolated windows profile", `C:\Users\example\.t3\userdata\providers\antigravity\instance\antigravity-acp\conversations\` + conversation, `{"command_only":true}`, http.StatusConflict},
@@ -360,12 +357,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 	t.Run("copy from mirror", func(t *testing.T) {
 		workspace := filepath.Join(t.TempDir(), "remote-workspace")
 		id := "antigravity-cli:mirror"
-		te.seedSession(t, id, "project", 1, func(s *db.Session) {
-			s.Agent = "antigravity-cli"
-			s.Cwd = workspace
-			path := windowsProfile
-			s.FilePath = &path
-		})
+		te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = workspace })
 		cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
 		srv := server.New(cfg, readOnlyTestStore{Store: te.db}, nil)
 		te.handler = wrapTestHandler(cfg, srv.Handler())
@@ -388,7 +380,13 @@ func TestResumeSession(t *testing.T) {
 	})
 
 	t.Run("transcript deleted by the agent", func(t *testing.T) {
-		transcript := filepath.Join(t.TempDir(), "gone-transcript.jsonl")
+		claudeDir := filepath.Join(te.dataDir, "claude")
+		projectA := filepath.Join(claudeDir, "project-a")
+		projectB := filepath.Join(claudeDir, "project-b")
+		require.NoError(t, os.MkdirAll(projectA, 0o755))
+		require.NoError(t, os.MkdirAll(projectB, 0o755))
+		transcript := filepath.Join(projectA, "gone-transcript.jsonl")
+		moved := filepath.Join(projectB, "gone-transcript.jsonl")
 		require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
 		te.seedSession(t, "gone-transcript", "project", 1, func(s *db.Session) {
 			s.Agent = "claude"
@@ -397,9 +395,11 @@ func TestResumeSession(t *testing.T) {
 		te.seedMessages(t, "gone-transcript", 1)
 		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
 		url := "/api/v1/sessions/gone-transcript/resume"
+
+		require.NoError(t, os.Rename(transcript, moved))
 		assertStatus(t, te.post(t, url, `{"command_only":true}`), http.StatusOK)
 
-		require.NoError(t, os.Remove(transcript))
+		require.NoError(t, os.Remove(moved))
 		for _, body := range []string{`{}`, `{"command_only":true}`, `{"opener_id":"claude-desktop"}`} {
 			w := te.post(t, url, body)
 			assert.Equal(t, http.StatusConflict, w.Code)
@@ -407,6 +407,23 @@ func TestResumeSession(t *testing.T) {
 		}
 		// A message-point fork is built from the archived messages.
 		assertStatus(t, te.post(t, url, `{"command_only":true,"fork_session":true,"from_ordinal":0}`), http.StatusOK)
+	})
+
+	t.Run("transcript in an unreadable project folder", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a folder the test user can't read")
+		}
+		project := filepath.Join(te.dataDir, "claude", "locked-project")
+		require.NoError(t, os.MkdirAll(project, 0o755))
+		transcript := filepath.Join(project, "locked-transcript.jsonl")
+		require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
+		te.seedSession(t, "locked-transcript", "project", 1, func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = &transcript
+		})
+		require.NoError(t, os.Chmod(project, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(project, 0o755)) })
+		assertStatus(t, te.post(t, "/api/v1/sessions/locked-transcript/resume", `{"command_only":true}`), http.StatusOK)
 	})
 
 	t.Run("remote unsupported agent", func(t *testing.T) {
@@ -443,8 +460,10 @@ func TestResumeSession(t *testing.T) {
 			thread = "11111111-1111-4111-8111-111111111111"
 			pageID = "codex:" + thread + "_22222222-2222-4222-8222-222222222222"
 		)
+		deleted := filepath.Join(t.TempDir(), "deleted-rollout.jsonl")
 		te.seedSession(t, pageID, "remote-project", 1, func(s *db.Session) {
 			s.Agent = "codex"
+			s.FilePath = &deleted
 		})
 		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
 		w := te.post(t, "/api/v1/sessions/"+pageID+"/resume", `{}`)
@@ -721,7 +740,6 @@ func TestResumeSession(t *testing.T) {
 			storedPath := "devbox1:" + remoteV1Path
 			s.FilePath = &storedPath
 		})
-		require.NoError(t, os.WriteFile(v1Path, []byte("{}\n"), 0o600))
 		te.seedSession(t, "pi:2025-01-01T09-00-00-000Z_parent-uuid", "pi-project", 3, func(s *db.Session) {
 			s.Agent = "pi"
 			s.Cwd = projectDir

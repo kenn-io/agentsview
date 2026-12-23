@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -2132,18 +2133,24 @@ func (s *Server) humaResumeSession(
 	}, nil
 }
 
-// transcriptGone reports whether the transcript an agent's CLI would resume
-// from has been deleted from this machine. It answers false wherever the
-// source lives elsewhere: remote sessions and mirrored or hosted archives.
+// transcriptGone reports whether Claude Code's transcript for a local session
+// has been deleted. A transcript that can't be read doesn't count, and neither
+// does a source that lives elsewhere: remote sessions and mirrored or hosted
+// archives.
 func (s *Server) transcriptGone(
 	ctx context.Context, session *db.Session, host string,
 ) bool {
 	local, ok := s.db.(*db.DB)
 	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
+		session.Agent != "claude" ||
 		session.FilePath == nil || *session.FilePath == "" {
 		return false
 	}
-	return s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) == ""
+	if s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) != "" {
+		return false
+	}
+	_, err := os.Stat(*session.FilePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
