@@ -231,6 +231,14 @@ func (c *Conn) Close() error {
 	return c.ws.Close(websocket.StatusNormalClosure, "")
 }
 
+// closeUntil closes the connection normally while ctx is active. A normal close
+// waits for the host to answer, so a canceled ctx drops the connection instead.
+func (c *Conn) closeUntil(ctx context.Context) error {
+	stop := context.AfterFunc(ctx, func() { _ = c.ws.CloseNow() })
+	defer stop()
+	return c.Close()
+}
+
 // fail ends the connection with err unless it already ended.
 func (c *Conn) fail(err error) {
 	if c.setErr(err) {

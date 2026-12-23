@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"golang.org/x/exp/trace"
 )
 
 // TestSyncWorkerProfilesActualPass runs the real sync-worker command in a
@@ -142,13 +144,22 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	stop()
 
 	require.FileExists(t, memPath, "heap snapshot must still be written")
-	recorded, err := os.ReadFile(tracePath)
+	recorded, err := os.Open(tracePath)
 	require.NoError(t, err)
-	require.Contains(t, string(recorded), "runtime/trace.Start", "the trace must name the functions in its stacks")
-	// A stack with runtime.GC means the forced collection ran while tracing was
-	// still active. The trace stores function names as plain text.
-	assert.NotRegexp(t, `runtime\.GC\b`, string(recorded),
-		"the trace must end before the heap snapshot's forced GC")
+	defer recorded.Close()
+	reader, err := trace.NewReader(recorded)
+	require.NoError(t, err)
+	for {
+		event, err := reader.ReadEvent()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err, "the trace must decode to its end")
+		for frame := range event.Stack().Frames() {
+			require.NotEqual(t, "runtime.GC", frame.Func,
+				"the trace must end before the heap snapshot's forced GC")
+		}
+	}
 }
 
 // TestHeapSnapshotsLeaveProfileBeforeStop checks that a worker which never
