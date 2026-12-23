@@ -2687,7 +2687,10 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	delegated, err := repairSessionLinksOnce(ctx, tx, "opencode_subagent_repair_v1", repairOpenCodeSubagentsSQL)
+	delegated, err := repairSessionLinksOnce(ctx, tx, "opencode_subagent_repair_v1", func() (int, error) {
+		ids, err := linkSubagentsTx(ctx, tx, repairOpenCodeSubagentsSQL)
+		return len(ids), err
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -2744,7 +2747,14 @@ const clearSelfParentedSessionsSQL = `
 // The caller commits the marker, repair, and ordinary linking together so a
 // failed run retries every change.
 func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, error) {
-	return repairSessionLinksOnce(ctx, tx, selfParentRepairStateKey, clearSelfParentedSessionsSQL)
+	return repairSessionLinksOnce(ctx, tx, selfParentRepairStateKey, func() (int, error) {
+		res, err := tx.ExecContext(ctx, clearSelfParentedSessionsSQL)
+		if err != nil {
+			return 0, err
+		}
+		updated, err := res.RowsAffected()
+		return int(updated), err
+	})
 }
 
 // Reparse cannot reach archived children whose source has disappeared.
@@ -2759,7 +2769,7 @@ const repairOpenCodeSubagentsSQL = `
 	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
 	  AND ` + openCodeSessionSQL
 
-func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key, query string) (int, error) {
+func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key string, repair func() (int, error)) (int, error) {
 	var repaired int
 	if err := tx.QueryRowContext(
 		ctx,
@@ -2771,20 +2781,16 @@ func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key, query string) 
 	if repaired != 0 {
 		return 0, nil
 	}
-	res, err := tx.ExecContext(ctx, query)
+	updated, err := repair()
 	if err != nil {
 		return 0, fmt.Errorf("running %s: %w", key, err)
-	}
-	updated, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting changes for %s: %w", key, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pg_sync_state (key, value) VALUES (?, '1')
 		ON CONFLICT(key) DO NOTHING`, key); err != nil {
 		return 0, fmt.Errorf("recording %s: %w", key, err)
 	}
-	return int(updated), nil
+	return updated, nil
 }
 
 // linkSubagentSessionsForSessionsQuery is linkSubagentSessionsQuery

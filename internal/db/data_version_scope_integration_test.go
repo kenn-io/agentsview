@@ -4425,6 +4425,8 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 		stats := engine.ResyncAll(ctx, nil)
 		require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
 	} else {
+		_, err := database.AssignSessionProject(ctx, "opencode:ses_parent", "billing")
+		require.NoError(t, err)
 		updated, err := database.LinkSubagentSessionsContext(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, 1, updated)
@@ -4433,6 +4435,9 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 	require.NoError(t, err)
 	require.NotNil(t, child)
 	assert.Empty(t, child.FrictionRulesVersion)
+	if !rebuild {
+		assert.Equal(t, "billing", child.Project)
+	}
 	if assert.NotNil(t, child.LocalModifiedAt) {
 		assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
 	}
