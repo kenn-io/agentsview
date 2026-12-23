@@ -1089,12 +1089,10 @@ func TestExportToolHeaders(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ agent, header, name, input string }{
 		{"gemini", "[List: src]", "list_directory", `{"dir_path":"src"}`},
-		{"gemini", "[List: lib]", "list_directory", ""},
 		{"gemini", "[List: app/[id]]", "list_directory", `{"dir_path":"app/[id]"}`},
-		{"amp", "[Find: where is [0]\nhandled?]", "finder", `{"query":"where is [0]\nhandled?"}`},
+		{"amp", "[Find: docs]", "finder", `{"query":"docs"}`},
 		{"amp", "[Web: example.org]", "read_web_page", `{"url":"example.org"}`},
 		{"amp", "[Undo: a.go]", "undo_edit", `{"path":"a.go"}`},
-		{"grok", "[backend web_search] search: docs", "web_search", `{"type":"search","query":"docs"}`},
 	} {
 		t.Run(tt.name+tt.header, func(t *testing.T) {
 			t.Parallel()
@@ -1106,12 +1104,8 @@ func TestExportToolHeaders(t *testing.T) {
 					{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
 				},
 			}
-			if tt.input == "" {
-				msg.ToolCalls[0].FilePath = "lib"
-				msg.ToolCalls[1].InputJSON = ""
-			}
-			if tt.name == "list_directory" {
-				msg.Content = "```\n" + tt.header + "\n```\n" + msg.Content
+			if tt.agent == "gemini" {
+				msg.Content = "[Thinking]\n[List: docs]\n[/Thinking]\n" + msg.Content
 			}
 			out := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
 			first, shell, found := strings.Cut(out, `name="run_shell_command"`)
@@ -1123,26 +1117,10 @@ func TestExportToolHeaders(t *testing.T) {
 			assert.Contains(t, shell, "12 passed")
 		})
 	}
-	for _, header := range []string{"[Find: x]", "[Find]"} {
-		msg := db.Message{Role: "assistant", HasToolUse: true, Content: header + "\nAll done here.", ToolCalls: []db.ToolCall{{ToolName: "finder", InputJSON: `{"query":"x"}`}}}
-		out := generateExportMarkdown(&db.Session{Agent: "amp"}, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
-		assert.Contains(t, out, "All done here.")
-		assert.NotContains(t, out, header)
-	}
-	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Web: docs](url)", "[Web: docs][guide]", "[List: one] and [two]", "[Undo] the edit", "[FileEditor notes]"} {
-		segments := parseMarkdownText(line, true, nil, false, false)
+	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Find]: https://example.org"} {
+		segments := parseMarkdownText(line, true, false, false)
 		require.Len(t, segments, 1, line)
 		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
-	}
-}
-
-func TestExportToolHeadersWithoutArguments(t *testing.T) {
-	t.Parallel()
-	call := db.ToolCall{ToolName: "list_directory", FilePath: "src"}
-	assert.Equal(t, "src", markdownToolFallback(&call))
-	for _, prefix := range []string{"[Thinking]\n[List: src]\n[/Thinking]\n", "[List: docs][guide]\n"} {
-		headers := exportToolHeaders(prefix+"[List: src]", "gemini", []db.ToolCall{call})
-		assert.Equal(t, map[int]string{len(prefix): "[List: src]"}, headers, prefix)
 	}
 }
 

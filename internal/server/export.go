@@ -888,7 +888,7 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if isExportToolOnly(m, agent) {
+		if isExportToolOnly(m) {
 			if hasPendingAssistant && !keepAnswerBeforeTrailingTools {
 				toolAfterPendingAssistant = true
 			}
@@ -912,11 +912,11 @@ func focusedExportOrdinals(
 	return visible
 }
 
-func isExportToolOnly(m db.Message, agent string) bool {
+func isExportToolOnly(m db.Message) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m, agent, false) {
+	for _, segment := range parseMarkdownSegments(m, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue
