@@ -2725,9 +2725,9 @@ filters and adds the required include flags, and JSON adds `hints` entries
 with `code`, `message`, and a full `next` command. Counts come from a bounded
 search and say `more than N` when additional matches exist, or `at least N`
 for semantic and hybrid searches or when filtering or candidate limits prevent
-an exact count. `excluded_combined` gives a retry with the remaining include
-flags for matches beyond the individual class hints, and failed diagnostic
-searches add no hint.
+an exact count. When several filters hide the same match, `excluded_combined`
+suggests a retry that can set both the remaining include flags and
+`exclude_system: false`. Failed diagnostic searches add no hint.
 
 Use `session search --literal` to match exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped, such as `model_reasoning_effort = "xhigh"`. JSON tool inputs match decoded string values; plain inputs and tool results also match stored text. Complete strings before a truncated JSON tail can match. Decoding stops after three nested strings; bodies over 4 MiB match only as stored text.
 
