@@ -647,10 +647,6 @@ var terminalColumnGap = regexp.MustCompile(`\x1b\[([0-9]*)C`)
 func (td vscodeCopilotToolData) terminalText() string {
 	text := terminalColumnGap.ReplaceAllStringFunc(td.Output.Text, func(seq string) string {
 		n, _ := strconv.Atoi(seq[2 : len(seq)-1])
-		// Keep malformed cursor moves from allocating arbitrary amounts of memory.
-		if n > 4096 {
-			return " "
-		}
 		return strings.Repeat(" ", max(1, n))
 	})
 	text = strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")
