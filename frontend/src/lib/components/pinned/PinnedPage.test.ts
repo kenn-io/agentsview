@@ -172,3 +172,59 @@ it("badges pinned attached output as tool output", async () => {
     document.body.replaceChildren();
   }
 });
+
+/** Mounts the page with one user pin, expands it, and runs the assertions. */
+async function withExpandedPin(content: string, check: () => Promise<void> | void) {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      content,
+      role: "user",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+    await tick();
+    await check();
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+}
+
+it("shows an expanded prompt pin as typed, with Formatted on request", async () => {
+  const content = `Why __init__.py?\n\n    return path\n# first\n${"x".repeat(300)}`;
+  const body = () => document.querySelector(".pin-content-full")!;
+  const shown = () => document.querySelector(".pin-prompt-text")!.textContent;
+  const pick = async (label: string) => {
+    [...document.querySelectorAll<HTMLButtonElement>(".prompt-mode button")]
+      .find((button) => button.textContent!.trim() === label)!
+      .click();
+    await tick();
+  };
+  await withExpandedPin(content, async () => {
+    expect(shown()).toBe(content);
+    expect(body().querySelector("h1")).toBeNull();
+    await pick("Formatted");
+    expect(body().querySelector("h1")?.textContent).toContain("first");
+    await pick("Raw");
+    expect(shown()).toBe(content);
+  });
+});
+
+it("renders an expanded skill pin as Markdown with no switch", async () => {
+  const content = `[Skill: review]\n# Steps\n\n${"x".repeat(300)}\n[/Skill]`;
+  await withExpandedPin(content, () => {
+    expect(document.querySelector(".pin-content-full h1")?.textContent).toBe("Steps");
+    expect(document.querySelector(".prompt-mode")).toBeNull();
+  });
+});

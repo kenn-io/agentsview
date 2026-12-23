@@ -322,6 +322,7 @@
   "message_content_pin_message": "Mesajı sancaqla",
   "message_content_unpinned": "Sancaq çıxarıldı",
   "message_content_pinned": "Sancaqlanmış",
+  "message_content_prompt_mode": "Sorğu formatı",
   "message_content_running_duration": "İcra olunur {duration}+",
   "message_content_turn_summary": [
     {

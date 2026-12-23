@@ -6,6 +6,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
 import { collectSearchBlocks } from "../../search/block-text.js";
 import { domText } from "../../search/dom-text.js";
+import { hasVisibleSegments } from "../../utils/content-parser.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   isDesktop: false,
   remote: false,
   searching: false,
+  searchChanged: () => {},
   hostSessionActionsAvailable: true,
 }));
 vi.mock("../../stores/messages.svelte.js", () => ({ messages: { sessionId: "", mainModel: "" } }));
@@ -30,35 +32,62 @@ const uiState = vi.hoisted(() => {
   return {
     hidden,
     alwaysShowYear: false,
+    messageLayout: "default",
+    layoutChanged: () => {},
     isBlockVisible: (type: string) => !hidden.has(type),
     hideBlock: (type: string) => hidden.add(type),
     showAllBlocks: () => hidden.clear(),
   };
 });
 
-vi.mock("../../stores/ui.svelte.js", () => ({
-  ui: uiState,
-}));
+vi.mock("../../stores/ui.svelte.js", async () => {
+  const { createSubscriber } = await import("svelte/reactivity");
+  // Lets a test change the layout under a mounted message.
+  const subscribe = createSubscriber((update) => {
+    uiState.layoutChanged = update;
+  });
+  const layout = uiState.messageLayout;
+  let current = layout;
+  Object.defineProperty(uiState, "messageLayout", {
+    get() {
+      subscribe();
+      return current;
+    },
+    set(next: string) {
+      current = next;
+      uiState.layoutChanged();
+    },
+  });
+  return { ui: uiState };
+});
 
 vi.mock("../../stores/pins.svelte.js", () => ({
   pins: { isPinned: () => false, togglePin: pinMock },
 }));
 vi.mock("../../stores/sessions.svelte.js", () => ({ sessions: state }));
 vi.mock("../../stores/sync.svelte.js", () => ({ sync: state }));
-vi.mock("../../stores/inSessionSearch.svelte.js", () => ({
-  inSessionSearch: {
-    get isActive() {
-      return state.searching;
+vi.mock("../../stores/inSessionSearch.svelte.js", async () => {
+  const { createSubscriber } = await import("svelte/reactivity");
+  // Lets a test open and close find under a mounted message.
+  const subscribe = createSubscriber((update) => {
+    state.searchChanged = update;
+  });
+  return {
+    inSessionSearch: {
+      get isActive() {
+        subscribe();
+        return state.searching;
+      },
+      get debouncedQuery() {
+        return state.searching ? "SearchTarget" : "";
+      },
+      navigationRevision: 0,
+      isCurrentBlock: () => false,
+      countForBlock: () => 0,
+      currentOccurrence: () => -1,
     },
-    get debouncedQuery() {
-      return state.searching ? "SearchTarget" : "";
-    },
-    navigationRevision: 0,
-    isCurrentBlock: () => false,
-    countForBlock: () => 0,
-    currentOccurrence: () => -1,
-  },
-}));
+  };
+});
 vi.mock("../../api/runtime.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/runtime.js")>()),
   isRemoteConnection: () => state.remote,
@@ -174,6 +203,7 @@ afterEach(async () => {
   state.hostSessionActionsAvailable = true;
   uiState.showAllBlocks();
   uiState.alwaysShowYear = false;
+  uiState.messageLayout = "default";
 });
 
 describe("MessageContent", () => {
@@ -197,19 +227,21 @@ describe("MessageContent", () => {
       .map((block) => block.text)
       .join("\n");
     expect(searchText).toContain("Review both screenshots.");
-    expect(searchText).toContain(filename);
+    expect(searchText).not.toContain(filename);
     expect(searchText).not.toContain("a".repeat(64));
     expect(searchText).not.toContain("[image unavailable]");
     expect(searchText).not.toContain(inline);
 
     await render(source);
+    // In Formatted, the picture line inside the open fence is code.
+    await click(".prompt-mode button:nth-child(2)");
     const body = document.querySelector(".message-body")!;
     const images = body.querySelectorAll("img");
     expect(images).toHaveLength(2);
     expect(images[1]?.getAttribute("src")).toBe(inline);
     expect(body.querySelector("code")?.textContent).toContain("![image](");
     expect(body.querySelector("code")?.textContent).toContain(filename);
-    const placeholder = body.querySelectorAll(".text-content")[1]!;
+    const placeholder = body.querySelector(".image-unavailable")!;
     expect(placeholder.textContent).toBe("[image unavailable]");
     expect(images[0]!.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -656,6 +688,105 @@ describe("MessageContent", () => {
     expect(text(".code-content")).toContain("A-->SearchTarget");
     expect(text(".code-lang")).toBe("mermaid");
     expect(document.querySelector("mark")).toBeNull();
+  });
+});
+
+describe("MessageContent typed prompts", () => {
+  const typed =
+    "Why does __init__.py fail here?\n\ndef load(path):\n    if path:\n        return path\n\n# install deps first";
+  const shown = () => document.querySelector(".text-content")!.textContent;
+  const control = () => document.querySelector(".prompt-mode");
+
+  it("shows a prompt as typed", async () => {
+    await render(message({ role: "user", content: typed }));
+    expect(shown()).toBe(typed);
+    expect(document.querySelector(".text-content h1, .text-content strong")).toBeNull();
+  });
+
+  it("switches a prompt between formatted and raw", async () => {
+    await render(message({ role: "user", content: typed }));
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".text-content h1")).toBe("install deps first");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(typed);
+  });
+
+  it.each([
+    ["one line break", "\n", "  then stop"],
+    ["a blank line", "\n\n", "\n  then stop"],
+  ])("keeps %s typed after a code block", async (_, breaks, after) => {
+    const content = `Run\n\`\`\`sh\nls\n\`\`\`${breaks}  then stop`;
+    await render(message({ role: "user", content }));
+    expect(document.querySelectorAll(".text-content")[1]!.textContent).toBe(after);
+  });
+
+  it("shows a picture that follows a fence left open", async () => {
+    const picture = "![image](data:image/gif;base64,R0lGODlh)";
+    await render(message({ role: "user", content: `\`\`\`\nls\n${picture}` }));
+    expect(document.querySelector(".message-body > .tool-images img")).not.toBeNull();
+    expect(shown()).toBe("```\nls\n");
+  });
+
+  it("searches exactly the typed text around pictures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const picture = `![image](asset://${"a".repeat(64)}.png)`;
+    const content = `${picture}\n\nwhat is __this__?\n${picture}\n  and this\n[image unavailable]`;
+    const source = message({ role: "user", content });
+    state.searching = true;
+    await render(source, { searchOrdinal: 0 });
+    const searched = [...document.querySelectorAll(".text-content")].map((el) => domText(el));
+    expect(searched).toEqual(["what is __this__?\n", "  and this\n"]);
+    expect(collectSearchBlocks(source).map((block) => block.text)).toEqual(searched);
+    expect(collectSearchBlocks(source).map((block) => block.key)).toEqual(["0:text:0", "0:text:2"]);
+    expect(text(".image-unavailable")).toBe("[image unavailable]");
+    expect(document.querySelector(".message-body")!.textContent).not.toContain("asset://");
+  });
+
+  it("keeps a prompt that looks like hidden thinking, with its switch", async () => {
+    uiState.hideBlock("thinking");
+    const content = "[Thinking]\nwhy this marker?\n[/Thinking]";
+    const source = message({ role: "user", content });
+    expect(hasVisibleSegments(source, uiState.isBlockVisible)).toBe(true);
+    await render(source);
+    await click(".prompt-mode button:nth-child(2)");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(content);
+  });
+
+  it("keeps Markdown and no control for replies and shell commands", async () => {
+    await render(message({ content: typed }));
+    expect(text(".text-content h1")).toBe("install deps first");
+    expect(control()).toBeNull();
+    for (const content of [
+      "<bash-input>pwd</bash-input>",
+      "<system-reminder>\nContext\n</system-reminder>\n\n<bash-input>pwd</bash-input>",
+    ]) {
+      document.body.replaceChildren();
+      await render(message({ role: "user", content }));
+      expect(text(".text-content")).toContain("!pwd");
+      expect(control()).toBeNull();
+    }
+  });
+
+  it("shows the indexed raw text during find, then the formatted pick again", async () => {
+    const source = message({ role: "user", content: typed });
+    await render(source, { searchOrdinal: 0 });
+    await click(".prompt-mode button:nth-child(2)");
+    const find = async (searching: boolean) => {
+      state.searching = searching;
+      state.searchChanged();
+      await tick();
+    };
+    await find(true);
+    expect(domText(document.querySelector(".text-content")!)).toBe(
+      collectSearchBlocks(source)[0]!.text,
+    );
+    expect(control()).toBeNull();
+    await find(false);
+    expect(text(".text-content h1")).toBe("install deps first");
   });
 });
 

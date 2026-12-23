@@ -314,6 +314,7 @@
   "message_content_pin_message": "釘選訊息",
   "message_content_unpinned": "已取消釘選",
   "message_content_pinned": "已釘選",
+  "message_content_prompt_mode": "提示格式",
   "message_content_running_duration": "執行中 {duration}+",
   "message_content_turn_summary": [
     {

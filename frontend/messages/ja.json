@@ -320,6 +320,7 @@
   "message_content_pin_message": "メッセージをピン留め",
   "message_content_unpinned": "未ピン留め",
   "message_content_pinned": "ピン留め済み",
+  "message_content_prompt_mode": "プロンプト形式",
   "message_content_running_duration": "実行中 {duration}+",
   "message_content_turn_summary": [
     {

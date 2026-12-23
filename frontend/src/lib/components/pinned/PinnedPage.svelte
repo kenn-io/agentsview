@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { CopyButton, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { CopyButton, EmptyState, overlayScrollbars, SegmentedControl } from "@kenn-io/kit-ui";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
@@ -19,7 +19,13 @@
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import { highlightCodeFences } from "../../utils/highlight-fences.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
-  import { normalizeMessagePreview, previewMessage, splitUserImageLines } from "../../utils/messages.js";
+  import { isTypedPrompt, normalizeMessagePreview, previewMessage, splitUserImageLines } from "../../utils/messages.js";
+  import { parseSkillInvocation, parseTypedPrompt } from "../../utils/content-parser.js";
+  import CodeBlock from "../content/CodeBlock.svelte";
+  import PromptImages from "../content/PromptImages.svelte";
+  import XmlFoldBlock from "../content/XmlFoldBlock.svelte";
+  import { outputModeOptions } from "../content/output-mode-options.js";
+  import type { DbMessage as Message } from "../../api/generated/index.js";
   $effect(() => {
     pins.loadAll(sessions.filters.project || undefined);
   });
@@ -32,6 +38,8 @@
 
   /** Set of expanded pin IDs. */
   let expanded: Set<number> = $state(new Set());
+  /** Typed-prompt pins switched to Formatted. */
+  let formatted: Set<number> = $state(new Set());
   let pinError = $state("");
   let failedPinId: number | null = $state(null);
 
@@ -44,6 +52,19 @@
       failedPinId = pin.id;
       pinError = generatedErrorMessage(error);
     }
+  }
+
+  // A pin carries no system flag, so a skill expansion is known by its envelope.
+  function isTypedPin(pin: import("../../api/generated/index.js").DbPinnedMessage) {
+    const message = { role: pin.role ?? "", content: pin.content ?? "" } as Message;
+    return isTypedPrompt(message) && !parseSkillInvocation(message.content);
+  }
+
+  function setFormatted(pinId: number, on: boolean) {
+    const next = new Set(formatted);
+    if (on) next.add(pinId);
+    else next.delete(pinId);
+    formatted = next;
   }
 
   function toggleExpand(pinId: number) {
@@ -176,8 +197,31 @@
             <div class="pin-content-preview">{m.pinned_unresolved()}</div>
           {/if}
           {#if preview || hasImages}
+            {@const typed = isExpanded && !!pin.content && isTypedPin(pin)}
             <div class="pin-content-wrap">
-              {#if isExpanded && pin.content}
+              {#if typed}
+                <SegmentedControl class="prompt-mode" options={outputModeOptions()}
+                  value={formatted.has(pin.id) ? "formatted" : "raw"} ariaLabel={m.message_content_prompt_mode()}
+                  onchange={(next) => setFormatted(pin.id, next === "formatted")} />
+              {/if}
+              {#if typed && !formatted.has(pin.id)}
+                <!-- The blank line after leading pictures is the archive's, not the person's. -->
+                {@const prompt = splitUserImageLines(pin.content ?? "")}
+                <div class="pin-content-full" {@attach overlayScrollbars({ axis: "y" })}>
+                  <PromptImages groups={prompt.groups} />
+                  {#each parseTypedPrompt(prompt.text) as segment, index (index)}
+                    {#if segment.type === "images"}
+                      <PromptImages groups={segment.groups} />
+                    {:else if segment.type === "code"}
+                      <CodeBlock content={segment.content} language={segment.label} />
+                    {:else if segment.type === "xml-fold"}
+                      <XmlFoldBlock tag={segment.label ?? ""} content={segment.content} />
+                    {:else}
+                      <div class="pin-prompt-text">{segment.content}</div>
+                    {/if}
+                  {/each}
+                </div>
+              {:else if isExpanded && pin.content}
                 <div
                   class="pin-content-full markdown"
                   use:highlightCodeFences={{ content: pin.content }}
@@ -335,6 +379,21 @@
 
   .pin-content-wrap {
     padding: 8px 14px;
+  }
+
+  .pin-content-wrap :global(.prompt-mode) {
+    --kit-control-height: 22px;
+    --kit-control-font-size: 11px;
+    margin-bottom: 8px;
+  }
+
+  @media (max-width: 640px) {
+    .pin-content-wrap :global(.prompt-mode) { --kit-control-height: 32px; }
+  }
+
+  .pin-prompt-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .pin-content-preview {
