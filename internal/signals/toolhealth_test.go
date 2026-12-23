@@ -675,3 +675,21 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 		})
 	}
 }
+
+func TestIsFailure_CodexExit(t *testing.T) {
+	for _, tt := range []struct {
+		tool, content string
+		want          bool
+	}{
+		{"exec_command", "Chunk ID: abc\nWall time: 1 seconds\nProcess exited with code 2\nOutput:\nmake", true},
+		{"write_stdin", "Wall time: 2 seconds\nProcess exited with code 1", true},
+		{"exec_command", "Process exited with code 127\nOutput:\ncommand not found", true},
+		{"exec_command", "Process exited with code 0\nOutput:\ncommand not found", false},
+		{"exec_command", "Process exited with code 0\nOutput:\nProcess exited with code 1", false},
+		{"exec_command", "Output:\nProcess exited with code 1", false},
+		{"Bash", "Process exited with code 1", false},
+	} {
+		call := ToolCallRow{Category: "Bash", ToolName: tt.tool, ResultContent: tt.content}
+		assert.Equal(t, tt.want, IsFailure(call), "%s: %s", tt.tool, tt.content)
+	}
+}
