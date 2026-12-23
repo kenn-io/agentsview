@@ -96,7 +96,16 @@ func TestSearchUnspacedWords(t *testing.T) {
 		require.Len(t, page.Results, 1, tc.id)
 		assert.Equal(t, tc.id, page.Results[0].SessionID)
 		assert.Contains(t, page.Results[0].Snippet, "<mark>"+tc.word+"</mark>")
+		content, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: tc.word, Mode: "fts"})
+		require.NoError(t, err)
+		require.Len(t, content.Matches, 1, tc.id)
+		assert.Equal(t, tc.id, content.Matches[0].SessionID)
 	}
+	seedSearchSession(t, d, "partial", "proj", [][2]string{{"assistant", "แก้ไขข้อผิดพลาด"}})
+	content, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "ผิดพลาด สู่ระบบ", Mode: "fts"})
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Equal(t, "thai", content.Matches[0].SessionID)
 }
 
 func TestCJKSearchWithoutExtension(t *testing.T) {

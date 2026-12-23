@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/lexical"
 )
 
 // contentWords is a natural-language query: the words a message can hold,
@@ -112,10 +113,10 @@ func routeContentWords(f ContentSearchFilter) (ContentSearchFilter, contentWords
 }
 
 // contentWordsQuery prepares pattern for ranked word search. It reports false
-// when the pattern has no word FTS can count, or when it needs the CJK index,
-// whose segmentation the word count does not model.
+// when FTS can't count the words or the query needs character or substring
+// matching for a script without word boundaries.
 func contentWordsQuery(pattern string) (contentWords, bool) {
-	if containsCJK(pattern) {
+	if lexical.ContainsUnspaced(pattern) {
 		return contentWords{}, false
 	}
 	natural, err := literalFTSAnalyzer.PrepareNatural(pattern)
