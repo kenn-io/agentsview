@@ -330,12 +330,16 @@ func splitSQLStatements(ddl string) []string {
 	return statements
 }
 
+// omnigentArchiveSizes are both larger than one page of changes, which holds
+// PageSizeForTest/2 sessions here.
+var omnigentArchiveSizes = []int{sync.PageSizeForTest/2 + 2, 3 * (sync.PageSizeForTest/2 + 2)}
+
 func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -740,7 +744,7 @@ func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -800,7 +804,7 @@ func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	var watcherResultCounts []int64
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1395,7 +1399,7 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 	}
 	const targetID = "omnigent:0:conv_0000"
 	boundedParseCounts := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1453,7 +1457,7 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 				"an unchanged container must cost the next scheduled pass nothing")
 		})
 	}
-	assert.Equal(t, boundedParseCounts[130], boundedParseCounts[390],
+	assert.Equal(t, boundedParseCounts[omnigentArchiveSizes[0]], boundedParseCounts[omnigentArchiveSizes[1]],
 		"scheduled metadata work must not grow with the conversation archive")
 }
 
@@ -1462,7 +1466,7 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	observed := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1544,7 +1548,7 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 			assert.Equal(t, "review", after.GitBranch)
 		})
 	}
-	assert.Equal(t, observed[130], observed[390],
+	assert.Equal(t, observed[omnigentArchiveSizes[0]], observed[omnigentArchiveSizes[1]],
 		"dependent metadata refresh work must not grow with unrelated conversations")
 }
 
@@ -1553,7 +1557,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 		t.Skip("skipping integration test")
 	}
 	observed := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1642,7 +1646,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 			assert.NotNil(t, survivor)
 		})
 	}
-	assert.Equal(t, observed[130], observed[390],
+	assert.Equal(t, observed[omnigentArchiveSizes[0]], observed[omnigentArchiveSizes[1]],
 		"scheduled work must not grow with the conversation archive")
 }
 

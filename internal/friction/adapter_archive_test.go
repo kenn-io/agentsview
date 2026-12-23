@@ -87,7 +87,7 @@ func rawFromDB(t *testing.T, msgs []db.Message) ([]friction.RawMessage, []fricti
 		for i, tc := range m.ToolCalls {
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal, CallIndex: i,
-				ToolName: tc.ToolName, Category: tc.Category,
+				ToolName: tc.ToolName, ToolUseID: tc.ToolUseID, Category: tc.Category,
 				InputJSON: tc.InputJSON, ResultContent: tc.ResultContent,
 				Timestamp: at, FilePath: tc.FilePath,
 			}

@@ -14,6 +14,7 @@ import (
 )
 
 func TestResolveCursorWorkspaceDirInWindowsCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Cursor workspace matching is case-insensitive on Windows")
 	}
@@ -29,6 +30,7 @@ func TestResolveCursorWorkspaceDirInWindowsCaseInsensitive(t *testing.T) {
 }
 
 func TestResolveCursorWorkspaceDirDarwinPrivateVarContainment(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Cursor private-var containment is macOS-specific")
 	}
@@ -44,6 +46,7 @@ func TestResolveCursorWorkspaceDirDarwinPrivateVarContainment(t *testing.T) {
 }
 
 func TestResolveCursorWorkspaceDirInUniqueMissingAndAmbiguous(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := filepath.Join(root, "Users", "helix", "Code", "work-area")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
@@ -64,6 +67,7 @@ func TestResolveCursorWorkspaceDirInUniqueMissingAndAmbiguous(t *testing.T) {
 }
 
 func TestResolveCursorWorkspaceDirInIssue1418Token(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := filepath.Join(root, "Users", "helix", "Code", "work-area")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
@@ -76,6 +80,7 @@ func TestResolveCursorWorkspaceDirInIssue1418Token(t *testing.T) {
 }
 
 func TestResolveCursorWorkspaceDirHintOnlyDisambiguates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := filepath.Join(root, "Users", "helix", "Code", "work-area")
 	outside := filepath.Join(root, "outside")
@@ -265,6 +270,7 @@ func TestResolveCursorWorkspaceDirClassifiesIncompleteTraversal(t *testing.T) {
 }
 
 func TestResolveCursorWorkspaceDirLimitCountsCanonicalTargets(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := filepath.Join(root, "Users", "helix", "Code", "app")
 	other := filepath.Join(root, "Users", "helix", "Code_app")

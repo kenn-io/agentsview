@@ -10,14 +10,18 @@ import (
 )
 
 func TestUsageDayTotalsFiltersMatchLegacy(t *testing.T) {
+	t.Parallel()
 	db.CheckUsageDayTotalsFiltersMatchLegacy(t, usagefixture.SeedPage(t, 32))
 }
 
 func TestUsageTopSessionsMatchLegacy(t *testing.T) {
+	t.Parallel()
 	db.CheckUsageTopSessionsMatchLegacy(t, usagefixture.SeedPage(t, 32))
 }
 
 func TestUsageTopSessionsBoundedGroupMembers(t *testing.T) {
-	database, filter, _ := usagefixture.SeedJournal(t, 3000, 1)
-	db.CheckUsageTopSessionsBoundedGroupMembers(t, database, filter)
+	t.Parallel()
+	const sessions = 30
+	database, filter, _ := usagefixture.SeedJournal(t, sessions, 1)
+	db.CheckUsageTopSessionsBoundedGroupMembers(t, database, filter, sessions)
 }

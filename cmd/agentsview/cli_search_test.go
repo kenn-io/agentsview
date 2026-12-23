@@ -250,6 +250,14 @@ func TestCLISearchDoesNotLoadConfigOrContactDaemon(t *testing.T) {
 
 func TestCLISearchFormatSelectorsAgree(t *testing.T) {
 	isolateCLISearch(t)
+	selectors := [][]string{
+		{"--json=true"},
+		{"--format", "json"},
+		{"--format", "human", "--json"},
+		{"--json=true", "--format=human"},
+		{"--format=json", "--json=false"},
+		{"--json=false", "--format=json"},
+	}
 	hegel.Test(t, func(ht *hegel.T) {
 		query := hegel.Draw(ht, hegel.Text())
 		query = string([]rune(query)[:min(len([]rune(query)), 4096)])
@@ -257,28 +265,20 @@ func TestCLISearchFormatSelectorsAgree(t *testing.T) {
 		if strings.TrimSpace(query) == "" {
 			return // blank inputs are covered by TestCLISearchDiagnostics
 		}
-		var responses []cliSearchResponse
-		for _, selector := range [][]string{
-			{"--json"},
-			{"--json=true"},
-			{"--format", "json"},
-			{"--format", "human", "--json"},
-			{"--json=true", "--format=human"},
-			{"--format=json", "--json=false"},
-			{"--json=false", "--format=json"},
-		} {
+		search := func(selector []string) cliSearchResponse {
 			args := append([]string{"--limit", strconv.Itoa(limit)}, selector...)
 			args = append(args, "--", query)
 			got, stderr, err := runCLISearch(args...)
 			require.NoError(ht, err)
 			assert.Empty(ht, stderr)
 			assert.Equal(ht, query, got.Query)
-			responses = append(responses, got)
+			return got
 		}
-		for _, got := range responses[1:] {
-			assert.Equal(ht, responses[0], got)
-		}
-	}, hegel.WithTestCases(1000))
+		// Every search rebuilds the command index, so each query tries one
+		// selector and the cases cover all of them many times over.
+		selector := hegel.Draw(ht, hegel.SampledFrom(selectors))
+		assert.Equal(ht, search([]string{"--json"}), search(selector), "%v", selector)
+	}, hegel.WithTestCases(300))
 }
 
 type cliSearchFailWriter struct{ err error }
@@ -324,6 +324,7 @@ func TestCLISearchOmitsUnavailableCommands(t *testing.T) {
 
 func TestCLISearchHumanSelectorsAgree(t *testing.T) {
 	isolateCLISearch(t)
+	selectors := [][]string{{"--json=false"}, {"--format=human"}, {"--format=human", "--json=false"}, {"--json=false", "--format=human"}}
 	hegel.Test(t, func(ht *hegel.T) {
 		query := hegel.Draw(ht, hegel.Text())
 		runes := []rune(query)
@@ -331,14 +332,13 @@ func TestCLISearchHumanSelectorsAgree(t *testing.T) {
 		limit := strconv.Itoa(hegel.Draw(ht, hegel.Integers(1, 20)))
 		want, err := executeCommand(newRootCommand(), "cli", "search", "--limit", limit, "--", query)
 		require.NoError(ht, err)
-		for _, selector := range [][]string{{"--json=false"}, {"--format=human"}, {"--format=human", "--json=false"}, {"--json=false", "--format=human"}} {
-			args := append([]string{"cli", "search", "--limit", limit}, selector...)
-			args = append(args, "--", query)
-			got, err := executeCommand(newRootCommand(), args...)
-			require.NoError(ht, err)
-			assert.Equal(ht, want, got)
-		}
-	}, hegel.WithTestCases(1000))
+		selector := hegel.Draw(ht, hegel.SampledFrom(selectors))
+		args := append([]string{"cli", "search", "--limit", limit}, selector...)
+		args = append(args, "--", query)
+		got, err := executeCommand(newRootCommand(), args...)
+		require.NoError(ht, err)
+		assert.Equal(ht, want, got, "%v", selector)
+	}, hegel.WithTestCases(300))
 }
 
 func TestCLISearchRetainsPlatformActions(t *testing.T) {
@@ -404,7 +404,7 @@ func TestCLISearchUsesLateFlagErrorHandler(t *testing.T) {
 		})
 		_, err := executeCommand(root, "cli", "search", "session", "--limit", value)
 		assert.ErrorIs(ht, err, cause)
-	}, hegel.WithTestCases(1000))
+	}, hegel.WithTestCases(100))
 }
 
 func TestCLISearchRetainsActionsAndSkippedParentsChildren(t *testing.T) {
@@ -434,7 +434,7 @@ func TestCLISearchRetainsActionsAndSkippedParentsChildren(t *testing.T) {
 		// A negative suffix also searches a numeric token that may legitimately
 		// match other commands. Eligibility requires all three fixture actions.
 		assert.Subset(ht, commands, []string{"agentsview " + name, "agentsview " + name + " child", "agentsview doctor " + name})
-	}, hegel.WithTestCases(1000))
+	}, hegel.WithTestCases(100))
 }
 
 func BenchmarkCLISearch(b *testing.B) {

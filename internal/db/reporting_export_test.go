@@ -17,6 +17,7 @@ import (
 )
 
 func TestReportingExportCompletedEmptyDayHas24QuietHours(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{
@@ -43,6 +44,7 @@ func TestReportingExportCompletedEmptyDayHas24QuietHours(t *testing.T) {
 }
 
 func TestReportingExportSplitsActivityAndAssignsFirstSeenOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "cross-hour", "project-a", func(s *Session) {
 		s.Agent = "claude"
@@ -99,6 +101,7 @@ func TestReportingExportSplitsActivityAndAssignsFirstSeenOnce(t *testing.T) {
 }
 
 func TestReportingExportPreservesPriorModelsAcrossHourWindows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "carry", "project-a", func(s *Session) {
 		s.Agent = "claude"
@@ -143,6 +146,7 @@ func TestReportingExportPreservesPriorModelsAcrossHourWindows(t *testing.T) {
 }
 
 func TestReportingExportCurrentDayOmitsOpenHour(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{
@@ -158,6 +162,7 @@ func TestReportingExportCurrentDayOmitsOpenHour(t *testing.T) {
 }
 
 func TestReportingExportSeparatesSubagentsAndIndependentPeaks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1"),
@@ -246,6 +251,7 @@ func TestReportingExportSeparatesSubagentsAndIndependentPeaks(t *testing.T) {
 }
 
 func TestReportingUsageBreakdownsIgnoreNilAccumulators(t *testing.T) {
+	t.Parallel()
 	values := map[string]*reportingUsageAccum{"missing": nil}
 
 	assert.Empty(t, reportingUsageBreakdowns(values))
@@ -466,6 +472,7 @@ func TestReportingExportPreservesZeroWeightAuthoritativeBreakdownKeys(
 }
 
 func TestReportingExportPreservesStandaloneUsageTokens(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{
 		{
@@ -549,6 +556,7 @@ func TestReportingExportPreservesStandaloneUsageTokens(t *testing.T) {
 }
 
 func TestReportingExportUsesOneCoherentReadSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	opts := ReportingExportOptions{
 		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
@@ -582,6 +590,7 @@ func TestReportingExportUsesOneCoherentReadSnapshot(t *testing.T) {
 }
 
 func TestReportingExportIncludesStandaloneRowsOnlyInUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session-linked", "project-a", func(s *Session) {
 		s.Agent = "agent-a"
@@ -844,6 +853,7 @@ func TestReportingExportDeduplicatesMergedUsageInputs(t *testing.T) {
 }
 
 func TestReportingExportPreservesMessageOrdinalForDedup(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "fixture-ordinal", "", func(s *Session) {
 		s.Agent = "agent ordinal"
@@ -997,6 +1007,7 @@ func TestFinalizeReportingUsageOrdering(t *testing.T) {
 }
 
 func TestFinalizeReportingUsageCopiesMetadataAndAddsWebSearchFee(t *testing.T) {
+	t.Parallel()
 	query := activity.Query{
 		RangeStart:   time.Date(2026, 7, 28, 9, 0, 0, 0, time.UTC),
 		RangeEnd:     time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC),
@@ -1057,6 +1068,7 @@ func reportingUsageBreakdownKeys(
 }
 
 func TestReportingExportIsIndependentOfArchiveLayout(t *testing.T) {
+	t.Parallel()
 	first := testDB(t)
 	second := testDB(t)
 	seedReportingLayoutArchive(t, first, false)
@@ -1168,6 +1180,7 @@ func seedReportingLayoutArchive(t *testing.T, d *DB, reverse bool) {
 }
 
 func TestReportingHourDerivesAgentMinutes(t *testing.T) {
+	t.Parallel()
 	report := activity.Report{
 		Totals: activity.Totals{
 			AgentMinutes:            0.500000001,
@@ -1325,6 +1338,7 @@ func TestReportingHourRejectsInvalidAgentMinutes(t *testing.T) {
 }
 
 func TestReportingFirstSeenUsesEffectiveIntervals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "cross-day-gap", "project-a", func(s *Session) {
 		s.Agent = "agent-a"
@@ -1407,6 +1421,7 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 }
 
 func TestReportingExportReportedCostByMachine(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))

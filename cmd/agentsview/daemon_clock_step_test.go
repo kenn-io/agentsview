@@ -156,6 +156,7 @@ func TestPresentInvalidV2PreservesRuntimeRecord(t *testing.T) {
 }
 
 func TestStopTargetConfirmedHungDaemonAfterClockStep(t *testing.T) {
+	t.Parallel()
 	identity, ok := daemon.ReadProcessIdentity(os.Getpid())
 	require.True(t, ok)
 	createTime, ok := processCreateTimeMillis(os.Getpid())
@@ -176,6 +177,7 @@ func TestStopTargetConfirmedHungDaemonAfterClockStep(t *testing.T) {
 }
 
 func TestStopTargetConfirmedRejectsMismatchedV2(t *testing.T) {
+	t.Parallel()
 	pid := startSleepProcess(t)
 	identity, ok := daemon.ReadProcessIdentity(pid)
 	require.True(t, ok)
@@ -197,6 +199,7 @@ func TestStopTargetConfirmedRejectsMismatchedV2(t *testing.T) {
 }
 
 func TestStopTargetConfirmedMatchingPingRequiresIdentity(t *testing.T) {
+	t.Parallel()
 	endpoint := newPingDaemonWithPID(t, os.Getpid())
 	rec := daemon.RuntimeRecord{
 		PID:               os.Getpid(),
@@ -298,6 +301,7 @@ func TestStopDaemonProcessUnknownV2DoesNotSignal(t *testing.T) {
 }
 
 func TestStartupFallbackStopUsesDaemonIdentity(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	pid := startSleepProcess(t)
 	endpoint := newPingDaemonWithPID(t, pid)

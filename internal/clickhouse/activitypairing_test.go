@@ -52,11 +52,12 @@ func TestActivityPairingMessagesFlagHarnessDeliveries(t *testing.T) {
 	t.Parallel()
 	store, _, _ := newPushedStore(t)
 	ctx := t.Context()
-	_, err := store.DB().ExecContext(ctx, `INSERT INTO messages (session_id,ordinal,timestamp,role,model,source_subtype,push_version) VALUES
-		('flag-order',0,'2026-01-10 12:00:00','user','','',1),
-		('flag-order',1,'2026-01-10 12:01:00','user','','harness_message',1),
-		('flag-order',2,'2026-01-10 12:02:00','user','','tool_result',1),
-		('flag-order',3,'2026-01-10 12:03:00','assistant','m','',1)`)
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO messages (session_id,ordinal,timestamp,role,model,source_subtype,source_type,push_version) VALUES
+		('flag-order',0,'2026-01-10 12:00:00','user','','','',1),
+		('flag-order',1,'2026-01-10 12:01:00','user','','harness_message','',1),
+		('flag-order',2,'2026-01-10 12:02:00','user','','tool_result','',1),
+		('flag-order',3,'2026-01-10 12:03:00','assistant','m','','',1),
+		('flag-order',4,'2026-01-10 12:04:00','user','','','inherited',1)`)
 	require.NoError(t, err)
 	got, err := store.readActivitySessionInputs(ctx, []string{"flag-order"})
 	require.NoError(t, err)

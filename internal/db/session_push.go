@@ -145,10 +145,7 @@ func (db *DB) ApplySessionPush(
 			}
 			return false, err
 		}
-	} else if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, []string{receipt.SessionID}); err != nil {
+	} else if _, err := applySessionExternalParentsFor(ctx, tx, []string{receipt.SessionID}); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

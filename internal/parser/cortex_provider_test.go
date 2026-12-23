@@ -10,6 +10,7 @@ import (
 )
 
 func TestCortexProviderWatchRootsStayBounded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, cortexTestUUID+".json")
 	writeSourceFile(t, transcript, "{}\n")
@@ -48,6 +49,7 @@ func TestCortexProviderWatchRootsStayBounded(t *testing.T) {
 }
 
 func TestCortexProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	otherID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
@@ -120,6 +122,7 @@ func TestCortexProviderSourceMethods(t *testing.T) {
 }
 
 func TestCortexProviderClassifiesAndFingerprintsHistoryCompanion(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	historyPath := filepath.Join(root, cortexTestUUID+".history.jsonl")
@@ -175,6 +178,7 @@ func TestCortexProviderClassifiesAndFingerprintsHistoryCompanion(t *testing.T) {
 }
 
 func TestCortexProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
@@ -204,6 +208,7 @@ func TestCortexProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 }
 
 func TestCortexProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
@@ -240,6 +245,7 @@ func TestCortexProviderParse(t *testing.T) {
 // and a resync clears the stored file_hash to NULL. Toggle-provable: removing
 // WithContentHashing from newCortexSourceSet makes fp.Hash empty and fails here.
 func TestCortexProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))

@@ -155,6 +155,7 @@ func (s recallErrorSearcher) MaxRecallSearchCandidates() int {
 }
 
 func TestQueryRecallHybridWithFilterReturnsPartialAtVectorCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -229,6 +230,7 @@ func TestQueryRecallMapsSemanticAvailabilityErrors(t *testing.T) {
 }
 
 func TestListRecallEntriesFiltersByProject(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -356,6 +358,7 @@ func TestListRecallExtractProgressPaginatesActionableSessionsWithoutManager(
 }
 
 func TestListRecallEntriesFiltersByReviewState(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -383,6 +386,7 @@ func TestListRecallEntriesFiltersByReviewState(t *testing.T) {
 }
 
 func TestListRecallEntriesPaginatesWithoutRepeatingEntries(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	for _, id := range []string{"page-a", "page-b", "page-c"} {
@@ -416,6 +420,7 @@ func TestListRecallEntriesPaginatesWithoutRepeatingEntries(t *testing.T) {
 }
 
 func TestListRecallEntriesPaginatesStableDiversifiedRankedResults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, sessionID := range []string{"a-shared", "b-unique", "c-unique"} {
 		te.seedSession(t, sessionID, "agentsview", 1, func(s *db.Session) {
@@ -603,6 +608,7 @@ func TestListRecallEntriesRejectsRankedCursorAfterRankingFieldMutation(
 }
 
 func TestListRecallEntriesQueryMatchesEvidenceAndReturnsScores(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -629,6 +635,7 @@ func TestListRecallEntriesQueryMatchesEvidenceAndReturnsScores(t *testing.T) {
 }
 
 func TestListRecallEntriesQueryMatchesMetadata(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -649,6 +656,7 @@ func TestListRecallEntriesQueryMatchesMetadata(t *testing.T) {
 }
 
 func TestListRecallEntriesIgnoredQueryReturnsNoEntries(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -670,6 +678,7 @@ func TestListRecallEntriesIgnoredQueryReturnsNoEntries(t *testing.T) {
 }
 
 func TestListRecallEntriesRejectsInvalidCursor(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/entries?cursor=not-a-cursor")
@@ -678,6 +687,7 @@ func TestListRecallEntriesRejectsInvalidCursor(t *testing.T) {
 }
 
 func TestListRecallEntriesRejectsCursorWithDifferentFilters(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	for _, id := range []string{"filtered-a", "filtered-b"} {
@@ -703,6 +713,7 @@ func TestListRecallEntriesRejectsCursorWithDifferentFilters(t *testing.T) {
 }
 
 func TestListRecallEntriesRejectsUnknownReviewState(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/entries?review_state=approved")
@@ -711,6 +722,7 @@ func TestListRecallEntriesRejectsUnknownReviewState(t *testing.T) {
 }
 
 func TestRecallExtractionStatusReportsUnconfigured(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/extraction/status")
@@ -727,6 +739,7 @@ func TestRecallExtractionStatusReportsUnconfigured(t *testing.T) {
 }
 
 func TestRecallExtractionStatusReportsProgressUnavailable(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	w := te.get(t, "/api/v1/recall/extraction/status")
@@ -776,6 +789,7 @@ func TestRecallExtractionStatusReportsServedSourceRunsWithoutManager(
 }
 
 func TestRecallExtractionStatusReportsManagerCoverage(t *testing.T) {
+	t.Parallel()
 	provider := recallExtractionStatusProvider{
 		status: recallextract.Status{
 			Fingerprint: "generation-a",
@@ -826,6 +840,7 @@ func TestRecallExtractionStatusReportsManagerCoverage(t *testing.T) {
 }
 
 func TestRecallExtractionLifecycleRoutesMutateAndNotify(t *testing.T) {
+	t.Parallel()
 	provider := &recallExtractionLifecycleProvider{
 		status: recallextract.Status{Fingerprint: "generation-building"},
 	}
@@ -856,6 +871,7 @@ func TestRecallExtractionLifecycleRoutesMutateAndNotify(t *testing.T) {
 }
 
 func TestRecallExtractionLifecycleRoutesRequireManager(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/extraction/activate", `{}`)
@@ -864,6 +880,7 @@ func TestRecallExtractionLifecycleRoutesRequireManager(t *testing.T) {
 }
 
 func TestRecallExtractionActivationRefusalReturnsConflict(t *testing.T) {
+	t.Parallel()
 	provider := &recallExtractionLifecycleProvider{
 		status:      recallextract.Status{Fingerprint: "generation-building"},
 		activateErr: db.ErrExtractActivationBlocked,
@@ -878,6 +895,7 @@ func TestRecallExtractionActivationRefusalReturnsConflict(t *testing.T) {
 }
 
 func TestRecallExtractionMaintenanceReturnsRetryable(t *testing.T) {
+	t.Parallel()
 	provider := &recallExtractionLifecycleProvider{
 		status:      recallextract.Status{Fingerprint: "generation-building"},
 		activateErr: db.ErrWriterClosed,
@@ -894,6 +912,7 @@ func TestRecallExtractionMaintenanceReturnsRetryable(t *testing.T) {
 }
 
 func TestListRecallEntriesFiltersBySourceSessionID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -922,6 +941,7 @@ func TestListRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 }
 
 func TestListRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -952,6 +972,7 @@ func TestListRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 }
 
 func TestListRecallEntriesFiltersTrustedOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -987,6 +1008,7 @@ func TestListRecallEntriesFiltersTrustedOnly(t *testing.T) {
 }
 
 func TestListRecallEntriesTrustedOnlyRejectsArchivedStatus(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1042,6 +1064,7 @@ func TestListRecallEntriesTrustedOnlyRejectsArchivedStatusBeforeReadOnlyStore(
 }
 
 func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1099,6 +1122,7 @@ func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
 }
 
 func TestListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1141,6 +1165,7 @@ func TestListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
 }
 
 func TestGetRecallEntryFoundAndMissing(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1294,6 +1319,7 @@ func TestReviewRecallEntryMapsRequestAndTransitionErrors(t *testing.T) {
 }
 
 func TestReviewRecallEntryAllowsRevokedArchive(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedReviewableRecallEntry(t, te, "review-me", false,
 		corerecall.StatusAccepted, corerecall.ReviewStateUnreviewedAuto)
@@ -1358,6 +1384,7 @@ func TestReviewRecallEntryMapsUnavailableWriters(t *testing.T) {
 }
 
 func TestQueryRecallEntriesReturnsContext(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1416,6 +1443,7 @@ func TestQueryRecallEntriesReturnsContext(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1448,6 +1476,7 @@ func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1482,6 +1511,7 @@ func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1521,6 +1551,7 @@ func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
 }
 
 func TestQueryRecallEntriesTrustedOnlyRejectsArchivedStatus(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1555,6 +1586,7 @@ func TestQueryRecallEntriesTrustedOnlyRejectsArchivedStatus(t *testing.T) {
 }
 
 func TestQueryRecallEntriesPacksMultipleFocusedContextEntries(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1594,6 +1626,7 @@ func TestQueryRecallEntriesPacksMultipleFocusedContextEntries(t *testing.T) {
 }
 
 func TestQueryRecallEntriesReturnsOnlyPackedContextEntries(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{
@@ -1632,6 +1665,7 @@ func TestQueryRecallEntriesReturnsOnlyPackedContextEntries(t *testing.T) {
 }
 
 func TestQueryRecallEntriesRejectsNegativeContextMaxBytes(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/query", `{
@@ -1645,6 +1679,7 @@ func TestQueryRecallEntriesRejectsNegativeContextMaxBytes(t *testing.T) {
 }
 
 func TestQueryRecallEntriesRejectsNegativeLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/query", `{
@@ -1657,6 +1692,7 @@ func TestQueryRecallEntriesRejectsNegativeLimit(t *testing.T) {
 }
 
 func TestListRecallEntriesInvalidLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/entries?limit=bad")
@@ -1666,6 +1702,7 @@ func TestListRecallEntriesInvalidLimit(t *testing.T) {
 }
 
 func TestListRecallEntriesRejectsNegativeLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/entries?limit=-1")
@@ -1675,6 +1712,7 @@ func TestListRecallEntriesRejectsNegativeLimit(t *testing.T) {
 }
 
 func TestListRecallEntriesRejectsInvalidTrustedOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/recall/entries?trusted_only=yes")
@@ -1684,6 +1722,7 @@ func TestListRecallEntriesRejectsInvalidTrustedOnly(t *testing.T) {
 }
 
 func TestImportRecallEntriesJSONL(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallImportEvidence(t, te)
@@ -1703,6 +1742,7 @@ func TestImportRecallEntriesJSONL(t *testing.T) {
 }
 
 func TestImportRecallEntriesNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T) {
+	t.Parallel()
 	var notifications atomic.Int32
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithRecallCorpusMutationNotifier(func() {
@@ -1741,6 +1781,7 @@ func TestImportRecallEntriesNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T) 
 }
 
 func TestImportRecallEntriesRefusesDefaultDataDirWithoutOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -1763,6 +1804,7 @@ func TestImportRecallEntriesRefusesDefaultDataDirWithoutOverride(t *testing.T) {
 }
 
 func TestImportRecallEntriesDryRunRefusesDefaultDataDirWithoutOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -1782,6 +1824,7 @@ func TestImportRecallEntriesDryRunRefusesDefaultDataDirWithoutOverride(t *testin
 }
 
 func TestImportRecallEntriesRefusesSymlinkedDefaultDataDirWithoutOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	require.NoError(t, os.MkdirAll(defaultDataDir, 0o700))
@@ -1804,6 +1847,7 @@ func TestImportRecallEntriesRefusesSymlinkedDefaultDataDirWithoutOverride(t *tes
 }
 
 func TestImportRecallEntriesRefusesDefaultDBPathWithoutOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDB := filepath.Join(home, ".agentsview", "sessions.db")
 	// DataDir is an ordinary lab directory, but DBPath points into the
@@ -1827,6 +1871,7 @@ func TestImportRecallEntriesRefusesDefaultDBPathWithoutOverride(t *testing.T) {
 }
 
 func TestImportRecallEntriesRejectsInvalidDryRunBeforeMutation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallImportEvidence(t, te)
@@ -1843,6 +1888,7 @@ func TestImportRecallEntriesRejectsInvalidDryRunBeforeMutation(t *testing.T) {
 }
 
 func TestImportRecallEntriesAllowsDefaultDataDirWithOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -1862,6 +1908,7 @@ func TestImportRecallEntriesAllowsDefaultDataDirWithOverride(t *testing.T) {
 }
 
 func TestImportRecallEntriesRejectsNumericProductionOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -1883,6 +1930,7 @@ func TestImportRecallEntriesRejectsNumericProductionOverride(t *testing.T) {
 }
 
 func TestImportRecallEntriesRequiresExistingEvidenceByDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/import", `
@@ -1897,6 +1945,7 @@ func TestImportRecallEntriesRequiresExistingEvidenceByDefault(t *testing.T) {
 }
 
 func TestImportRecallEntriesAllowsPlaceholderSessionsWhenExplicit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/import?allow_placeholder_sessions=true", `
@@ -1983,6 +2032,7 @@ func seedReviewableRecallEntry(
 }
 
 func TestListRecallEntriesTimeBounds(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	seedRecallEntry(t, te, db.RecallEntry{ID: "bounds", Title: "bounds", Body: "bounds", SourceSessionID: "recall-session"})

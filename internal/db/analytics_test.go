@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -261,6 +262,7 @@ func TestGetAnalyticsSummary(t *testing.T) {
 // the analytics builders and the stats pipeline both use, including the
 // column qualifier the replica builders rely on.
 func TestRelationshipExclusionSQL(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		includeSubagents bool
 		includeForks     bool
@@ -301,6 +303,7 @@ func TestRelationshipExclusionSQL(t *testing.T) {
 // Fork rows stay excluded on both surfaces because their tokens overlap
 // their root session and would double-count.
 func TestAnalyticsSubagentScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -430,6 +433,7 @@ func TestAnalyticsModelFilter(t *testing.T) {
 }
 
 func TestAnalyticsModelFilterGoTimePath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -489,6 +493,7 @@ func TestAnalyticsModelFilterGoTimePath(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -528,6 +533,7 @@ func TestAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsRespectHourFilterSQLiteSQL(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -575,6 +581,7 @@ func TestAnalyticsSummaryModelsRespectHourFilterSQLiteSQL(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsRespectHourFilterGoPath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -623,6 +630,7 @@ func TestAnalyticsSummaryModelsRespectHourFilterGoPath(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsUseMatchingHourRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -657,6 +665,7 @@ func TestAnalyticsSummaryModelsUseMatchingHourRowsOnly(t *testing.T) {
 }
 
 func TestAnalyticsFilterMachineMultiSelect(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -688,6 +697,7 @@ func TestAnalyticsFilterMachineMultiSelect(t *testing.T) {
 // analytics paths trim CSV values. Before the fix the SQLite path split
 // on "," without trimming, so "claude, codex" matched only claude.
 func TestAnalyticsFilterAgentMultiSelectTrimsWhitespace(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -754,6 +764,7 @@ func TestGetAnalyticsActivity(t *testing.T) {
 }
 
 func TestGetAnalyticsActivityModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1436,6 +1447,7 @@ func TestLocalDate(t *testing.T) {
 }
 
 func TestMostActiveTieBreak(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1464,6 +1476,7 @@ func TestMostActiveTieBreak(t *testing.T) {
 }
 
 func TestEvenCountMedianInSummary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1736,6 +1749,7 @@ func TestGetAnalyticsHourOfWeek(t *testing.T) {
 }
 
 func TestGetAnalyticsHourOfWeekModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1961,6 +1975,7 @@ func TestGetAnalyticsSessionShape(t *testing.T) {
 }
 
 func TestGetAnalyticsSessionShapeModelFilterUsesMatchingRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2350,6 +2365,7 @@ func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
 }
 
 func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertConversation(t, d, "normal", "proj", "claude", "2024-06-01T09:00:00Z", []time.Duration{0, time.Minute})
 	insertConversation(t, d, "origin~gemini-apps:hash", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
@@ -2362,6 +2378,7 @@ func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2424,6 +2441,7 @@ func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2475,6 +2493,7 @@ func TestGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(t *testing.
 }
 
 func TestVelocityChunkedQuery(t *testing.T) {
+	t.Parallel()
 	d := openChunkedAnalyticsFixtureDB(t)
 	ctx := t.Context()
 
@@ -2502,6 +2521,7 @@ func TestVelocityChunkedQuery(t *testing.T) {
 // is treated as an invalid timestamp and excluded while the rest of the
 // session's messages still drive velocity metrics.
 func TestGetAnalyticsVelocity_NullTimestamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2939,6 +2959,7 @@ func TestGetAnalyticsSkills(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsUsesMessageTimestamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{
@@ -3004,6 +3025,7 @@ func TestGetAnalyticsSkillsUsesMessageTimestamp(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsSpreadsTrendAcrossWeeks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{
@@ -3107,6 +3129,7 @@ func TestBuildSkillsAnalyticsTrendGranularity(t *testing.T) {
 }
 
 func TestBuildSkillsAnalyticsIncludesEmptyTrendBuckets(t *testing.T) {
+	t.Parallel()
 	rows := []SkillAnalyticsRow{
 		{SessionID: "a", SkillName: "deploy", Date: "2024-06-03", Count: 2},
 		{SessionID: "b", SkillName: "deploy", Date: "2024-06-17", Count: 1},
@@ -3124,6 +3147,7 @@ func TestBuildSkillsAnalyticsIncludesEmptyTrendBuckets(t *testing.T) {
 }
 
 func TestBuildSkillsAnalyticsLastUsedChronological(t *testing.T) {
+	t.Parallel()
 	// The fractional-second timestamp is chronologically later but
 	// lexically smaller ('.' sorts before 'Z'), so a string compare
 	// would pick the wrong value.
@@ -3202,6 +3226,7 @@ func TestResolveSkillRowTime(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsDateBoundaries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-30", Timezone: "UTC"}
@@ -3299,6 +3324,7 @@ func TestGetAnalyticsSkillsModelFilterCountsOnlyMatchingSkillCalls(
 }
 
 func TestGetAnalyticsSkillsCanceled(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := canceledCtx()
 	_, err := d.GetAnalyticsSkills(ctx, baseFilter(), "week")
@@ -3306,6 +3332,7 @@ func TestGetAnalyticsSkillsCanceled(t *testing.T) {
 }
 
 func TestActivityToolAndThinkingCounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3336,6 +3363,7 @@ func TestActivityToolAndThinkingCounts(t *testing.T) {
 }
 
 func TestActivityToolCallsRespectModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3934,6 +3962,7 @@ func TestGetAnalyticsTopSessionsOutputTokensUseFilteredModelTotals(
 }
 
 func TestGetAnalyticsTopSessionsDisplayName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4227,6 +4256,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 // active, stale, and unclean scopes that analytics and session selection share
 // (usage already used the NULLIF form, so the two diverged).
 func TestTerminationFilterEmptyEndedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4434,6 +4464,7 @@ func TestAnalyticsFilterAgentAndMinUserMessages(
 }
 
 func TestAutonomyExcludesSystemMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -4488,6 +4519,7 @@ func TestAutonomyExcludesSystemMessages(t *testing.T) {
 }
 
 func TestActivityExcludesSystemUserMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -4534,6 +4566,7 @@ func TestActivityExcludesSystemUserMessages(t *testing.T) {
 }
 
 func TestActivityRoleSplitOnSingleRoleDays(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sessions := []struct {
 		id   string
@@ -5072,6 +5105,7 @@ func TestTruncateExcerptNeverSplitsRunes(t *testing.T) {
 }
 
 func TestGetAnalyticsSignalSessionsRejectsUnsupportedSignal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5191,6 +5225,7 @@ func TestGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 }
 
 func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
+	t.Parallel()
 	attachments := "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]"
 	assert.Equal(t, "fix bug", normalizeEvidenceText(attachments+"\n\nFix  bug"))
 	assert.Empty(t, normalizeEvidenceText(attachments))
@@ -5198,6 +5233,7 @@ func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
 }
 
 func TestParseEvidenceTimeAcceptsPostgresUTCFormat(t *testing.T) {
+	t.Parallel()
 	got, ok := parseEvidenceTime("2024-06-01T12:34:56.123456Z")
 	if !ok {
 		require.Fail(t, "parseEvidenceTime did not accept PG UTC format")
@@ -5260,15 +5296,27 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
-	var observedQuery string
-	previousObserver := analyticsQueryObserver
-	analyticsQueryObserver = func(query string) {
-		if strings.Contains(query, "FROM tool_calls") {
-			observedQuery = query
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	var query string
+	previous := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) {
+		if strings.Contains(q, "FROM tool_calls") {
+			query = q
 		}
 	}
-	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	return func() string {
+		t.Helper()
+		require.NotEmpty(t, query)
+		q := query
+		query = ""
+		return q
+	}
+}
+
+func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
+	observed := observeToolsQuery(t)
 	d := testDB(t)
 	ids := []string{"in", "pre", "post", "fallback"}
 	dates := []string{"2025-06-01T12:00:00Z", "2023-01-01T12:00:00Z", "2027-01-01T12:00:00Z", "2025-06-01T12:00:00Z"}
@@ -5294,13 +5342,13 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
 	from, to := f.messageWindowBoundsUTC()
 	windowPred, _ := analyticsMessageWindowPred("m.timestamp", from, to)
-	require.NotEmpty(t, observedQuery, "production tool query was not observed")
-	assert.Contains(t, observedQuery, windowPred,
+	assert.Contains(t, observed(), windowPred,
 		"production tool query must carry the message window predicate")
 	t.Log("production tool query carried the message window predicate; TotalCalls == 3; sessions == 2")
 }
 
 func TestGetAnalyticsToolsLocalDayBoundaries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "boundary", "window", func(s *Session) { s.StartedAt = new("2025-03-09T12:00:00Z") })
 	for n, ts := range []string{
@@ -5337,6 +5385,7 @@ func TestGetAnalyticsToolsLocalDayBoundaries(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsBlankAndMalformedTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "blank-time", "window", func(s *Session) {
 		s.StartedAt = new("2025-03-09T12:00:00Z")
@@ -5362,6 +5411,7 @@ func TestGetAnalyticsToolsBlankAndMalformedTimestamps(t *testing.T) {
 }
 
 func TestSQLiteToolsDateKeyMatchesResolver(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "keys", "window", func(s *Session) { s.StartedAt = new("2025-03-09T12:00:00Z") })
 	stamps := []string{
@@ -5431,6 +5481,7 @@ func TestGetAnalyticsToolsLocalWeeks(t *testing.T) {
 }
 
 func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
+	t.Parallel()
 	from, to := (AnalyticsFilter{
 		From: "9999-12-31", To: "9999-12-31", Timezone: "UTC",
 	}).messageWindowBoundsUTC()
@@ -5441,6 +5492,7 @@ func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
 	insertMessages(t, d, Message{
@@ -5456,6 +5508,7 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsKeepsUTCPlus14BoundaryCall(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "boundary", "window", func(s *Session) { s.StartedAt = new("2023-01-01T00:00:00Z") })
 	m := asstMsgAt("boundary", 0, "skill", "2025-05-31T10:00:00Z")
@@ -5470,6 +5523,7 @@ func TestGetAnalyticsSkillsKeepsUTCPlus14BoundaryCall(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsPreservesSubMinuteLastUsedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "minute", "window", func(s *Session) { s.StartedAt = new("2025-06-01T12:00:00Z") })
 	for n, ts := range []string{"2025-06-01T12:00:10Z", "2025-06-01T12:00:10.900Z"} {
@@ -5486,6 +5540,7 @@ func TestGetAnalyticsSkillsPreservesSubMinuteLastUsedAt(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ids := make([]string, maxSQLVars+1)
 	for n := range ids {
@@ -5526,6 +5581,7 @@ func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocityIgnoresHookRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -5690,6 +5746,132 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	}
 }
 
+func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s", "project")
+	var msgs []Message
+	add := func(name, input, status string) {
+		ord := len(msgs)
+		call := ToolCall{SessionID: "s", ToolName: name, Category: name, InputJSON: input, ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: status}}}
+		msgs = append(msgs, Message{SessionID: "s", Ordinal: ord, Role: "assistant", HasToolUse: true, Content: map[string]string{"Read": "[Read: ]", "Edit": "Editing [Edit: a]", "Bash": "[Bash]\n$ pytest"}[name], ToolCalls: []ToolCall{call}})
+	}
+	add("Read", "{}", "ok")
+	for range 3 {
+		add("Edit", `{"file_path":"a"}`, "ok")
+	}
+	for range 8 {
+		add("Bash", `{"command":"pytest"}`, "error")
+	}
+	add("Bash", `{"command":"pytest"}`, "ok")
+	msgs[0].Model = "gpt-4o"
+	msgs[4].Content = "Reading a file first [Read: a] then running tests\n[Bash]\n$ pytest"
+	msgs[4].ToolCalls = append([]ToolCall{msgs[0].ToolCalls[0]}, msgs[4].ToolCalls...)
+	require.NoError(t, d.InsertMessages(t.Context(), msgs))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s", SessionSignalUpdate{
+		ToolFailureSignalCount: 8, ToolRetryCount: 10, EditChurnCount: 1,
+		QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion, RunawayToolLoopCount: 1},
+	}))
+	for signal, ord := range map[string]int{"tool_failure_signals": 4, "tool_retries": 3, "edit_churn": 3, "runaway_tool_loop_count": 11} {
+		resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, signal, 1)
+		require.NoError(t, err)
+		require.Len(t, resp.Sessions, 1, signal)
+		assert.Equal(t, new(ord), resp.Sessions[0].MessageOrdinal, signal)
+		want := "[Bash] $ pytest"
+		if ord == 3 {
+			want = "[Edit: a]"
+		}
+		assert.Equal(t, want, resp.Sessions[0].Excerpt, signal)
+	}
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{Model: "gpt-4o"}, "tool_failure_signals", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(4), resp.Sessions[0].MessageOrdinal)
+}
+
+func TestGetAnalyticsSignalSessionsExcerptMatchesStoredMessage(t *testing.T) {
+	for name, tc := range map[string]struct{ content, want string }{
+		"stored rendering": {"Running tests\n[Bash]\n$ pytest", "[Bash] $ pytest"},
+		"no rendering":     {"Running the tests", "Running the tests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "g", "project", func(s *Session) { s.Agent = "gemini" })
+			insertMessages(t, d, Message{
+				SessionID: "g", Role: "assistant", HasToolUse: true, Content: tc.content,
+				ToolCalls: []ToolCall{{
+					SessionID: "g", ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"pytest"}`,
+					ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "error"}},
+				}},
+			})
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), "g", SessionSignalUpdate{ToolFailureSignalCount: 1}))
+			resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
+			require.NoError(t, err)
+			require.Len(t, resp.Sessions, 1)
+			assert.Equal(t, tc.want, resp.Sessions[0].Excerpt)
+		})
+	}
+}
+
+func TestGetAnalyticsSignalSessionsMultiFilePatch(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "p", "project", func(s *Session) { s.Agent = "codex" })
+	other := "a/" + strings.Repeat("long/", 40) + "other.go"
+	edit := func(path string) ToolCall {
+		return ToolCall{SessionID: "p", ToolName: "apply_patch", Category: "Edit", FilePath: path, InputJSON: `{"path":"` + path + `"}`}
+	}
+	var msgs []Message
+	for i, calls := range [][]ToolCall{{edit("z.go")}, {edit("z.go")}, {edit(other), edit("z.go")}} {
+		content := "[Edit: z.go]"
+		if len(calls) == 2 {
+			content = "[Edit: " + other + "]\n" + content
+		}
+		msgs = append(msgs, Message{SessionID: "p", Ordinal: i, Role: "assistant", HasToolUse: true, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, Content: content, ToolCalls: calls})
+	}
+	insertMessages(t, d, msgs...)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "p", SessionSignalUpdate{EditChurnCount: 1}))
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "edit_churn", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(2), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, "[Edit: z.go]", resp.Sessions[0].Excerpt)
+}
+
+func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "blocked", "project")
+	insertMessages(t, d, Message{
+		SessionID: "blocked", Role: "assistant", HasToolUse: true, Content: "[Read: cart.py]",
+		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Read", Category: "Read", ToolUseID: "read", ResultContent: "ok"}},
+	}, Message{
+		SessionID: "blocked", Ordinal: 1, Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ pytest",
+		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Bash", Category: "Bash", ToolUseID: "cmd", InputJSON: `{"command":"pytest"}`}},
+	})
+	_, err := d.WriteSessionIncremental(t.Context(), "blocked", nil, IncrementalSessionUpdate{
+		MsgCount: 2, NextOrdinal: 2, BlockedResultCategories: map[string]bool{"Bash": true},
+		ToolCallResultUpdates: []ToolCallResultUpdate{{
+			ToolUseID: "cmd", Position: ToolCallPosition{MessageOrdinal: 1},
+			Events: []ToolResultEvent{{ToolUseID: "cmd", Source: "tool_result", Status: "error", Content: "private output"}},
+		}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "blocked", SessionSignalUpdate{ToolFailureSignalCount: 1}))
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(1), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, "[Bash] $ pytest", resp.Sessions[0].Excerpt)
+}
+
+func TestVelocityAcrossAttachedText(t *testing.T) {
+	start := time.Unix(100, 0)
+	v := ComputeSessionVelocity([]TimingMessage{
+		{Role: "user", Time: start, Valid: true},
+		{Role: "tool", Time: start, Valid: true},
+		{Role: "assistant", Time: start.Add(5 * time.Second), Valid: true},
+	})
+	assert.Equal(t, []float64{5}, v.TurnCycles)
+}
+
 func TestTopSessionsSelectedModelTime(t *testing.T) {
 	ctx := t.Context()
 	store := testDB(t)
@@ -5724,4 +5906,102 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	require.Len(t, top.Sessions, 2)
 	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
 	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
+}
+
+func TestGetAnalyticsVelocityCountsCharacters(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "unicode", "proj", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.EndedAt = new("2024-06-01T09:01:00Z")
+		s.MessageCount = 2
+		s.Agent = "chatgpt"
+	})
+	const reply = "本日は晴天だ"
+	insertMessages(t, d,
+		Message{SessionID: "unicode", Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+		Message{SessionID: "unicode", Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: reply, ContentLength: len(reply)},
+	)
+	for _, model := range []string{"", "gpt"} {
+		f := baseFilter()
+		f.Model = model
+		v, err := d.GetAnalyticsVelocity(t.Context(), f)
+		require.NoError(t, err)
+		assert.InDelta(t, 6, v.Overall.CharsPerActiveMin, 0)
+	}
+}
+
+func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
+	for _, hidden := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hidden=%t", hidden), func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "turn", "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 3
+			})
+			progress := Message{SessionID: "turn", Ordinal: 1, Role: "assistant", Model: "flash", Timestamp: "2024-06-01T09:00:02Z", IsSystem: hidden, HasOutputTokens: true, OutputTokens: 7}
+			delay, flashCount := 60, 1
+			if !hidden {
+				progress.Content = "Checking."
+				progress.ContentLength = len(progress.Content)
+				delay, flashCount = 2, 2
+			}
+			insertMessages(t, d,
+				userMsgAt("turn", 0, "What's new?", "2024-06-01T09:00:00Z"),
+				progress,
+				Message{SessionID: "turn", Ordinal: 2, Role: "assistant", Model: "pro", Timestamp: "2024-06-01T09:01:00Z", Content: "Ready.", ContentLength: 6},
+			)
+			f := baseFilter()
+			for _, model := range []string{"", "flash,pro"} {
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, delay, v.Overall.FirstResponseSec.P50, 0)
+				assert.InDelta(t, delay, v.Overall.TurnCycleSec.P50, 0)
+			}
+			for model, count := range map[string]int{"flash": flashCount, "pro": 3 - flashCount} {
+				f.Model = model
+				scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"turn"}, f, false)
+				require.NoError(t, err)
+				stats := scope.StatsBySession(nil)["turn"]
+				assert.Equal(t, count, stats.Messages)
+				if model == "flash" {
+					assert.Equal(t, 7, stats.OutputTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestVelocityThinkingCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		agent, content, thinking string
+		bytes, chars             int
+	}{
+		{"codebuddy", "[Thinking]考晴天", "考", 19, 13},
+		{"forge", "[Thinking]\nabc\n[/Thinking]\nReady.", "abc", 9, 9},
+		{"piebald", "[Thinking]晴天", "考", 19, 13},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			id := "origin~" + tc.agent + ":demo"
+			insertSession(t, d, id, "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 2
+				s.Agent = tc.agent
+			})
+			insertMessages(t, d,
+				Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+				Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: tc.content, ThinkingText: tc.thinking, ContentLength: tc.bytes},
+			)
+			for _, model := range []string{"", "gpt"} {
+				f := baseFilter()
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, tc.chars, v.Overall.CharsPerActiveMin, 1e-9)
+			}
+		})
+	}
 }

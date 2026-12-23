@@ -15,9 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/docbank"
-	docsqlite "go.kenn.io/docbank/sqlite"
-	"go.kenn.io/docbank/sqlite/mattn"
-	"go.kenn.io/docbank/sqlite/modernc"
 )
 
 const contractOrigin = "contract-a1b2c3"
@@ -107,7 +104,7 @@ type artifactStoreFactory func(t *testing.T) ArtifactStore
 func TestArtifactStoreContractDocbank(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []docsqlite.Driver{mattn.Driver{}, modernc.Driver{}} {
+	for _, driver := range testDocbankDrivers() {
 		t.Run(driver.Name(), func(t *testing.T) {
 			t.Parallel()
 			runArtifactStoreContract(t, func(t *testing.T) ArtifactStore {
@@ -127,7 +124,7 @@ func TestArtifactStoreContractDocbank(t *testing.T) {
 func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []docsqlite.Driver{mattn.Driver{}, modernc.Driver{}} {
+	for _, driver := range testDocbankDrivers() {
 		t.Run(driver.Name(), func(t *testing.T) {
 			t.Parallel()
 

@@ -15,6 +15,7 @@ import (
 )
 
 func TestCommitLinksRoutes(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	many := make([]string, 200)
 	for i := range many {
@@ -45,6 +46,7 @@ func TestCommitLinksRoutes(t *testing.T) {
 }
 
 func TestCommitLinksRoutesUnavailable(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	store := readOnlyTestStore{Store: te.db}
 	backend := service.NewReadOnlyBackend(store)

@@ -110,6 +110,7 @@ func TestTelemetryCaptureRoute(t *testing.T) {
 }
 
 func TestTelemetryCaptureRouteAbsentWithoutHandler(t *testing.T) {
+	t.Parallel()
 	srv := newTelemetryCaptureServer(t, true)
 
 	rec := postTelemetryEvent(t, srv, `{"event":"app_opened"}`,

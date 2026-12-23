@@ -21,6 +21,7 @@ import (
 // run in the macOS watcher job as well as on Linux and Windows.
 
 func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		need func(t *testing.T, ingestion *daemonIngestion)
@@ -41,6 +42,7 @@ func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			writeReloadGeminiSession(t, root, "before")

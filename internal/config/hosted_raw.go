@@ -3,16 +3,19 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"go.kenn.io/agentsview/internal/environ"
 )
 
 // RawSyncConfig selects workstation behavior while raw capture uploads sources.
 type RawSyncConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Hosted            bool   `toml:"hosted" json:"hosted"`
 	Upload            bool   `toml:"upload" json:"upload,omitempty"`
 	Server            string `toml:"server" json:"server,omitempty"`
@@ -50,14 +53,14 @@ func (c Config) RawSyncUploadEnabled() bool { return c.RawSync.Upload }
 // AGENTSVIEW_RAW_SYNC_CREDENTIAL when set, or from [raw_sync] credential_file.
 // Returns "", nil when neither source is configured.
 func (r RawSyncConfig) ResolveCredential() (string, error) {
-	if env := os.Getenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL"); env != "" {
+	if env := r.env.Get("AGENTSVIEW_RAW_SYNC_CREDENTIAL"); env != "" {
 		return env, nil
 	}
 	file := strings.TrimSpace(r.CredentialFile)
 	if file == "" {
 		return "", nil
 	}
-	secret, err := readSettingSecretFile("[raw_sync] credential_file", file)
+	secret, err := readSettingSecretFile(r.env, "[raw_sync] credential_file", file)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrRawSyncCredentialFile, err)
 	}
@@ -134,8 +137,8 @@ func decodeRawSyncValue(value any) (RawSyncConfig, error) {
 
 // hostedRawEnv returns the AGENTSVIEW_RAW_SYNC_HOSTED override and whether it
 // is set. An unparsable value returns ErrRawSyncHostedEnv.
-func hostedRawEnv() (hosted, set bool, err error) {
-	v := os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED")
+func hostedRawEnv(env environ.Env) (hosted, set bool, err error) {
+	v := env.Get("AGENTSVIEW_RAW_SYNC_HOSTED")
 	if v == "" {
 		return false, false, nil
 	}
@@ -149,10 +152,10 @@ func hostedRawEnv() (hosted, set bool, err error) {
 // LoadHostedRawMode reads only [raw_sync] hosted and AGENTSVIEW_RAW_SYNC_HOSTED
 // from the normal read-only config location. One-shot capture uses it to refuse
 // local derivation before loading pricing or touching capture state.
-func LoadHostedRawMode() (bool, error) {
-	envHosted, envSet, envErr := hostedRawEnv()
+func (l Loader) LoadHostedRawMode() (bool, error) {
+	envHosted, envSet, envErr := hostedRawEnv(l.env)
 
-	data, found, fileErr := readCaptureConfigData()
+	data, found, fileErr := readCaptureConfigData(l.env)
 	if fileErr != nil {
 		if envSet && envErr == nil && envHosted {
 			return true, nil

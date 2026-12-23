@@ -1,0 +1,4 @@
+{"type":"session.start","data":{"sessionId":"compact"}}
+{"type":"user.message","data":{"content":"Read files"}}
+{"type":"session.compaction_start","data":{}}
+{"type":"session.compaction_complete","data":{"success":true,"summaryContent":"Read files"}}

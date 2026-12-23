@@ -30,6 +30,7 @@ func ccTokens(join, turn string, total, last mirror.TokenCounts, minute int) mir
 }
 
 func TestUsageIncrementsAndBaselines(t *testing.T) {
+	t.Parallel()
 	recs := []mirror.TokenUsageData{
 		ccTokens("join-a", "turn-1", ccCounts(1000, 200, 100), ccCounts(500, 0, 50), 0),
 		ccTokens("join-a", "turn-1", ccCounts(1500, 400, 150), ccCounts(500, 200, 50), 1),
@@ -172,6 +173,7 @@ func TestUsageEventFieldsAndModel(t *testing.T) {
 }
 
 func TestPriceBandAppliesAbove272k(t *testing.T) {
+	t.Parallel()
 	// The gpt-6-astra rows from docs/internal/session-format-sources.md.
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "gpt-6-astra",
@@ -215,6 +217,7 @@ func TestPriceBandAppliesAbove272k(t *testing.T) {
 }
 
 func TestUsageCountsARepeatedFlushOnce(t *testing.T) {
+	t.Parallel()
 	// A flush whose state save failed after its records were written is
 	// appended again: the file holds the second and third records twice.
 	first := ccTokens("join-a", "turn-1", ccCounts(100, 0, 10), ccCounts(100, 0, 10), 0)
@@ -397,6 +400,7 @@ func TestCoverageRules(t *testing.T) {
 }
 
 func TestCoverageLastCaptureIsNewestTokenRecord(t *testing.T) {
+	t.Parallel()
 	small := ccCounts(1000, 0, 100)
 	got := codexCloudCoverage(
 		[]mirror.Turn{ccTurn("turn-1", "completed", 100)},
@@ -419,6 +423,7 @@ func ccDataRecord(t *testing.T, kind mirror.Kind, data any) mirror.Record {
 }
 
 func TestCodexCloudFileUsageAndCoverage(t *testing.T) {
+	t.Parallel()
 	first := ccTokens("join-a", "turn-1", ccCounts(1000, 0, 100), ccCounts(1000, 0, 100), 0)
 	first.Model = "gpt-6-sol"
 	// A later join sees a running total far past 2,000,000 tokens.
@@ -459,6 +464,7 @@ func TestCodexCloudFileUsageAndCoverage(t *testing.T) {
 }
 
 func TestCodexCloudFileWithoutTokenRecordsHasNoCoverage(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccDataRecord(t, mirror.KindTurn, ccTurn("turn-1", "completed", 1759320000)),

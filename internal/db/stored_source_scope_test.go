@@ -111,6 +111,7 @@ func TestListActiveSessionSourceOwnershipScopesPageExcludesOutOfScopeRows(
 }
 
 func TestStoredSourcePathHintScopesContainDirectoryAndMemberBranches(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "archive")
 	memberScope := []StoredSourcePathHintScope{{
 		Path: filepath.Join(root, "state.db"), IncludeVirtualMembers: true,
@@ -139,6 +140,7 @@ func TestStoredSourcePathHintScopesContainDirectoryAndMemberBranches(t *testing.
 }
 
 func TestStoredSourcePathHintScopesContainMatchesPlatformCase(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Archive")
 	variant := strings.ToUpper(root)
 	if variant == root {

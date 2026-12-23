@@ -53,6 +53,7 @@ func parseZencoderTestSession(
 }
 
 func TestZencoderProviderParsesBasic(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"abc-123","chatId":"chat-1","modelId":"model-1","parentId":"","creationReason":"newChat","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z","version":"1"}`
 	system := `{"role":"system","content":"You are an AI assistant.\n\n# Environment\n\nWorking directory: /home/user/myproject\n\nOS: linux"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Fix the bug.","tag":"user-input"}]}`
@@ -104,6 +105,7 @@ func TestZencoderProviderParsesBasic(t *testing.T) {
 }
 
 func TestZencoderProviderParsesToolCallAndReasoning(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"tc-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Read the file."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -139,6 +141,7 @@ func TestZencoderProviderParsesToolCallAndReasoning(t *testing.T) {
 }
 
 func TestZencoderProviderParsesToolResults(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"tr-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Read it."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -173,6 +176,7 @@ func TestZencoderProviderParsesToolResults(t *testing.T) {
 }
 
 func TestZencoderProviderParsesUserInputTagFiltering(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"tag-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[` +
 		`{"type":"text","text":"system instructions","tag":"instructions"},` +
@@ -211,6 +215,7 @@ func TestZencoderProviderParsesUserInputTagFiltering(t *testing.T) {
 }
 
 func TestZencoderProviderParsesDirectContinuation(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"child-123","parentId":"parent-456","creationReason":"directContinuation","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Continue."}]}`
 	assistant := `{"role":"assistant","content":[{"type":"text","text":"Continuing."}]}`
@@ -228,6 +233,7 @@ func TestZencoderProviderParsesDirectContinuation(t *testing.T) {
 }
 
 func TestZencoderProviderParsesSummarizedContinuation(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"child-789","parentId":"parent-012","creationReason":"summarizedContinuation","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Continue."}]}`
 	assistant := `{"role":"assistant","content":[{"type":"text","text":"OK."}]}`
@@ -245,6 +251,7 @@ func TestZencoderProviderParsesSummarizedContinuation(t *testing.T) {
 }
 
 func TestZencoderProviderParsesProjectExtraction(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"proj-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	system := `{"role":"system","content":"You are helpful.\n\nWorking directory: /home/user/workspace/coolproject\n"}`
 	user := `{"role":"user","content":[{"type":"text","text":"hello"}]}`
@@ -266,6 +273,7 @@ func TestZencoderProviderParsesProjectExtraction(t *testing.T) {
 }
 
 func TestZencoderProviderParsesEmptySession(t *testing.T) {
+	t.Parallel()
 	// Header only, no messages.
 	header := `{"id":"empty-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 
@@ -276,6 +284,7 @@ func TestZencoderProviderParsesEmptySession(t *testing.T) {
 }
 
 func TestZencoderProviderParsesPermissionSkippedFinishStored(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"skip-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Do it."}]}`
 	permission := `{"role":"permission","data":{"allowed":true}}`
@@ -302,6 +311,7 @@ func TestZencoderProviderParsesPermissionSkippedFinishStored(t *testing.T) {
 }
 
 func TestZencoderProviderParsesFirstMessageTruncation(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"trunc-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	longText := strings.Repeat("a", 400)
 	user := `{"role":"user","content":[{"type":"text","text":"` + longText + `"}]}`
@@ -316,6 +326,7 @@ func TestZencoderProviderParsesFirstMessageTruncation(t *testing.T) {
 }
 
 func TestZencoderProviderParsesMissingFile(t *testing.T) {
+	t.Parallel()
 	sess, msgs, err := parseZencoderTestSession(t, "/nonexistent/test.jsonl", "local")
 	require.NoError(t, err)
 	assert.Nil(t, sess)
@@ -323,6 +334,7 @@ func TestZencoderProviderParsesMissingFile(t *testing.T) {
 }
 
 func TestZencoderProviderParsesFallbackSessionID(t *testing.T) {
+	t.Parallel()
 	// Header with no id field -> falls back to filename.
 	header := `{"createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"hello"}]}`
@@ -337,6 +349,7 @@ func TestZencoderProviderParsesFallbackSessionID(t *testing.T) {
 }
 
 func TestZencoderProviderDiscoversSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Create some session files.
@@ -370,6 +383,7 @@ func TestZencoderProviderDiscoversSessions(t *testing.T) {
 }
 
 func TestZencoderProviderDiscoversEmptyDir(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{""},
 		Machine: "local",
@@ -381,6 +395,7 @@ func TestZencoderProviderDiscoversEmptyDir(t *testing.T) {
 }
 
 func TestZencoderProviderFindsSourceFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	name := "abc-def-123.jsonl"
 	f, err := os.Create(filepath.Join(dir, name))
@@ -423,6 +438,7 @@ func TestZencoderProviderFindsSourceFile(t *testing.T) {
 }
 
 func TestZencoderProviderParsesUserContentWithoutTag(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"notag-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"no tag input"}]}`
 	assistant := `{"role":"assistant","content":[{"type":"text","text":"OK."}]}`
@@ -440,6 +456,7 @@ func TestZencoderProviderParsesUserContentWithoutTag(t *testing.T) {
 }
 
 func TestZencoderProviderParsesNewChatNoRelationship(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"new-123","parentId":"some-parent","creationReason":"newChat","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"hello"}]}`
 
@@ -455,6 +472,7 @@ func TestZencoderProviderParsesNewChatNoRelationship(t *testing.T) {
 }
 
 func TestZencoderProviderParsesSubagentSessionID(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"parent-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Use subagent."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -482,6 +500,7 @@ func TestZencoderProviderParsesSubagentSessionID(t *testing.T) {
 }
 
 func TestZencoderProviderParsesSubagentMultiple(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"parent-456","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Use subagents."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -512,6 +531,7 @@ func TestZencoderProviderParsesSubagentMultiple(t *testing.T) {
 }
 
 func TestZencoderProviderParsesNoSessionIDTag(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"parent-789","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Read file."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -534,6 +554,7 @@ func TestZencoderProviderParsesNoSessionIDTag(t *testing.T) {
 }
 
 func TestZencoderProviderParsesSkillBlocks(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"skill-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[` +
 		`{"type":"text","text":"Do the thing.","tag":"user-input"},` +
@@ -572,6 +593,7 @@ func TestZencoderProviderParsesSkillBlocks(t *testing.T) {
 }
 
 func TestZencoderProviderParsesToolResultSystemTags(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"trsys-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Run it."}]}`
 	assistant := `{"role":"assistant","content":[` +
@@ -732,6 +754,7 @@ func TestZencoderProviderParsesToolResultTaggedBlocksFilteredFromContentRaw(t *t
 }
 
 func TestZencoderProviderParsesSystemOnlySession(t *testing.T) {
+	t.Parallel()
 	// A session with only a header and a system message (e.g.
 	// environment banner) should be filtered out as empty.
 	header := `{"id":"sysonly-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
@@ -746,6 +769,7 @@ func TestZencoderProviderParsesSystemOnlySession(t *testing.T) {
 }
 
 func TestZencoderProviderParsesSystemAndFinishOnlySession(t *testing.T) {
+	t.Parallel()
 	// A session with system + finish but no real user/assistant
 	// messages should also be filtered out.
 	header := `{"id":"sysfin-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
@@ -761,6 +785,7 @@ func TestZencoderProviderParsesSystemAndFinishOnlySession(t *testing.T) {
 }
 
 func TestZencoderProviderParsesTimestampBoundsFromMessages(t *testing.T) {
+	t.Parallel()
 	// When header timestamps are missing, session bounds should
 	// be derived from per-message timestamps.
 	header := `{"id":"bounds-123"}`
@@ -783,6 +808,7 @@ func TestZencoderProviderParsesTimestampBoundsFromMessages(t *testing.T) {
 }
 
 func TestZencoderProviderParsesTimestampBoundsStaleHeader(t *testing.T) {
+	t.Parallel()
 	// When header has timestamps but messages have more
 	// recent ones, endedAt should be updated.
 	header := `{"id":"stale-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
@@ -807,6 +833,7 @@ func TestZencoderProviderParsesTimestampBoundsStaleHeader(t *testing.T) {
 }
 
 func TestZencoderProviderParsesMessageTimestamps(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"ts-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:05:00Z"}`
 	system := `{"role":"system","content":"You are an AI.\n\nWorking directory: /home/user/proj","createdAt":"2024-01-01T00:00:01Z"}`
 	user := `{"role":"user","content":[{"type":"text","text":"Hello."}],"createdAt":"2024-01-01T00:00:02Z"}`
@@ -846,6 +873,7 @@ func TestZencoderProviderParsesMessageTimestamps(t *testing.T) {
 }
 
 func TestZencoderProviderParsesMessageTimestamps_Missing(t *testing.T) {
+	t.Parallel()
 	header := `{"id":"ts-miss-123","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:01:00Z"}`
 	// Lines without createdAt field.
 	user := `{"role":"user","content":[{"type":"text","text":"No timestamp."}]}`

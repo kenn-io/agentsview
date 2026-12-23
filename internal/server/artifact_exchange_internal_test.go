@@ -19,6 +19,7 @@ import (
 )
 
 func TestArtifactExchangeRouteRequiresRunner(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, time.Second)
 	req := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPost, "/api/v1/artifacts/exchange", nil,
@@ -31,6 +32,7 @@ func TestArtifactExchangeRouteRequiresRunner(t *testing.T) {
 }
 
 func TestArtifactExchangeAcceptsAuthenticatedLoopbackRequest(t *testing.T) {
+	t.Parallel()
 	target := filepath.Join(t.TempDir(), "archive")
 	var got ArtifactExchangeRequest
 	srv := testArtifactExchangeServer(t, func(
@@ -112,6 +114,7 @@ func TestArtifactExchangeRejectsNonLoopbackBeforeRunner(t *testing.T) {
 }
 
 func TestArtifactExchangeRequiresBearerAuthWhenAuthIsOptional(t *testing.T) {
+	t.Parallel()
 	srv := testArtifactExchangeServer(t, func(
 		context.Context,
 		ArtifactExchangeRequest,
@@ -186,6 +189,7 @@ func TestArtifactExchangeRejectsInvalidBodies(t *testing.T) {
 }
 
 func TestArtifactExchangeAcceptsLocalhostHost(t *testing.T) {
+	t.Parallel()
 	target := filepath.Join(t.TempDir(), "archive")
 	called := false
 	srv := testArtifactExchangeServer(t, func(
@@ -208,6 +212,7 @@ func TestArtifactExchangeAcceptsLocalhostHost(t *testing.T) {
 }
 
 func TestArtifactExchangeRunnerErrorIsRedacted(t *testing.T) {
+	t.Parallel()
 	privateTarget := filepath.Join(t.TempDir(), "private", "archive")
 	srv := testArtifactExchangeServer(t, func(
 		context.Context,
@@ -230,6 +235,7 @@ func TestArtifactExchangeRunnerErrorIsRedacted(t *testing.T) {
 }
 
 func TestArtifactExchangePropagatesRequestCancellation(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	srv := testArtifactExchangeServer(t, func(
 		ctx context.Context,

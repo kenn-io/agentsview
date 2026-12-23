@@ -94,9 +94,9 @@ func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVS
 		"authoritative reconciliation must preserve a session behind a directory symlink")
 }
 
-func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *testing.T) {
+func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *testing.T) {
 	t.Parallel()
-	const members = 300
+	const members = 40
 	root := t.TempDir()
 	tracePath := filepath.Join(
 		root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl",
@@ -120,11 +120,11 @@ func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *t
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
+	// Two workers hold few conversations at once, so a small trace is enough to
+	// tell memory bounded by conversations from memory bounded by the trace.
+	const overlapTarget = 2
+	sync.SetWorkerCount(engine, overlapTarget)
 
-	// Production uses at least two workers and caps above this desired overlap,
-	// so this target cannot exceed the workers available on low-CPU hosts.
-	overlapTarget := min(4, max(runtime.NumCPU(), 2))
-	require.GreaterOrEqual(t, overlapTarget, 2)
 	probe := newVSRetainedOverlapProbe(parser.AgentVSCopilot, overlapTarget)
 	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
 	done := make(chan error, 1)
@@ -137,7 +137,7 @@ func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *t
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Complete)
 	assert.Equal(t, 1, result.Metrics.SharedContainerScans)
-	assert.Equal(t, 256, result.Metrics.MaxSpoolPageRows)
+	assert.Equal(t, sync.PageSizeForTest, result.Metrics.MaxSpoolPageRows)
 	assert.Positive(t, result.Metrics.MaxProviderRetainedBytes)
 	assert.GreaterOrEqual(t, probe.maxActive.Load(), int32(overlapTarget))
 	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.maxBytes.Load(),

@@ -47,6 +47,7 @@ func checkUsageCacheFormatRecords(files fs.FS, version int, digest string) error
 }
 
 func TestUsageCacheFormat(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "format-model", InputPerMTok: money.Money{Microdollars: 1_000_000}, OutputPerMTok: money.Money{Microdollars: 2_000_000}, CacheCreationPerMTok: money.Money{Microdollars: 1_250_000}, CacheCreation1hPerMTok: money.Money{Microdollars: 3_000_000}, CacheReadPerMTok: money.Money{Microdollars: 100_000}, Bands: []PricingBand{{AboveInputTokens: 100, InputPerMTok: money.Money{Microdollars: 2_000_000}, OutputPerMTok: money.Money{Microdollars: 3_000_000}, CacheCreationPerMTok: money.Money{Microdollars: 2_500_000}, CacheCreation1hPerMTok: money.Money{Microdollars: 5_000_000}, CacheReadPerMTok: money.Money{Microdollars: 200_000}}}}}))
 	_, err := database.getWriter().Exec(t.Context(), `UPDATE model_pricing SET updated_at='2026-08-01T00:00:00Z' WHERE model_pattern='format-model'`)

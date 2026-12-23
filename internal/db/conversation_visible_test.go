@@ -16,6 +16,7 @@ import (
 )
 
 func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	msgs := []Message{
@@ -402,6 +403,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 }
 
 func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "installation-a"))
@@ -486,6 +488,7 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 }
 
 func TestConversationVisibleMachinesRequireInstallationIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))

@@ -17,6 +17,15 @@ func SavedPanel(panel string) bool {
 	return panel == "tools" || panel == "velocity" || panel == "signals"
 }
 
+// SavedPanelVersion invalidates disk results when the velocity definition changes.
+func SavedPanelVersion(version, panel string, f AnalyticsFilter) string {
+	version += "|" + TrendsTimezoneKey(f)
+	if panel == "velocity" {
+		version += fmt.Sprintf("|%d", dashboardPartsVersion)
+	}
+	return version
+}
+
 func keptAnalytics[T analyticsReport](ctx context.Context, db *DB, panel string, f AnalyticsFilter, load func(context.Context, AnalyticsFilter) (T, error)) (T, error) {
 	return keptAnalyticsWithIdentity(ctx, db, panel, f, func(ctx context.Context, f AnalyticsFilter, _ string) (T, error) {
 		return load(ctx, f)
@@ -52,7 +61,7 @@ func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, p
 		}
 		if f.ActiveSince == "" {
 			db.trendsPartsDisk()
-			savedVersion = version + "|" + TrendsTimezoneKey(f)
+			savedVersion = SavedPanelVersion(version, panel, f)
 		}
 	} else {
 		revision, err := db.UsageChangeRevision(ctx)

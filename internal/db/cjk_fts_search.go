@@ -32,7 +32,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 		plain: StripFTSQuotes(prepared),
 	}
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
-		return messageFTSQuery{}, errFTSUnavailable
+		return messageFTSQuery{}, ErrSearchRebuilding
 	}
 	quotedWord := strings.Count(trimmed, `"`) == 2 && strings.HasSuffix(trimmed, `"`) && !strings.ContainsFunc(trimmed, unicode.IsSpace)
 	if !cjk && containsCJK(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {

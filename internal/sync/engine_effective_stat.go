@@ -111,15 +111,7 @@ func copilotEffectiveMtime(eventsPath string, info os.FileInfo) int64 {
 }
 
 func reasonixEffectiveInfo(path string, info os.FileInfo) os.FileInfo {
-	size := info.Size()
-	mtime := info.ModTime().UnixNano()
-	metaPath := path + ".meta"
-	if metaInfo, err := os.Stat(metaPath); err == nil {
-		size += metaInfo.Size()
-		if metaMtime := metaInfo.ModTime().UnixNano(); metaMtime > mtime {
-			mtime = metaMtime
-		}
-	}
+	size, mtime := parser.ReasonixSourceStat(path, info)
 	return fakeSnapshotInfo{fSize: size, fMtime: mtime}
 }
 

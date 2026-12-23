@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "086c7ecf-6cb7-46b6-9fbc-b900358d1247"
 	dirName := "086c7ecf6cb746b69fbcb900358d1247"
@@ -54,6 +55,7 @@ func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
 }
 
 func TestParseOpenHandsSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "demo-repo")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -193,6 +195,7 @@ func TestParseOpenHandsSession(t *testing.T) {
 }
 
 func TestParseOpenHandsObservationWithoutToolCallIsMarkedToolOutput(t *testing.T) {
+	t.Parallel()
 	event := gjson.Parse(`{
 		"id":"e9",
 		"source":"environment",
