@@ -857,7 +857,7 @@ func TestFolderTransportPullExchangeWorkStaysBounded(t *testing.T) {
 	transport := opened.(*folderTransport)
 	t.Cleanup(func() { require.NoError(t, transport.Close()) })
 
-	const objectCount = folderExchangeMaxObjects + 1
+	objectCount := folderExchangeMaxObjects + 1
 	origin := "peer-a1b2c3"
 	for index := range objectCount {
 		body := fmt.Appendf(nil, "segment-%04d", index)
@@ -1500,7 +1500,7 @@ func TestFolderTransportPushExchangeWorkStaysBounded(t *testing.T) {
 	transport.observeStorePage = func(size int) {
 		pageSizes = append(pageSizes, size)
 	}
-	const objectCount = folderExchangeMaxObjects + 1
+	objectCount := folderExchangeMaxObjects + 1
 	origin := "local-a1b2c3"
 	store := newTestArtifactStore(t)
 	for index := range objectCount {

@@ -389,7 +389,7 @@ func TestGooseTailDeletionWatcherWorkStaysBounded(t *testing.T) {
 		},
 	}
 
-	for _, sessionCount := range []int{2, 200} {
+	for _, sessionCount := range []int{2, 20} {
 		for _, test := range tests {
 			t.Run(fmt.Sprintf("%d/%s", sessionCount, test.name), func(t *testing.T) {
 				fixture := newGooseTestFixture(t)

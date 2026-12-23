@@ -123,3 +123,22 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
+	d := analyticsReadToolDB(t)
+	observed := observeToolsQuery(t)
+	got, err := d.GetAnalyticsTools(t.Context(), baseFilter())
+	require.NoError(t, err)
+	require.Equal(t, 1, got.TotalCalls)
+	q := observed()
+	plan := queryPlanOf(t, d, q, make([]any, strings.Count(q, "?"))...)
+	assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_session_category")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_analytics_metadata")
+
+	_, err = d.getWriter().Exec(t.Context(), "DROP INDEX idx_messages_analytics_metadata")
+	require.NoError(t, err)
+	rows, err := d.analyticsToolRows(t.Context(), baseFilter())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.NotContains(t, observed(), "INDEXED BY")
+}

@@ -68,15 +68,13 @@ func (c *ImportCallbacks) indexing() {
 // ftsSuspender is optionally implemented by stores that
 // support dropping and rebuilding FTS indexes.
 type ftsSuspender interface {
+	CanSuspendFTSForImport(ctx context.Context) bool
 	DropFTS(ctx context.Context) error
 	RebuildFTS(ctx context.Context) error
 }
 
-// lazyFTS suspends FTS triggers on first call to suspend()
-// and rebuilds on restore(). If suspend() is never called
-// (no message work happened), restore() is a no-op. This
-// avoids the expensive FTS rebuild when re-importing an
-// unchanged archive.
+// lazyFTS suspends search on the first write to an initially empty archive.
+// Existing archives keep their triggers so search stays available throughout.
 type lazyFTS struct {
 	sus        ftsSuspender
 	dropped    bool
@@ -87,7 +85,7 @@ func newLazyFTS(ctx context.Context,
 	store db.Store, onIndexing func(),
 ) *lazyFTS {
 	s, ok := store.(ftsSuspender)
-	if !ok || !store.HasFTS(ctx) {
+	if !ok || !s.CanSuspendFTSForImport(ctx) {
 		return nil
 	}
 	return &lazyFTS{sus: s, onIndexing: onIndexing}

@@ -87,6 +87,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding sessions.received_by_push",
 		},
 		{
+			"sessions", "offered_curation",
+			`offered_curation TEXT[] NOT NULL DEFAULT '{}'`,
+			"adding sessions.offered_curation",
+		},
+		{
 			"sessions", "total_output_tokens",
 			`total_output_tokens INT NOT NULL DEFAULT 0`,
 			"adding sessions.total_output_tokens",
