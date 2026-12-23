@@ -350,10 +350,7 @@ function Install-Agentsview {
         Write-Host ""
 
         if ($oldVersionRunning) {
-            Write-Warn "If AgentsView was running during this install, it's still on the old version. To switch it to $version, run:"
-            Write-Warn "  agentsview daemon restart"
-            Write-Warn "If it isn't running, you don't need to do anything."
-            Write-Warn "If you started it with other options or another command, such as 'agentsview mcp', stop it and start it again the same way."
+            Write-Warn "If AgentsView is still running, restart it to use $version (background server: agentsview daemon restart)."
             Write-Host ""
         }
 
