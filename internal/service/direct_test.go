@@ -1918,7 +1918,8 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 	const id = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
 	d := dbtest.OpenTestDB(t)
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 	t.Cleanup(engine.Close)
 	path := filepath.Join(root, "p", id+".jsonl")

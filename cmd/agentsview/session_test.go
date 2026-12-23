@@ -3642,7 +3642,9 @@ func TestSessionSyncLocalSymlinkParent(t *testing.T) {
 	require.NoError(t, os.MkdirAll("target/child", 0o755))
 	require.NoError(t, os.Symlink("target/child", "link"))
 	require.NoError(t, os.WriteFile("target/session.jsonl", []byte("{}"), 0o644))
-	want, err := filepath.Abs("target/session.jsonl")
+	target, err := filepath.Abs("target/session.jsonl")
+	require.NoError(t, err)
+	want, err := filepath.EvalSymlinks(target)
 	require.NoError(t, err)
 	assert.Equal(t, want, classifySyncArg("link/../session.jsonl").Path)
 }
