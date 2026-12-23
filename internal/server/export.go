@@ -957,17 +957,17 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 	if path != "" && short == path {
 		used = append(used, pathKey)
 	}
-	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>`,
-		html.EscapeString(strings.TrimSpace("["+name+"] "+short)))
+	title := html.EscapeString(strings.TrimSpace("[" + name + "] " + short))
+	var body strings.Builder
 
 	// Each input shows once: its readable view, then only the fields that
 	// neither the view nor the summary shows. Without a view, all of it.
 	switch view {
 	case "":
-		writeExportToolText(b, indentExportJSON(tc.InputJSON))
+		writeExportToolText(&body, indentExportJSON(tc.InputJSON))
 	default:
 		if view != path || short != path {
-			writeExportToolText(b, view)
+			writeExportToolText(&body, view)
 		}
 		for _, key := range used {
 			delete(params, key)
@@ -975,26 +975,32 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		if len(params) > 0 {
 			rest, err := json.Marshal(params, json.Deterministic(true))
 			if err == nil {
-				b.WriteString(`<div class="tool-section">Arguments</div>`)
-				writeExportToolText(b, indentExportJSON(string(rest)))
+				body.WriteString(`<div class="tool-section">Arguments</div>`)
+				writeExportToolText(&body, indentExportJSON(string(rest)))
 			}
 		}
 	}
 
 	if tc.ResultContent != "" {
-		b.WriteString(`<div class="tool-section">Output</div>`)
-		writeExportToolText(b, exportToolOutput(tc.ToolName, tc.ResultContent))
+		body.WriteString(`<div class="tool-section">Output</div>`)
+		writeExportToolText(&body, exportToolOutput(tc.ToolName, tc.ResultContent))
 	}
 	for _, ev := range tc.ResultEvents {
 		// Empty timing marks only carry timestamps.
 		if ev.Content == "" && ev.Status != "errored" {
 			continue
 		}
-		fmt.Fprintf(b, `<div class="tool-section">%s</div>`,
+		fmt.Fprintf(&body, `<div class="tool-section">%s</div>`,
 			html.EscapeString(strings.TrimSpace("Output "+ev.Status)))
-		writeExportToolText(b, exportToolOutput(tc.ToolName, ev.Content))
+		writeExportToolText(&body, exportToolOutput(tc.ToolName, ev.Content))
 	}
-	b.WriteString("</details>")
+	// Nothing to open, such as a read whose file text is not stored.
+	if body.Len() == 0 {
+		fmt.Fprintf(b, `<div class="tool-block tool-call">%s</div>`, title)
+		return
+	}
+	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>%s</details>`,
+		title, body.String())
 }
 
 // exportToolView returns a call's input as a diff, prompt, path, or command,

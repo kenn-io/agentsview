@@ -494,7 +494,7 @@ func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
 	kept := "Checking.\n```\n[Read: cart.py]\n```\n" +
 		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
 	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
-		`<details class="tool-block tool-call"><summary>[Read] cart.py</summary></details>`+
+		`<div class="tool-block tool-call">[Read] cart.py</div>`+
 		`<details class="tool-block tool-call"><summary>[Bash: Run tests] $ pytest -q</summary>`+
 		`<pre><code>$ pytest -q</code></pre></details>`+
 		`<details class="tool-block tool-call"><summary>[Grep] pattern: total</summary>`+
