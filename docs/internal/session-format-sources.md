@@ -1698,6 +1698,9 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+  Older rollouts and gpt-oss models send a function call whose JSON arguments
+  hold the patch under `input`
+  ([#4345](https://github.com/kenn-io/agentsview/issues/4345)).
 
 - **apply_patch outcomes (rechecked 2026-12-08):** A Codex CLI
   `0.174.0-alpha.17` rollout from synthetic local patch attempts recorded
@@ -2974,6 +2977,12 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
+**Patch file paths (2026-12-22, issue #4345):** The v1 `apply_patch` tool
+[takes the patch in `patchText`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/services/site/src/docs/v1/content/tools.mdx#L194).
+V2
+[names the tool `patch`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/tool/plugin/patch.ts#L20)
+with the same field. AgentsView records every file named in either version’s patch.
+
 **V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
 `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
 model request. When the step ends, the
@@ -3585,6 +3594,9 @@ schemas keep their existing ordering behavior.
 
 ## Cline CLI (`cline`)
 
+- **Patch file paths (2026-12-22):** `apply_patch`
+  [takes the patch in `input`](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/core/src/extensions/tools/schemas.ts#L229-L237).
+  Agentsview emits one tool call per file named in it.
 - **Tool-result images (2026-09-28):** Rechecked the parser with synthetic
   image-only and mixed text/image results through ingestion and SQLite.
   Decoded result events retain an `[image]` marker for each image block,
@@ -6824,7 +6836,7 @@ schemas keep their existing ordering behavior.
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
 - **Timestamps (2026-12-22):** [message.py](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py)
-  uses `datetime.now` and writes `isoformat()`. Version 248 reparses gptme
+  uses `datetime.now` and writes `isoformat()`. Version 249 reparses gptme
   logs in local time unless the timestamp includes an offset.
 - **Tool output:** gptme writes tool output as `system` messages; its only
   roles are `system`, `user`, and `assistant`. Injected `system` messages can

@@ -28,7 +28,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 		{"tool output", 243, `{"role":"user","content":"/shell ls"}
 {"role":"system","content":"hello.py"}
 `},
-		{"timestamp", 247, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
+		{"timestamp", 248, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
 {"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01"}
 `},
 	} {
