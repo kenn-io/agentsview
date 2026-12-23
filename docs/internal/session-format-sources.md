@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Session Format Source Inventory
@@ -852,6 +852,18 @@ fixtures retain this field; missing identities remain source-local.
     `subprocess` entry, and a fresh process that the fork launches records only
     its own `subprocess` entry.
 
+- **PowerShell tool (checked 2026-12-23):** The first-party
+  [tools reference](https://code.claude.com/docs/en/tools-reference#powershell-tool)
+  names the tool `PowerShell` and gives it the same input fields as `Bash`,
+  with the command in `command`. Agentsview puts it in the `Bash` category. No
+  `PowerShell` call was found in local Linux transcripts under 30 MB, so no
+  recorded call was checked.
+- **`absolute_path` on `Read` (checked 2026-12-23):** No evidence was found that
+  Claude Code writes this key: no local `Read` call in transcripts under 30 MB
+  has it as its first input key. Agentsview accepts it because all providers
+  share one path lookup; the evidence for it is in the `gemini`, `qwen`, and
+  `iflow` entries.
+
 ## OpenClaude (`openclaude`)
 
 - **Format:** OpenClaude JSONL with Claude-compatible message content and usage
@@ -884,6 +896,10 @@ fixtures retain this field; missing identities remain source-local.
   streaming discovery follows them only to match the legacy `Discover` walk
   (`isDirOrSymlink`), not because the producer emits them.
 
+- **PowerShell tool (checked 2026-12-23 at the pinned commit):**
+  [toolName.ts](https://github.com/Gitlawb/openclaude/blob/1ddb7d68399a2cd5028d4c5f487676f941879eae/src/tools/PowerShellTool/toolName.ts)
+  names the tool `PowerShell`. No recorded call was checked.
+
 ## Cowork (`cowork`)
 
 - **Format:** A workspace metadata JSON file plus nested Claude-compatible
@@ -914,6 +930,10 @@ fixtures retain this field; missing identities remain source-local.
   reported a second on-disk layout,
   `<org>/<ws>/<8-hex>/.claude/projects/session/<id>.jsonl`, that this provider
   does not read; it was not present on the macOS machine checked.
+
+- **PowerShell tool (checked 2026-12-23):** Whether Cowork writes `PowerShell`
+  calls is unverified: no source or recording was checked. It gets the `Bash`
+  category through the shared Claude parser.
 
 ## Codex (`codex`)
 
@@ -2512,6 +2532,19 @@ fixtures retain this field; missing identities remain source-local.
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
   sessions; no real recording was checked. Data version 249 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
+
+- **Subagent calls (checked 2026-12-23 at the pinned commit):**
+  [tool-names.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/tools/tool-names.ts#L191)
+  names the subagent tool `invoke_agent`,
+  [agent-tool.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/agents/agent-tool.ts#L47-L75)
+  registers it with `agent_name` and `prompt`, and `recordToolCalls` in
+  [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts#L699-L712)
+  keeps each call's name. Agentsview puts it in the `Task` category. No
+  recorded call was checked.
+- **Read paths (checked 2026-12-23):** `read_file` took `absolute_path` until
+  [`f05d937f39`](https://github.com/google-gemini/gemini-cli/commit/f05d937f39188d241b8533193f215b166375704e)
+  renamed it to `file_path` on 2025-11-06. Agentsview reads both. No
+  recorded `absolute_path` call was checked.
 
 ## Gemini Apps (`gemini-apps`)
 
@@ -4793,6 +4826,11 @@ schemas keep their existing ordering behavior.
   sessions; no real recording was checked. Data version 249 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
+- **Read paths (checked 2026-12-23):** `read_file` took `absolute_path` until
+  [`9824e395a8`](https://github.com/QwenLM/qwen-code/commit/9824e395a8001ace455cb2f8df35f6ca7314a3ab)
+  renamed it to `file_path` on 2026-03-20. Agentsview reads both. No
+  recorded `absolute_path` call was checked.
+
 ## Command Code (`commandcode`)
 
 - **Format:** Session JSONL with an optional `.meta.json` sidecar. v2 stores
@@ -6571,6 +6609,10 @@ schemas keep their existing ordering behavior.
   the collector read its own mirror. Main-database and WAL changes still
   resolve to their conversation or title refresh.
 
+- **Read paths (checked 2026-12-23):** The `antigravity-cli` entry records the
+  evidence for path keys and quoted paths. No IDE-written transcript was
+  checked for either; the IDE shares the decoder.
+
 ## Antigravity CLI (`antigravity-cli`)
 
 - **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
@@ -6731,6 +6773,18 @@ schemas keep their existing ordering behavior.
   paths for repository touch observation. Data version 213 reparses
   Antigravity CLI sources in place.
 
+- **Quoted paths (checked 2026-12-23):** Brain `transcript.jsonl` files encode
+  each path as a JSON string inside a string, such as `"Path": "\"/w/a.go\""`.
+  In local transcripts dated 2026-12-02 through 2026-12-21, every `Path` on
+  `read_file` (28,131 calls), `write_file` (8,974), and `edit_file` (2,880) is
+  quoted this way. The sibling `transcript_full.jsonl` files hold the same
+  calls unquoted, and so do the `arguments_json` values sampled from the
+  conversation databases. Agentsview removes the extra quoting from read paths
+  only for `antigravity` and `antigravity-cli`. These files have no
+  `view_file` calls, so no quoted `AbsolutePath` or `AbsolutePathURI` was
+  observed, and neither was a `file://` URI. Agentsview handles those by
+  inference from `Path`.
+
 - **Meta-harness ACP isolation (checked 2026-11-23):** Verified on Linux and
   macOS against T3 Code 0.1.11 launching `agy acp` (`cli-1.5.13`) with
   `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>` and
@@ -6825,6 +6879,12 @@ schemas keep their existing ordering behavior.
   `internal/parser/iflow_provider.go`; field interpretation is based on
   observed files rather than upstream authority.
 
+- **Read paths (checked 2026-12-23):** All 10 `read_file` calls in the fixture
+  `internal/parser/testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl`
+  keep the path in `absolute_path`. The fixture came with the iFlow parser
+  in [#73](https://github.com/kenn-io/agentsview/pull/73). No producer source
+  for the key was found.
+
 ## ICodeMate (`icodemate`)
 
 - **Format:** Two storage families under one agent, matched by on-disk layout:
@@ -6876,6 +6936,10 @@ schemas keep their existing ordering behavior.
   and source freshness is recorded only after every emitted branch commits;
   unchanged S3 transcripts use that persisted all-branch state to skip object
   downloads.
+
+- **PowerShell tool (checked 2026-12-23):** Whether the terminal CLI writes
+  `PowerShell` calls is unverified: no source or recording was checked. It
+  gets the `Bash` category through the shared Claude parser.
 
 ## WorkBuddy (`workbuddy`)
 
@@ -7083,6 +7147,10 @@ schemas keep their existing ordering behavior.
   `internal/parser/qoder_provider.go`, with titles read through
   `internal/parser/qoder_titles.go` and applied per sync pass in
   `internal/sync/native_titles.go`.
+
+- **PowerShell tool (checked 2026-12-23):** Whether Qoder writes `PowerShell`
+  calls is unverified: no source or recording was checked. It gets the `Bash`
+  category through the shared Claude parser.
 
 ## QwenPaw (`qwenpaw`)
 
@@ -7408,6 +7476,12 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/omnigent.go` and
   `internal/parser/omnigent_provider.go`; fixtures under
   `internal/parser/testdata/omnigent/` provide observed event-shape evidence.
+
+- **Shell tool (checked 2026-12-23 at the pinned commit):**
+  [os_env.py](https://github.com/omnigent-ai/omnigent/blob/61fd72350ea4c4aba776fbc01c40774079d352e8/omnigent/tools/builtins/os_env.py#L334-L340)
+  names the shell tool `sys_os_shell` and requires a `command` string. The
+  fixture `internal/parser/testdata/omnigent/function_call.json` has that
+  shape. Agentsview puts the tool in the `Bash` category.
 
 ## Codebuff (`codebuff`)
 
