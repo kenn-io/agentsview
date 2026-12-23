@@ -39,9 +39,6 @@ func cjkPhraseText(pattern string, span []int) string {
 }
 
 func cjkContentTerms(pattern string) []string {
-	if !strings.ContainsAny(pattern, `"“„`) {
-		return parseContentSearchTerms(pattern, true)
-	}
 	fields, start := []string{}, 0
 	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
 		fields = append(fields, strings.Fields(pattern[start:span[0]])...)

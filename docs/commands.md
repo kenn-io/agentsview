@@ -2730,9 +2730,8 @@ hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
 `'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
 search containing Chinese, Japanese, or Korean text lists exact text first, then
-only messages containing every word and, exactly as written, every quoted phrase,
-unless the whole query is one quoted phrase; `matched_words` counts every word,
-stop words included. On PostgreSQL and ClickHouse, such a search matches exact
+only messages containing every word and, exactly as written, every quoted phrase;
+`matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
