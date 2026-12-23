@@ -47,6 +47,7 @@ func TestPushKeepsPinsOnWithdrawnMessages(t *testing.T) {
 		require.NoError(t, err, step)
 		var ordinals []int
 		for _, pin := range pins {
+			assert.Equal(t, new("keep"), pin.Note, step)
 			ordinals = append(ordinals, pin.Ordinal)
 		}
 		assert.ElementsMatch(t, []int{1, 2}, ordinals, step)
@@ -55,4 +56,7 @@ func TestPushKeepsPinsOnWithdrawnMessages(t *testing.T) {
 	rewrite("rewind")
 	messages[0].Content = "intro, edited"
 	rewrite("rewrite after rewind")
+	messages[2].IsSystem, messages[2].SourceSubtype = true, "withdrawn"
+	messages = append(messages, db.Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "use port 8080"})
+	rewrite("rewind and retry before push")
 }
