@@ -514,7 +514,9 @@ fields can change with any web app release.
 
 ## Importing via the CLI
 
-To import from the command line, run `agentsview source import`:
+You can import while AgentsView is running. If the local service already owns
+the archive, `agentsview source import` sends it the export's path. Otherwise,
+the command imports directly.
 
 ```bash
 agentsview source import --type claude-ai ~/Downloads/claude-export.zip

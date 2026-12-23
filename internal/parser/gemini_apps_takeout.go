@@ -25,7 +25,7 @@ import (
 type GeminiAppsParseSummary struct{ Skipped, Errors int }
 
 type GeminiAppsExportParser interface {
-	ParseGeminiAppsExport(string, func(ParseResult) error) (GeminiAppsParseSummary, error)
+	ParseGeminiAppsExport(string, *time.Location, func(ParseResult) error) (GeminiAppsParseSummary, error)
 }
 
 const geminiAppsTimestampPattern = `(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4},\s+\d{1,2}:\d{2}:\d{2}[\x{00a0}\x{202f} ]*(?:AM|PM)[\x{00a0}\x{202f} ]+(\S+)`
@@ -48,8 +48,8 @@ type geminiAppsUnsupportedError struct{ err error }
 
 func (e geminiAppsUnsupportedError) Error() string { return e.err.Error() }
 
-func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
-	return parseGeminiAppsExport(root, timeutil.LocalLocation(), callback)
+func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, host *time.Location, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
+	return parseGeminiAppsExport(root, host, callback)
 }
 
 // parseGeminiAppsExport parses every Gemini Apps HTML file under root. host

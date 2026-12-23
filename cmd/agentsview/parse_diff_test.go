@@ -34,8 +34,8 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	direct := filepath.Join(t.TempDir(), "activity.html")
 	require.NoError(t, os.WriteFile(direct, []byte(geminiAppsCLIHTML), 0o644))
 
-	stats, err := runImportDispatch(
-		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine",
+	stats, err := importer.ImportPath(
+		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
@@ -51,21 +51,11 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, zipWriter.Close())
 	require.NoError(t, archiveFile.Close())
 
-	source, cleanup, err := resolveImportSource(archivePath)
-	require.NoError(t, err)
-	require.NotNil(t, cleanup)
-	defer cleanup()
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", source, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", archivePath, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
-
-	_, err = runImportDispatch(
-		t.Context(), database, "gemini-apps",
-		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine",
-	)
-	require.ErrorContains(t, err, "stat import source")
 
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
@@ -73,8 +63,8 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 		[]byte(strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
 		0o644,
 	))
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.ErrorContains(t, err, "no admissible Prompted records")
 	assert.Equal(t, 1, stats.Skipped)
