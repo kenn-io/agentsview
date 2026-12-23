@@ -100,13 +100,10 @@ func openClawSQLiteArchiveLooksIncomplete(
 	if len(cur) < len(prev) {
 		return true
 	}
-	var rawResults map[string]string
-	if options.ArchiveContent.OmitsToolContent() || len(options.BlockedResultCategories) != 0 {
-		rawResults = make(map[string]string)
-		for _, message := range candidate.Parsed.Messages {
-			for _, result := range message.ToolResults {
-				rawResults[result.ToolUseID] = result.ContentRaw
-			}
+	rawResults := make(map[string]string)
+	for _, message := range candidate.Parsed.Messages {
+		for _, result := range message.ToolResults {
+			rawResults[result.ToolUseID] = result.ContentRaw
 		}
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
@@ -116,7 +113,7 @@ func openClawSQLiteArchiveLooksIncomplete(
 		for j < len(cur) {
 			cm := cur[j]
 			j++
-			if openClawMessageCoversStored(cm, sm, usageOnly, rawResults) {
+			if openClawMessageCoversStored(cm, sm, usageOnly, rawResults, options) {
 				matched = true
 				break
 			}
@@ -130,6 +127,7 @@ func openClawSQLiteArchiveLooksIncomplete(
 
 func openClawMessageCoversStored(
 	cur, stored db.Message, usageOnly bool, rawResults map[string]string,
+	options ContentOptions,
 ) bool {
 	if cur.Role != stored.Role {
 		return false
@@ -155,7 +153,7 @@ func openClawMessageCoversStored(
 		return false
 	}
 	if usageOnly {
-		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults)
+		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults, options)
 	}
 	storedContent := db.SanitizeUTF8(stored.Content)
 	curContent := db.SanitizeUTF8(cur.Content)
@@ -180,7 +178,7 @@ func openClawMessageCoversStored(
 			return false
 		}
 	}
-	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults)
+	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls, rawResults, options)
 }
 
 func openClawUsageCoversStored(cur, stored db.Message) bool {
@@ -216,7 +214,9 @@ func openClawUsageCoversStored(cur, stored db.Message) bool {
 	return true
 }
 
-func openClawToolCallsCoverStored(cur, stored []db.ToolCall, rawResults map[string]string) bool {
+func openClawToolCallsCoverStored(
+	cur, stored []db.ToolCall, rawResults map[string]string, options ContentOptions,
+) bool {
 	if len(cur) < len(stored) {
 		return false
 	}
@@ -237,7 +237,7 @@ func openClawToolCallsCoverStored(cur, stored []db.ToolCall, rawResults map[stri
 			} else if cc.ToolName != sc.ToolName {
 				continue
 			}
-			if openClawToolCallCoversStored(cc, sc, rawResults[cc.ToolUseID]) {
+			if openClawToolCallCoversStored(cc, sc, rawResults[cc.ToolUseID], options) {
 				matchIdx = i
 				break
 			}
@@ -250,7 +250,9 @@ func openClawToolCallsCoverStored(cur, stored []db.ToolCall, rawResults map[stri
 	return true
 }
 
-func openClawToolCallCoversStored(cur, stored db.ToolCall, rawResult string) bool {
+func openClawToolCallCoversStored(
+	cur, stored db.ToolCall, rawResult string, options ContentOptions,
+) bool {
 	if stored.SubagentSessionID != "" && cur.SubagentSessionID != stored.SubagentSessionID {
 		return false
 	}
@@ -265,7 +267,11 @@ func openClawToolCallCoversStored(cur, stored db.ToolCall, rawResult string) boo
 		return false
 	}
 	if stored.ResultContent != "" {
-		return openClawResultContentCoversStored(cur.ResultContent, stored.ResultContent)
+		if openClawResultContentCoversStored(cur.ResultContent, stored.ResultContent) {
+			return true
+		}
+		return rawResult != "" &&
+			openClawLegacyResultCoversStored(rawResult, stored.ResultContent, options)
 	}
 	if stored.ResultContentLength <= 0 || cur.ResultContentLength == stored.ResultContentLength {
 		return true
@@ -276,6 +282,26 @@ func openClawToolCallCoversStored(cur, stored db.ToolCall, rawResult string) boo
 	transcriptLength, blockedLength := parser.OpenClawLegacyImageResultLengths(rawResult)
 	return stored.ResultContentLength == transcriptLength ||
 		stored.ResultContentLength == blockedLength
+}
+
+// openClawLegacyResultCoversStored reports whether a stored result body
+// matches what a pre-normalization build saved from the same raw result:
+// nested-source images decoded into input_image blocks with native image
+// blocks omitted, projected under the same image policy as the stored body.
+// Archives written by such builds keep retained image JSON, and the caption
+// fallback in openClawResultContentCoversStored cannot match it, so without
+// this comparison a reparsed session is preserved whole and its recovered
+// native images and appended turns stay hidden.
+func openClawLegacyResultCoversStored(raw, stored string, options ContentOptions) bool {
+	legacy := parser.OpenClawLegacyImageResultContent(raw)
+	if !strings.Contains(legacy, `"input_image"`) {
+		return false
+	}
+	projected, _ := projectOpenClawToolResultImagesForComparison(
+		[]db.Message{{ToolCalls: []db.ToolCall{{ResultContent: legacy}}}}, options,
+	)
+	got := projected[0].ToolCalls[0].ResultContent
+	return got != "" && db.SanitizeUTF8(got) == db.SanitizeUTF8(stored)
 }
 
 func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {

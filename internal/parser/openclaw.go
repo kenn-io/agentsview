@@ -374,6 +374,21 @@ func openClawToolResultCaption(content gjson.Result) string {
 	return strings.Join(parts, "\n")
 }
 
+// OpenClawLegacyImageResultContent reports the result body that builds before
+// native image normalization stored: nested-source images decoded into
+// input_image blocks, native image blocks omitted, and otherwise the joined
+// text. It returns an empty string when raw is not a JSON array.
+func OpenClawLegacyImageResultContent(raw string) string {
+	content := gjson.Parse(raw)
+	if !content.IsArray() {
+		return ""
+	}
+	if normalized, ok := decodeToolResultImageArray(content, nestedToolResultBlockImageURL); ok {
+		return normalized
+	}
+	return decodeToolResultTextArray(content)
+}
+
 // OpenClawLegacyImageResultLengths reports the lengths saved by transcript-only
 // storage and category blocking before native image blocks were normalized.
 func OpenClawLegacyImageResultLengths(raw string) (transcript, blocked int) {
