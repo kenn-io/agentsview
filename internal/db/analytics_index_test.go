@@ -173,6 +173,8 @@ func TestAnalyticsToolsIndexChanges(t *testing.T) {
 	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	requireIndexColumns(t, d, "idx_tool_calls_session_category", []string{"session_id", "category"})
+	require.NoError(t, d.RunDeferredMaintenance(t.Context()))
 	requireIndexColumns(t, d, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	assert.Equal(t, before, read())
 	assert.Contains(t, observed(), "INDEXED BY idx_messages_analytics_metadata")

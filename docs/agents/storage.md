@@ -1552,10 +1552,8 @@ columns cover the query, so SQLite doesn't read stored tool output. Add any new
 `tool_calls` column the query reads to that index. Tools forces
 `idx_messages_analytics_metadata` because, on large archives, SQLite can choose
 rowid lookups that read message bodies. Check the index's columns before forcing
-it: daemons build or widen it after they start serving, and read-only archives
-may lack it. Daemons widen `idx_tool_calls_session_category` before serving, so
-the first Tools request doesn't time out reading tool output; this lengthens the
-first start after the upgrade once.
+it: daemons build or widen both indexes after they start serving, and read-only
+archives may lack them.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

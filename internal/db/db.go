@@ -4469,11 +4469,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if deferWork {
-		// The first Tools request can time out reading tool outputs while
-		// deferred maintenance runs. Cover it before serving requests.
-		if err := ensureIndexColumnsLocked(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns, toolCategoryIndexDDL); err != nil {
-			return err
-		}
 		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
 		if err != nil {
 			return err
@@ -5593,6 +5588,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		return true, nil
 	}
 	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
