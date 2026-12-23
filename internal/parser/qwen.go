@@ -140,7 +140,7 @@ func parseQwenSession(
 			hidden := subtype == "notification" || subtype == "cron"
 			var attached string
 			if atCommand && !hidden {
-				texts := qwenTextParts(parts, false, false)
+				texts := qwenTextParts(parts, false, true)
 				if len(texts) > 1 {
 					content = texts[0]
 					attached = strings.Join(texts[1:], "\n")

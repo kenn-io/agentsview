@@ -435,3 +435,14 @@ func TestQwenImagePrompt(t *testing.T) {
 	assert.Equal(t, 1, s.UserMessageCount)
 	assert.Equal(t, "[image]", s.FirstMessage)
 }
+
+func TestQwenImageWithFileReference(t *testing.T) {
+	path := createTestFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+{"type":"user","message":{"role":"user","parts":[{"text":"review @notes.txt"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}}`)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
+}

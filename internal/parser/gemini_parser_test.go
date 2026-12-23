@@ -726,3 +726,11 @@ func TestGeminiImagePrompt(t *testing.T) {
 	assert.Equal(t, 1, s.UserMessageCount)
 	assert.Equal(t, "[image]", s.FirstMessage)
 }
+
+func TestGeminiImageWithFileReference(t *testing.T) {
+	_, msgs := runGeminiParserTest(t, `{"sessionId":"mixed","messages":[{"type":"user","displayContent":"review @notes.txt","content":[{"text":"review"},{"text":"--- Content from referenced files ---"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}]}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "--- Content from referenced files ---\n\nfile contents\n\n[image]", msgs[1].Content)
+}
