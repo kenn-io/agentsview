@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -371,6 +372,10 @@ type EngineConfig struct {
 
 // Engine orchestrates session file discovery and sync.
 type Engine struct {
+	// reconcilePageSize overrides reconciliationPageSize when set, so tests can
+	// cross page boundaries with a few sources.
+	reconcilePageSize int
+
 	sourceSyncErr  error
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
@@ -5067,7 +5072,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = err
 			break
 		}
-		page, err := spool.Page(ctx, cursor, reconciliationPageSize)
+		page, err := spool.Page(ctx, cursor, cmp.Or(e.reconcilePageSize, reconciliationPageSize))
 		if err != nil {
 			stats.Aborted = true
 			retErr = err
@@ -11779,24 +11784,16 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
+	path, ok := parser.ReasonixCheckpoint(path)
+	if !ok {
+		return parser.DiscoveredFile{}, false
+	}
 	sep := string(filepath.Separator)
 	for _, reasonixDir := range e.sources().agentDirs[parser.AgentReasonix] {
 		if reasonixDir == "" {
 			continue
 		}
 		if rel, ok := isUnder(reasonixDir, path); ok {
-			// Map .jsonl.meta sidecar events to sibling .jsonl
-			if strings.HasSuffix(path, ".jsonl.meta") {
-				jsonlPath := strings.TrimSuffix(path, ".meta")
-				if _, err := os.Stat(jsonlPath); err != nil {
-					continue
-				}
-				path = jsonlPath
-				rel = strings.TrimSuffix(rel, ".meta")
-			}
-			if !strings.HasSuffix(path, ".jsonl") {
-				continue
-			}
 			parts := strings.Split(rel, sep)
 
 			// Project sessions: projects/{project}/sessions/{id}.jsonl
@@ -12699,7 +12696,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || revisesEarlierMessages(pw.sess.Agent) {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -13882,6 +13879,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14113,6 +14111,17 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
 		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
+}
+
+// revisesEarlierMessages reports whether an agent's later records change
+// messages it already wrote: Gemini completes a reply by repeating its ID,
+// and the others attach tool results to earlier calls.
+func revisesEarlierMessages(agent parser.AgentType) bool {
+	return slices.Contains([]parser.AgentType{
+		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
+		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+	}, agent)
 }
 
 func shouldReplaceFullParseMessages(

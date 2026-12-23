@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorktreeReclassificationPreviewUsesBoundaryAndPortablePaths(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedReclassificationSession(t, d, "unix-root", "archive.example", "/worktrees/service", "branch")
@@ -75,6 +76,7 @@ func TestWorktreeReclassificationPreviewCountsAlreadyTargetSessionsByProject(
 }
 
 func TestWorktreeReclassificationPreviewHonorsSpecificRuleAndBoundsSamples(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for i := range 14 {
@@ -110,6 +112,7 @@ func TestWorktreeReclassificationPreviewHonorsSpecificRuleAndBoundsSamples(t *te
 }
 
 func TestWorktreeReclassificationTokenBindsDraftAndAffectedSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedReclassificationSession(t, d, "one", "archive.example", "/worktrees/service/one", "branch")
@@ -167,6 +170,7 @@ func TestWorktreeReclassificationTokenBindsDraftAndAffectedSessions(t *testing.T
 }
 
 func TestWorktreeReclassificationExactCollisionIsServerResolved(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	existing, err := d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
@@ -315,6 +319,7 @@ func TestWorktreeReclassificationApplyRollsBackEveryWriteStage(t *testing.T) {
 }
 
 func TestProjectIdentityReclassificationReconcilesAggregatesAndPreservesSnapshots(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedIdentityReclassificationSession(t, d, "gone", "old_gone", "/worktrees/service/gone")

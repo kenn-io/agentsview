@@ -14,6 +14,7 @@ func newPositronTestSourceSet(roots ...string) positronSourceSet {
 }
 
 func TestPositronProviderParseSession(t *testing.T) {
+	t.Parallel()
 	// Create a minimal Positron session JSON
 	sessionJSON := `{
 		"version": 3,
@@ -92,6 +93,7 @@ func TestPositronProviderParseSession(t *testing.T) {
 }
 
 func TestPositronProviderParseOversizedJSONL(t *testing.T) {
+	t.Parallel()
 	line := `{"kind":0,"v":{"version":3,"sessionId":"positron-jsonl","requests":[{"message":{"text":"Run a subagent"},"response":[{"value":"small response"}]}]}}` + "\n"
 	path := filepath.Join(t.TempDir(), "positron.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(line), 0o644))
@@ -107,6 +109,7 @@ func TestPositronProviderParseOversizedJSONL(t *testing.T) {
 }
 
 func TestPositronSourceSetDiscoverSessions(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create directory structure:
@@ -162,6 +165,7 @@ func TestPositronSourceSetDiscoverSessions(t *testing.T) {
 }
 
 func TestPositronSourceSetFindSourceFile(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create directory structure

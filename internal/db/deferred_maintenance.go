@@ -131,6 +131,16 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(` + SQLiteQueryDialect().cursorActivityExpr + ` DESC, id DESC)`,
 	},
 	{
+		"idx_sessions_recent_utc",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
+		 ON sessions(` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC)`,
+	},
+	{
+		"idx_sessions_without_end",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_without_end
+		 ON sessions(id) WHERE ended_at IS NULL OR ended_at = ''`,
+	},
+	{
 		"idx_sessions_id_tail",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_id_tail
 		 ON sessions(` + sqliteSessionIDTailExpr + `)`,
@@ -197,7 +207,7 @@ var widenedArchiveIndexSpecs = []struct {
 		messageVelocityIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
 		 ON messages(session_id, ordinal, role, timestamp, content_length,
-		             model, is_system, source_subtype)`,
+		             model, is_system, source_subtype, source_type)`,
 	},
 	{
 		"idx_sessions_search_recency",

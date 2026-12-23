@@ -17,6 +17,7 @@ func writeStatDigestFile(t *testing.T, path, content string) {
 }
 
 func TestFileStatTupleDigestRejectsUnavailableChangeTime(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeStatDigestFile(t, path, "unchanged\n")
 
@@ -33,6 +34,7 @@ func TestFileStatTupleDigestRejectsUnavailableChangeTime(t *testing.T) {
 }
 
 func TestFileStatTupleDigestDetectsSameStatReplacement(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeStatDigestFile(t, path, "original\n")
 	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -56,6 +58,7 @@ func TestFileStatTupleDigestDetectsSameStatReplacement(t *testing.T) {
 }
 
 func TestClaudeProviderComputesMultiFileStatHash(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentClaude, ProviderConfig{
 		Machine: "local",
 	})
@@ -91,6 +94,7 @@ func TestClaudeProviderComputesMultiFileStatHash(t *testing.T) {
 }
 
 func TestCodexProviderComputesMultiFileStatHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider := newCodexTestProvider(t, root)
 	hasher, ok := any(provider).(MultiFileStatHasher)

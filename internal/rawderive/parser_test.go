@@ -532,6 +532,7 @@ func manifestFromCapturePlan(
 	plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, source)
 	require.NoError(t, err)
 	require.True(t, supported)
+
 	entries := make([]rawsync.Entry, 0, len(plan.Entries))
 	objects := make(map[rawsync.ObjectRef][]byte, len(plan.Entries))
 	for _, entry := range plan.Entries {

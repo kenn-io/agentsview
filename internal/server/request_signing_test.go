@@ -218,6 +218,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 }
 
 func TestContributorGrantWithoutAuthTokenForbidsReaderRequest(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.cfg.RequireAuth = false
 	srv.cfg.AuthToken = ""

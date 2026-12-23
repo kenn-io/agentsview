@@ -130,6 +130,7 @@ func testTimedImageMessage(sessionID string) Message {
 }
 
 func TestStripToolResultImages(t *testing.T) {
+	t.Parallel()
 	content := testInlineImageContent()
 	got, stats := StripToolResultImages(content)
 	assert.Equal(t, int64(1), stats.Payloads)
@@ -178,6 +179,7 @@ func TestStripToolResultImages(t *testing.T) {
 }
 
 func TestStripToolResultImagesAcceptsEscapedType(t *testing.T) {
+	t.Parallel()
 	content := `[{"type":"input_\u0069mage","image_url":"data:image/png;base64,AAEC"}]`
 	got, stats := StripToolResultImages(content)
 	assert.Equal(t, int64(1), stats.Payloads)
@@ -192,6 +194,7 @@ func mustStripImage(t *testing.T, content string) string {
 }
 
 func TestStripToolResultImagesNegativeSpace(t *testing.T) {
+	t.Parallel()
 	tests := []string{
 		`ordinary data:image/png;base64,AAEC text`,
 		`[{"type":"input_image","image_url":"https://example.test/image.png"}]`,
@@ -208,6 +211,7 @@ func TestStripToolResultImagesNegativeSpace(t *testing.T) {
 }
 
 func TestStripToolResultImagesRemovesOffloadReference(t *testing.T) {
+	t.Parallel()
 	content := `[{"byte_size":3,"image_ref":"asset://abc.png","media_type":"image/png","sha256":"abc","text":"![Image: image/png, 3 bytes](asset://abc.png)","type":"agentsview_image","version":1}]`
 
 	got, stats := StripToolResultImages(content)
@@ -219,6 +223,7 @@ func TestStripToolResultImagesRemovesOffloadReference(t *testing.T) {
 }
 
 func TestDowngradeOffloadedToolResultImagesKeepsInlineImages(t *testing.T) {
+	t.Parallel()
 	content := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"byte_size":3,"image_ref":"asset://abc.png","media_type":"image/png","sha256":"abc","text":"![Image: image/png, 3 bytes](asset://abc.png)","type":"agentsview_image","version":1}]`
 
 	got, stats := DowngradeOffloadedToolResultImages(content)
@@ -231,6 +236,7 @@ func TestDowngradeOffloadedToolResultImagesKeepsInlineImages(t *testing.T) {
 }
 
 func TestDBPolicyZeroValue(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	assert.Equal(t, config.ToolResultImagesKeep, d.ToolResultImages())
 	insertSession(t, d, "keep", "project")
@@ -244,6 +250,7 @@ func TestDBPolicyZeroValue(t *testing.T) {
 }
 
 func TestProjectToolResultImagesForComparisonDoesNotWriteAssets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetAssetsDir(t.TempDir())
 
@@ -259,6 +266,7 @@ func TestProjectToolResultImagesForComparisonDoesNotWriteAssets(t *testing.T) {
 }
 
 func TestProjectToolResultImagesNormalizesNilForOmittedArchives(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentTranscripts)
 
@@ -272,6 +280,7 @@ func TestProjectToolResultImagesNormalizesNilForOmittedArchives(t *testing.T) {
 }
 
 func TestIngestWithDropRemovesInlineImagesFromBothTables(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
 	insertSession(t, d, "ingest", "project")
@@ -290,6 +299,7 @@ func TestIngestWithDropRemovesInlineImagesFromBothTables(t *testing.T) {
 }
 
 func TestToolResultImagesWriteRoutes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
 
@@ -341,6 +351,7 @@ func TestToolResultImagesWriteRoutes(t *testing.T) {
 }
 
 func TestWriteSessionBatchAtomicWithDropProjectsStoredToolRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
 	message := testImageMessage("atomic-images")
@@ -377,6 +388,7 @@ func TestWriteSessionBatchAtomicWithDropProjectsStoredToolRows(t *testing.T) {
 }
 
 func TestToolResultImagesDedupAndLengths(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
 	insertSession(t, d, "lengths", "project")
@@ -457,6 +469,7 @@ func TestDropImagesPreservesEmptySummaryMeaning(t *testing.T) {
 }
 
 func TestDropImagesLateResultsRetainRawIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
 	insertSession(t, d, "late-images", "project")
@@ -503,6 +516,7 @@ func TestDropImagesLateResultsRetainRawIdentity(t *testing.T) {
 }
 
 func TestStripToolImagesMixedSummary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "mixed", "project")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "mixed", Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash"}}}}))
@@ -522,6 +536,7 @@ func TestStripToolImagesMixedSummary(t *testing.T) {
 }
 
 func TestDropImagesLateSummaryWithExistingRawEvent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "late-existing", "project")
 	raw := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
@@ -546,6 +561,7 @@ func TestDropImagesLateSummaryWithExistingRawEvent(t *testing.T) {
 }
 
 func TestStripToolResultSummarySections(t *testing.T) {
+	t.Parallel()
 	const raw = `[
  {"type":"text","text":"before"},
 
@@ -780,6 +796,7 @@ func TestToolResultImagesOffloadOmittedArchives(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadPublishesBeforeInsert(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetAssetsDir(t.TempDir())
 	d.SetToolResultImages(config.ToolResultImagesOffload)
@@ -803,6 +820,7 @@ func TestToolResultImagesOffloadPublishesBeforeInsert(t *testing.T) {
 }
 
 func TestOffloadLinkedSummaryKeepsReferenceWithOlderInlineEvent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "older", "project")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{testImageMessage("older")}))
@@ -822,6 +840,7 @@ func TestOffloadLinkedSummaryKeepsReferenceWithOlderInlineEvent(t *testing.T) {
 }
 
 func TestOffloadOmittedLateResultDoesNotPublishOlderImages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "retained", "project")
 	message := testImageMessage("retained")
@@ -857,6 +876,7 @@ func TestToolImageDelimiterVariantsRemovePayload(t *testing.T) {
 }
 
 func TestRetainedToolResultImages(t *testing.T) {
+	t.Parallel()
 	const digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	inline := `[{"type":"input_image","image_url":"data:image/png;base64,YWJj"}]`
 	offloaded := `[{"type":"agentsview_image","version":1,"image_ref":"asset://` + digest + `.png","media_type":"image/png","byte_size":3}]`
@@ -883,6 +903,7 @@ func TestRetainedToolResultImages(t *testing.T) {
 }
 
 func TestMarkdownAssetImages(t *testing.T) {
+	t.Parallel()
 	const ref = "asset://ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.png"
 	images := MarkdownAssetImages("![pasted](" + ref + ") [link](" + ref + ") ![remote](https://example.com/image.png) `![code](" + ref + ")`")
 	require.Len(t, images, 1)
@@ -895,6 +916,7 @@ func TestMarkdownAssetImages(t *testing.T) {
 }
 
 func TestRetainedToolResultFilesProducerFixture(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../parser/testdata/opencode_v2/tool_files.json")
 	require.NoError(t, err)
 	var fixture struct {
@@ -923,6 +945,7 @@ func TestRetainedToolResultFilesProducerFixture(t *testing.T) {
 }
 
 func TestProjectSessionPushImagesAssetFailures(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ref, _, err := assets.Put(dir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
@@ -939,6 +962,7 @@ func TestProjectSessionPushImagesAssetFailures(t *testing.T) {
 }
 
 func TestProjectSessionPushImagesDeduplicatedSummaryLength(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ref, _, err := assets.Put(dir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
@@ -957,6 +981,7 @@ func TestProjectSessionPushImagesDeduplicatedSummaryLength(t *testing.T) {
 }
 
 func TestProjectSessionPushImagesFollowsLinksInsideAssets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ref, _, err := assets.Put(dir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
@@ -979,6 +1004,7 @@ func TestProjectSessionPushImagesFollowsLinksInsideAssets(t *testing.T) {
 }
 
 func TestProjectSessionPushImagesEvicted(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ref, _, err := assets.Put(dir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)

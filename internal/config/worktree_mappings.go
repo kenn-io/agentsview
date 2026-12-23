@@ -4,18 +4,19 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
-func normalizeWorktreeMappings(input []worktree.Rule) ([]worktree.Rule, error) {
+func normalizeWorktreeMappings(env environ.Env, input []worktree.Rule) ([]worktree.Rule, error) {
 	if len(input) == 0 {
 		return nil, nil
 	}
 	rules := make([]worktree.Rule, 0, len(input))
 	seen := make(map[string]struct{}, len(input))
 	for i, rule := range input {
-		prefix, err := pathutil.ExpandHome(strings.TrimSpace(rule.PathPrefix))
+		prefix, err := pathutil.ExpandHomeIn(env, strings.TrimSpace(rule.PathPrefix))
 		if err != nil {
 			return nil, fmt.Errorf("worktree_mappings[%d].path_prefix: %w", i, err)
 		}

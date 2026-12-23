@@ -52,6 +52,7 @@ func TestSessionExportsMaskSecretsUnlessRevealed(t *testing.T) {
 // hide from a plain-text scan: in serialized tool input, the "n" of "\n" sits
 // against the key and removes its word boundary.
 func TestMarkdownExportMasksSecretsInToolArguments(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "tool-leak", "my-app", 1)
 	input := `{"file_path":"creds.txt","content":"[default]\n` + exportFakeAWSKey + `\n"}`
@@ -88,6 +89,7 @@ func TestSessionExportRevealRejectsProxiedCallers(t *testing.T) {
 }
 
 func TestMarkdownExportPreservesDistinctMaskedToolResults(t *testing.T) {
+	t.Parallel()
 	const otherKey = "AKIA" + "8QHWN2DKR4FYPLJM"
 	te := setup(t)
 	te.seedSession(t, "masked-results", "synthetic", 1)

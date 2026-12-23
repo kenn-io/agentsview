@@ -89,6 +89,7 @@ func TestParseUsageWebSearchRequests(t *testing.T) {
 }
 
 func TestUsageRowWebSearchRequestsIgnoresUsageEvents(t *testing.T) {
+	t.Parallel()
 	const blob = `{"server_tool_use":{"web_search_requests":2}}`
 	assert.Equal(t, 2, usageRowWebSearchRequests("message", blob))
 	assert.Zero(t, usageRowWebSearchRequests("session", blob))
@@ -165,6 +166,7 @@ func webSearchUsageDBForAgent(
 }
 
 func TestSessionUsageBillsWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
@@ -185,6 +187,7 @@ func TestSessionUsageBillsWebSearchRequests(t *testing.T) {
 }
 
 func TestSessionUsageBreakdownOmitsAbsentWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 0)
 
@@ -200,6 +203,7 @@ func TestSessionUsageBreakdownOmitsAbsentWebSearchRequests(t *testing.T) {
 }
 
 func TestDailyUsageBillsWebSearchRequestsOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
@@ -213,6 +217,7 @@ func TestDailyUsageBillsWebSearchRequestsOnce(t *testing.T) {
 }
 
 func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDBForAgent(
 		t, "claude-websearch-test", 2, "posit-assistant")
@@ -242,6 +247,7 @@ func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 // A duplicate of the same Claude message must not double the fee, the same
 // way it must not double the tokens.
 func TestDailyUsageWebSearchFeeSurvivesDedup(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
@@ -275,6 +281,7 @@ func TestDailyUsageWebSearchFeeSurvivesDedup(t *testing.T) {
 }
 
 func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 	insertMessages(t, d, Message{
@@ -324,6 +331,7 @@ func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 // spend that does not depend on token rates. The row stays unpriced so the
 // session is still reported as an incomplete estimate.
 func TestSessionUsageBillsWebSearchOnUnpricedModel(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "some-unlisted-model", 2)
 
@@ -349,6 +357,7 @@ func TestSessionUsageBillsWebSearchOnUnpricedModel(t *testing.T) {
 }
 
 func TestActivityReportBillsWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
@@ -361,6 +370,7 @@ func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 }
 
 func TestSessionUsageRowsCarryWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
@@ -377,6 +387,7 @@ func TestSessionUsageRowsCarryWebSearchRequests(t *testing.T) {
 // A row that carries its own reported cost is authoritative for the whole
 // row, so the fee is not stacked on top of it.
 func TestSessionRowCostSkipsWebSearchFeeOnReportedCost(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "claude-websearch-test",
 		Rates: export.ModelRates{

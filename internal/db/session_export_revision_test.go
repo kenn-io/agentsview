@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionSummaryExportRevisionFields(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertExportSession(t, d, Session{
 		ID: "session-a", Project: "project-a", UserMessageCount: 1,

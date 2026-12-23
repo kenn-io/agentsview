@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Keep captured revisions intact while making a proven stale prefix a member
@@ -55,7 +56,7 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 		}
 		selected := b.CapturedSession
 		for id := range payloads {
-			if extends[selected][id] {
+			if extends[selected][id] && (!extends[id][selected] || id < selected) {
 				selected = id
 			}
 		}
@@ -98,7 +99,7 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 		if !rawSessionTotalGrew(short.SessionTotal, long.SessionTotal) {
 			if rawSessionTotalGrew(long.SessionTotal, short.SessionTotal) ||
 				shortInferred != longInferred ||
-				rawAutomationNormalizationRank(short.Session) >= rawAutomationNormalizationRank(long.Session) {
+				rawNormalizationBlocks(short.Session, long.Session) {
 				return false, nil
 			}
 			sameTotalEqualLength = true
@@ -124,7 +125,7 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 		}
 		s.IsAutomated = false
 		s.RelationshipType = db.PersistedParserRelationship(*s)
-		copyRawSignalFields(s, db.SessionSignalUpdate{})
+		clearRawContinuationFields(s)
 		s.QualitySignals = nil
 		p.Signals = db.SessionSignalUpdate{}
 		p.Findings = nil
@@ -136,6 +137,15 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 	}
 	b, err := key(long)
 	return a == b, err
+}
+
+// clearRawContinuationFields ignores derived signals and Antigravity's
+// decoding metadata, which changes when protobuf captures migrate to SQLite.
+func clearRawContinuationFields(s *db.Session) {
+	copyRawSignalFields(s, db.SessionSignalUpdate{})
+	if s.Agent == string(parser.AgentAntigravityCLI) {
+		s.SourceVersion, s.TranscriptFidelity = "", ""
+	}
 }
 
 // rawAutomationNormalizationRank orders equal-length captures that differ only
@@ -150,6 +160,15 @@ func rawAutomationNormalizationRank(s db.Session) int {
 	default:
 		return 0
 	}
+}
+
+// rawNormalizationBlocks reports whether an equal-length capture is no older
+// than long. Captures that differ only in decoding metadata have no order, so
+// they extend each other.
+func rawNormalizationBlocks(short, long db.Session) bool {
+	rank, longRank := rawAutomationNormalizationRank(short), rawAutomationNormalizationRank(long)
+	return rank > longRank || rank == longRank &&
+		short.SourceVersion == long.SourceVersion && short.TranscriptFidelity == long.TranscriptFidelity
 }
 
 // rawSessionTotalGrew reports whether next is a later cumulative snapshot of

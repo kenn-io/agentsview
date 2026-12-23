@@ -878,7 +878,7 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 		{" <system-reminder>note</system-reminder> " + exit, SourceSubtypeLocalCommand},
 		{"<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", ""},
 		{"<bash-input>git status</bash-input>", SourceSubtypeLocalCommand},
-		{"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>", SourceSubtypeLocalCommand},
+		{"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>", SourceSubtypeToolResult},
 		{"<ide_opened_file>main.go</ide_opened_file>" + exit, SourceSubtypeLocalCommand},
 		{"<bash-input>git status", ""},
 		{"<bash-input>pwd</bash-input> Why does this differ from <bash-input>ls</bash-input>", ""},

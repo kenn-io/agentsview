@@ -37,7 +37,6 @@ var (
 	xmlCmdMsgRe               = regexp.MustCompile(`<command-message>([^<]+)</command-message>`)
 	xmlCmdArgsRe              = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 	xmlCmdStripRe             = regexp.MustCompile(`<command-(?:name|message)>[^<]*</command-(?:name|message)>|(?s:<command-args>.*?</command-args>)`)
-	xmlBashStripRe            = regexp.MustCompile(`(?s)<bash-input>.*?</bash-input>|<bash-stdout>.*?</bash-stdout>|<bash-stderr>.*?</bash-stderr>`)
 	persistedToolResultPathRe = regexp.MustCompile(`(?m)Full output saved to:\s*(.+)$`)
 )
 
@@ -1825,12 +1824,7 @@ func extractMessagesFrom(
 
 		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 {
-			switch {
-			case isClaudeLocalCommand(originalContent):
-				msg.SourceSubtype = SourceSubtypeLocalCommand
-			case isHarnessMessage(text):
-				msg.SourceSubtype = SourceSubtypeHarnessMessage
-			}
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3348,12 +3342,7 @@ func extractMessagesContext(
 
 		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 {
-			switch {
-			case isClaudeLocalCommand(originalContent):
-				msg.SourceSubtype = SourceSubtypeLocalCommand
-			case isHarnessMessage(text):
-				msg.SourceSubtype = SourceSubtypeHarnessMessage
-			}
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3705,17 +3694,6 @@ func preprocessClaudeUserText(content string) (string, bool) {
 	return trimmed, false
 }
 
-func isClaudeLocalCommand(content string) bool {
-	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
-	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
-		text = remainder
-	}
-	text = strings.TrimSpace(text)
-	// Skill prompts put command-message first and expect a reply.
-	return strings.HasPrefix(text, "<command-name>") && isCommandEnvelope(text) ||
-		strings.HasPrefix(text, "<bash-") && strings.TrimSpace(xmlBashStripRe.ReplaceAllString(text, "")) == ""
-}
-
 // isCommandEnvelope returns true if the content is a pure
 // command XML envelope (starts with a command tag and contains
 // nothing but command tags and whitespace). Used as a fallback
@@ -3815,6 +3793,44 @@ func claudeChannelPreview(text string) string {
 		remaining = strings.TrimSpace(tail)
 	}
 	return strings.Join(bodies, " ")
+}
+
+func wrappedText(text, tag string) (string, bool) {
+	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+tag+">")
+	if !ok {
+		return "", false
+	}
+	body, ok = strings.CutSuffix(body, "</"+tag+">")
+	return strings.TrimSpace(body), ok
+}
+
+func isClaudeLocalCommand(content string) bool {
+	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
+	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
+		text = remainder
+	}
+	text = strings.TrimSpace(text)
+	// Skill prompts put command-message first and expect a reply.
+	if strings.HasPrefix(text, "<command-name>") {
+		return isCommandEnvelope(text)
+	}
+	body, ok := wrappedText(text, "bash-input")
+	return ok && !strings.Contains(body, "</bash-input>")
+}
+
+func classifyClaudeUserText(msg *ParsedMessage, originalContent string) {
+	text := strings.TrimSpace(msg.Content)
+	_, stdout := wrappedText(text, "bash-stdout")
+	_, stderr := wrappedText(text, "bash-stderr")
+	before, after, combined := strings.Cut(text, "</bash-stdout><bash-stderr>")
+	if stdout || stderr || (combined && strings.HasPrefix(before, "<bash-stdout>") && strings.HasSuffix(after, "</bash-stderr>")) {
+		msg.Role, msg.IsSystem = RoleTool, false
+		msg.SourceSubtype = SourceSubtypeToolResult
+	} else if isClaudeLocalCommand(originalContent) {
+		msg.SourceSubtype = SourceSubtypeLocalCommand
+	} else if isHarnessMessage(msg.Content) {
+		msg.SourceSubtype = SourceSubtypeHarnessMessage
+	}
 }
 
 func isRealClaudeUserMessage(m ParsedMessage) bool {

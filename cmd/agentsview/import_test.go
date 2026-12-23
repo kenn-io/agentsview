@@ -11,6 +11,7 @@ import (
 )
 
 func TestFormatImportSummaryRefusalReasons(t *testing.T) {
+	t.Parallel()
 	stats := importer.ImportStats{
 		Imported: 1,
 		Errors:   3,

@@ -217,6 +217,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 }
 
 func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct {
 		id, parent, relation, project, date string
@@ -344,20 +345,22 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 }
 
 func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	f := SessionFilter{Limit: 1, IncludeOrphans: true}
 	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
-	assert.Contains(t, plan, "USING INDEX idx_sessions_activity")
+	assert.Contains(t, plan, "USING INDEX idx_sessions_recent_utc")
 	_, recent, ok := strings.Cut(plan, "MATERIALIZE recent\n")
 	require.True(t, ok, "%s", plan)
 	first, _, _ := strings.Cut(recent, "SCAN recent")
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 	f.Cursor = "next"
 	plan = queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
-	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_activity")
+	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_recent_utc")
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)
@@ -437,6 +440,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 }
 
 func TestSidebarRecentRootsBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct{ id, date string }{
 		{"new", "03"}, {"tie-a", "02"}, {"tie-b", "02"}, {"old", "01"},
@@ -494,5 +498,27 @@ func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSidebarActivityInstants(t *testing.T) {
+	d := testDB(t)
+	for id, fraction := range map[string]string{"early": "31", "also": "310", "late": "319"} {
+		insertSession(t, d, id, "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:00:00." + fraction + "Z") })
+	}
+	for _, f := range []SessionFilter{{}, {Limit: 1}, {Limit: 1, Project: "p"}} {
+		var ids []string
+		for first := true; first || f.Cursor != ""; first = false {
+			page, err := d.GetSidebarSessionIndex(t.Context(), f)
+			require.NoError(t, err)
+			for _, s := range page.Sessions {
+				ids = append(ids, s.ID)
+			}
+			if page.NextCursor != "" {
+				require.NotEqual(t, f.Cursor, page.NextCursor)
+			}
+			f.Cursor = page.NextCursor
+		}
+		assert.Equal(t, []string{"late", "early", "also"}, ids)
 	}
 }

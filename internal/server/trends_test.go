@@ -13,6 +13,7 @@ import (
 )
 
 func TestTrendsTermsEndpoint(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	start := "2024-06-01T09:00:00Z"
 	te.seedSession(t, "s1", "alpha", 2, func(s *db.Session) {
@@ -69,6 +70,7 @@ func TestTrendsTermsValidation(t *testing.T) {
 }
 
 func TestTrendsTermsProjectFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	start := "2024-06-01T09:00:00Z"
 	for _, seeded := range []struct {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCommandCodeProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "users-alice-code-sample-project")
 	sourcePath := filepath.Join(projectDir, "sess_123.jsonl")
@@ -57,6 +58,7 @@ func TestCommandCodeProviderSourceMethods(t *testing.T) {
 }
 
 func TestCommandCodeProviderWatchRootsStayBounded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "project", "session.jsonl")
 	writeSourceFile(t, transcript, "{}\n")
@@ -95,6 +97,7 @@ func TestCommandCodeProviderWatchRootsStayBounded(t *testing.T) {
 }
 
 func TestCommandCodeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	realProjectDir := filepath.Join(t.TempDir(), "real-project")
 	linkProjectDir := filepath.Join(root, "linked-project")
@@ -127,6 +130,7 @@ func TestCommandCodeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestCommandCodeProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "sess_123.jsonl")
 	transcript := commandCodeProviderFixture()
@@ -162,6 +166,7 @@ func TestCommandCodeProviderParse(t *testing.T) {
 // WithCompanionFiles, rather than a bespoke transcript-only hash. A title-only
 // .meta.json change therefore moves both the fingerprint and the stored hash.
 func TestCommandCodeProviderParseUsesSharedFingerprintHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "sess_123.jsonl")
 	transcript := commandCodeProviderFixture()
@@ -206,6 +211,7 @@ func commandCodeProviderFixture() string {
 // is empty and a resync clears the stored file_hash to NULL. Toggle-provable:
 // removing WithContentHashing from newCommandCodeSourceSet fails here.
 func TestCommandCodeProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "users-alice-code-sample-project", "sess_123.jsonl")
 	writeSourceFile(t, sourcePath, commandCodeProviderFixture())

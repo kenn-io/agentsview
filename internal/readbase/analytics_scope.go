@@ -47,3 +47,35 @@ func (s *Analytics) ResolveMessageScope(
 
 	return bySession, nil
 }
+
+func (s *Analytics) analyticsUsageOutput(ctx context.Context, scope db.MessageScope, f db.AnalyticsFilter) (db.UsageOutput, error) {
+	output := make(db.UsageOutput)
+	flt := f.MessageScopeFilter()
+	loc := analyticsLocation(f.Timezone)
+	ids := db.SortedKeys(scope)
+	if len(ids) == 0 {
+		return output, nil
+	}
+	if err := s.backend.VisitSessionIDSets(ctx, ids, func(ctx context.Context, ph string, args []any) error {
+		rows, err := s.backend.QueryContext(ctx, `
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL(ph), append(args, args...)...)
+		if err != nil {
+			return fmt.Errorf("querying analytics usage output: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, model, source string
+			var tokens int
+			var ts any
+			if err := rows.Scan(&id, &model, &source, &tokens, &ts); err != nil {
+				return fmt.Errorf("scanning analytics usage output: %w", err)
+			}
+			at, valid := analyticsLocalTime(s.backend.FormatTime(ts), loc)
+			output.Add(flt, source, id, model, tokens, at, valid)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	return output, nil
+}

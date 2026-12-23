@@ -85,7 +85,7 @@ func TestClickHouseDeleteClearsPlanUsage(t *testing.T) {
 	require.NoError(t, local.SoftDeleteSession(t.Context(), fixtureAlphaID))
 	deleted, err := local.DeleteSessionIfTrashed(t.Context(), fixtureAlphaID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, deleted)
+	require.EqualValues(t, 2, deleted, "the session and its subagent")
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 
