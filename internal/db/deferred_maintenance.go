@@ -171,6 +171,12 @@ var deferredMigrationIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL`,
 	},
 	{
+		"idx_tool_calls_category_file_path",
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_category_file_path
+		 ON tool_calls(category, file_path, session_id, message_id, call_index, tool_name, tool_use_id)
+		 WHERE file_path IS NOT NULL AND file_path <> ''`,
+	},
+	{
 		"idx_tool_calls_session_tool_use",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
 		 ON tool_calls(session_id, tool_use_id)

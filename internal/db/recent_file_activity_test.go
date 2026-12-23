@@ -10,6 +10,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRecentFileActivityCoveringIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct{ name, category string }{
+		{"edits", ""},
+		{"reads", "Read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
+			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
+		})
+	}
+}
+
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
 // timestamp), and one Edit tool_call (filePath, callIndex) using the real
 // insert paths.
