@@ -204,23 +204,23 @@ func openClawSQLiteDBPath(root, agentID string) string {
 // QClaw holds sessions: a transcript in <agent>/sessions/ or, for OpenClaw, the
 // session database in <agent>/agent/.
 func ClawSessionEntry(agent AgentType, parts []string, dir bool) bool {
-	if len(parts) == 1 {
-		return dir
-	}
-	name := parts[len(parts)-1]
-	switch {
-	case parts[1] == "sessions":
-		if agent == AgentQClaw {
-			return dir || IsQClawSessionFile(name)
-		}
-		return dir || IsOpenClawSessionFile(name)
-	case parts[1] == "agent" && agent == AgentOpenClaw:
-		if len(parts) == 2 {
-			return dir
-		}
-		return len(parts) == 3 && !dir && SQLiteMainName(name) == openClawSQLiteDBName
-	default:
+	if len(parts) > 3 || !IsValidSessionID(parts[0]) {
 		return false
+	}
+	if len(parts) < 3 {
+		return dir && (len(parts) == 1 || parts[1] == "sessions" || parts[1] == "agent" && agent == AgentOpenClaw)
+	}
+	if dir {
+		return false
+	}
+	name := parts[2]
+	switch {
+	case parts[1] == "sessions" && agent == AgentQClaw:
+		return IsQClawSessionFile(name) && IsValidSessionID(QClawSessionID(name))
+	case parts[1] == "sessions":
+		return IsOpenClawSessionFile(name) && IsValidSessionID(OpenClawSessionID(name))
+	default:
+		return parts[1] == "agent" && agent == AgentOpenClaw && SQLiteMainName(name) == openClawSQLiteDBName
 	}
 }
 

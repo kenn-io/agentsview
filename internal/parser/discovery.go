@@ -1535,10 +1535,19 @@ func SQLiteMainName(name string) string {
 }
 
 // IcodemateCLISessionEntry reports whether an entry below a projects folder of the
-// IcodeMate terminal client is a transcript, or a saved tool result of one.
+// IcodeMate terminal client is a transcript, or a saved tool result of one:
+// <project>/<session>.jsonl, <project>/<session>/subagents/**/agent-*.jsonl, or a
+// file in a tool-results folder below <project>/<session>.
 func IcodemateCLISessionEntry(parts []string, dir bool) bool {
 	if dir {
 		return true
 	}
-	return len(parts) > 1 && (strings.HasSuffix(parts[len(parts)-1], ".jsonl") || slices.Contains(parts, "tool-results"))
+	if slices.Index(parts, "tool-results") >= 2 {
+		return true
+	}
+	name := parts[len(parts)-1]
+	if !strings.HasSuffix(name, ".jsonl") {
+		return false
+	}
+	return len(parts) == 2 || len(parts) > 3 && parts[2] == "subagents" && strings.HasPrefix(name, "agent-")
 }

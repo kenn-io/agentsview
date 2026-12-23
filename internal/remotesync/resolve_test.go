@@ -1704,10 +1704,14 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		{parser.AgentKilo, "auth.json", []string{"storage/session/a.json", "kilo.db", "kilo.db-wal", "kilo.db-journal"}},
 		{parser.AgentMiMoCode, "auth.json", []string{"storage/session_diff/a.json", "mimocode.db", "mimocode.db-wal"}},
 		{parser.AgentIcodemate, "auth.json", []string{"storage/session_diff/a.json", "icodemate.db", "icodemate.db-wal"}},
-		{parser.AgentIcodemate, "log/app.log", []string{"project/a.jsonl", "project/a/subagents/b.jsonl", "project/a/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "log/app.log", []string{"project/a.jsonl", "project/a/subagents/w/agent-b.jsonl", "project/a/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "log/history/debug.jsonl", []string{"project/a.jsonl"}},
+		{parser.AgentIcodemate, "log/tool-results/notes.txt", []string{"project/a.jsonl", "project/a/subagents/agent-b/tool-results/c.txt"}},
 		{parser.AgentIcodemate, "config.json", nil},
 		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal", "main/agent/openclaw-agent.sqlite-journal"}},
-		{parser.AgentQClaw, "main/agent/openclaw-agent.sqlite", []string{"main/sessions/a.jsonl"}},
+		{parser.AgentQClaw, "main/agent/openclaw-agent.sqlite", []string{"main/sessions/a.jsonl", "main/sessions/b.jsonl.deleted.2026-02-19T08-59-24.951Z"}},
+		{parser.AgentQClaw, "main/sessions/usage.2026.jsonl", []string{"main/sessions/a.jsonl"}},
+		{parser.AgentOpenClaw, "main/sessions/cache/debug.jsonl", []string{"main/sessions/a.jsonl.full.bak"}},
 		{parser.AgentShelley, "shelley.json", []string{"shelley.db", "shelley.db-wal", "shelley.db-journal"}},
 		{parser.AgentCopilot, "config.json", []string{"session-state/a/events.jsonl", "session-state/b.jsonl", "session-store.db", "session-store.db-wal"}},
 		{parser.AgentReasonix, "config.toml", []string{"sessions/a.jsonl", "archive/b.jsonl", "projects/p/sessions/c.jsonl"}},
@@ -1748,7 +1752,7 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 				}
 				require.NoError(t, err)
 				if hdr.Typeflag == tar.TypeReg {
-					archived = append(archived, filepath.Join(root, strings.SplitN("/"+hdr.Name, filepath.ToSlash(root), 2)[1]))
+					archived = append(archived, filepath.FromSlash(remotesync.RemapToRemotePath(".", root, filepath.FromSlash(hdr.Name))))
 				}
 			}
 			assert.ElementsMatch(t, want, archived)
