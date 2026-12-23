@@ -65,6 +65,20 @@ func TestParseQwenSessionSeparateThinkingTokens(t *testing.T) {
 	assert.Equal(t, 5100, sess.UsageEvents[0].OutputTokens)
 }
 
+func TestParseQwenSessionOmittedCandidates(t *testing.T) {
+	content := `{"uuid":"a1","sessionId":"thinking","type":"assistant","message":{"role":"model","parts":[{"text":"Considering options","thought":true}]},"usageMetadata":{"promptTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":120}}`
+	path := createTestFile(t, "qwen-session.jsonl", content)
+	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.True(t, msgs[0].HasOutputTokens)
+	assert.Equal(t, 20, msgs[0].OutputTokens)
+	assert.Equal(t, 20, sess.TotalOutputTokens)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 20, sess.UsageEvents[0].OutputTokens)
+}
+
 func TestParseQwenSession(t *testing.T) {
 	t.Parallel()
 
@@ -104,6 +118,9 @@ func TestParseQwenSession(t *testing.T) {
 	assert.Equal(t, "cleanunicorn/qwen3-coder-30b-a3b-instruct", msgs[1].Model)
 	assert.True(t, msgs[1].HasOutputTokens)
 	assert.Equal(t, 47, msgs[1].OutputTokens)
+	// OpenAI includes the 36 reasoning tokens in the 47 completion tokens.
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 47, sess.UsageEvents[0].OutputTokens)
 	assert.True(t, msgs[1].HasContextTokens)
 	assert.Equal(t, 18009, msgs[1].ContextTokens)
 }

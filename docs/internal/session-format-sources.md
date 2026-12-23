@@ -4919,6 +4919,11 @@ schemas keep their existing ordering behavior.
   Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
   cached-content, thoughts, and total tokens. Price is catalog-derived.
+  Qwen's [OpenAI converter](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/openaiContentGenerator/converter.ts#L1253-L1285)
+  reports completion tokens as candidates and their reasoning subset as
+  thoughts. Agentsview adds thoughts to output only when the reported total
+  equals prompt plus candidates plus thoughts, treating omitted candidates
+  as zero.
 - **Request boundaries (2026-12-22 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3944-L3984)
   records one assistant turn after each model stream ends, with the last
