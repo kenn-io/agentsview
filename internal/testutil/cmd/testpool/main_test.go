@@ -57,16 +57,29 @@ func actions(events []event, test string) []string {
 }
 
 func TestPoolFiltersTopLevelTests(t *testing.T) {
-	events, err := runPackages(t, map[string]string{".": `package fixture
+	events, err := runPackages(t, map[string]string{
+		"usage": `package fixture
 import "testing"
 func TestUsage(t *testing.T) { t.Run("detail", func(t *testing.T) {}) }
+`,
+		"slow": `package fixture
+import "testing"
 func TestUsageSlow(t *testing.T) {}
+`,
+		"other": `package fixture
+import "testing"
 func TestOther(t *testing.T) {}
-`}, "-run", "^TestUsage", "-skip", "Slow$")
+`,
+	}, "-run", "^TestUsage", "-skip", "Slow$")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run", "pass"}, actions(events, "TestUsage/detail"))
 	assert.Empty(t, actions(events, "TestUsageSlow"))
 	assert.Empty(t, actions(events, "TestOther"))
+}
+
+func TestPoolRejectsEmptyTestList(t *testing.T) {
+	_, err := runPackages(t, map[string]string{".": "package fixture\n"}, "-run", "^TestUsage")
+	require.ErrorContains(t, err, "lists no tests")
 }
 
 func TestPoolRunsEveryTestInSeparateBatches(t *testing.T) {

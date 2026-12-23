@@ -601,7 +601,9 @@ test-clickhouse-ci: pricing-snapshot ensure-embed-dir
 	@: "$${TEST_CLICKHOUSE_URL:?set TEST_CLICKHOUSE_URL or run make test-clickhouse}" "$${TEST_CLICKHOUSE_NO_EXCHANGE_URL:?set TEST_CLICKHOUSE_NO_EXCHANGE_URL or run make test-clickhouse}"
 	status=0; \
 	CGO_ENABLED=1 $(call gotestsum-json,clickhouse) --raw-command -- go run ./internal/testutil/cmd/testpool $(if $(GITHUB_RUN_ID),-shuffle=$(GITHUB_RUN_ID)) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) ./internal/clickhouse || status=$$?; \
-	CGO_ENABLED=1 $(call gotestsum,clickhouse-activity,./internal/clickhouse/chtest ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m || status=$$?; \
+	if [ "$(CLICKHOUSE_LANE)" != usage ]; then \
+		CGO_ENABLED=1 $(call gotestsum,clickhouse-activity,./internal/clickhouse/chtest ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m || status=$$?; \
+	fi; \
 	exit $$status
 ifneq ($(CLICKHOUSE_LANE),usage)
 	CGO_ENABLED=1 $(call gotestsum,clickhouse-service,./internal/service) -tags "fts5,chtest" -run '^TestPlanUsageCountsParity$$' -count=1

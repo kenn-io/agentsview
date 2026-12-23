@@ -229,7 +229,7 @@ func listTests(ctx context.Context, o options, pkg *testPackage, env []string) (
 	var tests []string
 	for line := range strings.Lines(string(output)) {
 		name := strings.TrimSpace(line)
-		if !topLevelTest.MatchString(name) || (o.run != nil && !o.run.MatchString(name)) || (o.skip != nil && o.skip.MatchString(name)) {
+		if !topLevelTest.MatchString(name) {
 			continue
 		}
 		tests = append(tests, name)
@@ -237,7 +237,9 @@ func listTests(ctx context.Context, o options, pkg *testPackage, env []string) (
 	if len(tests) == 0 {
 		return nil, fmt.Errorf("%s lists no tests", pkg.ImportPath)
 	}
-	return tests, nil
+	return slices.DeleteFunc(tests, func(name string) bool {
+		return (o.run != nil && !o.run.MatchString(name)) || (o.skip != nil && o.skip.MatchString(name))
+	}), nil
 }
 
 // splitTests deals the tests into at most count batches in seeded random order,
