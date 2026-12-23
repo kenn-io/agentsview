@@ -67,6 +67,24 @@ sessions, so **Total Cost** lines up with `agentsview report usage daily` for
 the same day and timezone. Usage rows that recur across related sessions are
 deduplicated before totaling, following the same rule the Usage page applies.
 
+Messages that a Command Code or Pi fork copied from its original count only in
+the original session, so forking a session later doesn't change an earlier day's
+concurrency, agent-minutes, or message counts. The fork's transcript still shows
+them. If a Pi fork's original is readable but outside the configured Pi folders,
+the copied messages aren't counted until you add that folder. If AgentsView never
+read a Command Code fork's original, the copied messages aren't counted in
+Activity.
+
+If the original is missing, unreadable, or has a malformed JSON header when
+AgentsView reads a Pi fork, the copied messages also count in the fork. If the
+original becomes readable and the fork is then continued, the fork can drop out
+of earlier days in Activity and show fewer session tokens until a full resync.
+If the original's file is gone when a full resync rereads the fork, the copied
+messages count in the fork too, even while AgentsView still holds the original.
+
+Analytics dates a fork by its first new message and still includes the copied
+messages in its message counts.
+
 Subagents include native child sessions, Claude sessions recorded as
 subprocesses, externally linked runs, and non-automated parentless `claude -p`,
 `codex exec`, or Grok headless runs. Muse Personal delegated runs and subagent

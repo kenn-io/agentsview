@@ -21,6 +21,7 @@ import (
 )
 
 func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 	writeReloadGeminiSession(t, root, "aaa")
@@ -105,6 +106,7 @@ func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
 // that avoids a redundant pass: once a foreground request has driven startup
 // reconciliation, the deferred fallback performs no sync.
 func TestRunDeferredStartupSyncFallbackSkipsWhenAlreadyReconciled(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
 		Machine:                 "local",
@@ -132,6 +134,7 @@ func TestRunDeferredStartupSyncFallbackSkipsWhenAlreadyReconciled(t *testing.T) 
 // takes the in-process SyncThenRun arm, which reconciles natively; production's
 // worker arm mirrors it with RecordStartupReconciled.
 func TestForegroundSyncRunnerReconcilesStartup(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	opened := make(chan struct{}, 1)
@@ -167,6 +170,7 @@ func TestForegroundSyncRunnerReconcilesStartup(t *testing.T) {
 }
 
 func TestFirstImportProbe(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	cfg := config.Config{DBPath: path}
 	first, err := isFirstImport(t.Context(), cfg)

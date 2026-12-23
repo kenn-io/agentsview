@@ -69,11 +69,12 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	if p.MaxNew > 0 && len(fresh) > p.MaxNew {
 		fresh = fresh[:p.MaxNew]
 	}
+	days := make(dailySignals)
 	for _, pat := range append(retries, fresh...) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
-		res, err := f.file(ctx, pat.Fingerprint, true)
+		res, err := f.file(ctx, pat.Fingerprint, true, days)
 		switch {
 		case errors.Is(err, errPaused):
 			// A person unlinked it meanwhile; leave it paused.

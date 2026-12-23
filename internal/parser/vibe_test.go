@@ -62,6 +62,7 @@ func findVibeTestSourceFile(t *testing.T, root, sessionID string) string {
 }
 
 func TestDiscoverVibeSessions(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create file system structure
@@ -88,6 +89,7 @@ func TestDiscoverVibeSessions(t *testing.T) {
 }
 
 func TestDiscoverVibeSessionsMultiple(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create file system structure with multiple sessions
@@ -116,6 +118,7 @@ func TestDiscoverVibeSessionsMultiple(t *testing.T) {
 }
 
 func TestDiscoverVibeSessionsEmptyDir(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Run discovery on empty directory
@@ -126,6 +129,7 @@ func TestDiscoverVibeSessionsEmptyDir(t *testing.T) {
 }
 
 func TestDiscoverVibeSessionsNonExistentDir(t *testing.T) {
+	t.Parallel()
 	// Run discovery on non-existent directory
 	files := discoverVibeTestSessions(t, "/nonexistent/path")
 
@@ -134,6 +138,7 @@ func TestDiscoverVibeSessionsNonExistentDir(t *testing.T) {
 }
 
 func TestFindVibeSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "session_20260613_123456_abc123def"
 	setupFileSystem(t, root, map[string]string{
@@ -148,6 +153,7 @@ func TestFindVibeSourceFile(t *testing.T) {
 }
 
 func TestFindVibeSourceFileWithSpecialChars(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "session_20260613_123456_abc-123-def"
 	setupFileSystem(t, root, map[string]string{
@@ -160,6 +166,7 @@ func TestFindVibeSourceFileWithSpecialChars(t *testing.T) {
 }
 
 func TestFindVibeSourceFileByMetaSessionID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dirName := "session_20260613_123456_abc123def"
 	setupFileSystem(t, root, map[string]string{
@@ -178,6 +185,7 @@ func TestFindVibeSourceFileByMetaSessionID(t *testing.T) {
 }
 
 func TestParseVibeSession(t *testing.T) {
+	t.Parallel()
 	path := "testdata/vibe/session_basic/messages.jsonl"
 	fileInfo := FileInfo{
 		Path:  path,
@@ -236,6 +244,7 @@ func TestParseVibeSession(t *testing.T) {
 }
 
 func TestParseVibeSessionWithTools(t *testing.T) {
+	t.Parallel()
 	path := "testdata/vibe/session_with_tools/messages.jsonl"
 	fileInfo := FileInfo{
 		Path:  path,
@@ -298,6 +307,7 @@ func TestParseVibeSessionWithTools(t *testing.T) {
 }
 
 func TestParseVibeSessionEmpty(t *testing.T) {
+	t.Parallel()
 	path := "testdata/vibe/session_empty/messages.jsonl"
 	fileInfo := FileInfo{
 		Path:  path,
@@ -313,6 +323,7 @@ func TestParseVibeSessionEmpty(t *testing.T) {
 }
 
 func TestParseVibeSessionMalformedLines(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create a messages.jsonl with malformed JSON
@@ -340,6 +351,7 @@ func TestParseVibeSessionMalformedLines(t *testing.T) {
 }
 
 func TestParseVibeSessionWithoutMeta(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create a messages.jsonl without meta.json in a session subdirectory
@@ -372,6 +384,7 @@ func TestParseVibeSessionWithoutMeta(t *testing.T) {
 }
 
 func TestParseVibeSessionEmptyStats(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create a messages.jsonl with meta.json that has empty stats
@@ -421,6 +434,7 @@ func TestParseVibeSessionEmptyStats(t *testing.T) {
 }
 
 func TestParseVibeSessionModelFromMessages(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create a messages.jsonl with meta.json that has stats but no model
@@ -480,6 +494,7 @@ func TestParseVibeSessionModelFromMessages(t *testing.T) {
 // this fallback no usage event is emitted and the model never reaches the
 // usage view.
 func TestParseVibeSessionModelFromConfig(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	content := `{"role": "user", "content": "test message", "message_id": "1"}
@@ -526,6 +541,7 @@ func TestParseVibeSessionModelFromConfig(t *testing.T) {
 // session_prompt_tokens (OpenAI/Mistral wire shape). Counting it in both places
 // would double-bill the cached prefix.
 func TestParseVibeSessionCachedTokens(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	content := `{"role": "user", "content": "test message", "message_id": "1"}
@@ -574,6 +590,7 @@ func TestParseVibeSessionCachedTokens(t *testing.T) {
 // message and the user-message count, so it cannot masquerade as the user's
 // opening prompt or inflate the count.
 func TestParseVibeSessionInjectedUserExcluded(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	content := `{"role": "user", "content": "<system context>", "injected": true, "message_id": "0"}
@@ -603,6 +620,7 @@ func TestParseVibeSessionInjectedUserExcluded(t *testing.T) {
 // TestParseVibeSessionToolResultNotCountedAsUser verifies the empty RoleUser
 // carrier emitted for a "tool" record is not counted as a user message.
 func TestParseVibeSessionToolResultNotCountedAsUser(t *testing.T) {
+	t.Parallel()
 	path := "testdata/vibe/session_with_tools/messages.jsonl"
 	fileInfo := FileInfo{Path: path, Mtime: time.Now().UnixNano()}
 
@@ -616,6 +634,7 @@ func TestParseVibeSessionToolResultNotCountedAsUser(t *testing.T) {
 // TestParseVibeSessionMalformedMetaRecoversIdentity verifies that a malformed
 // optional field does not discard independent identity-bearing metadata.
 func TestParseVibeSessionMalformedMetaRecoversIdentity(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	content := `{"role": "user", "content": "hello", "message_id": "1"}
@@ -651,6 +670,7 @@ func TestParseVibeSessionMalformedMetaRecoversIdentity(t *testing.T) {
 // fail, so the sync retries and leaves any existing canonical row untouched
 // rather than silently re-creating it under the directory-name fallback.
 func TestParseVibeSessionCorruptMetaReturnsError(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	content := `{"role": "user", "content": "hello", "message_id": "1"}
@@ -670,6 +690,7 @@ func TestParseVibeSessionCorruptMetaReturnsError(t *testing.T) {
 }
 
 func TestVibeAgentByPrefix(t *testing.T) {
+	t.Parallel()
 	// Test with vibe: prefix
 	def, ok := AgentByPrefix("vibe:session_123")
 	require.True(t, ok, "Expected vibe: prefix to match")
@@ -683,6 +704,7 @@ func TestVibeAgentByPrefix(t *testing.T) {
 }
 
 func TestConvertVibeMessageToolCalls(t *testing.T) {
+	t.Parallel()
 	// Tool categorization is delegated to the shared NormalizeToolCategory,
 	// and string-encoded arguments are unwrapped to the raw JSON object.
 	vibeMsg := VibeMessage{
@@ -712,6 +734,7 @@ func TestConvertVibeMessageToolCalls(t *testing.T) {
 // explicitly requested. It is skipped by default so tests never read private
 // local session data from a developer's home directory.
 func TestParseRealVibeSession(t *testing.T) {
+	t.Parallel()
 	vibeSessionDir := os.Getenv("AGENTSVIEW_TEST_VIBE_SESSION_DIR")
 	if vibeSessionDir == "" {
 		t.Skip("AGENTSVIEW_TEST_VIBE_SESSION_DIR not set")

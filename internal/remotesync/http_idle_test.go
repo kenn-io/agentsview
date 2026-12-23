@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,7 @@ func idleTestGet(ctx context.Context, client *http.Client, url string) (*http.Re
 }
 
 func TestHTTPSourceIdleTimeout(t *testing.T) {
+	t.Parallel()
 	newTLSServer := func(t *testing.T, handler http.Handler, http2 bool) (*httptest.Server, *http.Client) {
 		t.Helper()
 		server := httptest.NewUnstartedServer(handler)
@@ -39,6 +41,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		return server, client
 	}
 	t.Run("partial headers", func(t *testing.T) {
+		t.Parallel()
 		done := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			conn, rw, err := w.(http.Hijacker).Hijack()
@@ -64,6 +67,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		assert.True(t, netErr.Timeout())
 	})
 	t.Run("default client timeout", func(t *testing.T) {
+		t.Parallel()
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer listener.Close()
@@ -77,14 +81,16 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		assert.Same(t, defaultHTTPClient, (HTTPSource{}).client())
 	})
 	t.Run("progress", func(t *testing.T) {
+		t.Parallel()
 		server, client := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, rw, err := w.(http.Hijacker).Hijack()
 			if !assert.NoError(t, err) {
 				return
 			}
 			defer conn.Close()
-			for _, b := range []byte("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntest") {
-				if _, err := rw.Write([]byte{b}); err != nil {
+			// Together the pauses outlast the idle deadline, but no single one does.
+			for part := range slices.Chunk([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntest"), 6) {
+				if _, err := rw.Write(part); err != nil {
 					return
 				}
 				if err := rw.Flush(); err != nil {
@@ -102,6 +108,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		assert.Equal(t, "test", string(body))
 	})
 	t.Run("pooled connection", func(t *testing.T) {
+		t.Parallel()
 		var requests atomic.Int32
 		var connections atomic.Int32
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -132,6 +139,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 	})
 
 	t.Run("HTTP/2 concurrent progress", func(t *testing.T) {
+		t.Parallel()
 		started := make(chan struct{})
 		server, client := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/silent" {
@@ -184,6 +192,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 	})
 
 	t.Run("HTTP/2 between reads", func(t *testing.T) {
+		t.Parallel()
 		resume := make(chan struct{})
 		frameSent := make(chan struct{})
 		resumed := false
@@ -226,6 +235,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 	})
 
 	t.Run("error body", func(t *testing.T) {
+		t.Parallel()
 		server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, "partial")
@@ -244,6 +254,7 @@ func TestHTTPSourceIdleTimeout(t *testing.T) {
 		assert.Contains(t, statusErr.Detail, "partial")
 	})
 	t.Run("slow upload", func(t *testing.T) {
+		t.Parallel()
 		srv := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
 		defer srv.Close()
 		client := newHTTPClient(testHTTPIdle / 4)

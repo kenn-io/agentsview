@@ -294,6 +294,7 @@ func TestSessionListReportsDefaultExclusionsOnStderr(t *testing.T) {
 // RFC3339 boundary is asserted to fall within a tolerance window around
 // now minus the requested duration rather than an exact instant.
 func TestResolveSinceFlag_ResolvesRelativeWindow(t *testing.T) {
+	t.Parallel()
 	before := time.Now().Add(-14 * 24 * time.Hour)
 	got, err := resolveSinceFlag("14d", "")
 	after := time.Now().Add(-14 * 24 * time.Hour)
@@ -310,6 +311,7 @@ func TestResolveSinceFlag_ResolvesRelativeWindow(t *testing.T) {
 }
 
 func TestResolveSinceFlag_PassesThroughActiveSinceWhenSinceUnset(t *testing.T) {
+	t.Parallel()
 	got, err := resolveSinceFlag("", "2024-01-01T00:00:00Z")
 	require.NoError(t, err)
 	assert.Equal(t, "2024-01-01T00:00:00Z", got)

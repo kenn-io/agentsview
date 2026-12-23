@@ -33,6 +33,7 @@ func codebuffMakeSessionDir(
 // disk, the helper returns one match whose CanonicalID matches
 // the agent type and project directory name.
 func TestFindCodebuffFreebuffMatchesSingle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codebuffMakeSessionDir(
 		t, root, "my-project", "2026-07-16T00-09-00.236Z",
@@ -58,6 +59,7 @@ func TestFindCodebuffFreebuffMatchesSingle(t *testing.T) {
 // helper returns both matches so the caller can surface the
 // ambiguity error instead of silently picking one.
 func TestFindCodebuffFreebuffMatchesAmbiguous(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codebuffMakeSessionDir(
 		t, root, "project-a", "2026-07-16T00-09-00.236Z",
@@ -88,6 +90,7 @@ func TestFindCodebuffFreebuffMatchesAmbiguous(t *testing.T) {
 // with AgentFreebuff so the canonical ID uses the freebuff:
 // prefix that matches the on-disk agentType, not codebuff:.
 func TestFindCodebuffFreebuffMatchesFreebuff(t *testing.T) {
+	t.Parallel()
 	freebuffRoot := t.TempDir()
 	codebuffMakeSessionDir(
 		t, freebuffRoot, "free-project", "2026-07-16T00-09-00.236Z",
@@ -113,6 +116,7 @@ func TestFindCodebuffFreebuffMatchesFreebuff(t *testing.T) {
 // returns nil so the caller surfaces the "not found" error
 // rather than picking the wrong session.
 func TestFindCodebuffFreebuffMatchesMiss(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codebuffMakeSessionDir(
 		t, root, "my-project", "2026-07-16T00-09-00.236Z",
@@ -134,6 +138,7 @@ func TestFindCodebuffFreebuffMatchesMiss(t *testing.T) {
 // panic), even when the traversal-shaped ID points at a real
 // chat-messages.json outside the root.
 func TestFindCodebuffFreebuffMatchesRejectsTraversal(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "root")
 	codebuffMakeSessionDir(
@@ -172,6 +177,7 @@ func TestFindCodebuffFreebuffMatchesRejectsTraversal(t *testing.T) {
 // path: empty rawID returns nil without touching the
 // filesystem or iterating the configured roots.
 func TestFindCodebuffFreebuffMatchesEmpty(t *testing.T) {
+	t.Parallel()
 	matches := FindCodebuffFreebuffMatches(
 		[]CodebuffFamilyRoots{
 			{

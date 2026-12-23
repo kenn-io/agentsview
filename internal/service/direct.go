@@ -38,14 +38,16 @@ import (
 // interface (GetSessionFilePath, Reader). Structural nil checks
 // on local+engine replace runtime type assertions.
 type directBackend struct {
-	docbank        *docbank.Client
-	t3State        string
-	modelGroups    ModelGroups
-	db             db.Store
-	local          *db.DB
-	engine         *sync.Engine
-	evidenceSource string
-	skipUnindexed  bool
+	docbank *docbank.Client
+	// fileLookupBudget bounds all Docbank lookups of one request.
+	fileLookupBudget time.Duration
+	t3State          string
+	modelGroups      ModelGroups
+	db               db.Store
+	local            *db.DB
+	engine           *sync.Engine
+	evidenceSource   string
+	skipUnindexed    bool
 	// localMachine names the machine whose project mapping rules resolve a
 	// directory when there is no sync engine to ask.
 	localMachine   string
@@ -1072,7 +1074,7 @@ func (b *directBackend) Search(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, ErrSearchUnavailable
+		return nil, b.local.FTSUnavailableError(ErrSearchUnavailable)
 	}
 	// Match the HTTP handler's clampLimit semantics: <=0 -> default,
 	// over-max -> max. (db.Search would otherwise snap an over-max
@@ -1812,10 +1814,13 @@ func (b *directBackend) revealFinding(
 	if err != nil || !ok {
 		return secretSourceChanged
 	}
-	if !secrets.Verify(f.RuleName, src, f.MatchStart, f.MatchEnd) {
+	value, ok := secrets.Verify(
+		f.RuleName, f.LocationKind, src, f.MatchStart, f.MatchEnd,
+	)
+	if !ok {
 		return secretSourceChanged
 	}
-	return src[f.MatchStart:f.MatchEnd]
+	return value
 }
 
 // Stats delegates to db.GetSessionStats on the underlying *db.DB.

@@ -10,7 +10,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const firstImportWaveSize = 100
+// firstImportWaveSize is how many sources a first import scans before it
+// publishes what it has. It is a variable so a test can cross it cheaply.
+var firstImportWaveSize = 100
 
 // FirstImportPendingKey records an interrupted or ongoing initial import.
 const FirstImportPendingKey = "first_import_pending"
@@ -39,9 +41,26 @@ func (e *Engine) syncNewest(ctx context.Context, onProgress ProgressFunc, onWrit
 }
 
 // RunFirstImport publishes recent sessions before completing startup reconciliation.
+// Tool text remains searchable by scan until the background index build finishes.
 func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (SyncStats, bool, error) {
-	if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
+	pending, err := e.db.GetSyncState(ctx, FirstImportPendingKey)
+	if err != nil {
 		return SyncStats{}, false, err
+	}
+	// The marker can outlive the index build, so a built index is never dropped.
+	if pending == "" || !e.db.ToolIndexReady(ctx) {
+		if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
+			return SyncStats{}, false, err
+		}
+		if err := e.db.DropToolIndex(ctx); err != nil {
+			log.Printf("first import: defer tool indexing: %v", err)
+		} else {
+			defer func() {
+				if err := e.db.QueueToolIndexRepair(context.WithoutCancel(ctx)); err != nil {
+					log.Printf("first import: queue tool index repair: %v", err)
+				}
+			}()
+		}
 	}
 	refresh := make(chan struct{}, 1)
 	done := make(chan struct{})

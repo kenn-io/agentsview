@@ -127,6 +127,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 	escapeCalls := []db.ToolCall{
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"xabcx"}`, FilePath: "lower"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"ABC"}`, FilePath: "upper"},
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"\u0061bc"}`, FilePath: "escaped"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"zzz"}`, FilePath: "other"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"prefix/path\nsuffix"}`, FilePath: "line"},
 		{ToolName: "Edit", Category: "Edit", InputJSON: `{"old_string":"alpha","new_string":"beta"}`, FilePath: "separate"},
@@ -162,12 +163,12 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		pattern, mode string
 		paths         []string
 	}{
-		{"abc", "substring", []string{"lower", "upper"}},
-		{"abc", "regex", []string{"lower"}},
+		{"abc", "substring", []string{"lower", "upper", "escaped"}},
+		{"abc", "regex", []string{"lower", "escaped"}},
 		{"ABC", "regex", []string{"upper"}},
-		{"(?i)abc", "regex", []string{"lower", "upper"}},
-		{"abc|prefix/path", "regex", []string{"lower", "line"}},
-		{"abc|zz", "regex", []string{"lower", "other"}},
+		{"(?i)abc", "regex", []string{"lower", "upper", "escaped"}},
+		{"abc|prefix/path", "regex", []string{"lower", "escaped", "line"}},
+		{"abc|zz", "regex", []string{"lower", "escaped", "other"}},
 		{"prefix/path", "substring", []string{"line"}},
 		{"path\nsuffix", "substring", []string{"line"}},
 		{"alpha\nbeta", "substring", nil},

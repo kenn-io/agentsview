@@ -97,6 +97,7 @@ func TestListCursorIDEComposerTokens(t *testing.T) {
 }
 
 func TestCursorIDEComposerHashFormat(t *testing.T) {
+	t.Parallel()
 	composerID := "hash-0000-0000-0000-000000000000"
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        composerID,

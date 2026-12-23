@@ -337,6 +337,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 			return nil, true, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
 		}
 		pm := ParsedMessage{Ordinal: len(parsed), Timestamp: millisToTime(created), SourceUUID: id}
+		var attached []string
 		switch kind {
 		case "user":
 			pm.Role, pm.Content = RoleUser, data.Text
@@ -349,13 +350,21 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				if strings.HasPrefix(file.MIME, "text/") {
 					decoded, err := base64.StdEncoding.DecodeString(file.Data)
 					if err == nil && utf8.Valid(decoded) && len(decoded) != 0 {
-						attachment += "\n" + string(decoded)
+						attached = append(attached, attachment+"\n"+string(decoded))
+						continue
 					}
 				}
 				if pm.Content != "" {
 					pm.Content += "\n"
 				}
 				pm.Content += attachment
+			}
+			if len(attached) > 0 && strings.TrimSpace(pm.Content) == "" {
+				labels := make([]string, len(attached))
+				for i, file := range attached {
+					labels[i], _, _ = strings.Cut(file, "\n")
+				}
+				pm.Content = strings.Join(labels, "\n")
 			}
 		case "assistant":
 			pm.Role = RoleAssistant
@@ -434,6 +443,9 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		}
 		pm.ContentLength = len(pm.Content)
 		parsed = append(parsed, pm)
+		if len(attached) > 0 {
+			parsed = append(parsed, attachedText(pm, strings.Join(attached, "\n")))
+		}
 	}
 	return parsed, present, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
 }

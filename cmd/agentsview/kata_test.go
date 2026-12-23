@@ -381,6 +381,7 @@ func TestKataStatusCommandUsesDeploymentTokenForTheOwningDaemon(t *testing.T) {
 }
 
 func TestKataStatusCommandExplicitServerRespectsCallerCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var out bytes.Buffer

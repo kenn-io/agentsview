@@ -53,6 +53,7 @@ func TestResolveProjectRefusesNonLocalCallers(t *testing.T) {
 // were classified with this machine's mapping rules, so resolution must apply
 // them too.
 func TestResolveProjectAppliesMappingRulesWithoutSyncEngine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "test.db"))
 	const machine = "0123456789abcdef0123456789abcdef"

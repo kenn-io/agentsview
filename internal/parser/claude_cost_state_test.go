@@ -30,6 +30,7 @@ func claudeCostStateLine(totalUSD, opusUSD string, opusOutput int, unknown bool)
 }
 
 func TestClaudeKeepsLastCostStateAsSessionTotal(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		`{"type":"cost-state","sessionId":"cost-sess","totalCostUSD":0,"modelUsage":{},"hasUnknownModelCost":false}`,
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
@@ -58,6 +59,7 @@ func TestClaudeKeepsLastCostStateAsSessionTotal(t *testing.T) {
 }
 
 func TestClaudeIgnoresEmptyCostState(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
@@ -68,6 +70,7 @@ func TestClaudeIgnoresEmptyCostState(t *testing.T) {
 }
 
 func TestClaudeIncrementalCostStateNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	head := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
@@ -95,6 +98,7 @@ func TestClaudeIncrementalCostStateNeedsFullParse(t *testing.T) {
 }
 
 func TestClaudeKeepsTotalBeforeTrailingEmptyCostState(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),

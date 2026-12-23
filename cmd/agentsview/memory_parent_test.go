@@ -229,11 +229,13 @@ func TestCaptureLaunchParentWithoutCodexHome(t *testing.T) {
 }
 
 func TestOneShotRunArguments(t *testing.T) {
+	t.Parallel()
 	p := launchProcess{Cmdline: func(context.Context) ([]string, error) { return []string{"codex", "-m", "model", "exec"}, nil }}
 	assert.True(t, oneShotRun(t.Context(), p, "codex"))
 }
 
 func TestLookupGopsutilProcessReadsAncestryAndEnvironment(t *testing.T) {
+	t.Parallel()
 	self, err := lookupGopsutilProcess(t.Context(), int32(os.Getpid()))
 	require.NoError(t, err)
 	assert.Equal(t, int32(os.Getppid()), self.PPID)

@@ -64,6 +64,7 @@ func TestStarSessionReturns503WhileWriterClosed(t *testing.T) {
 }
 
 func TestScopedUpgradeFreshnessStatusAndHeader(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
@@ -97,6 +98,7 @@ func TestScopedUpgradeFreshnessStatusAndHeader(t *testing.T) {
 }
 
 func TestStarredHandlers(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	te.seedSession(t, "s2", "beta", 2)
@@ -134,6 +136,7 @@ func TestStarredHandlers(t *testing.T) {
 }
 
 func TestStarredSessionsHideTrashUntilRestore(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	te.seedSession(t, "s2", "beta", 2)

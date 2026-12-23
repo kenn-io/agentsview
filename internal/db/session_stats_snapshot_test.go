@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionStatsFactsDeletionKeepsCountSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{id: "snapshot", agent: "codex", project: "project-a", startedAt: "2026-06-16T10:00:00Z", userMsgs: 1, messageCount: 2})
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "snapshot", Ordinal: 0, Role: "user", Content: "question", Timestamp: "2026-06-16T10:00:00Z"}, {SessionID: "snapshot", Ordinal: 1, Role: "assistant", Content: "answer", Timestamp: "2026-06-16T10:00:30Z", ToolCalls: []ToolCall{{ToolName: "Read", Category: "Read"}}}}))
@@ -69,6 +70,7 @@ func TestSessionStatsFactsDeletionKeepsCountSnapshot(t *testing.T) {
 }
 
 func TestSessionStatsFactsReadOnlyBeforeJournalUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedStatsFacts(t, d)
 	want, err := d.GetSessionStats(t.Context(), factsFilter)

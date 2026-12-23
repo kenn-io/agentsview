@@ -59,6 +59,7 @@ func toolCallsByID(messages []ParsedMessage) map[string][]ParsedToolCall {
 }
 
 func TestCodexCloudMappingEveryItemType(t *testing.T) {
+	t.Parallel()
 	const turn = `{"id":"turn-1","status":"completed","startedAt":1759320000,"completedAt":1759320600}`
 	items := []string{
 		`{"type":"userMessage","id":"u1","content":[{"type":"text","text":"Fix the build","text_elements":[]}]}`,
@@ -154,6 +155,7 @@ func TestCodexCloudMappingEveryItemType(t *testing.T) {
 // the tool block and search and exports still read. Each file of a change
 // carries only its own path and diff.
 func TestCodexCloudToolCallMessagesCarryToolMarkers(t *testing.T) {
+	t.Parallel()
 	items := []string{
 		`{"type":"commandExecution","id":"c1","command":"/bin/bash -lc \"printf 'a\\nb'\"","cwd":"/workspace/project-a","aggregatedOutput":"a","exitCode":0,"status":"completed"}`,
 		`{"type":"mcpToolCall","id":"m1","server":"notes","tool":"create","arguments":{"path":"/notes/a.md"},"status":"completed"}`,
@@ -196,6 +198,7 @@ func TestCodexCloudToolCallMessagesCarryToolMarkers(t *testing.T) {
 // A change entry that is not an object leaves the item unreadable, so it
 // shows as a note instead of an edit with no path.
 func TestCodexCloudUnreadableFileChangeBecomesNote(t *testing.T) {
+	t.Parallel()
 	msgs := parseCodexCloud(t, writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccItem("turn-1", `{"type":"fileChange","id":"f1","changes":["a.go"],"status":"completed"}`, 1759320000000),
@@ -206,6 +209,7 @@ func TestCodexCloudUnreadableFileChangeBecomesNote(t *testing.T) {
 }
 
 func TestCodexCloudNewestRecordWins(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccItem("turn-1", `{"type":"commandExecution","id":"c1","command":"make","aggregatedOutput":"partial","status":"inProgress"}`, 1759320000000),
@@ -225,6 +229,7 @@ func TestCodexCloudNewestRecordWins(t *testing.T) {
 }
 
 func TestCodexCloudSessionFields(t *testing.T) {
+	t.Parallel()
 	result := parseCodexCloud(t, writeCodexCloudMirror(t, "thread-a", ccRecord(mirror.KindThread, ccListing)))
 	s := result.Session
 	assert.Equal(t, "codex-cloud:thread-a", s.ID)
@@ -249,6 +254,7 @@ func TestCodexCloudSessionFields(t *testing.T) {
 }
 
 func TestCodexCloudResumeRecordNeverSetsTimesOrCwd(t *testing.T) {
+	t.Parallel()
 	resume := `{"id":"thread-c","createdAt":1759320000,"updatedAt":1760000000,"cwd":"~/project-a",` +
 		`"environments":[{"environmentId":"env-1","cwd":"~/project-a"}],"model":"gpt-6"}`
 	s := parseCodexCloud(t, writeCodexCloudMirror(t, "thread-c",
@@ -260,6 +266,7 @@ func TestCodexCloudResumeRecordNeverSetsTimesOrCwd(t *testing.T) {
 }
 
 func TestCodexCloudResolvedParent(t *testing.T) {
+	t.Parallel()
 	spawned := `{"id":"child","createdAt":1,"updatedAt":2,"parentThreadId":null,"forkedFromId":"other",` +
 		`"source":{"subAgent":{"thread_spawn":{"parent_thread_id":"parent-1","depth":1}}}}`
 	s := parseCodexCloud(t, writeCodexCloudMirror(t, "child", ccRecord(mirror.KindThread, spawned))).Session
@@ -278,6 +285,7 @@ func TestCodexCloudResolvedParent(t *testing.T) {
 }
 
 func TestCodexCloudSkipsFileWithoutMetadata(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-d",
 		ccItem("turn-1", `{"type":"agentMessage","id":"a1","text":"hi"}`, 1759320100000))
 	_, ok, err := ParseCodexCloudFile(t.Context(), path, "machine-a")
@@ -286,6 +294,7 @@ func TestCodexCloudSkipsFileWithoutMetadata(t *testing.T) {
 }
 
 func TestCodexCloudProviderDiscoversMirrorFilesOnly(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-e", ccRecord(mirror.KindThread, ccListing))
 	root := filepath.Dir(filepath.Dir(path))
 	_, err := mirror.Append(filepath.Join(filepath.Dir(path), "thread-e.state.json.zstd"), 0,
@@ -327,6 +336,7 @@ func BenchmarkCodexCloudParseLargeThread(b *testing.B) {
 }
 
 func TestCodexCloudRawCapturePlanOneEntry(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-f", ccRecord(mirror.KindThread, ccListing))
 	root := filepath.Dir(filepath.Dir(path))
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "thread-f.state.json"), []byte("{}"), 0o600))
@@ -412,6 +422,7 @@ func TestCodexCloudToolResultStatus(t *testing.T) {
 }
 
 func TestCodexCloudSkipsEmptyReasoning(t *testing.T) {
+	t.Parallel()
 	result := parseCodexCloud(t, writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccItem("turn-1", `{"type":"reasoning","id":"r1","summary":[],"content":[]}`, 1759320000000),

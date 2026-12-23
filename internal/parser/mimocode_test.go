@@ -9,6 +9,7 @@ import (
 )
 
 func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_mimo.json",
@@ -75,6 +76,7 @@ func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
 }
 
 func TestMiMoCodeProviderDiscoversSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_mimo.json",
@@ -100,6 +102,7 @@ func TestMiMoCodeProviderDiscoversSessions(t *testing.T) {
 }
 
 func TestMiMoCodeSQLiteVirtualPathRoundTrips(t *testing.T) {
+	t.Parallel()
 	wantDBPath := filepath.Join(t.TempDir(), "mimocode.db")
 	virtual := MiMoCodeSQLiteVirtualPath(wantDBPath, "ses_mimo")
 	dbPath, sessionID, ok := parseOpenCodeFormatVirtualPath(mimoFmt.dbName, virtual)

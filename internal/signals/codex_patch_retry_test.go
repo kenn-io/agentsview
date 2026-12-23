@@ -1,6 +1,7 @@
 package signals
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,4 +29,16 @@ func TestCodexPatchRowsDoNotInterruptRetries(t *testing.T) {
 			assert.Equal(t, 2, got.RetryCount)
 		})
 	}
+}
+
+func TestCodexCloudMultiFilePatchRetries(t *testing.T) {
+	var calls []ToolCallRow
+	for i, status := range []string{"error", "error", "completed"} {
+		id := fmt.Sprintf("patch%d", i)
+		calls = append(calls,
+			ToolCallRow{ToolName: "apply_patch", ToolUseID: id + "#1", InputJSON: `{"path":"a.go"}`, MessageOrdinal: i, EventStatus: status},
+			ToolCallRow{ToolName: "apply_patch", ToolUseID: id + "#2", InputJSON: `{"path":"b.go"}`, MessageOrdinal: i, CallIndex: 1, EventStatus: status})
+	}
+
+	assert.Equal(t, 2, ComputeToolHealth(calls).RetryCount)
 }

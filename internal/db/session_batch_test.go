@@ -83,6 +83,7 @@ func TestWriteSessionBatchMessageCountCondition(t *testing.T) {
 }
 
 func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := messageCountWrite("root", 96)
 	child := messageCountWrite("child", 30)
@@ -113,6 +114,7 @@ func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
 }
 
 func TestWriteSessionBatchMessageCountDecisionIsSerialized(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{
 		messageCountWrite("session", 96),
@@ -159,6 +161,7 @@ func TestWriteSessionBatchMessageCountDecisionIsSerialized(t *testing.T) {
 }
 
 func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().Exec(t.Context(), `
 		CREATE TABLE modified_touch_log(session_id TEXT);
@@ -228,6 +231,7 @@ func fillTestSnapshot(t *testing.T, d *DB, query string, args ...any) [][]any {
 }
 
 func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const id = "fill"

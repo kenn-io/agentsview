@@ -80,6 +80,7 @@ func assertContextCancelled(t *testing.T, err error) {
 }
 
 func TestSessionExportsReplacePromptImageAssets(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "project-a", Agent: "claude"}
 	ref := "asset://" + strings.Repeat("a", 64) + ".png"
 	embedded := "data:image/png;base64,AAEC"
@@ -673,6 +674,14 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 	}
 }
 
+func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
+	t.Parallel()
+	msg := db.Message{Role: "tool", Content: "file body"}
+	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
+	assert.Contains(t, out, `<div class="message tool`)
+	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+}
+
 func TestFocusedExportOrdinals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -691,6 +700,17 @@ func TestFocusedExportOrdinals(t *testing.T) {
 				exportUserMsg(4),
 			},
 			want: []int{0, 3, 4},
+		},
+		{
+			name: "attached output never replaces or becomes the answer",
+			msgs: []db.Message{
+				exportUserMsg(0),
+				{Ordinal: 1, Role: "tool", Content: "file body"},
+				exportUserMsg(2),
+				exportAssistantMsg(3, "answer"),
+				{Ordinal: 4, Role: "tool", Content: "file body"},
+			},
+			want: []int{0, 2, 3},
 		},
 		{
 			name: "drops terminal tool-only stretch",
@@ -1580,6 +1600,7 @@ func TestValidateGithubToken(t *testing.T) {
 }
 
 func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
+	t.Parallel()
 	client := githubHTTPClient(10 * time.Second)
 	require.NotNil(t, client.Transport)
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
@@ -1587,6 +1608,7 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{ID: "filtered", Project: "demo"}
 	messages := []db.Message{
 		{Role: "user", Content: "user prose", Ordinal: 0},
@@ -1596,21 +1618,23 @@ func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
 		{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact row", Ordinal: 4},
 		{Role: "assistant", Content: "[Thinking]\nonly thought\n[/Thinking]", Ordinal: 5},
 		{Role: "assistant", Ordinal: 6},
+		{Role: "tool", Content: "attached output", Ordinal: 7},
 	}
 	cases := []struct {
 		name       string
 		hide       []string
 		keep, drop []string
 	}{
-		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\""}},
+		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\"", "attached output"}},
 		{"code", []string{"code"}, []string{"user prose", "assistant prose"}, []string{"code sample"}},
-		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample"}, []string{"assistant prose", "ordinal=\"6\""}},
+		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample", "attached output"}, []string{"assistant prose", "ordinal=\"6\""}},
 		{"system", []string{"system"}, []string{"hook row", "compact row"}, []string{"system row"}},
 		{"hook", []string{"hook"}, []string{"compact row"}, []string{"hook row"}},
 		{"user", []string{"user"}, []string{"assistant prose", "hook row"}, []string{"user prose", "compact row"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			hide := map[string]bool{}
 			for _, typ := range tc.hide {
 				hide[typ] = true
@@ -1627,6 +1651,7 @@ func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_FilteredChildren(t *testing.T) {
+	t.Parallel()
 	child := &exportSessionTree{Session: &db.Session{ID: "child", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "child prose\n\n[Thinking]\nchild reasoning\n[/Thinking]"}}}
 	tree := &exportSessionTree{Session: &db.Session{ID: "parent", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "[Task]\ndelegate", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Task", SubagentSessionID: "child"}}}}, AnchoredChildren: map[string]*exportSessionTree{"child": child}}
 	out := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"tool": true}})
@@ -1643,6 +1668,7 @@ func TestGenerateExportMarkdown_FilteredChildren(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		message db.Message
@@ -1654,6 +1680,7 @@ func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
 		{"compact", db.Message{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			session := &db.Session{ID: "demo", Project: "demo"}
 			out := generateExportMarkdown(session, []db.Message{tc.message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
 			assert.Equal(t, !tc.hidden, strings.Contains(out, "<message"))
@@ -1662,6 +1689,7 @@ func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_FilteredSessionCounts(t *testing.T) {
+	t.Parallel()
 	tree := &exportSessionTree{
 		Session:          &db.Session{ID: "parent", Project: "demo", MessageCount: 3},
 		Messages:         []db.Message{{Role: "user", Content: "visible prompt"}, {Role: "assistant", Content: "[Thinking]\nprivate thought\n[/Thinking]"}, {Role: "user", IsSystem: true, Content: "internal context"}},
@@ -1679,6 +1707,7 @@ func TestGenerateExportMarkdown_FilteredSessionCounts(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{ID: "demo", Project: "demo"}
 	msg := db.Message{Role: "assistant", Content: "public prose\n\n[Thinking]\nthought\n[/Thinking]\n\n[Bash]\ncommand", HasThinking: true, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash"}}}
 	for _, tc := range []struct {
@@ -1693,6 +1722,7 @@ func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
 		{"all visible", exportMarkdownOptions{Visible: true}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			out := generateExportMarkdown(session, []db.Message{msg}, tc.opts)
 			assert.Contains(t, out, "<message")
 			assert.Equal(t, tc.thinking, strings.Contains(out, `has_thinking="true"`))
@@ -1705,12 +1735,14 @@ func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_VisibleMatchesFull(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "user", Content: "Look ![image](data:image/png;base64,AAEC)"}, {Role: "assistant", Content: "Reply"}}
 	assert.Equal(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{}), generateExportMarkdown(session, msgs, exportMarkdownOptions{Visible: true}))
 }
 
 func TestGenerateExportMarkdown_HiddenCodeLanguage(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "assistant", Content: "Visible prose\n\n```c++\nint value = 1;\n```"}}
 	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
@@ -1719,6 +1751,7 @@ func TestGenerateExportMarkdown_HiddenCodeLanguage(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_ThinkingLiteralInTool(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "assistant", Content: "[Thinking]separate thought[/Thinking]\n\n[Bash]\necho '[Thinking]literal[/Thinking]'", HasToolUse: true, HasThinking: true}}
 	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
@@ -1728,12 +1761,14 @@ func TestGenerateExportMarkdown_ThinkingLiteralInTool(t *testing.T) {
 }
 
 func TestGenerateExportMarkdown_ToolOnlyHidden(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "assistant", Content: "[Bash]\ncommand", HasToolUse: true}}
 	assert.NotContains(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}}), "<message")
 }
 
 func TestMarkdownToolFallbackEditLines(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ old, new, want string }{
 		{"red\n", "", "@@ -1,1 +0,0 @@\n-red"},
 		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},

@@ -9,6 +9,7 @@ import (
 )
 
 func TestConfigureServeBackgroundCommandUnixStartsNewSession(t *testing.T) {
+	t.Parallel()
 	attr := requireConfiguredServeBackgroundSysProcAttr(t)
 	assert.True(t, attr.Setsid)
 }

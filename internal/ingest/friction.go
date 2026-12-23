@@ -184,12 +184,12 @@ func FrictionRawInput(
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal,
 				CallIndex:      db.ResolvedToolCallIndex(ci, tc),
-				ToolName:       tc.ToolName,
-				Category:       tc.Category,
-				InputJSON:      tc.InputJSON,
-				FilePath:       tc.FilePath,
-				ResultContent:  tc.ResultContent,
-				Timestamp:      ts,
+				ToolName:       tc.ToolName, ToolUseID: tc.ToolUseID,
+				Category:      tc.Category,
+				InputJSON:     tc.InputJSON,
+				FilePath:      tc.FilePath,
+				ResultContent: tc.ResultContent,
+				Timestamp:     ts,
 			}
 			if last := db.OutcomeToolResultEvent(tc.ResultEvents); last != nil {
 				c.LastEventContent = last.Content

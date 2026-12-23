@@ -34,6 +34,7 @@ type agentsJSONResult struct {
 }
 
 func TestAgentsCommandJSONListsEveryRegisteredAgent(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "--json")
 	require.NoError(t, err)
 
@@ -55,6 +56,7 @@ func TestAgentsCommandJSONListsEveryRegisteredAgent(t *testing.T) {
 }
 
 func TestAgentsCommandJSONReportsAgentDetails(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "--format", "json", "codex", "claude", "claude-ai")
 	require.NoError(t, err)
 
@@ -81,6 +83,7 @@ func TestAgentsCommandJSONReportsAgentDetails(t *testing.T) {
 }
 
 func TestAgentsCommandHumanOutput(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "claude", "claude-ai")
 	require.NoError(t, err)
 

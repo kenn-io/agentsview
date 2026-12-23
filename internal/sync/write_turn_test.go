@@ -18,6 +18,7 @@ import (
 )
 
 func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		pass, cancel := context.WithCancel(t.Context())
 		attempts := 0
@@ -36,6 +37,7 @@ func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
 }
 
 func TestWriteTurnCanceledAcquisitionAllowsCleanup(t *testing.T) {
+	t.Parallel()
 	pass, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started := make(chan struct{})
@@ -61,6 +63,7 @@ func TestWriteTurnCanceledAcquisitionAllowsCleanup(t *testing.T) {
 }
 
 func TestWriteTurnHoldDrop(t *testing.T) {
+	t.Parallel()
 	acquired, released := 0, 0
 	ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) {
 		acquired++
@@ -114,6 +117,7 @@ func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
 }
 
 func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
@@ -205,6 +209,7 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 					}
 				}, nil
 			})
+			writeTurnFrom(turnCtx).grace = 50 * time.Millisecond
 			turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
 			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
 			require.True(t, written)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestStartFileWatcherEnablesEngineLiveHandoffs(t *testing.T) {
+	t.Parallel()
 	projects := filepath.Join(t.TempDir(), "projects")
 	project := filepath.Join(projects, "project-a")
 	require.NoError(t, os.MkdirAll(project, 0o700))

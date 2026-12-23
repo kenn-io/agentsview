@@ -199,6 +199,7 @@ func TestCodexTokenUsageRecordAndMirror(t *testing.T) {
 }
 
 func TestCodexTokenCountRepeatAfterDistinctRecordKeepsRecordMirror(t *testing.T) {
+	t.Parallel()
 	content := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
 		codexUsageCountLine(t, tsLate, 80, 30, 10, 4, 90),
@@ -220,6 +221,7 @@ func TestCodexTokenCountRepeatAfterDistinctRecordKeepsRecordMirror(t *testing.T)
 }
 
 func TestCodexPendingMirrorExpiresAtTurnAcrossCheckpoint(t *testing.T) {
+	t.Parallel()
 	prefix := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
@@ -358,6 +360,7 @@ func TestCodexRecordMirrorUsesRecordThreadTotal(t *testing.T) {
 }
 
 func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
+	t.Parallel()
 	content := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
 		codexUsageCountLineWithCumulative(t, tsLate, 1, 100, 40, 12, 5, 112),
@@ -378,6 +381,7 @@ func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
 }
 
 func TestCodexIdlessRecordAfterDistinctUsageCounts(t *testing.T) {
+	t.Parallel()
 	content := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
@@ -395,6 +399,7 @@ func TestCodexIdlessRecordAfterDistinctUsageCounts(t *testing.T) {
 }
 
 func TestCodexTokenCountRepeatAfterRecordMirrorStillDedupes(t *testing.T) {
+	t.Parallel()
 	content := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
@@ -408,6 +413,7 @@ func TestCodexTokenCountRepeatAfterRecordMirrorStillDedupes(t *testing.T) {
 }
 
 func TestCodexTokenCountDifferentFromRecordStillApplies(t *testing.T) {
+	t.Parallel()
 	content := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
@@ -422,6 +428,7 @@ func TestCodexTokenCountDifferentFromRecordStillApplies(t *testing.T) {
 }
 
 func TestCodexRecordMirrorIncrementalMatchesFullParse(t *testing.T) {
+	t.Parallel()
 	prefix := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
@@ -453,6 +460,7 @@ func TestCodexRecordMirrorIncrementalMatchesFullParse(t *testing.T) {
 }
 
 func TestCodexRecordRepeatAfterMirrorIncrementalDedupesWithoutResponseID(t *testing.T) {
+	t.Parallel()
 	prefix := codexUsageFixture(t,
 		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
 		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
@@ -485,6 +493,7 @@ func TestCodexRecordRepeatAfterMirrorIncrementalDedupesWithoutResponseID(t *test
 }
 
 func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
+	t.Parallel()
 	seed := codexCursorState{
 		lastTokenUsageDigest:         tokenUsageDigest(`{"input_tokens":100,"cached_input_tokens":40,"output_tokens":12,"reasoning_output_tokens":5,"total_tokens":112}`),
 		lastTokenUsageRecordDigest:   tokenUsageDigest(`{"input_tokens":100,"cached_input_tokens":40,"output_tokens":12,"reasoning_output_tokens":5,"total_tokens":112}`),

@@ -16,6 +16,7 @@ import (
 // request time with the transient 503 + Retry-After instead of running for
 // minutes and then failing to save.
 func TestGenerateInsightRejectsWriterClosedBeforeStream(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	local, ok := srv.db.(*db.DB)
 	require.True(t, ok)
@@ -45,6 +46,7 @@ func TestGenerateInsightRejectsWriterClosedBeforeStream(t *testing.T) {
 // exclude it under UTC. Before the fix the window was always UTC, so the New
 // York request would have wrongly excluded the session.
 func TestActivityRangeSummaryUsesRequestTimezone(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 0)
 	ctx := t.Context()
 	ts := "2026-06-16T02:00:00Z"
@@ -83,6 +85,7 @@ func TestActivityRangeSummaryUsesRequestTimezone(t *testing.T) {
 // covers the same sessions BuildPrompt's list does. Before the fix the summary
 // hard-coded ExcludeAutomated, so "all" and "automated" requests undercounted.
 func TestActivityRangeSummaryAppliesAutomatedScope(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 0)
 	ctx := t.Context()
 	ts := "2026-06-15T12:00:00Z"

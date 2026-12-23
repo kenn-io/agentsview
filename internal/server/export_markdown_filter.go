@@ -14,6 +14,10 @@ func markdownBlockVisible(msg db.Message, seg markdownSegment, hide map[string]b
 	if msg.IsSystem && !msg.IsCompactBoundary {
 		return !hide["system"]
 	}
+	// Attached output is one tool block, whatever markup the file holds.
+	if msg.Role == "tool" {
+		return !hide["tool"]
+	}
 	switch seg.Type {
 	case markdownSegmentThinking, markdownSegmentTool, markdownSegmentCode:
 		return !hide[string(seg.Type)]
@@ -22,7 +26,7 @@ func markdownBlockVisible(msg db.Message, seg markdownSegment, hide map[string]b
 	}
 }
 
-// Mirror hasVisibleSegments, which gates every non-user row by Assistant.
+// Mirror hasVisibleSegments, which gates every other non-user row by Assistant.
 func markdownViewRole(msg db.Message) string {
 	if msg.Role == "user" {
 		return "user"

@@ -57,6 +57,7 @@ func seedKiroSQLiteSession(
 }
 
 func TestParseKiroSQLiteSession(t *testing.T) {
+	t.Parallel()
 	dbPath, db := newKiroSQLiteTestDB(t)
 	seedKiroSQLiteSession(
 		t, db, "/home/user/code/kiro-app", "sqlite-session",
@@ -91,6 +92,7 @@ func TestParseKiroSQLiteSession(t *testing.T) {
 }
 
 func TestListKiroSQLiteSessionMetaUsesNewestLogicalRow(t *testing.T) {
+	t.Parallel()
 	dbPath, db := newKiroSQLiteTestDB(t)
 	payload := readKiroFixture(t, "standard_payload.json")
 	seedKiroSQLiteSession(
@@ -109,6 +111,7 @@ func TestListKiroSQLiteSessionMetaUsesNewestLogicalRow(t *testing.T) {
 }
 
 func TestKiroSQLiteSourceMtime(t *testing.T) {
+	t.Parallel()
 	dbPath, db := newKiroSQLiteTestDB(t)
 	seedKiroSQLiteSession(
 		t, db, "/tmp/project", "sqlite-session",
@@ -153,6 +156,7 @@ func TestKiroSQLiteVirtualPathParts(t *testing.T) {
 }
 
 func TestParseKiroSQLiteSessionRejectsMalformedPayload(t *testing.T) {
+	t.Parallel()
 	dbPath, db := newKiroSQLiteTestDB(t)
 	seedKiroSQLiteSession(
 		t, db, "/tmp/project", "broken-session",

@@ -41,6 +41,7 @@ func geminiTestConversation(t *testing.T, title string, updated []int64, pages .
 }
 
 func TestParseGeminiAppsWebConversation(t *testing.T) {
+	t.Parallel()
 	first := time.Unix(1_790_000_000, 0)
 	second := time.Unix(1_790_000_600, 500_000_000)
 	updated := []int64{1_790_000_900, 0}
@@ -192,6 +193,7 @@ func TestParseGeminiAppsWebConversationEdges(t *testing.T) {
 }
 
 func TestGeminiAppsTime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		raw  string
 		want time.Time

@@ -14,6 +14,7 @@ import (
 // Hosted parsing reproduces the client's cron-scope home, so both derivations
 // must agree on every native absolute path the client can produce.
 func TestHermesRawClientHomePropertyMatchesLocalHome(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	segment := hegel.Text().Alphabet("abcXYZ019_-. ").MinSize(1).MaxSize(8)
 	hegel.Test(t, func(ht *hegel.T) {

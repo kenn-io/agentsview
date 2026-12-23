@@ -42,11 +42,13 @@ func TestFlattenTrajectoryText(t *testing.T) {
 }
 
 func TestFlattenTrajectoryTextInvalidJSON(t *testing.T) {
+	t.Parallel()
 	_, err := flattenTrajectoryText(jsontext.Value(`{not json`))
 	require.Error(t, err)
 }
 
 func TestFlattenTrajectoryTextDeterministic(t *testing.T) {
+	t.Parallel()
 	in := jsontext.Value(`{"c":"3","a":"1","b":"2"}`)
 	first, err := flattenTrajectoryText(in)
 	require.NoError(t, err)
@@ -80,6 +82,7 @@ func TestChunkText(t *testing.T) {
 }
 
 func TestEvalIngestIDDeterministicAndCollisionSafe(t *testing.T) {
+	t.Parallel()
 	a, err := evalIngestID("eval-trajectory", "run1", "traj1", 0)
 	require.NoError(t, err)
 	b, err := evalIngestID("eval-trajectory", "run1", "traj1", 0)
@@ -101,6 +104,7 @@ func TestEvalIngestIDDeterministicAndCollisionSafe(t *testing.T) {
 }
 
 func TestIngestEvalTrajectory(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -152,6 +156,7 @@ func TestIngestEvalTrajectory(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryConcurrentReingestIsIdempotent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	in := EvalTrajectoryIngest{
 		RunID:           "run-concurrent",
@@ -197,6 +202,7 @@ func TestIngestEvalTrajectoryConcurrentReingestIsIdempotent(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryVersionsIdentityByExtractorMetadataAndContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	base := EvalTrajectoryIngest{
@@ -245,6 +251,7 @@ func TestIngestEvalTrajectoryVersionsIdentityByExtractorMetadataAndContent(t *te
 }
 
 func TestIngestEvalTrajectoryNoStringsIndexesNothing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	res, err := d.IngestEvalTrajectory(t.Context(), EvalTrajectoryIngest{
 		RunID:           "run1",
@@ -258,6 +265,7 @@ func TestIngestEvalTrajectoryNoStringsIndexesNothing(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryRequiresIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.IngestEvalTrajectory(t.Context(), EvalTrajectoryIngest{
 		TrajectoryID:    "traj1",
@@ -269,6 +277,7 @@ func TestIngestEvalTrajectoryRequiresIDs(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryRequiresExtractorMethodAndSourceVersion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	base := EvalTrajectoryIngest{

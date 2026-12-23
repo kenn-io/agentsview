@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/term"
 )
 
@@ -310,6 +311,20 @@ func serveReplacementArgs(args []string, current config.Config) []string {
 	})
 }
 
+// loadServeReplacement resolves the flags and configuration that a restarting
+// server hands to its replacement.
+func loadServeReplacement(args []string, current config.Config) (*pflag.FlagSet, config.Config, error) {
+	flags := newServeCommand().Flags()
+	if err := flags.Parse(args); err != nil {
+		return nil, config.Config{}, fmt.Errorf("parsing replacement flags: %w", err)
+	}
+	replacement, err := config.LoadSettingsRestartConfig(current, flags)
+	if err != nil {
+		return nil, config.Config{}, fmt.Errorf("loading replacement config: %w", err)
+	}
+	return flags, replacement, nil
+}
+
 func applyServeRestartPort(cfg config.Config, port int) (config.Config, int) {
 	requestedPort := cfg.Port
 	if port > 0 {
@@ -508,6 +523,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		Use:   "prune",
 		Short: "Delete sessions matching filters",
 		Long: "Prune sessions from the local archive using the selected filters.\n" +
+			"Sessions it keeps also keep their subagents, unless you name them with --id.\n" +
 			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
 			"files still used by sessions you aren't pruning, and databases where an app\n" +
 			"stores many sessions. Use --dry-run to see how many files it would delete.",
@@ -517,6 +533,12 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("agent") && agent == "" {
 				return errors.New("--agent must not be empty")
+			}
+			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
+				return cliValidationError(
+					fmt.Errorf("invalid --before %q", before),
+					"use a valid calendar date as YYYY-MM-DD",
+				)
 			}
 			var mm *int
 			if maxMessages != -1 {

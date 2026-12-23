@@ -4158,6 +4158,11 @@ func (e *Engine) lockSync(try bool) error {
 	return nil
 }
 
+// LiveSyncWaiting reports whether a live sync is next in line for the sync lock.
+func (e *Engine) LiveSyncWaiting() bool {
+	return e.syncMu.liveWaiting()
+}
+
 func (e *Engine) lockLiveSync(try bool) error {
 	if try {
 		return e.lockSync(true)
@@ -11784,24 +11789,16 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
+	path, ok := parser.ReasonixCheckpoint(path)
+	if !ok {
+		return parser.DiscoveredFile{}, false
+	}
 	sep := string(filepath.Separator)
 	for _, reasonixDir := range e.sources().agentDirs[parser.AgentReasonix] {
 		if reasonixDir == "" {
 			continue
 		}
 		if rel, ok := isUnder(reasonixDir, path); ok {
-			// Map .jsonl.meta sidecar events to sibling .jsonl
-			if strings.HasSuffix(path, ".jsonl.meta") {
-				jsonlPath := strings.TrimSuffix(path, ".meta")
-				if _, err := os.Stat(jsonlPath); err != nil {
-					continue
-				}
-				path = jsonlPath
-				rel = strings.TrimSuffix(rel, ".meta")
-			}
-			if !strings.HasSuffix(path, ".jsonl") {
-				continue
-			}
 			parts := strings.Split(rel, sep)
 
 			// Project sessions: projects/{project}/sessions/{id}.jsonl

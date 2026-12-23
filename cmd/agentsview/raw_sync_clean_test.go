@@ -8,6 +8,7 @@ import (
 )
 
 func TestRawSyncRegistersCleanUploads(t *testing.T) {
+	t.Parallel()
 	help, err := executeCommand(newRootCommand(), "source", "raw", "--help")
 
 	require.NoError(t, err)

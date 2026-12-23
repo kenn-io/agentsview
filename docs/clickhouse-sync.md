@@ -57,9 +57,16 @@ When you enable [`[image_text]`](configuration.md#image-text) locally, search
 matches text extracted from tool-result images. After you upgrade, the first
 push is a full push that copies existing image text.
 
+Content search uses text indexes, which need ClickHouse 26.2 or later and disk
+space of about 14% of the uncompressed text. After you upgrade, the first push
+or `serve` builds them in the background; see
+[ClickHouse notes](#clickhouse-notes).
+
 ## Quick start
 
 ### 1. Configure ClickHouse
+
+The mirror needs ClickHouse 26.2 or later.
 
 Add a `[clickhouse]` section to `~/.agentsview/config.toml`:
 
@@ -691,13 +698,13 @@ Both roles also read ClickHouse system tables. With the server's default
 `<database>.*` can read `system.tables` and `system.columns` but no other system
 table. Each table below needs its own `GRANT SELECT`.
 
-| Grant                                    | Push role | Serve role                   | Used for                                                                 |
-| ---------------------------------------- | --------- | ---------------------------- | ------------------------------------------------------------------------ |
-| `ALL ON <database>.*`                    | Required  | Only to upgrade the schema   | Schema setup and writes; includes `OPTIMIZE` for compaction              |
-| `SELECT ON <database>.*`                 | Via `ALL` | Required                     | Reading the mirror                                                       |
-| `SELECT ON system.parts`                 | Required  | Required                     | Push: pricing Cursor usage and compaction. Serve: Activity report checks |
-| `SELECT ON system.projections`           | Required  | Only if it can create tables | Schema setup: checking the prepared usage projections                    |
-| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup: checking skipping indexes, since 0.48.0                    |
+| Grant                                    | Push role | Serve role                   | Used for                                                                                    |
+| ---------------------------------------- | --------- | ---------------------------- | ------------------------------------------------------------------------------------------- |
+| `ALL ON <database>.*`                    | Required  | Only to upgrade the schema   | Schema setup and writes; includes `OPTIMIZE` for compaction                                 |
+| `SELECT ON <database>.*`                 | Via `ALL` | Required                     | Reading the mirror                                                                          |
+| `SELECT ON system.parts`                 | Required  | Required                     | Push: pricing Cursor usage and compaction. Serve: Activity report checks and content search |
+| `SELECT ON system.projections`           | Required  | Only if it can create tables | Schema setup: checking the prepared usage projections                                       |
+| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup: checking skipping indexes, since 0.48.0                                       |
 
 For a SQL-managed push user, run each grant on its own line:
 
@@ -830,8 +837,13 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   `final=1` hides the stale rows from readers.
 - **No `FINAL` in queries.** The connection setting covers every statement.
   Putting `FINAL` in query text is rejected by this design.
-- **Lightweight deletes.** These need ClickHouse 23.3+; the integration suite
-  pins `clickhouse/clickhouse-server:26.8`.
+- **Text indexes.** Content search uses `text` indexes on `messages`,
+  `tool_calls`, `tool_result_events`, and `image_text`. Until their first
+  background build finishes, searches read all stored text, and a push that
+  deletes rows can wait for the build or fail with a read timeout; the next
+  push completes the work.
+- **Server version.** Text indexes set the minimum, ClickHouse 26.2. The
+  integration suite pins `clickhouse/clickhouse-server:26.8`.
 - **Data directory on NFS.** ClickHouse cannot swap tables with
   `EXCHANGE TABLES` when its data directory is on a filesystem without atomic
   rename exchange, such as NFS. The `prepare_usage` view needs that swap for

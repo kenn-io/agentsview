@@ -177,6 +177,7 @@ func TestResumeInRex(t *testing.T) {
 }
 
 func TestResumeInRexKeepsQuotedArgumentWhole(t *testing.T) {
+	t.Parallel()
 	var runArgs []string
 	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if len(args) > 0 && args[0] == "run" {

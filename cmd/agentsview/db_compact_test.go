@@ -69,6 +69,7 @@ func TestDecideCompactRoute(t *testing.T) {
 }
 
 func TestDBCompactJSONRequiresYes(t *testing.T) {
+	t.Parallel()
 	cmd := newDBCompactCommand()
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
@@ -81,6 +82,7 @@ func TestDBCompactJSONRequiresYes(t *testing.T) {
 }
 
 func TestDBCompactResultJSONNewline(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	require.NoError(t, writeDBCompactResult(&output, db.CompactResult{}, true))
 	var result db.CompactResult

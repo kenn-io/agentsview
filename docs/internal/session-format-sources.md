@@ -169,6 +169,26 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
+  starts with `<command-name>` after a `<local-command-caveat>` record.
+  A skill prompt starts with `<command-message>` instead. Data version 253
+  marks local slash commands and `<bash-input>` as `local_command` so they
+  don't determine the final turn.
+- **Shell output (checked 2026-12-22):** Claude Code stores the output of a `!`
+  command as its own `type:"user"` record, separate from the `<bash-input>`
+  command, as reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335). Five local
+  records, three of them distinct, from Claude Code 2.1.301 and 2.1.337 have
+  string content that opens with `<bash-stdout>`, followed by a
+  `<bash-stderr>` block, and no `isMeta`. When the whole record is a stdout
+  block, a stderr block, or stdout followed by stderr, Agentsview stores it as
+  a searchable tool row with `source_subtype` `tool_result`, outside prompt
+  counts and first messages. The command stays a prompt, and so does a message
+  that only quotes an opening tag. Cowork, Qoder, and iCodeMate share the
+  parser, but their transcripts were not checked for this record. Data version
+  249 reparses their sources in place. `TestTypedPrompt` covers full and
+  incremental parsing.
+
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
   2.1.341 with an empty config directory exits 1, and its last assistant
   record has `model: "<synthetic>"`, `stop_reason: "stop_sequence"`,
@@ -895,6 +915,27 @@ fixtures retain this field; missing identities remain source-local.
 ## Codex (`codex`)
 
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
+- **Shell commands and review results (checked 2026-12-22):** Codex writes both
+  as `user` messages, as reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335). A `!` command
+  produces one
+  [`<user_shell_command>`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/core/src/context/user_shell_command.rs)
+  record that holds the command, exit code, duration, and output. When a
+  `/review` ends,
+  [`exit_review_mode`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/core/src/tasks/review.rs#L207)
+  writes a
+  [`<user_action>`](https://github.com/openai/codex/blob/d6c6f22530c73876f73165ad3d03c29418d6977e/codex-rs/prompts/templates/review/exit_success.xml)
+  record with the findings, then an assistant message with the review text.
+  An interrupted review writes the same pair with a fixed notice. Agentsview
+  splits a complete shell record in two: the command, stored as `!<command>`,
+  counts as a prompt and can be the first message, and the full record follows
+  as a searchable tool row with `source_subtype` `tool_result`, which does not
+  count. It keeps a complete `<user_action>` record as a hidden system row
+  outside prompt counts and first messages. A message that only quotes an
+  opening tag stays a prompt. Shapes come from the producer source and
+  synthetic fixtures; no local rollout with either record was found. TraeX,
+  Augure Code, and Open Interpreter share the parser. Data version 249
+  reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
@@ -2307,6 +2348,17 @@ fixtures retain this field; missing identities remain source-local.
   `assistant.message` can carry `data.model` and `data.outputTokens` when no
   usable `session.shutdown` metrics are present.
 
+- **Tool calls (2026-12-22):** The Copilot SDK's generated
+  [`ToolExecutionCompleteData`](https://github.com/github/copilot-sdk/blob/8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2/nodejs/src/generated/session-events.ts)
+  at `8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2` defines `result.content` as
+  potentially truncated text for the model, optional `result.detailedContent`
+  as the fuller display text, and `error.message` for failures. A tool list
+  logged by CLI 0.0.365 in
+  [copilot-cli#693](https://github.com/github/copilot-cli/issues/693) defines
+  `create` as creating a new file from `path` and `file_text`.
+  [copilot-cli#4327](https://github.com/github/copilot-cli/issues/4327) shows
+  CLI 1.0.78-2 streaming `apply_patch` input as a raw patch string.
+
 - **Session names (2026-09-30):** A directory session's `workspace.yaml` carries
   `name: <text>` and `user_named: <bool>`. The Copilot CLI
   [changelog](https://github.com/github/copilot-cli/blob/8dfa6009c4a04b3a22a5ca4a7c36a056edd718dd/changelog.md)
@@ -2432,6 +2484,31 @@ fixtures retain this field; missing identities remain source-local.
   `antigravity`, `antigravity-ide`, and `antigravity-cli` trees never trigger
   a Gemini rescan. A separately configured Gemini root inside one of those
   trees still owns its own recordings.
+- **Injected context and typed text (checked 2026-12-22 at `v0.74.1`):** Gemini
+  CLI opens a session with a `user` turn that holds
+  [`<session_context>`](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/utils/environmentContext.ts#L69),
+  and a session-start hook can add one that holds
+  [`<hook_context>`](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/ui/AppContainer.tsx#L631).
+  Its own
+  [history view](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/utils/sessionUtils.ts#L697-L711)
+  skips records that open with either tag. For an `@file` prompt, `content`
+  holds the query as its first part and the file text in
+  [later parts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/ui/hooks/atCommandProcessor.ts#L739-L759).
+  The
+  [recorder](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/core/geminiChat.ts#L601-L618)
+  adds `displayContent` with the typed text only when it differs from
+  `content`. Agentsview stores a record as a hidden system row when either tag
+  wraps all of its text; an opening tag without its closing tag stays a
+  prompt. Only when `content` contains `--- Content from referenced files ---`
+  does it store `displayContent` as the prompt and the text parts after
+  the first in a searchable row with role `tool` and `source_subtype`
+  `tool_result`; when `content` has one text part, that row holds the whole
+  part. Prompt counts and first messages skip both kinds of row. Records
+  without `displayContent` keep their full `content` as the prompt. Reported
+  in [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+  [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
+  sessions; no real recording was checked. Data version 249 reparses Gemini
+  sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
 ## Gemini Apps (`gemini-apps`)
 
@@ -2976,6 +3053,32 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
+
+**Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
+mark text the program wrote with
+[`synthetic: true`](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/schema/src/v1/session.ts#L106)
+on the text part. At `v1.18.25`, shell mode saves a user message whose only text
+is a
+[synthetic notice](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/opencode/src/session/prompt.ts#L480-L487),
+and an `@file` mention adds
+[synthetic parts](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/opencode/src/session/prompt.ts#L855-L879)
+with the file text beside the typed text. The v2 user row instead stores
+attachments in `files`, each with base64 `data`, `mime`, and an optional `name`
+([schema](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/schema/src/prompt.ts#L31),
+checked at the v2.4.0 release commit). Agentsview keeps the typed text as the
+prompt. It moves v1 synthetic text, and v2 `text/*` files that decode as UTF-8,
+to a searchable row with role `tool`, `source_subtype` `tool_result`, and the
+source ID `<message ID>:attached`. That row carries no usage. An all-synthetic
+v1 message becomes one hidden system row under its own ID. A v2 message with
+only decoded text files keeps their `[Attachment: name]` labels as the prompt,
+and the file text goes to the attached row. Other v2 attachments keep their
+`[Attachment: name]` label in the prompt. Prompt counts and first messages skip
+the hidden and attached rows. Reported in
+[#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+[#4336](https://github.com/kenn-io/agentsview/issues/4336). Kilo, MiMo Code, and
+ICodeMate share this decoder. Data version 249 reparses all four in place.
+`TestTypedPrompt` covers both layouts with the synthetic corpus input
+`opencode-typed.db`.
 
 **Patch file paths (2026-12-22, issue #4345):** The v1 `apply_patch` tool
 [takes the patch in `patchText`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/services/site/src/docs/v1/content/tools.mdx#L194).
@@ -4030,7 +4133,9 @@ schemas keep their existing ordering behavior.
   [#1351](https://github.com/kenn-io/agentsview/issues/1351): completed tools
   can persist object-valued `isConfirmed`, terminal commands under
   `toolSpecificData.commandLine.original`, and ordered `inlineReference`
-  response items. Agentsview consumes the final response array, which also
+  response items. [IChatContentInlineReference](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  carries a URI, location, or workspace symbol and an optional display name.
+  Agentsview consumes the final response array, which also
   preserves display order, rather than the duplicate tool calls under
   `result.metadata.toolCallRounds`. Each assistant message records the model
   that served its turn (`result.metadata.resolvedModel`, falling back to the
@@ -4072,6 +4177,20 @@ schemas keep their existing ordering behavior.
   `customTitle` as the session name. The first message falls back to it only
   when the session has no user text. Positron and Windsurf share this
   decoding.
+- **System-initiated requests (checked 2026-12-22):** VS Code sends a chat
+  request itself when a background terminal finishes, exits, or may need
+  input, and marks it `isSystemInitiated: true`
+  ([runInTerminalTool.ts](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/runInTerminalTool.ts#L3226-L3233)).
+  Both the
+  [snapshot](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L3938)
+  and the
+  [operation log](https://github.com/microsoft/vscode/blob/1c91914aed890a383db08033967cda600038c34a/src/vs/workbench/contrib/chat/common/model/chatSessionOperationLog.ts#L179)
+  persist the flag. Agentsview stores the request text as a hidden system
+  row, outside prompt counts and first messages. The reply and its usage stay.
+  Reported in [#4335](https://github.com/kenn-io/agentsview/issues/4335) from
+  a synthetic session; no real artifact was checked. Positron and Windsurf
+  share this decoding, but neither was checked for the flag. Data version 249
+  reparses all three in place (`TestTypedPrompt`).
 
 ## Windsurf (`windsurf`)
 
@@ -4368,6 +4487,17 @@ schemas keep their existing ordering behavior.
   stored path or fingerprint hint scans discovered session headers after the
   filename and directory lookups miss. Data version 109 reparses stored native
   Pi sessions to repair lineage edges and fork classification.
+- **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
+  original timestamps on copied entries. When the parent named by
+  `parentSession` or legacy `branchedFrom` has a session header with valid JSON,
+  Agentsview treats messages timestamped before the fork's header as copied: it
+  stores them with `source_type = 'inherited'` and no usage, and skips copied
+  usage entries. Otherwise copied entries keep their usage, since they may be
+  its only record. A parent that appears or disappears later doesn't trigger a
+  reparse of the fork. When the parent is readable but outside the configured
+  Pi folders, the copied messages aren't counted until that folder is added.
+  Other Pi-family agents are unaffected. Data version 252 reparses existing Pi
+  sessions.
 
 ## Prime Agent (`prime-agent`)
 
@@ -4636,6 +4766,29 @@ schemas keep their existing ordering behavior.
   record, which Agentsview does not read.
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
+- **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
+  stores background notifications and scheduled prompts as `type:"user"`
+  records with `subtype` `notification` or `cron`; see
+  `createNotificationRecord` in
+  [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/services/chatRecordingService.ts#L4291).
+  For an `@file` prompt,
+  [`handleAtCommand`](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/cli/src/ui/hooks/atCommandProcessor.ts#L1340)
+  writes a `system` record with `subtype: "at_command"` before the user
+  record. Its
+  [payload](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/services/user-input-record-payloads.ts#L67)
+  has `status` (`success` or `error`) and the typed query in `userText`,
+  which older records can omit. The user record's first text part is the
+  query, and later parts hold the file text. Agentsview stores `notification`
+  and `cron` records as hidden system rows. After a successful `at_command`,
+  it splits the next user text record if it’s visible and has multiple text
+  parts. It keeps the first as the prompt and stores the rest in a searchable row with role `tool`
+  and `source_subtype` `tool_result`. Any user text record clears the flag,
+  and a failed mention never sets it. Prompt counts and first
+  messages skip the hidden and attached rows. Reported in
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
+  [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
+  sessions; no real recording was checked. Data version 249 reparses Qwen
+  sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
 
 ## Command Code (`commandcode`)
 
@@ -4680,8 +4833,11 @@ schemas keep their existing ordering behavior.
   The CLI's `forkSession` copies the old header too, adding `sessionId` to
   each line; it keeps the parent's header timestamp and does not add a header
   `parentSession`. Agentsview links through the sidecar parent, falling back
-  to the header parent path. For a fork, it omits usage at or before the later
-  of the header timestamp and sidecar `forkedAt`.
+  to the header parent path. In a session with a parent, it treats messages at
+  or before the later of the header timestamp and sidecar `forkedAt` as copied:
+  it stores them with `source_type = 'inherited'` and no usage. Messages
+  without a timestamp count as the fork's own. Data version 252 reparses
+  existing sessions.
 - **Agentsview:** `internal/parser/commandcode.go` and
   `internal/parser/commandcode_provider.go`.
 
@@ -5363,7 +5519,9 @@ schemas keep their existing ordering behavior.
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
-  data.
+  data. A reply without `model_slug` stays unattributed; the parser does not
+  take a model from other replies (`TestImportChatGPTUnknownModels`,
+  2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
   display and the importer does not claim billing completeness.
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
@@ -5402,11 +5560,12 @@ schemas keep their existing ordering behavior.
   and parent ID as source identities, for ZIP imports and Sync alike.
   Assistant rows merge several nodes and carry no source identity, so a
   regenerated reply with identical text keeps pins matched by role, text, and
-  occurrence rank. Sync fills missing identities and models in place; ZIP
-  re-imports do not (`TestImportChatGPTReimportLegacyRows`). A turn whose
-  stored and incoming IDs differ is an edit. Appends, completed tool results,
-  and extended text keep message IDs and pins. Edits, regenerations, and
-  shorter chats replace the chat and keep the previous version in Trash under
+  occurrence rank. Sync and ZIP re-imports fill missing models in place, but
+  ZIP re-imports skip existing chats in usage-only archives; only Sync fills
+  missing identities (`TestImportChatGPTReimportLegacyRows`). A turn
+  whose stored and incoming IDs differ is an edit. Appends, completed tool
+  results, and extended text keep message IDs and pins. Edits, regenerations,
+  and shorter chats replace the chat and keep the previous version in Trash under
   full, transcripts, and usage storage
   (`TestSyncChatGPTAppendFreshnessAndBranchChanges`,
   `TestSyncChatGPTReplacesShorterBranchAndPreservesLostPins`,
@@ -5415,7 +5574,7 @@ schemas keep their existing ordering behavior.
   2026-11-17, a usage-only chat whose stored rows still match as a prefix but
   that has fewer messages also keeps a Trash copy
   (`TestSyncChatGPTUsageArchiveShorterCompatiblePrefixKeepsTrashedCopy`).
-  Stored models stay when a later reply makes the parser infer another model
+  Stored models stay when the same reply arrives with another model or none
   (`TestSyncChatGPTArchiveUpdatesAppendedTurns`,
   `TestSyncChatGPTUpdatesRetainedModelAndCachesFreshness`,
   `TestSyncChatGPTUsageArchiveFillsModelWithUnchangedTimestamp`).
@@ -5479,6 +5638,17 @@ schemas keep their existing ordering behavior.
   predate the 2026-11-17 move onto the shared Sync runner; the move was
   verified with synthetic tests only. A live run on the moved code is still
   needed.
+- **Hidden custom instructions (checked 2026-12-22):**
+  [#4335](https://github.com/kenn-io/agentsview/issues/4335) reports that an
+  export can hold the custom-instructions message as a `user` node with
+  `metadata.is_visually_hidden_from_conversation: true`, which Agentsview
+  showed as an empty first turn. OpenAI publishes no schema for the flag, and
+  no real export was checked. The parser stores a flagged user message that
+  has no text as an empty system row, outside prompt counts and first
+  messages. A flagged message with text stays a prompt. Chats already imported
+  are not reparsed. Importing or syncing one again is accepted but leaves
+  its archived empty row and prompt count as they were
+  (`TestChatGPTReimportHiddenInstructions`).
 
 ## Kiro CLI (`kiro`)
 
@@ -7126,20 +7296,65 @@ schemas keep their existing ordering behavior.
 
 ## Reasonix (`reasonix`)
 
-- **Format:** Session JSONL plus `.jsonl.meta` sidecars across live, archive,
-  project, and subagent roots.
+- **Format:** Each session is a `<id>.jsonl` checkpoint with a `.jsonl.meta`
+  sidecar and, since `v1.17.0`, a `<id>.events.jsonl` event log, across live,
+  archive, project, and subagent roots. Upstream treats the event log as
+  authoritative, since the checkpoint can lag behind it. Each log record
+  carries `schema_version`, `type`, `message_index`, `messages`, and
+  `created_at`. `replace` restates the whole transcript, and `append` adds
+  messages at `message_index`. The log's schema versions are:
+  - 1: the original `replace` and `append` records.
+  - 2: an append-only graph of messages, written only by the 1.x line from
+    `v1.38.2`, which also refreshes the checkpoint.
+  - 3: schema 1 with images stored outside the log, from `v2.28.0`.
+  - 4: schema 1 with messages bound to an agent composition, from `v2.46.0`.
+  - 5: schema 4 with a live composition, from `v2.47.0`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/esengine/DeepSeek-Reasonix.git` at
-  `2301e24827bf62c7584f34c4f541c432dd4f6e0b`; see
-  [session.go](https://github.com/esengine/DeepSeek-Reasonix/blob/2301e24827bf62c7584f34c4f541c432dd4f6e0b/internal/agent/session.go)
+  `cd20bb50be3b1eac5fad0648373a158c35767ae4` (`v2.61.0`), checked 2026-12-22;
+  see
+  [event records and replay](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_events.go),
+  [schemas 4 and 5](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/composition_events.go),
+  [log ownership](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_event_probe.go),
+  [message times](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_content.go),
+  and the
+  [message type](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/contract/provider/provider.go).
+  Schema 2 was checked in the 1.x writer at
+  `e81658de81ab957d8f9f6277f6a7b48b8400261f` (`v1.39.11`); see
+  [session_dag.go](https://github.com/esengine/DeepSeek-Reasonix/blob/e81658de81ab957d8f9f6277f6a7b48b8400261f/internal/agent/session_dag.go)
   and
-  [session content](https://github.com/esengine/DeepSeek-Reasonix/blob/2301e24827bf62c7584f34c4f541c432dd4f6e0b/internal/agent/session_content.go).
+  [save_dag.go](https://github.com/esengine/DeepSeek-Reasonix/blob/e81658de81ab957d8f9f6277f6a7b48b8400261f/internal/agent/save_dag.go).
+  The event log arrived in
+  [`564afe198`](https://github.com/esengine/DeepSeek-Reasonix/commit/564afe1981239b52ca63a635f2883e3f84dcf98a),
+  schema 3 in
+  [`2c619312b`](https://github.com/esengine/DeepSeek-Reasonix/commit/2c619312b30e2fc473bc14392b511efe1feb4506),
+  schema 4 in
+  [`4fe345ec4`](https://github.com/esengine/DeepSeek-Reasonix/commit/4fe345ec44e8d1f659c6d5a6d44e73323de2bc9b),
+  and schema 5 in
+  [`073079d67`](https://github.com/esengine/DeepSeek-Reasonix/commit/073079d675506700efc79304cd7964929dfc460e).
+- **Timestamps:** Messages carry an optional `createdAt` in Unix milliseconds
+  since `v1.17.15`
+  ([`0afcea408`](https://github.com/esengine/DeepSeek-Reasonix/commit/0afcea408d7952600eec3a9b68f87655658f5eb3)).
+  The pinned source stamps it on user messages when a turn starts. As upstream
+  does for user messages, Agentsview prefers `createdAt`, then the `created_at`
+  of the `append` record. A `replace` record's `created_at` is when the
+  transcript was rewritten, so its messages keep only their own `createdAt`.
+  Without metadata times, session bounds come from the message times, then the
+  checkpoint's modification time.
 - **Usage and cost:** The consumed session records do not currently yield
   authoritative per-message token, cache, reasoning, credit, or monetary-cost
   events to Agentsview.
 - **Agentsview:** `internal/parser/reasonix.go` and
   `internal/parser/reasonix_provider.go`; discovery spans multiple roots and
-  uses metadata sidecars for identity.
+  uses metadata sidecars for identity. The parser replays schemas 1, 3, 4, and
+  5 in place of the checkpoint, without loading schema 3's external images. A
+  torn or corrupt record, or a mismatched `message_index`, stops the replay
+  and keeps the messages before it. It reads the checkpoint when the log is
+  missing, has no decodable record, or starts with an unknown record type or a
+  record without `schema_version`, which covers schema 2 and the v0.x event
+  streams that legacy imports leave at the same path. A schema above 5, or an
+  unknown type or missing `schema_version` after a replayed record, is an error,
+  so newer turns aren't silently dropped.
 
 ## Omnigent (`omnigent`)
 
