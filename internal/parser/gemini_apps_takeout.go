@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kit/htmltext"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -374,12 +375,36 @@ func geminiAppsPromptText(nodes []*html.Node) (string, error) {
 func geminiAppsContent(nodes []*html.Node) (string, error) {
 	var source strings.Builder
 	for _, n := range nodes {
-		if err := html.Render(&source, n); err != nil {
+		if err := html.Render(&source, geminiAppsFillBlankFirstCells(n)); err != nil {
 			return "", err
 		}
 	}
 	text, err := htmltext.Convert(sanitizeGeminiAppsText(source.String()), htmltext.Options{})
 	return strings.ReplaceAll(text, "\r\n", "\n"), err
+}
+
+// geminiAppsFillBlankFirstCells puts a zero-width space in a table row's blank
+// first cell. The row would otherwise start with a tab, which Markdown shows as
+// a code block. Preformatted text is left alone.
+func geminiAppsFillBlankFirstCells(n *html.Node) *html.Node {
+	if n.DataAtom == atom.Pre {
+		return n
+	}
+	if n.DataAtom == atom.Tr && strings.TrimSpace(geminiAppsText(n, false)) != "" {
+		for cell := range n.ChildNodes() {
+			if cell.DataAtom != atom.Td && cell.DataAtom != atom.Th {
+				continue
+			}
+			if strings.TrimSpace(geminiAppsText(cell, false)) == "" {
+				cell.AppendChild(&html.Node{Type: html.TextNode, Data: "\u200b"})
+			}
+			break
+		}
+	}
+	for child := range n.ChildNodes() {
+		geminiAppsFillBlankFirstCells(child)
+	}
+	return n
 }
 
 func geminiAppsVisibleTextInContext(n *html.Node, preserved bool) string {
