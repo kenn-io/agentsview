@@ -834,9 +834,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (248: index notebook, patch, and legacy editor calls.)
 // (249: separate shell output, injected messages, and attachments from prompts.)
 // (250: correct WorkBuddy prompt cache reads and writes.)
+// (251: replay Reasonix event logs and import message times.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 250
+	dataVersion                         = 251
 )
 
 const archiveOnlyVersionBase = 1 << 20

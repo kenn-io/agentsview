@@ -419,3 +419,61 @@ func TestFindReasonixSourceFile_Archive(t *testing.T) {
 	found := findReasonixSourceFile(baseDir, "archive-id")
 	assert.Equal(t, archiveFile, found)
 }
+
+func TestReasonixEventLog(t *testing.T) {
+	path := writeReasonixJSONL(t, `{"role":"user","content":"old"}`)
+	log := reasonixEventPath(path)
+	writeSourceFile(t, log, `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"explain the bug"},{"role":"assistant","content":"here is the fix"}]}
+{"schema_version":3,"type":"append","created_at":"2023-11-14T22:13:21Z","message_index":2,"messages":[{"role":"user","content":"more","createdAt":1700000000123},{"role":"assistant","content":"later"},{"role":"tool","tool_call_id":"call","content":"result"}]}`)
+	sess, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	assert.Equal(t, "reasonix:test-session", sess.ID)
+	assert.Equal(t, "later", msgs[3].Content)
+	assert.Equal(t, int64(1700000000123), msgs[2].Timestamp.UnixMilli())
+	assert.Equal(t, time.Unix(1700000001, 0).UTC(), msgs[3].Timestamp)
+	assert.Equal(t, msgs[3].Timestamp, msgs[4].Timestamp)
+	assert.Equal(t, msgs[2].Timestamp, sess.StartedAt)
+	assert.Equal(t, msgs[4].Timestamp, sess.EndedAt)
+}
+
+func TestReasonixReplayBoundaries(t *testing.T) {
+	const replace = `{"schema_version":1,"type":"replace","messages":[{"role":"system"},{"role":"user","content":"new"}]}`
+	const appendEvent = `{"schema_version":1,"type":"append","message_index":2,"messages":[{"role":"assistant","content":"answer"}]}`
+	for _, tc := range []struct {
+		name, log, first string
+		count            int
+	}{
+		{"foreign", `{"type":"legacy"}`, "old", 1},
+		{"broken head", `{"schema_version":`, "old", 1},
+		{"rewind", replace + "\n" + appendEvent + "\n" + replace, "new", 1},
+		{"torn tail", replace + "\n" + appendEvent + "\n{", "new", 2},
+		{"wrong index", replace + "\n" + strings.Replace(appendEvent, "index\":2", "index\":1", 1) + "\n" + appendEvent, "new", 1},
+		{"missing schema", `{"type":"replace","messages":[{"role":"user","content":"foreign"}]}`, "old", 1},
+		{"missing schema after replay", replace + "\n" + `{"type":"append","message_index":2}`, "", 0},
+		{"schema 1", replace, "new", 1},
+		{"schema 2 DAG", `{"schema_version":2,"type":"message","id":"m1"}`, "old", 1},
+		{"schema 3", strings.Replace(replace, "1", "3", 1), "new", 1},
+		{"schema 4", strings.Replace(replace, "1", "4", 1), "new", 1},
+		{"schema 5", strings.Replace(replace, "1", "5", 1), "new", 1},
+		{"future encoding", replace + "\n" + `{"schema_version":6,"type":"append","messages":[{"role":"assistant","content":[]}]}`, "", 0},
+		{"future schema", `{"schema_version":6,"type":"replace"}`, "", 0},
+		{"unknown operation", replace + "\n" + `{"schema_version":1,"type":"edit"}`, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeReasonixJSONL(t, `{"role":"user","content":"old","createdAt":1700000000123}`)
+			writeSourceFile(t, reasonixEventPath(path), tc.log)
+			sess, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
+			if tc.count == 0 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, msgs, tc.count)
+			assert.Equal(t, tc.first, sess.FirstMessage)
+			if tc.first == "old" {
+				assert.Equal(t, int64(1700000000123), msgs[0].Timestamp.UnixMilli())
+			}
+		})
+	}
+}
