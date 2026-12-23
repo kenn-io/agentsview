@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,8 +62,12 @@ type SessionBatchWrite struct {
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
-	Checkpoint                 *ParserCheckpoint
-	CheckpointBlobs            *ParserCheckpointBlobs
+	// ReplaceOnlyUnder, when set, keeps a stored session whose source file is not
+	// in this folder. An upload names its folder here, so it replaces an earlier
+	// upload but never a session that comes from another source.
+	ReplaceOnlyUnder string
+	Checkpoint       *ParserCheckpoint
+	CheckpointBlobs  *ParserCheckpointBlobs
 	// ClaudeSubagentSources changes local provenance with the message write.
 	// Nil leaves provenance unchanged; appends retain earlier contributors.
 	ClaudeSubagentSources []string
@@ -144,6 +149,32 @@ func (e *SessionWouldShortenError) Error() string {
 		"session %q would shrink from %d to %d messages",
 		e.SessionID, e.ExistingMessages, e.IncomingMessages,
 	)
+}
+
+// SessionFromOtherSourceError reports a stored session that ReplaceOnlyUnder kept.
+type SessionFromOtherSourceError struct{ SessionID string }
+
+func (e *SessionFromOtherSourceError) Error() string {
+	return fmt.Sprintf("session %q comes from another source", e.SessionID)
+}
+
+func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) error {
+	if write.ReplaceOnlyUnder == "" {
+		return nil
+	}
+	var stored sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT file_path FROM sessions WHERE id = ? AND deleted_at IS NULL", write.Session.ID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading source of session %s: %w", write.Session.ID, err)
+	}
+	rel, err := filepath.Rel(write.ReplaceOnlyUnder, stored.String)
+	if err != nil || !filepath.IsLocal(rel) {
+		return &SessionFromOtherSourceError{SessionID: write.Session.ID}
+	}
+	return nil
 }
 
 // SessionBatchResult summarizes a WriteSessionBatch call.
@@ -566,6 +597,9 @@ func (db *DB) writeOneSessionBatchTx(
 	usageOnly bool,
 	prior *sessionCopyData,
 ) (int, error) {
+	if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
+		return 0, err
+	}
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err

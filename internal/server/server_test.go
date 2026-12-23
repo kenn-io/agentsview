@@ -5158,6 +5158,28 @@ func TestUploadSession_ExcludedOrTrashedConflict(t *testing.T) {
 	}
 }
 
+func TestUploadSession_KeepsSessionFromAnotherSource(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	local := filepath.Join(te.dataDir, "agent", "local-session.jsonl")
+	for id, path := range map[string]*string{"local-session": &local, "imported-session": nil} {
+		te.seedSession(t, id, "local-project", 1, func(s *db.Session) { s.Agent, s.FilePath = "claude", path })
+		te.seedMessages(t, id, 1)
+
+		w := te.upload(t, id+".jsonl", claudeTranscriptWithMessageCount(24), "project=myproj&machine=remote")
+
+		assertStatus(t, w, http.StatusConflict)
+		assertBodyContains(t, w, id+" is in the archive already")
+		session, err := te.db.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, "local-project", session.Project)
+		messages, err := te.db.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		assert.Len(t, messages, 1)
+		assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", id+".jsonl"))
+	}
+}
+
 func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -5341,6 +5363,7 @@ func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
 
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "myproj", Machine: "remote", Agent: "claude",
+		FilePath: new(filepath.Join(te.dataDir, "uploads", "myproj", sessionID+".jsonl")),
 	}), "seed legacy uploaded session")
 	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{{
 		SessionID: sessionID, Ordinal: 0, Role: "user",
@@ -5379,6 +5402,7 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "myproj", Machine: "remote", Agent: "claude",
+		FilePath: new(filepath.Join(te.dataDir, "uploads", "myproj", sessionID+".jsonl")),
 	}), "seed legacy uploaded session")
 	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{
 		{
