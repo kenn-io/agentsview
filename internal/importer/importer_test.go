@@ -574,7 +574,7 @@ func TestImportClaudeAIRetryRenameAfterFailedBump(t *testing.T) {
 	assert.Greater(t, *session.LocalModifiedAt, baseline)
 }
 
-func TestImportSkipPathBumpsLocalModifiedAt(t *testing.T) {
+func TestImportClaudeAIRenameBumpsLocalModifiedAt(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -596,22 +596,20 @@ func TestImportSkipPathBumpsLocalModifiedAt(t *testing.T) {
 	require.NotNil(t, full1.LocalModifiedAt)
 	t1 := *full1.LocalModifiedAt
 
-	// Re-import with same messages but a different name. Message count and
-	// ended_at are unchanged, so upsertConversation takes the skip path and
-	// returns importSkipped without calling ReplaceSessionMessages.
+	// A title change counts as an update even when the messages are identical.
 	renamed := strings.ReplaceAll(testConversationsJSON, `"First Chat"`, `"Renamed Chat"`)
-	_, err = ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
 	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Zero(t, stats.Skipped)
 
 	full2, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
 	require.NoError(t, err)
 	require.NotNil(t, full2.LocalModifiedAt)
 	t2 := *full2.LocalModifiedAt
 
-	// local_modified_at must be bumped on the skip path so incremental PG
-	// push picks up the session_name change.
-	assert.Greater(t, t2, t1,
-		"local_modified_at must advance on skip-path reimport (t1=%s t2=%s)", t1, t2)
+	// Incremental PG push needs to pick up the new title.
+	assert.Greater(t, t2, t1)
 
 	// Confirm session_name was also updated.
 	s, err := d.GetSession(ctx, "claude-ai:import-test-001")
@@ -665,8 +663,10 @@ func TestImportChatGPT_UpdatesSessionNameOnReimport(t *testing.T) {
 		filepath.Join(dir, "conversations-000.json"),
 		[]byte(updated), 0o644,
 	))
-	_, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
+	stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Zero(t, stats.Skipped)
 
 	// session_name must be updated even though messages are skipped.
 	s, err = d.GetSession(ctx, "chatgpt:cg-1")
@@ -1973,6 +1973,12 @@ func TestImportChatGPTReimportLegacyRows(t *testing.T) {
 			dir, cleanup, err := ExtractZip(createTestZip(t, map[string]string{"conversations.json": body}))
 			require.NoError(t, err)
 			defer cleanup()
+			if legacy {
+				// The first re-import fills in the missing title.
+				stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, ImportStats{Updated: 1}, stats)
+			}
 			stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, ImportStats{Skipped: 1}, stats)

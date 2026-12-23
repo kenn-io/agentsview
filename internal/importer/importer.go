@@ -299,6 +299,7 @@ func upsertConversation(
 	sess := importedSession(s)
 
 	metadataOnly := false
+	renamed := false
 	if existing != nil {
 		stored := storedConversation(store, sess)
 		unchanged := existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, stored.EndedAt)
@@ -312,12 +313,13 @@ func upsertConversation(
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
 			if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
+				renamed = !ptrEqual(existing.SessionName, stored.SessionName)
 				if sameMetadataExceptName(existing, stored, storeArchiveContent(store).UsageOnly()) {
-					if ptrEqual(existing.SessionName, stored.SessionName) {
+					if !renamed {
 						return importSkipped, nil
 					}
 					if localDB, ok := store.(*db.DB); ok {
-						return importSkipped, localDB.RefreshSessionName(ctx, s.ID, stored.SessionName)
+						return importUpdated, localDB.RefreshSessionName(ctx, s.ID, stored.SessionName)
 					}
 				}
 				metadataOnly = true
@@ -340,6 +342,9 @@ func upsertConversation(
 		return importNew, fmt.Errorf("writing conversation: %w", err)
 	}
 	if metadataOnly {
+		if renamed {
+			return importUpdated, nil
+		}
 		return importSkipped, nil
 	}
 	// Keep search intact if the first write fails; suspend it for later writes.
@@ -536,6 +541,10 @@ func upsertChatGPTConversation(
 				return importNew, fmt.Errorf(
 					"refreshing session_name: %w", err,
 				)
+			}
+			// Browser sync still needs the skipped path to refresh the source timestamp.
+			if !sync {
+				return importUpdated, nil
 			}
 		}
 		return importSkipped, nil
