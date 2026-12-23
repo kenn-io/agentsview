@@ -191,7 +191,7 @@ func convertChatGPTConversation(
 
 	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
 
-	msgs, model := buildChatGPTMessages(nodes, assets)
+	msgs := buildChatGPTMessages(nodes, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)
 	if len(msgs) == 0 {
 		return ParseResult{}, false
@@ -206,16 +206,6 @@ func convertChatGPTConversation(
 			userCount++
 			if firstMsg == "" {
 				firstMsg = m.Content
-			}
-		}
-	}
-
-	// Backfill model onto assistant messages that lack one.
-	if model != "" {
-		for i := range msgs {
-			if msgs[i].Role == RoleAssistant &&
-				msgs[i].Model == "" {
-				msgs[i].Model = model
 			}
 		}
 	}
@@ -243,7 +233,7 @@ func withUnvoicedChatGPTRows(result ParseResult, nodes []chatGPTNode, assets Ass
 	if unvoiced == nil {
 		return result
 	}
-	msgs, _ := buildChatGPTMessages(unvoiced, assets)
+	msgs := buildChatGPTMessages(unvoiced, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)
 	result.ChatGPTUnvoiced = &ParseResult{Session: result.Session, Messages: msgs, ChatGPTOmittedReplies: omitted}
 	return result
@@ -312,14 +302,13 @@ func linearizeDAG(
 
 // buildChatGPTMessages walks linearized nodes and produces
 // ParsedMessages. Tool nodes are attached to the preceding
-// assistant message. Returns messages and the last model seen.
+// assistant message.
 func buildChatGPTMessages(
 	nodes []chatGPTNode,
 	assets AssetResolver,
-) ([]ParsedMessage, string) {
+) []ParsedMessage {
 	var (
 		msgs       []ParsedMessage
-		lastModel  string
 		lastAsstID = -1
 		ordinal    int
 	)
@@ -331,10 +320,6 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
-
-		if msg.Metadata.ModelSlug != "" {
-			lastModel = msg.Metadata.ModelSlug
-		}
 
 		switch role {
 		case "user":
@@ -394,7 +379,7 @@ func buildChatGPTMessages(
 		}
 	}
 
-	return msgs, lastModel
+	return msgs
 }
 
 // dropEmptyChatGPTReplies removes assistant rows that have nothing to show.

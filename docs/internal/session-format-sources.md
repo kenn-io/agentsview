@@ -5519,7 +5519,9 @@ schemas keep their existing ordering behavior.
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
-  data.
+  data. A reply without `model_slug` stays unattributed; the parser does not
+  take a model from other replies (`TestImportChatGPTUnknownModels`,
+  2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
   display and the importer does not claim billing completeness.
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
@@ -5558,11 +5560,12 @@ schemas keep their existing ordering behavior.
   and parent ID as source identities, for ZIP imports and Sync alike.
   Assistant rows merge several nodes and carry no source identity, so a
   regenerated reply with identical text keeps pins matched by role, text, and
-  occurrence rank. Sync fills missing identities and models in place; ZIP
-  re-imports do not (`TestImportChatGPTReimportLegacyRows`). A turn whose
-  stored and incoming IDs differ is an edit. Appends, completed tool results,
-  and extended text keep message IDs and pins. Edits, regenerations, and
-  shorter chats replace the chat and keep the previous version in Trash under
+  occurrence rank. Sync and ZIP re-imports fill missing models in place, but
+  ZIP re-imports skip existing chats in usage-only archives; only Sync fills
+  missing identities (`TestImportChatGPTReimportLegacyRows`). A turn
+  whose stored and incoming IDs differ is an edit. Appends, completed tool
+  results, and extended text keep message IDs and pins. Edits, regenerations,
+  and shorter chats replace the chat and keep the previous version in Trash under
   full, transcripts, and usage storage
   (`TestSyncChatGPTAppendFreshnessAndBranchChanges`,
   `TestSyncChatGPTReplacesShorterBranchAndPreservesLostPins`,
@@ -5571,7 +5574,7 @@ schemas keep their existing ordering behavior.
   2026-11-17, a usage-only chat whose stored rows still match as a prefix but
   that has fewer messages also keeps a Trash copy
   (`TestSyncChatGPTUsageArchiveShorterCompatiblePrefixKeepsTrashedCopy`).
-  Stored models stay when a later reply makes the parser infer another model
+  Stored models stay when the same reply arrives with another model or none
   (`TestSyncChatGPTArchiveUpdatesAppendedTurns`,
   `TestSyncChatGPTUpdatesRetainedModelAndCachesFreshness`,
   `TestSyncChatGPTUsageArchiveFillsModelWithUnchangedTimestamp`).
