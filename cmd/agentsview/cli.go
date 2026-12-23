@@ -311,6 +311,20 @@ func serveReplacementArgs(args []string, current config.Config) []string {
 	})
 }
 
+// loadServeReplacement resolves the flags and configuration that a restarting
+// server hands to its replacement.
+func loadServeReplacement(args []string, current config.Config) (*pflag.FlagSet, config.Config, error) {
+	flags := newServeCommand().Flags()
+	if err := flags.Parse(args); err != nil {
+		return nil, config.Config{}, fmt.Errorf("parsing replacement flags: %w", err)
+	}
+	replacement, err := config.LoadSettingsRestartConfig(current, flags)
+	if err != nil {
+		return nil, config.Config{}, fmt.Errorf("loading replacement config: %w", err)
+	}
+	return flags, replacement, nil
+}
+
 func applyServeRestartPort(cfg config.Config, port int) (config.Config, int) {
 	requestedPort := cfg.Port
 	if port > 0 {
