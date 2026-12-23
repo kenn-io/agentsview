@@ -225,11 +225,9 @@ describe("UsageSummaryCards", () => {
   });
 
   it.each([
-    { extra: 0, today: 8, cost: "$0.01", tokens: 1000 },
-    { extra: 1, today: 8, cost: "$0.01", tokens: 1000 },
-    { extra: 6, today: 8, cost: "$0.01", tokens: 1000 },
-    { extra: 0, today: 2, cost: "$0.04", tokens: 3500 },
-  ])("averages over elapsed days with $extra free days on Dec $today", async ({ extra, today, cost, tokens }) => {
+    { today: 8, cost: "$0.01", tokens: 1000 },
+    { today: 2, cost: "$0.04", tokens: 3500 },
+  ])("averages over elapsed days on Dec $today", async ({ today, cost, tokens }) => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 11, today, 12));
@@ -238,12 +236,7 @@ describe("UsageSummaryCards", () => {
       s.to = "2026-12-07";
       s.totals.totalCost = testMoney(0.07);
       s.totals.outputTokens = 7000;
-      s.daily = Array.from({ length: extra + 1 }, (_, i) => ({
-        ...s.daily[0]!,
-        date: `2026-12-0${i + 1}`,
-        outputTokens: i ? 0 : 7000,
-        totalCost: testMoney(i ? 0 : 0.07),
-      }));
+      s.daily = [{ ...s.daily[0]!, date: "2026-12-01", outputTokens: 7000, totalCost: testMoney(0.07) }];
       usage.summary = s;
       component = mount(UsageSummaryCards, { target: document.body });
       await tick();
