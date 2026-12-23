@@ -107,16 +107,54 @@ type auditDiscoveryScan struct {
 	unidentified bool
 }
 
-// unusableSource reports whether err belongs to one source, such as a file name
-// that the format cannot hold or a file that cannot be read. The audit skips such
-// a source, so it does not stop the others.
-func unusableSource(source parser.SourceRef, err error) bool {
-	if !errors.Is(err, parser.ErrInvalidRawCapturePlan) && !errors.Is(err, rawsync.ErrInvalid) &&
-		!errors.Is(err, fs.ErrPermission) {
+// skipUnusableSource reports whether err belongs to one source, such as a file
+// name that the format cannot hold or a file that cannot be read. The audit skips
+// such a source, so it does not stop the others. Unless the source is identified,
+// a scan under way no longer takes a missing source for a removed one, because
+// this one may be it.
+func (a *Auditor) skipUnusableSource(source parser.SourceRef, identified bool, err error) bool {
+	// More errors mean that the cleanup failed too, which is not the source's fault.
+	if severalErrors(err) {
+		return false
+	}
+	switch {
+	case errors.Is(err, parser.ErrInvalidRawCapturePlan), errors.Is(err, rawsync.ErrInvalid):
+	case errors.Is(err, fs.ErrPermission) && unreadable(source.DisplayPath):
+		// The spool folder can lack permission too, and that stops every source.
+	default:
 		return false
 	}
 	log.Printf("raw capture skipped %s source %q: %v", source.Provider, source.Key, err)
+	if scan := a.scans[source.Provider]; scan != nil {
+		scan.failed, scan.rejected = true, true
+		scan.unidentified = scan.unidentified || !identified
+	}
 	return true
+}
+
+func severalErrors(err error) bool {
+	for {
+		joined, ok := errors.AsType[interface {
+			error
+			Unwrap() []error
+		}](err)
+		if !ok {
+			return false
+		}
+		members := joined.Unwrap()
+		if len(members) != 1 {
+			return len(members) > 1
+		}
+		err = members[0]
+	}
+}
+
+func unreadable(path string) bool {
+	f, err := os.Open(path)
+	if err == nil {
+		_ = f.Close()
+	}
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func (a *Auditor) auditProviderBounded(
@@ -194,8 +232,7 @@ func (a *Auditor) auditProviderBounded(
 			remaining--
 		}
 		identity, supported, err := a.rawCaptureSourceIdentity(ctx, provider, event.source)
-		if err != nil && unusableSource(event.source, err) {
-			scan.unidentified = true
+		if err != nil && a.skipUnusableSource(event.source, false, err) {
 			result.countCapture(rawcapture.StatusRejected, scan)
 			if a.runID != "" && remaining == 0 {
 				return result, nil
@@ -255,7 +292,7 @@ func (a *Auditor) auditProviderBounded(
 			}
 			continue
 		}
-		if err != nil && unusableSource(event.source, err) {
+		if err != nil && a.skipUnusableSource(event.source, true, err) {
 			capture.Status, err = rawcapture.StatusRejected, nil
 		}
 		if err != nil {
@@ -581,7 +618,7 @@ func (a *Auditor) auditProviderFull(
 	var rejected bool
 	for _, source := range sources {
 		plan, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
-		if err != nil && unusableSource(source, err) {
+		if err != nil && a.skipUnusableSource(source, false, err) {
 			rejected = true
 			discovery.Complete = false
 			result.Degraded++
@@ -663,7 +700,7 @@ func (a *Auditor) auditProviderFull(
 			degradedRootIDs[item.rootID] = struct{}{}
 			continue
 		}
-		if err != nil && unusableSource(item.source, err) {
+		if err != nil && a.skipUnusableSource(item.source, true, err) {
 			capture.Status, err = rawcapture.StatusRejected, nil
 		}
 		if err != nil {

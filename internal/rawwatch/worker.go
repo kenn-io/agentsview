@@ -191,7 +191,7 @@ func (w *Worker) HandleBatch(
 							needsAudit = true
 							continue
 						}
-						if !unusableSource(source, err) {
+						if !w.auditor.skipUnusableSource(source, false, err) {
 							w.recordCaptureErrorLocked(ctx, providerType, err)
 							return fmt.Errorf("rawwatch: capture changed source: %w", err)
 						}

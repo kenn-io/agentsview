@@ -136,6 +136,11 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				warnHermesRawSkip(home, skip.reason)
 				return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, err)
 			}
+			if errors.Is(err, os.ErrPermission) {
+				skip := rawCaptureOmittedSourceError{"a file or folder in it cannot be read"}
+				warnHermesRawSkip(home, skip.reason)
+				return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, skip)
+			}
 			return err
 		}
 		if len(plan.Entries) != 0 {
