@@ -1,7 +1,68 @@
-# agentsview
+<p align="center">
+  <img src="docs/website/favicon.svg" width="160" height="160" alt="agentsview logo">
+</p>
 
-Browse, search, and track costs across your AI coding agents. Your session
-archive stays on your machine unless you choose a feature that shares it.
+<h1 align="center">agentsview</h1>
+
+<p align="center">
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://agentsview.io/docs/"><img src="https://img.shields.io/badge/Docs-agentsview.io-blue" alt="Docs"></a>
+  <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
+
+<p align="center">
+  <a href="https://agentsview.io/docs/">Documentation</a> ·
+  <a href="https://agentsview.io/docs/quickstart/">Setup Guide</a> ·
+  <a href="https://agentsview.io/docs/usage/">Usage Guide</a>
+</p>
+
+**Browse, search, and track costs across your AI coding agents.**
+
+agentsview finds the sessions your coding agents already record, syncs them into
+a local SQLite archive, and serves them in a web UI, desktop app, and CLI. Your
+session archive stays on your machine unless you choose a feature that shares
+it.
+
+<p align="center">
+  <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
+</p>
+
+## What you can do
+
+- **Full-text search.** Search all message content (FTS5), with project and date
+  filters in the command palette and optional CJK character and phrase search
+  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
+  segmentation through `simple`/cppjieba.
+- **Semantic search (opt-in).** Search by meaning using local embeddings by
+  default. Choose Settings → Search by meaning → Turn on or run
+  `agentsview index embeddings build` to set it up. Agents use keyword search
+  until indexing is ready; content-search matches cite the conversation unit
+  they came from. Configure other providers in
+  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector).
+- **Token usage and cost dashboard.** Per-session and per-model cost breakdowns,
+  total and uncached input counts, and daily spend charts with Smooth, Lines,
+  and Bars views.
+- **Analytics dashboard.** Activity heatmaps, tool usage, velocity metrics,
+  project breakdowns, message roles, and Git outcome totals.
+- **Activity dashboard.** Concurrency, user-message and assistant-message
+  frequency, active time, and cost over the selected dates.
+- **Tool sequences.** Follow errors, retries, tool switches, and recovery back
+  to the recorded calls, with no model calls or token charges.
+- **Recent Edits feed.** The files your agents changed most recently across
+  every session, grouped by project and path, each linking to the message that
+  made the change.
+- **Project mapping.** Manage worktree rules from Data. An
+  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
+  adds folder suggestions, session previews, and bulk corrections.
+- **Recall corpus browser.** Approve or archive experimental extracted knowledge
+  and jump from entries to their supporting transcript evidence.
+- **Conversation memory.** Claude Code and Codex setup lets agents search past
+  decisions and cite source messages; see
+  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route).
+- **Export.** Save sessions as HTML or publish to GitHub Gist.
+
+## What's new
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
 The latest release is **v0.52.0**. Check the
@@ -22,10 +83,6 @@ and [Chrome Sync](https://agentsview.io/docs/chat-import/), Usage hidden-spend
 callouts, model filtering on session lists, selective
 [`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
 and major search and sidebar speedups.
-
-<p align="center">
-  <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
-</p>
 
 ## Install
 
@@ -309,42 +366,11 @@ agentsview report stats --include-git-outcomes
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | ![Search](https://agentsview.io/assets/generated/screenshots/search-results.png) | ![Heatmap](https://agentsview.io/assets/generated/screenshots/heatmap.png) |
 
-- **Full-text search** across all message content (FTS5), with project and date
-  filters in the command palette and optional CJK character and phrase search
-  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
-  segmentation through `simple`/cppjieba
-- **Semantic search** (opt-in) -- search by meaning using local embeddings by
-  default. Choose Settings → Search by meaning → Turn on or run
-  `agentsview index embeddings build` to set it up. Agents use keyword search
-  until indexing is ready; content-search matches cite the conversation unit
-  they came from. Configure other providers in
-  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector)
-- **Token usage and cost dashboard** -- per-session and per-model cost
-  breakdowns, total and uncached input counts, and daily spend charts with
-  Smooth, Lines, and Bars views
-- **Analytics dashboard** -- activity heatmaps, tool usage, velocity metrics,
-  project breakdowns, message roles, and Git outcome totals
-- **Activity dashboard** -- concurrency, user-message and assistant-message
-  frequency, active time, and cost over the selected dates
-- **Tool sequences** -- follow errors, retries, tool switches, and recovery back
-  to the recorded calls, with no model calls or token charges
-- **Recent Edits feed** -- the files your agents changed most recently across
-  every session, grouped by project and path, each linking to the message that
-  made the change
-- **Project mapping** -- manage worktree rules from Data. An
-  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
-  adds folder suggestions, session previews, and bulk corrections
-- **Recall corpus browser** -- approve or archive experimental extracted
-  knowledge and jump from entries to their supporting transcript evidence
-- **Conversation memory** -- Claude Code and Codex setup lets agents search past
-  decisions and cite source messages; see
-  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route)
 - **Eight interface languages** -- Azerbaijani, English, French, Japanese,
   Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
 - **Keyboard-first** navigation (`j`/`k`/`[`/`]`, `Ctrl/Cmd+K` search,
   `Ctrl/Cmd+G` to open a session by ID or UUID, `?` for all shortcuts)
-- **Export** sessions as HTML or publish to GitHub Gist
 
 ## Supported Agents
 
