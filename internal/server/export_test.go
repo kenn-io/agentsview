@@ -1106,6 +1106,7 @@ func TestExportToolHeadersWithoutSavedInput(t *testing.T) {
 func TestExportToolHeaders(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ agent, header, name, input string }{
+		{"gemini", "[List: ]", "list_directory", `{"dir_path":""}`},
 		{"gemini", "[List: src]", "list_directory", `{"dir_path":"src"}`},
 		{"gemini", "[List: app/[id]]", "list_directory", `{"dir_path":"app/[id]"}`},
 		{"amp", "[Find: docs]", "finder", `{"query":"docs"}`},

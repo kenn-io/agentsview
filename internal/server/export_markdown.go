@@ -176,7 +176,7 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]+)?\](?m:$)`)
+	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
 )
 
