@@ -225,7 +225,7 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 		}
 	}
 	vector := len(req.Concepts) > 0 || req.Mode == "semantic" || req.Mode == "hybrid"
-	lexical := !vector && (req.Mode == "" || req.Mode == "substring" || req.Mode == "regex" || req.Mode == "fts")
+	lexical := !vector && (req.Mode == "" || req.Mode == "substring" || req.Mode == "regex" || req.Mode == "literal" || req.Mode == "fts")
 	// These searches scope every session by its own row, with no child
 	// exclusion and no one-shot gate on children (db.SemanticContentSessionFilter).
 	exempt := vector || req.Mode == "terms" || req.Scope != "" && db.ContentSearchModeSupportsScope(req.Mode)
