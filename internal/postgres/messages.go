@@ -406,8 +406,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 
 	builder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
 	sessionClause := ""
-	for _, pred := range builder.SearchSessionPredicates(f, "s.") {
-		sessionClause += " AND " + pred
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		sessionClause = " AND " + strings.Join(predicates, " AND ")
 	}
 	args = append(args, builder.Args()...)
 	argIdx += len(builder.Args())

@@ -60,9 +60,10 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 
 			conn, err := sql.Open("sqlite3", archivePath)
 			require.NoError(t, err)
-			if tc.version == 139 {
+			switch tc.version {
+			case 139:
 				_, err = conn.ExecContext(t.Context(), "UPDATE messages SET model = ? WHERE session_id = ? AND role = 'assistant'", "openrouter/z-ai/glm-5.3-flash@z-ai", sessionID)
-			} else if tc.version == 243 {
+			case 243:
 				_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND source_subtype = ?", sessionID, parser.SourceSubtypeToolResult)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET message_count = 1 WHERE id = ?", sessionID)
@@ -95,9 +96,10 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			messages, err := reopened.GetAllMessages(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.Len(t, messages, 2)
-			if tc.version == 139 {
+			switch tc.version {
+			case 139:
 				assert.Equal(t, "openrouter/z-ai/glm-5.3-flash", messages[1].Model)
-			} else if tc.version == 243 {
+			case 243:
 				assert.Equal(t, "hello.py", messages[1].Content)
 			}
 

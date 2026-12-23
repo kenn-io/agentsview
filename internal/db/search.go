@@ -686,8 +686,8 @@ func (db *DB) searchAttempt(
 	ftsArgs = append(ftsArgs, b.Args()...)
 	nameBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	nameProjectClause := ""
-	for _, pred := range nameBuilder.SearchSessionPredicates(f, "s.") {
-		nameProjectClause += " AND " + pred
+	if predicates := nameBuilder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		nameProjectClause = " AND " + strings.Join(predicates, " AND ")
 	}
 	nameProjectArgs := nameBuilder.Args()
 

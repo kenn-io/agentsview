@@ -180,8 +180,8 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	msgTermPredicate := strings.Join(termClauses, "\n\t\t\t\tAND ")
 	imageTermPredicate := strings.Join(imageClauses, " AND ")
 	builder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	for _, pred := range builder.SearchSessionPredicates(f, "s.") {
-		project += " AND " + pred
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		project += " AND " + strings.Join(predicates, " AND ")
 	}
 	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.

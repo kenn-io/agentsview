@@ -284,7 +284,7 @@ func TestGptmeLocalTimestamps(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","content":"a","timestamp":"2026-12-01T20:00:00"}
 {"role":"assistant","content":"b","timestamp":"2026-12-01 20:00:00"}
 {"role":"user","content":"c","timestamp":"2026-12-02T06:00:00+02:00"}
-`), 0600))
+`), 0o600))
 	_, msgs, _, err := new(gptmeProvider).parseSession(t.Context(), path, "local")
 	require.NoError(t, err)
 	require.Len(t, msgs, 3)
