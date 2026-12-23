@@ -147,16 +147,15 @@ func parseQwenPawSession(
 	contentArr.ForEach(func(_, entry gjson.Result) bool {
 		msgJSON := entry
 		if !v2 {
-			if !entry.IsArray() {
-				malformed++
+			msgJSON = entry.Get("0")
+			if entry.IsArray() && !msgJSON.Exists() {
 				return true
 			}
-			msgJSON = entry.Get("0")
 		} else if entry.Get("role").Str == "user" && entry.Get("name").Str == "memory" {
 			// The scroll manager inserts a history index as a user message.
 			return true
 		}
-		if !msgJSON.IsObject() {
+		if !msgJSON.IsObject() || (!v2 && !entry.IsArray()) {
 			malformed++
 			return true
 		}

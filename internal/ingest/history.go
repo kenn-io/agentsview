@@ -334,48 +334,36 @@ func reconcileGrokAgentHostTranscript(
 			byText[key] = append(byText[key], i)
 		}
 	}
-	var merged []db.Message
-	if compacted {
-		merged = make([]db.Message, 0, len(fresh))
-	}
-	next := 0
-	for i := range stored {
+	merged, err := mergeOrderedHistory(ctx, prefix, fresh[:cut], compacted, func(i, next int) (int, bool) {
 		old := prefix[i]
-		at, found := byID[old.SourceUUID]
-		if old.SourceUUID == "" {
-			if options.ArchiveContent.UsageOnly() && cut > 0 {
-				continue // 1.x usage rows have neither text nor identity.
-			}
-			key := textKey{old.Role, stored[i].Content}
-			positions := byText[key]
-			for len(positions) > 0 && positions[0] < next {
-				positions = positions[1:]
-			}
-			byText[key] = positions
-			found = false
-			if len(positions) > 0 {
-				at, found = positions[0], true
+		if old.SourceUUID != "" {
+			at, found := byID[old.SourceUUID]
+			return at, found && at >= next
+		}
+		if options.ArchiveContent.UsageOnly() && cut > 0 {
+			return -1, true // 1.x usage rows have neither text nor identity.
+		}
+		key := textKey{old.Role, stored[i].Content}
+		positions := byText[key]
+		for len(positions) > 0 && positions[0] < next {
+			positions = positions[1:]
+		}
+		byText[key] = positions
+		if len(positions) == 0 {
+			return 0, false
+		}
+		at := positions[0]
+		if !old.IsSystem {
+			db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+			if old.Content != stored[i].Content {
+				fresh[at].PriorContent = old.Content
 			}
 		}
-		if found && at >= next {
-			if old.SourceUUID == "" && !old.IsSystem {
-				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
-				if old.Content != stored[i].Content {
-					fresh[at].PriorContent = old.Content
-				}
-			}
-			if compacted {
-				merged = append(merged, fresh[next:at+1]...)
-			}
-			next = at + 1
-		} else if compacted {
-			merged = append(merged, old)
-		}
+		return at, true
+	})
+	if err != nil || !compacted {
+		return result, err
 	}
-	if !compacted {
-		return result, ctx.Err()
-	}
-	merged = append(merged, fresh[next:cut]...)
 
 	// A shortened snapshot can replay an old prompt after the summary.
 	// Identical replies are separate occurrences, including across a join.
@@ -774,6 +762,78 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
 }
 
+// Keep archive-only rows between matches. A match before next has
+// already been emitted. A pin-only pass updates fresh without copying it.
+func mergeOrderedHistory(ctx context.Context, archived, fresh []db.Message, emit bool, match func(int, int) (int, bool)) ([]db.Message, error) {
+	var merged []db.Message
+	if emit {
+		merged = make([]db.Message, 0, max(len(archived), len(fresh)))
+	}
+	next := 0
+	for i := range archived {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		at, found := match(i, next)
+		if !found {
+			if emit {
+				merged = append(merged, archived[i])
+			}
+		} else if at >= next {
+			if emit {
+				merged = append(merged, fresh[next:at+1]...)
+			}
+			next = at + 1
+		}
+	}
+	if emit {
+		merged = append(merged, fresh[next:]...)
+	}
+	return merged, ctx.Err()
+}
+
+// QwenPaw joins blocks with newlines. A compacted window can start
+// partway through the archived message and include new blocks.
+func joinQwenPawBlocks(old, fresh string) string {
+	if strings.HasPrefix(fresh, old) {
+		return fresh
+	}
+	if fresh == "" || strings.HasPrefix(old, fresh) {
+		return old
+	}
+	for tail := old; tail != ""; {
+		if strings.HasPrefix(fresh, tail) {
+			return old + fresh[len(tail):]
+		}
+		_, tail, _ = strings.Cut(tail, "\n")
+	}
+	return old + "\n" + fresh
+}
+
+func restoreQwenPawBlocks(old db.Message, fresh *db.Message) {
+	fresh.Content = joinQwenPawBlocks(old.Content, fresh.Content)
+	fresh.ContentLength = len(fresh.Content)
+	fresh.ThinkingText = joinQwenPawBlocks(old.ThinkingText, fresh.ThinkingText)
+	fresh.HasThinking = fresh.ThinkingText != ""
+	calls := slices.Clone(old.ToolCalls)
+	seen := make(map[string]int, len(calls))
+	for i, call := range calls {
+		seen[call.ToolUseID] = i
+	}
+	for _, call := range fresh.ToolCalls {
+		if i, ok := seen[call.ToolUseID]; ok {
+			if calls[i].ResultContent == "" {
+				calls[i] = call
+			}
+		} else {
+			seen[call.ToolUseID] = len(calls)
+			calls = append(calls, call)
+		}
+	}
+	fresh.ToolCalls = calls
+	fresh.HasToolUse = len(calls) > 0
+}
+
 // QwenPaw 2 saves a sliding window. Keep gaps in the archive, replacing
 // each overlapping message with its latest version.
 func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
@@ -788,51 +848,29 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 			byTime[key] = append(byTime[key], i)
 		}
 	}
-	merged := make([]db.Message, 0, len(prior.Messages))
-	next := 0
-	for _, old := range prior.Messages {
-		if err := ctx.Err(); err != nil {
-			return HistoryResult{}, err
-		}
+	merged, err := mergeOrderedHistory(ctx, prior.Messages, fresh, true, func(index, next int) (int, bool) {
+		old := prior.Messages[index]
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
 			found = false
 			for _, i := range byTime[legacyKey{old.Role, old.Timestamp}] {
-				if i >= next && slices.EqualFunc(old.ToolCalls, fresh[i].ToolCalls, func(a, b db.ToolCall) bool {
+				if i >= next && old.Content == fresh[i].Content && slices.EqualFunc(old.ToolCalls, fresh[i].ToolCalls, func(a, b db.ToolCall) bool {
 					return a.ToolUseID == b.ToolUseID
 				}) {
 					at, found = i, true
 					db.SetLegacyPinOrdinal(&fresh[i], old.Ordinal)
-					if old.Content != fresh[i].Content {
-						fresh[i].PriorContent = old.Content
-					}
 					break
 				}
 			}
 		}
-		if !found {
-			merged = append(merged, old)
-			continue
+		if found && at >= next {
+			restoreQwenPawBlocks(old, &fresh[at])
 		}
-		if at < next {
-			continue
-		}
-		for i := range fresh[at].ToolCalls {
-			call := &fresh[at].ToolCalls[i]
-			if strings.HasPrefix(call.ResultContent, "[scroll folded]") || strings.HasPrefix(call.ResultContent, "[scroll recall folded]") {
-				for _, saved := range old.ToolCalls {
-					if saved.ToolUseID == call.ToolUseID && saved.ResultContent != "" {
-						call.ResultContent = saved.ResultContent
-						call.ResultContentLength = saved.ResultContentLength
-						break
-					}
-				}
-			}
-		}
-		merged = append(merged, fresh[next:at+1]...)
-		next = at + 1
+		return at, found
+	})
+	if err != nil {
+		return HistoryResult{}, err
 	}
-	merged = append(merged, fresh[next:]...)
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i

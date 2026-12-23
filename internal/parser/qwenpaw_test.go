@@ -384,7 +384,7 @@ func TestParseQwenPawSession_SkipsNonMessageEntries(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	content := `{"agent":{"memory":{"content":[` +
 		`[{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"hi"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.000"},[]],` +
-		`"orphan_string",` +
+		`[],"orphan_string",` +
 		`[{"id":"a1","name":"Friday","role":"assistant","content":[{"type":"text","text":"hello"}],"metadata":{},"timestamp":"2026-04-19 22:37:35.000"},[]]` +
 		`]}}}`
 	path := filepath.Join(dir, "mixed.json")

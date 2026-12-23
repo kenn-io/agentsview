@@ -13057,8 +13057,8 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func TestQwenPawConvertedHistory(t *testing.T) {
-	t.Parallel()
+func qwenPawHistoryFixture(t *testing.T) (*db.DB, string, func(string) []db.Message) {
+	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -13076,6 +13076,43 @@ func TestQwenPawConvertedHistory(t *testing.T) {
 		require.NoError(t, err)
 		return msgs
 	}
+	t.Cleanup(e.Close)
+	return database, id, save
+}
+
+func TestQwenPawPrunedHistory(t *testing.T) {
+	t.Parallel()
+	_, _, save := qwenPawHistoryFixture(t)
+	save(`{"agent":{"memory":{"content":[
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"first"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"text","text":"second"}]},[]]
+	]}}}`)
+	const full = `{"agent":{"state":{"context":[
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"second"}]},
+		{"id":"split","role":"assistant","content":[{"type":"text","text":"first part"},{"type":"tool_call","id":"a","name":"read_file"},{"type":"text","text":"last part"}]},
+		{"id":"read","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]},
+		{"id":"result","role":"user","content":[{"type":"tool_result","id":"b","output":"full output"}]}
+	]}}}`
+	msgs := save(full)
+	require.GreaterOrEqual(t, len(msgs), 4)
+	assert.Equal(t, "first", msgs[0].Content)
+	assert.Equal(t, "reply", msgs[1].SourceUUID)
+	pruned := strings.Replace(full, `{"type":"text","text":"first part"},{"type":"tool_call","id":"a","name":"read_file"},`, "", 1)
+	msgs = save(strings.Replace(pruned, "full output", "full…", 1))
+	require.GreaterOrEqual(t, len(msgs), 4)
+	assert.Equal(t, "split", msgs[2].SourceUUID)
+	assert.Equal(t, "first part\nlast part", msgs[2].Content)
+	assert.Len(t, msgs[2].ToolCalls, 1)
+	assert.Equal(t, "read", msgs[3].SourceUUID)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[3].ToolCalls[0].ResultContentLength)
+}
+
+func TestQwenPawConvertedHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, id, save := qwenPawHistoryFixture(t)
 	msgs := save(`{"agent":{"memory":{"content":[
 		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
 		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],

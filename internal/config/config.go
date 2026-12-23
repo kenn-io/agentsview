@@ -1899,10 +1899,10 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range defaultDirsForHome(def, home) {
+	for _, rel := range def.DefaultDirs {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
-	return dirs
+	return slices.Compact(dirs)
 }
 
 // Load builds a Config by layering: defaults < config file < env < flags.

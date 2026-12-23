@@ -7197,9 +7197,9 @@ schemas keep their existing ordering behavior.
 - **AgentsView:** `internal/parser/qwenpaw.go` and
   `internal/parser/qwenpaw_provider.go` read only the saved conversation window.
   Sync keeps archived messages when QwenPaw 2 compacts or clears that window.
-  It matches messages by ID and older rows by role, timestamp, and tool
-  call IDs. It keeps the saved output when a result starts with
-  `[scroll folded]` or `[scroll recall folded]`. It doesn't read `history.db`.
+  It matches messages by ID and older rows by role, timestamp, text, and tool
+  call IDs. It keeps archived blocks when a message splits and retains each
+  tool call's first non-empty output. It doesn't read `history.db`.
   AgentScope hints
   contain a string or text and data blocks. The
   [memory manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/memoryspace.py#L47)

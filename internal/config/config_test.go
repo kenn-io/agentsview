@@ -3564,6 +3564,9 @@ func TestResolveDirs_QwenPawDefaults(t *testing.T) {
 	t.Setenv("QWENPAW_DIR", "")
 	def, ok := parser.AgentByType(parser.AgentQwenPaw)
 	require.True(t, ok)
+	single := def
+	single.DefaultDirs = def.DefaultDirs[:1]
+	assert.Equal(t, []string{filepath.Join(home, "workspaces")}, AgentHomeDirs(single, home))
 	for _, folder := range []string{".qwenpaw", ".copaw"} {
 		require.NoError(t, os.Mkdir(filepath.Join(home, folder), 0o755))
 		cfg, err := Default()
