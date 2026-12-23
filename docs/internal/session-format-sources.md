@@ -3054,6 +3054,14 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
+The [task tool](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/tool/task.ts#L159-L187)
+sets the child's `parentID` and reports `metadata.sessionId`. A
+[fork](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/session.ts#L693-L705)
+copies messages without setting a parent. Use the session parent for cost
+attribution and the tool metadata for navigation. The
+[v2 subagent tool](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/tool/plugin/subagent.ts#L176-L222)
+reports `metadata.sessionID`.
+
 **Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
 mark text the program wrote with
 [`synthetic: true`](https://github.com/anomalyco/opencode/blob/cb7d8b2f5e44876ef98b661dc10590c915af3a9f/packages/schema/src/v1/session.ts#L106)

@@ -2321,6 +2321,30 @@ func TestParseOpenCodeDB_ParentSession(t *testing.T) {
 	assertEq(t, "ParentSessionID", child.Session.ParentSessionID, "opencode:ses_parent")
 }
 
+func TestOpenCodeTaskSessions(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join("testdata", "data-version-corpus", "opencode", "opencode-task.db")
+	for _, agent := range []AgentType{AgentOpenCode, AgentKilo, AgentMiMoCode, AgentIcodemate} {
+		t.Run(string(agent), func(t *testing.T) {
+			spec := openCodeProviderSpecForAgent(agent)
+			parent, msgs, err := spec.parseSQLite(t.Context(), path, "ses_parent", "host")
+			require.NoError(t, err)
+			require.NotNil(t, parent)
+			assert.Equal(t, string(agent)+":ses_parent", parent.ID)
+			assert.Equal(t, RelNone, parent.RelationshipType)
+			child, _, err := spec.parseSQLite(t.Context(), path, "ses_child", "host")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, string(agent)+":ses_child", child.ID)
+			assert.Equal(t, parent.ID, child.ParentSessionID)
+			assert.Equal(t, RelSubagent, child.RelationshipType)
+			require.Len(t, msgs, 4)
+			require.Len(t, msgs[1].ToolCalls, 1)
+			assert.Equal(t, child.ID, msgs[1].ToolCalls[0].SubagentSessionID)
+		})
+	}
+}
+
 func TestListOpenCodeSessionMeta(t *testing.T) {
 	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)

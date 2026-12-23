@@ -280,6 +280,7 @@ func TestOpenCodeV2PatchFiles(t *testing.T) {
 
 func TestOpenCodeV2ToolStates(t *testing.T) {
 	for _, tc := range []struct{ name, tool, state, status, text string }{
+		{"subagent", "subagent", `{"status":"completed","metadata":{"sessionID":"ses_child"},"content":[]}`, "completed", ""},
 		{"structured", "custom", `{"status":"completed","input":{},"structured":{"content":[1,2],"exit":"other"},"content":[{"type":"text","text":"Done"}]}`, "completed", "Done"},
 		{"pending", "bash", `{"status":"pending","input":"{\"command\":"}`, "", ""},
 		{"streaming", "shell", `{"status":"streaming","input":"{\"command\":"}`, "", ""},
@@ -301,6 +302,9 @@ func TestOpenCodeV2ToolStates(t *testing.T) {
 			require.Len(t, msgs, 1)
 			require.Len(t, msgs[0].ToolCalls, 1)
 			call := msgs[0].ToolCalls[0]
+			if tc.tool == "subagent" {
+				assert.Equal(t, "opencode:ses_child", call.SubagentSessionID)
+			}
 			if tc.status == "" {
 				assert.Empty(t, call.ResultEvents)
 			} else {

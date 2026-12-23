@@ -214,6 +214,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
 
   .subagent-toggle {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 6px;
