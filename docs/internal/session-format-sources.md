@@ -6383,6 +6383,14 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
+  and `implicit/*.pb` with their parser companions, without a decryption key.
+  Each capture carries `history.jsonl`, `cache/last_conversations.json`,
+  `conversation_summaries.db`, and `conversation_summaries.db-wal` whole. A
+  damaged conversation database is logged and skipped. The hosted parser child
+  runs without `ANTIGRAVITY_KEY`, so it never adds the decrypted `.pb`
+  preview; an `implicit/*.pb` source with no other content yields no session.
+
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.
 
