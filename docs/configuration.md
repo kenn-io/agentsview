@@ -2210,6 +2210,9 @@ objects, downloads each changed object to a temporary file, parses it with the
 existing per-agent parser, stores the original `s3://` URI as `file_path`, and
 deletes the temporary file without keeping a persistent local mirror.
 
+A request to the store that receives no data for one minute fails, and the next
+sync tries again. A large object can take longer while data keeps arriving.
+
 Codex forks and subagents also need their parent's rollouts to filter replayed
 turns. Each sync downloads a parent once and shares it across every child it
 processes; if a parent object changes mid-sync, later children get the new

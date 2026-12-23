@@ -1,3 +1,5 @@
+//go:build unix
+
 package sshremote
 
 import (
@@ -62,18 +64,25 @@ func TestIdleWatchCountsOnlySilentWaits(t *testing.T) {
 	}
 }
 
+// newSilentSSH runs body as ssh itself, so stopping it leaves nothing behind.
+func newSilentSSH(t *testing.T, body string) string {
+	t.Helper()
+	return writeExecutable(t, t.TempDir(), "ssh", "#!/bin/sh\n"+body+"\n")
+}
+
 func TestRunnerStopsSilentRemoteCommand(t *testing.T) {
-	for _, tt := range []struct{ name, script string }{
-		{"no output", "sleep 600"},
-		{"silent after some output", "echo started; sleep 600"},
-		// The remote closes its output, so the wait is for the exit status.
-		{"never exits", "exec >&-; sleep 600"},
+	t.Parallel()
+	for _, tt := range []struct{ name, body string }{
+		{"no output", "exec sleep 600"},
+		{"silent after some output", "echo started; exec sleep 600"},
+		// ssh closes its output but does not exit.
+		{"never exits", "exec sleep 600 >&-"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ssh := newFakeSSH(t)
-			runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idle: time.Second}
+			t.Parallel()
+			runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, tt.body), idle: time.Second}
 
-			_, err := runner.Output(t.Context(), tt.script, nil)
+			_, err := runner.Output(t.Context(), "true", nil)
 
 			require.EqualError(t, err, "the remote command sent no output for 1s")
 			assert.Equal(t, "SSH remote sync failed: the remote command sent no output for 1s", remotesync.FailureSummary(err))
@@ -83,9 +92,9 @@ func TestRunnerStopsSilentRemoteCommand(t *testing.T) {
 }
 
 func TestRunnerStreamReportsSilenceToReader(t *testing.T) {
-	ssh := newFakeSSH(t)
-	runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idle: time.Second}
-	stream, err := runner.Stream(t.Context(), "echo started; sleep 600", nil)
+	t.Parallel()
+	runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, "echo started; exec sleep 600"), idle: time.Second}
+	stream, err := runner.Stream(t.Context(), "true", nil)
 	require.NoError(t, err)
 
 	out, readErr := io.ReadAll(stream)
