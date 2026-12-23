@@ -94,6 +94,9 @@ func (s *Store) SearchContent(
 	}
 	switch f.Mode {
 	case "", "substring":
+		if f.Operation != "" {
+			return s.searchContentRegexPG(ctx, f)
+		}
 		return s.searchContentSubstringPG(ctx, f)
 	case "fts":
 		f.Sources = []string{"messages"}
@@ -129,10 +132,19 @@ func pgFilteredImageText(f db.ContentSearchFilter, pb *paramBuilder, branches []
 
 // pgToolCallFilter narrows a branch over tool_calls aliased tc.
 func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
-	if f.Tool == "" {
-		return ""
+	sql := ""
+	if f.Tool != "" {
+		sql += " AND tc.tool_name = " + pb.add(f.Tool)
 	}
-	return " AND tc.tool_name = " + pb.add(f.Tool)
+	// ApplyToolFilters validates the operation before search builds this filter.
+	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
+		params := make([]string, len(categories))
+		for i, c := range categories {
+			params[i] = pb.add(c)
+		}
+		sql += " AND tc.category IN (" + strings.Join(params, ", ") + ")"
+	}
+	return sql
 }
 
 // pgToolEventFilter narrows a branch over tool_result_events aliased tre. An
@@ -509,12 +521,12 @@ func (s *Store) scanPGContentMatches(
 func (s *Store) searchContentRegexPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	re, err := regexp.Compile(f.Pattern)
+	re, err := regexp.Compile(db.OperationPattern(f))
 	if err != nil {
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
+	lit := s.pgEncodableRegexText(db.OperationLiterals(f, db.RegexRequiredText(re)))
 	return s.searchContentMatchPG(ctx, f, lit, db.RegexMatcher(re))
 }
 
@@ -549,7 +561,7 @@ func (s *Store) searchContentMatchPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
-		text, start, end, ok := match(src, body)
+		text, start, end, ok := match.Match(f, &m, src, body)
 		if !ok {
 			continue
 		}
@@ -746,12 +758,16 @@ func pgToolInputCandidateBranch(
 	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
-	if selective && !pgToolInputScoped(f) {
+	if selective && f.Operation == "" && !pgToolInputScoped(f) {
 		from = "(SELECT * FROM tool_calls tc WHERE " + prefilter + " OFFSET 0) tc"
 		where = db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	}
 
-	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\ttc.input_json AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
+	body := "tc.input_json"
+	if f.Operation != "" {
+		body = "json_build_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))::text"
+	}
+	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\t" + body + " AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
 }
 
 // pgToolResultContentCandidateBranch: candidate result_content rows (no events).

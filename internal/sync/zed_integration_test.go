@@ -90,7 +90,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 	aiderDir := filepath.Join(root, "aider", "repo")
 	require.NoError(t, os.MkdirAll(aiderDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(aiderDir, parser.AiderHistoryFileName()),
-		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt\nanswer\n"), 0o644))
+		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"), 0o644))
 
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

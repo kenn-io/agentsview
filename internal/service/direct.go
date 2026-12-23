@@ -1416,6 +1416,7 @@ func (b *directBackend) SearchContent(
 		ExcludeSystem:      req.ExcludeSystem,
 		FailedOnly:         req.FailedOnly,
 		Tool:               req.Tool,
+		Operation:          req.Operation,
 		Project:            req.Project,
 		ExcludeProject:     req.ExcludeProject,
 		Machine:            req.Machine,
@@ -1443,8 +1444,8 @@ func (b *directBackend) SearchContent(
 	}
 	var page db.ContentSearchPage
 	candidateTruncated := false
-	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "") {
-		return nil, &db.SearchInputError{Msg: "search: failed and tool filters need substring, regex, or literal mode"}
+	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "" || req.Operation != "") {
+		return nil, &db.SearchInputError{Msg: "search: failed, tool, and operation filters need substring, regex, or literal mode"}
 	}
 	if len(req.Concepts) > 0 {
 		page, candidateTruncated, err = b.searchContentConcepts(ctx, filter, req.Concepts)

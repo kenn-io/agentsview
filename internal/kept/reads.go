@@ -17,6 +17,10 @@ type Reads[T any] struct {
 	once    sync.Once
 	memo    Memo[T]
 	flights Flights[T]
+	mu      sync.Mutex
+	active  int
+	drained chan struct{}
+	stopped bool
 }
 
 func (r *Reads[T]) init() {
@@ -72,6 +76,22 @@ func (r *Reads[T]) DoChecked(ctx context.Context, slot, version string, load fun
 }
 
 func (r *Reads[T]) do(ctx context.Context, slot, version string, keep func(T), load func(context.Context) (T, bool, error)) (T, error) {
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		var zero T
+		return zero, ErrStopped
+	}
+	r.active++
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.active--
+		if r.stopped && r.active == 0 {
+			close(r.drained)
+		}
+		r.mu.Unlock()
+	}()
 	if err := ctx.Err(); err != nil {
 		var zero T
 		return zero, err
@@ -138,6 +158,27 @@ func JSONBytes(value any) int64 {
 // CancelHeld cancels loads that are running past their requests' deadlines.
 func (r *Reads[T]) CancelHeld() {
 	r.flights.CancelHeld()
+}
+
+// Stop cancels and waits for retained reads when their owner closes.
+func (r *Reads[T]) Stop(ctx context.Context) error {
+	r.mu.Lock()
+	if !r.stopped {
+		r.stopped = true
+		r.drained = make(chan struct{})
+		if r.active == 0 {
+			close(r.drained)
+		}
+	}
+	drained := r.drained
+	r.mu.Unlock()
+	err := r.flights.Stop(ctx)
+	select {
+	case <-drained:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return err
 }
 
 // Clear drops all finished values.

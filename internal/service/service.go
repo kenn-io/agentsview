@@ -209,6 +209,7 @@ type ContentSearchRequest struct {
 	// FailedOnly and Tool narrow tool sources; see db.ContentSearchFilter.
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
+	Operation  string `json:"operation,omitempty"`
 
 	Project, ExcludeProject, Machine, Agent string
 	// ProjectKey selects one project by its opaque key instead of Project.
@@ -483,6 +484,9 @@ const RawSessionLookupAPIVersion = 29
 // ToolSearchFilterAPIVersion is the first daemon API that applies the
 // failed_only and tool content-search filters; older daemons ignore them.
 const ToolSearchFilterAPIVersion = 55
+
+// OperationSearchFilterAPIVersion adds file operation search.
+const OperationSearchFilterAPIVersion = 84
 
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.

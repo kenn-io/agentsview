@@ -47,6 +47,7 @@ type searchInput struct {
 }
 
 type contentSearchInput struct {
+	Operation          string             `query:"operation" enum:"read,write" doc:"Search recorded file operations in tool input"`
 	Pattern            string             `query:"pattern" doc:"Pattern to search for; mutually exclusive with concepts"`
 	Concepts           []string           `query:"concepts,explode" doc:"Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern"`
 	Mode               contentSearchMode  `query:"mode" enum:"substring,regex,literal,fts,terms,semantic,hybrid" doc:"Search mode"`
@@ -190,6 +191,7 @@ func (s *Server) humaSearchContent(
 		ExcludeSystem:      in.ExcludeSystem,
 		FailedOnly:         in.FailedOnly,
 		Tool:               in.Tool,
+		Operation:          in.Operation,
 		Reveal:             in.Reveal,
 		Project:            in.Project,
 		ProjectKey:         in.ProjectKey,

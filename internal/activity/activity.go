@@ -671,7 +671,7 @@ func (row UsageRow) UsageIdentity() UsageIdentity {
 func usageDedupTokenWithoutSourceGate(row UsageIdentity) (UsageDedupToken, bool) {
 	if row.ClaudeMessageID != "" {
 		return UsageDedupToken{
-			Kind: "claude", Value: row.ClaudeMessageID + ":" + row.ClaudeRequestID,
+			Kind: "claude", Value: fmt.Sprintf("%d:%s%s", len(row.ClaudeMessageID), row.ClaudeMessageID, row.ClaudeRequestID),
 		}, true
 	}
 	if row.Agent != "" && row.SourceUUID != "" {

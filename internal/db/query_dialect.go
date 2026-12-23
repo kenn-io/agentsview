@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type placeholderStyle int
@@ -41,6 +43,8 @@ type QueryDialect struct {
 	falseLiteral       string
 	dateStartExpr      func(func(string) string) string
 	dateEndExpr        func(func(string) string) string
+	rawActivityExpr    func(func(string) string) string
+	instantExpr        func(string) string
 	dateParam          func(string) string
 	activityParam      func(string) string
 	cursorActivityExpr string
@@ -188,6 +192,35 @@ func outerSessionID(q func(string) string) string {
 	return id
 }
 
+func sqliteInstant(expr string) string {
+	// Trim the UTC suffix and trailing zeros so equivalent instants tie.
+	return "rtrim(" + expr + ", 'Z0.')"
+}
+
+func sqliteLastActivity(q func(string) string) string {
+	return "COALESCE(NULLIF(" + q("ended_at") +
+		", ''), (SELECT m.timestamp FROM messages m" +
+		" WHERE m.session_id = " + outerSessionID(q) +
+		" AND m.timestamp != '' ORDER BY " + sqliteInstant("m.timestamp") +
+		" DESC, m.timestamp DESC LIMIT 1), NULLIF(" + q("started_at") +
+		", ''), " + q("created_at") + ")"
+}
+
+func (d QueryDialect) lastActivity() string {
+	q := func(col string) string { return col }
+	if d.rawActivityExpr != nil {
+		return d.rawActivityExpr(q)
+	}
+	return d.dateEndExpr(q)
+}
+
+func (d QueryDialect) instant(expr string) string {
+	if d.instantExpr != nil {
+		return d.instantExpr(expr)
+	}
+	return expr
+}
+
 // SQLiteQueryDialect returns the SQLite SQL fragments used by the local store.
 func SQLiteQueryDialect() QueryDialect {
 	return QueryDialect{
@@ -200,19 +233,27 @@ func SQLiteQueryDialect() QueryDialect {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
 		},
+		rawActivityExpr: sqliteLastActivity,
+		instantExpr:     sqliteInstant,
 		dateEndExpr: func(q func(string) string) string {
-			return "julianday(COALESCE(NULLIF(" + q("ended_at") +
-				", ''), (SELECT m.timestamp FROM messages m" +
-				" WHERE m.session_id = " + outerSessionID(q) +
-				" AND m.timestamp != '' ORDER BY julianday(m.timestamp)" +
-				" DESC, m.timestamp DESC LIMIT 1), NULLIF(" + q("started_at") +
-				", ''), " + q("created_at") + "))"
+			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
-		dateParam:              func(ph string) string { return "julianday(" + ph + ")" },
-		activityParam:          func(ph string) string { return ph },
-		cursorActivityExpr:     activityCoalesceSQLite,
-		cursorParam:            func(ph string) string { return ph },
-		castCursor:             func(ph string, _ valueKind) string { return ph },
+		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
+			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				ts = t.UTC().Format(time.RFC3339Nano)
+			}
+			return sqliteInstant(sqliteLastActivity(q)) + " >= " + sqliteInstant(b.Add(ts))
+		},
+		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
+		activityParam:      func(ph string) string { return ph },
+		cursorActivityExpr: activityCoalesceSQLite,
+		cursorParam:        func(ph string) string { return ph },
+		castCursor: func(ph string, kind valueKind) string {
+			if kind == kindTimestamp {
+				return sqliteInstant(ph)
+			}
+			return ph
+		},
 		emptyStringIsNull:      true,
 		terminationExpr:        activityExprSQLite,
 		terminationKind:        timestampUnixSeconds,
@@ -432,7 +473,7 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 	if err != nil {
 		loc = time.UTC
 	}
-	day, err := time.Parse(time.DateOnly, date)
+	start, end, err := timeutil.DateBounds(date, loc)
 	if err != nil {
 		// Dates are likewise validated at public boundaries. Returning the
 		// original value preserves the historical behavior for invalid
@@ -440,15 +481,9 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 		return date
 	}
 	if nextDay {
-		day = day.AddDate(0, 0, 1)
+		return end.UTC().Format(time.RFC3339)
 	}
-	date = day.Format(time.DateOnly)
-	boundary := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
-	if boundary.Format(time.DateOnly) < date {
-		// Midnight fell in a clock gap; the next zone transition starts the day.
-		_, boundary = boundary.ZoneBounds()
-	}
-	return boundary.UTC().Format(time.RFC3339)
+	return start.UTC().Format(time.RFC3339)
 }
 
 // QueryBuilder allocates dialect placeholders and collects bind parameters.
@@ -991,13 +1026,14 @@ func sessionFilterPredicates(
 			inPredicate(q("agent"), splitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
-		preds = append(preds, "("+b.dateEndGTEPredicate(q, sessionDateBoundary(
-			f.Date, f.Timezone, false,
-		))+" AND "+
-			b.dialect.dateStartExpr(q)+" < "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				f.Date, f.Timezone, true,
-			)))+")")
+		start, end := sessionDateBoundary(f.Date, f.Timezone, false), sessionDateBoundary(f.Date, f.Timezone, true)
+		if start == end {
+			// A session spanning a skipped date still cannot overlap that empty interval.
+			preds = append(preds, b.dialect.FalseLiteral())
+		} else {
+			preds = append(preds, "("+b.dateEndGTEPredicate(q, start)+" AND "+
+				b.dialect.dateStartExpr(q)+" < "+b.dialect.dateParam(b.Add(end))+")")
+		}
 	}
 	preds = append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, q)...)
 	if f.ActiveSince != "" {
@@ -1444,11 +1480,15 @@ func BranchPairPredicate(
 // can exceed (deselect-all in the usage branch dropdown excludes every
 // known (project, branch) pair).
 func orTree(parts []string) string {
+	return predicateTree(parts, " OR ")
+}
+
+func predicateTree(parts []string, op string) string {
 	if len(parts) == 1 {
 		return parts[0]
 	}
 	mid := len(parts) / 2
-	return "(" + orTree(parts[:mid]) + " OR " + orTree(parts[mid:]) + ")"
+	return "(" + predicateTree(parts[:mid], op) + op + predicateTree(parts[mid:], op) + ")"
 }
 
 func nonEmpty(values []string) []string {
@@ -1534,17 +1574,22 @@ func (b *QueryBuilder) terminationParam(t time.Time) string {
 // SessionDateRangePredicates matches sessions whose activity overlaps the inclusive
 // calendar-date range. Empty bounds add no restriction, as in session listing.
 func (b *QueryBuilder) SessionDateRangePredicates(dateFrom, dateTo, timezone string, q func(string) string) []string {
-	var preds []string
+	var start, end string
 	if dateFrom != "" {
-		preds = append(preds, b.dateEndGTEPredicate(q, sessionDateBoundary(
-			dateFrom, timezone, false,
-		)))
+		start = sessionDateBoundary(dateFrom, timezone, false)
 	}
 	if dateTo != "" {
-		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				dateTo, timezone, true,
-			))))
+		end = sessionDateBoundary(dateTo, timezone, true)
+	}
+	if start != "" && start == end {
+		return []string{b.dialect.FalseLiteral()}
+	}
+	var preds []string
+	if start != "" {
+		preds = append(preds, b.dateEndGTEPredicate(q, start))
+	}
+	if end != "" {
+		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+b.dialect.dateParam(b.Add(end)))
 	}
 	return preds
 }
