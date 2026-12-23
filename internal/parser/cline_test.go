@@ -1715,7 +1715,7 @@ func TestClineImagePrompt(t *testing.T) {
 	assert.Equal(t, "[image]", msgs[0].Content)
 	assert.Equal(t, "Review\n[Attachment: notes.txt]", msgs[1].Content)
 	assert.Equal(t, 2, s.UserMessageCount)
-	assert.Equal(t, "Review [Attachment: notes.txt]", s.FirstMessage)
+	assert.Equal(t, "[image]", s.FirstMessage)
 	raw := []clineRawMessage{{Role: "user", Content: []clineRawBlock{{Type: "tool_result", ToolUseID: "call", Content: jsontext.Value(`"result"`)}, {Type: "image"}}}}
 	results, _, _ := parseClineRawMessages(t.Context(), raw, "", "")
 	require.Len(t, results, 1)

@@ -132,7 +132,10 @@ func parseQwenSession(
 			// A new user text turn closes any pending tool-call-only run.
 			flushPending()
 			if firstMessage == "" {
-				firstMessage = promptPreview(content)
+				firstMessage = truncate(
+					strings.ReplaceAll(content, "\n", " "),
+					300,
+				)
 			}
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,

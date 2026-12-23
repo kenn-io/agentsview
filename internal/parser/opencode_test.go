@@ -2850,9 +2850,9 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	require.Len(t, sessions, 1)
 	s := sessions[0]
 	require.Len(t, s.Messages, 2)
-	assert.Equal(t, "[image]", s.Messages[0].Content)
+	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
 	assert.Equal(t, 1, s.Session.UserMessageCount)
-	assert.NotContains(t, s.Session.FirstMessage, "[image]")
+	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)
 	msg := buildOpenCodeMessage(t.Context(), 0, "file", RoleUser, 0, []openCodePartRow{
 		{data: `{"type":"file","mime":"application/pdf","filename":"report.pdf"}`},
 		{data: `{"type":"file","mime":"text/plain"}`},

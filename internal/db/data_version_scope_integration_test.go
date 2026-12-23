@@ -4224,11 +4224,6 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(247, 248)
-	assert.ElementsMatch(t, []parser.AgentType{
-		parser.AgentVibe, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
-		parser.AgentGemini, parser.AgentQwen, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline,
-		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
-	}, scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()

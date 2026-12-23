@@ -724,5 +724,5 @@ func TestGeminiImagePrompt(t *testing.T) {
 	require.NotEmpty(t, msgs)
 	assert.Equal(t, "[image]", msgs[0].Content)
 	assert.Equal(t, 1, s.UserMessageCount)
-	assert.NotContains(t, s.FirstMessage, "[image]")
+	assert.Equal(t, "[image]", s.FirstMessage)
 }

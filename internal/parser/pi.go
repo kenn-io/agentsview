@@ -170,7 +170,10 @@ func parsePiLikeSessionContext(
 				for _, row := range rows {
 					if !row.IsSystem && row.SourceSubtype != SourceSubtypeToolResult {
 						if firstMessage == "" && row.Content != "" {
-							firstMessage = promptPreview(row.Content)
+							firstMessage = truncate(
+								strings.ReplaceAll(row.Content, "\n", " "),
+								300,
+							)
 						}
 						userCount++
 					}

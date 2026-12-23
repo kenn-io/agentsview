@@ -265,7 +265,7 @@ func parseClineSessionWithTeammates(
 		if msg.Role == RoleUser && !msg.IsSystem && strings.TrimSpace(msg.Content) != "" {
 			userMsgCount++
 			if firstMsg == "" {
-				firstMsg = promptPreview(msg.Content)
+				firstMsg = truncate(strings.ReplaceAll(msg.Content, "\n", " "), 300)
 			}
 		}
 	}
@@ -856,7 +856,7 @@ func parseClineTeammates(
 			if msg.Role == RoleUser && !msg.IsSystem && strings.TrimSpace(msg.Content) != "" {
 				userCount++
 				if firstMsg == "" {
-					firstMsg = promptPreview(msg.Content)
+					firstMsg = truncate(strings.ReplaceAll(msg.Content, "\n", " "), 300)
 				}
 			}
 		}

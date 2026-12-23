@@ -122,7 +122,10 @@ func parseGeminiJSONObject(
 			return
 		}
 		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = promptPreview(parsed.Content)
+			firstMessage = truncate(
+				strings.ReplaceAll(parsed.Content, "\n", " "),
+				300,
+			)
 		}
 		messages = append(messages, parsed)
 		ordinal++
@@ -229,7 +232,10 @@ func parseGeminiJSONL(
 			continue
 		}
 		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = promptPreview(parsed.Content)
+			firstMessage = truncate(
+				strings.ReplaceAll(parsed.Content, "\n", " "),
+				300,
+			)
 		}
 		messages = append(messages, parsed)
 	}

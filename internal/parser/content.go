@@ -847,17 +847,3 @@ func openHandsToolUseRendering(name, inputJSON string) string {
 }
 
 const imageMarker = "[image]"
-
-func promptPreview(content string) string {
-	if strings.Contains(content, imageMarker) {
-		lines := strings.Split(content, "\n")
-		kept := lines[:0]
-		for _, line := range lines {
-			if line != imageMarker {
-				kept = append(kept, line)
-			}
-		}
-		content = strings.TrimSpace(strings.Join(kept, "\n"))
-	}
-	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
-}
