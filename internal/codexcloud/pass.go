@@ -252,7 +252,8 @@ func (p *pass) threadStep(ctx context.Context, acct AccountState, logins []Login
 	if err := p.dialFirst(ctx, logins); err != nil {
 		return p.finish(ctx, err)
 	}
-	defer p.conn.closeFor(ctx)
+	// A step that reconnects replaces p.conn, so read it when the step ends.
+	defer func() { p.conn.closeFor(ctx) }()
 	return p.finish(ctx, p.threads(ctx))
 }
 
