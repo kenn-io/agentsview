@@ -2676,6 +2676,11 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	delegated, err := repairSessionLinksOnce(ctx, tx, "opencode_subagent_repair_v1", repairOpenCodeSubagentsSQL)
+	if err != nil {
+		return 0, err
+	}
+
 	// local_modified_at is bumped so the sync_marker trigger fires and
 	// push targets (PostgreSQL and ClickHouse) re-select the linked
 	// session: parent_session_id and relationship_type are mirrored
@@ -2694,7 +2699,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing subagent linking: %w", err)
 	}
-	return repaired + len(linked) + launched, nil
+	return repaired + delegated + len(linked) + launched, nil
 }
 
 // selfParentRepairStateKey marks the archive as having cleared the
@@ -2728,29 +2733,45 @@ const clearSelfParentedSessionsSQL = `
 // The caller commits the marker, repair, and ordinary linking together so a
 // failed run retries every change.
 func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, error) {
+	return repairSessionLinksOnce(ctx, tx, selfParentRepairStateKey, clearSelfParentedSessionsSQL)
+}
+
+// Reparse cannot reach archived children whose source has disappeared.
+// Only ICodeMate's SQLite and legacy JSON stores use OpenCode parent IDs;
+// its CLI writes Claude-format JSONL transcripts.
+const repairOpenCodeSubagentsSQL = `
+	UPDATE sessions
+	SET relationship_type = 'subagent',
+	    parser_relationship_type = 'subagent',
+	    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
+	  AND (agent IN ('opencode', 'kilo', 'mimocode')
+	       OR (agent = 'icodemate' AND (file_path LIKE '%.db#%' OR file_path LIKE '%.json')))`
+
+func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key, query string) (int, error) {
 	var repaired int
 	if err := tx.QueryRowContext(
 		ctx,
 		"SELECT EXISTS(SELECT 1 FROM pg_sync_state WHERE key = ?)",
-		selfParentRepairStateKey,
+		key,
 	).Scan(&repaired); err != nil {
-		return 0, fmt.Errorf("checking self-parent repair state: %w", err)
+		return 0, fmt.Errorf("checking %s: %w", key, err)
 	}
 	if repaired != 0 {
 		return 0, nil
 	}
-	res, err := tx.ExecContext(ctx, clearSelfParentedSessionsSQL)
+	res, err := tx.ExecContext(ctx, query)
 	if err != nil {
-		return 0, fmt.Errorf("clearing legacy self-parented sessions: %w", err)
+		return 0, fmt.Errorf("running %s: %w", key, err)
 	}
 	updated, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("counting legacy self-parent repairs: %w", err)
+		return 0, fmt.Errorf("counting changes for %s: %w", key, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pg_sync_state (key, value) VALUES (?, '1')
-		ON CONFLICT(key) DO NOTHING`, selfParentRepairStateKey); err != nil {
-		return 0, fmt.Errorf("recording self-parent repair state: %w", err)
+		ON CONFLICT(key) DO NOTHING`, key); err != nil {
+		return 0, fmt.Errorf("recording %s: %w", key, err)
 	}
 	return int(updated), nil
 }

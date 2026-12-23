@@ -148,6 +148,12 @@ func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 	}
 }
 
+func TestCompactionUpgradeScope(t *testing.T) {
+	providers := ScopedDataVersionProviders(256, 257)
+	assert.Contains(t, providers, parser.AgentKimiWork)
+	assert.Contains(t, providers, parser.AgentIcodemate)
+}
+
 func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")

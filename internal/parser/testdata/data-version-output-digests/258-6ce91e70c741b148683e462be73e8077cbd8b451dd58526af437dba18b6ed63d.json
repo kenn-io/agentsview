@@ -1,7 +1,7 @@
 {
-  "version": 257,
+  "version": 258,
   "bump": true,
-  "digest": "05b8c530ff03e9cc9d464447191c3142abd0c4a42bc146110d22af194e3dd890",
+  "digest": "6ce91e70c741b148683e462be73e8077cbd8b451dd58526af437dba18b6ed63d",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -101,6 +101,7 @@
       "project/sess_123.jsonl": "d8cee2adaa56aba8d6025447f101fc193612a057b1f25bf16381fbca746448aa"
     },
     "copilot": {
+      "session-state/compact.jsonl": "2807892e42a90634b986f5d2f908b1f7256b300675f76c63628523ebf7403ae0",
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
@@ -161,7 +162,7 @@
       "tmp/project/chats/session-2026-06-20T12-00-errors.json": "12c8a084dea48be2bf34e773ffc989ea5980113a6117131bc0a00c48d86627d4"
     },
     "goose": {
-      "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9",
+      "data/sessions/sessions.db#child": "08a9ed6e7928b737a83ac8b268150aede81d5ab43ff8c1f088e0c1b7ecc254e0",
       "data/sessions/sessions.db#editor": "2f06a6ce78cf158bb85b0233f5ea720b7c2866b6e88dd3c890a8e08b826920ef"
     },
     "gptme": {
@@ -194,6 +195,7 @@
       "tasks/session/task_metadata.json": "d3b69fe76080e29dd4185b87d32d74dc7a78fc3678abe3a1a24b95de11d59f02"
     },
     "kimi": {
+      "abc123/compact/wire.jsonl": "2b9fddf342d51edfcda0bf33dc1e261e7d9af33a1f78f3d1b844e1bca636ecf8",
       "abc123/steer/wire.jsonl": "8fb0a98532d2b8488d1c4d1e54957d68e03b451c0ed7cd4706a12b8a9d074949",
       "abc123/uuid-1/wire.jsonl": "8f9ffa408cd55b18d49c305cc015668d83740512da5a30e41f46a398c6823a5b"
     },
@@ -245,7 +247,8 @@
       "project/websearch.jsonl": "7132d42849621935187813580fead407a70639234328b6d9d8e37adf61ed7bf9"
     },
     "openclaw": {
-      "main/sessions/abc-123.jsonl": "208d8f6f02815e95da4c74d0fcba1939fb643214074283d2d5008fcd8d04f152"
+      "main/sessions/abc-123.jsonl": "208d8f6f02815e95da4c74d0fcba1939fb643214074283d2d5008fcd8d04f152",
+      "main/sessions/compact.jsonl": "b6aff3d21dd6c53e3db36eeab7b20588f1df5afd4c391d1757b06b4d38ffd2a8"
     },
     "opencode": {
       "opencode-reasoning.db#ses_edit": "c0c3a05929dbefba4d31e4f8a153c4135a3521c5c2751a818e2826deb9625042",
@@ -302,6 +305,7 @@
     },
     "qwen": {
       "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4",
+      "project/chats/session-compact.jsonl": "5d4b8ad55a7a2ef24b8fb2618db902d45f0f811692bbd67ce14e1537008d91f3",
       "project/chats/session-error.jsonl": "b0950b0ca570b1c443321fd8b79aeb432672051512d800856325385e0803c90a",
       "project/chats/session-tools.jsonl": "8d3a58397a930a3ef7a819b300d51d098607efd63a05d5f7ff8003fa806f0d9f",
       "project/chats/session-typed.jsonl": "3893184d11f7e65b7ced50c220e771cd7a4a2abfc2cd7475e58e1f1b164acf03"

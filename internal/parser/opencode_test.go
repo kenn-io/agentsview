@@ -2338,6 +2338,9 @@ func TestOpenCodeTaskSessions(t *testing.T) {
 			assert.Equal(t, string(agent)+":ses_child", child.ID)
 			assert.Equal(t, parent.ID, child.ParentSessionID)
 			assert.Equal(t, RelSubagent, child.RelationshipType)
+			if agent == AgentMiMoCode {
+				return // MiMo uses task for its to-do list.
+			}
 			require.Len(t, msgs, 4)
 			require.Len(t, msgs[1].ToolCalls, 1)
 			assert.Equal(t, child.ID, msgs[1].ToolCalls[0].SubagentSessionID)

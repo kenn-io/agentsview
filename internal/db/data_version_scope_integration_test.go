@@ -4309,3 +4309,43 @@ func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
 		assert.Equal(t, want, messages[0].SourceSubtype, id)
 	}
 }
+
+func TestArchivedOpenCodeSubagentUsage(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "opencode.db")
+	data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "opencode", "opencode-task.db"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, path, data)
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern: "claude-sonnet-4-5", InputPerMTok: money.Money{Microdollars: 3_000_000}, OutputPerMTok: money.Money{Microdollars: 15_000_000},
+	}}))
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, os.Remove(path))
+
+	// Older imports retained the parent ID but neither the type nor the task link.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM pg_sync_state WHERE key = 'opencode_subagent_repair_v1';
+			UPDATE tool_calls SET subagent_session_id = NULL;
+			UPDATE sessions SET relationship_type = '', parser_relationship_type = '',
+				local_modified_at = '2020-01-01T00:00:00.000Z' WHERE id = 'opencode:ses_child'`)
+		return err
+	}))
+	updated, err := database.LinkSubagentSessionsContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, updated)
+	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	require.NotNil(t, child.LocalModifiedAt)
+	assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
+	usage, err := service.SessionUsageWithSubagents(ctx, database, "opencode:ses_parent", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 1, usage.SubagentCount)
+	assert.EqualValues(t, 909000, usage.Cost.Microdollars)
+}
