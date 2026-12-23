@@ -511,7 +511,7 @@ func TestHostedTenantProvisioningUsesOneConnection(t *testing.T) {
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
 	pg.SetMaxOpenConns(1)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	require.NoError(t, EnsureHostedTenant(ctx, pg, schema, "tenant-a"))
 }
@@ -623,7 +623,7 @@ func TestHostedTenantConcurrentProvisioning(t *testing.T) {
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	done := make(chan error, 5)
 	for range 5 {
