@@ -38,14 +38,16 @@ import (
 // interface (GetSessionFilePath, Reader). Structural nil checks
 // on local+engine replace runtime type assertions.
 type directBackend struct {
-	docbank        *docbank.Client
-	t3State        string
-	modelGroups    ModelGroups
-	db             db.Store
-	local          *db.DB
-	engine         *sync.Engine
-	evidenceSource string
-	skipUnindexed  bool
+	docbank *docbank.Client
+	// fileLookupBudget bounds all Docbank lookups of one request.
+	fileLookupBudget time.Duration
+	t3State          string
+	modelGroups      ModelGroups
+	db               db.Store
+	local            *db.DB
+	engine           *sync.Engine
+	evidenceSource   string
+	skipUnindexed    bool
 	// localMachine names the machine whose project mapping rules resolve a
 	// directory when there is no sync engine to ask.
 	localMachine   string

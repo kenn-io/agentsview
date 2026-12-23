@@ -13,6 +13,11 @@ var (
 	freeRecomputeHeap             = debug.FreeOSMemory
 )
 
+// releaseMemory runs a garbage collection and returns freed memory to the
+// operating system after a pass that held many parsed sessions. It is a
+// variable because tests run thousands of small passes.
+var releaseMemory = debug.FreeOSMemory
+
 type recomputeHeapReleaser struct {
 	pendingBytes int
 }

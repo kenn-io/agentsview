@@ -74,8 +74,8 @@ func TestClineSessionCostUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, `
 		UPDATE usage_events SET cost_source = '' WHERE session_id = ?;
-		UPDATE sessions SET data_version = 256 WHERE id = ?;
-		PRAGMA user_version = 256`, clineCostID, clineCostID)
+		UPDATE sessions SET data_version = 257 WHERE id = ?;
+		PRAGMA user_version = 257`, clineCostID, clineCostID)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 

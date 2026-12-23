@@ -842,10 +842,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (254: count visible replies using existing archive rows.)
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
-// (257: count Cline session costs instead of adding message estimates.)
+// (257: record context compactions and their summaries.)
+// (258: count Cline session costs instead of adding message estimates.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 257
+	dataVersion                         = 258
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1602,6 +1603,10 @@ func (db *DB) SetCursorSecret(secret []byte) {
 	db.cursorSecret = append([]byte(nil), secret...)
 }
 
+// sqliteSynchronous is how writable connections flush to disk. NORMAL keeps an
+// archive intact through a power loss; test binaries turn flushing off.
+var sqliteSynchronous = "NORMAL"
+
 // makeDSN builds a SQLite connection string with shared pragmas.
 //
 // Both branches emit a file: URI. mattn/go-sqlite3 forwards the `_`-prefixed
@@ -1629,7 +1634,7 @@ func makeDSN(path string, readOnly bool) string {
 		// Imports repeatedly execute the same SQL, including project attribution.
 		params.Set("_stmt_cache_size", "64")
 		params.Set("_journal_mode", "WAL")
-		params.Set("_synchronous", "NORMAL")
+		params.Set("_synchronous", sqliteSynchronous)
 	}
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	return "file:" + escaped + "?" + params.Encode()
