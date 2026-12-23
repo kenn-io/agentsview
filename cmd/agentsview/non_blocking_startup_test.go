@@ -280,11 +280,10 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 		}
 		response <- result
 	}()
-	require.Eventually(t, func() bool {
-		ingestion.mu.Lock()
-		defer ingestion.mu.Unlock()
-		return ingestion.refreshing["gemini:aaa"] != nil
-	}, 10*time.Second, 10*time.Millisecond)
+	// Wait for the engine lock queue, not the daemon's refresh registration:
+	// that registration precedes the refresh goroutine acquiring its place.
+	// Releasing workers earlier can admit a later blocked read before handoff.
+	require.Eventually(t, ingestion.engine.LiveSyncWaiting, 10*time.Second, 10*time.Millisecond)
 	releaseFirst()
 	result := <-response
 	require.NoError(t, result.err)

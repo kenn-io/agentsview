@@ -4166,6 +4166,13 @@ func (e *Engine) lockLiveSync(try bool) error {
 	return nil
 }
 
+// LiveSyncWaiting reports whether live work is queued to receive the next
+// engine lock handoff. Registering a daemon refresh alone does not guarantee
+// that its goroutine has reached this queue.
+func (e *Engine) LiveSyncWaiting() bool {
+	return e.syncMu.liveWaiting()
+}
+
 // TryRunExclusive is the non-blocking foreground counterpart to RunExclusive.
 // Background work keeps using RunExclusive so scheduled obligations are not
 // lost; user-triggered sync requests use this method to fail promptly instead
