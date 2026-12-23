@@ -2754,6 +2754,7 @@ const repairOpenCodeSubagentsSQL = `
 	UPDATE sessions AS s
 	SET relationship_type = 'subagent',
 	    parser_relationship_type = 'subagent',
+	    friction_rules_version = '',
 	    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
 	  AND ` + openCodeSessionSQL

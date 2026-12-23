@@ -4417,6 +4417,7 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 			DELETE FROM pg_sync_state WHERE key = 'opencode_subagent_repair_v1';
 			UPDATE tool_calls SET subagent_session_id = NULL;
 			UPDATE sessions SET relationship_type = '', parser_relationship_type = '',
+				friction_rules_version = 'current',
 				local_modified_at = '2020-01-01T00:00:00.000Z' WHERE id = 'opencode:ses_child'`)
 		return err
 	}))
@@ -4431,6 +4432,7 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
 	require.NoError(t, err)
 	require.NotNil(t, child)
+	assert.Empty(t, child.FrictionRulesVersion)
 	if assert.NotNil(t, child.LocalModifiedAt) {
 		assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
 	}
