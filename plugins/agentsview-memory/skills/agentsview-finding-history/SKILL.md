@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.6 hash:9c5669d358e55f0eacf1ab269f09b2f3878a6325770335d1275598a521fca990 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.6 hash:53639c8971ce0245cf6306a40a4dd166c881b06a8f6fc5a751569e292ffada5c — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -23,25 +23,24 @@ why the code exists; the repository is the authority for what it contains now.
 
 1. Use the `agentsview-memory:agentsview-search-conversations` agent when the agent and AgentsView memory tools are available; otherwise follow these steps directly. If the agent reports that it could not search,
    follow the remaining steps directly instead of delegating.
-2. For an open-ended question without a full GitHub issue or pull-request
-   reference (`owner/repo#N` or a `github.com/owner/repo/issues/N` or `/pull/N`
-   URL), call the registered AgentsView MCP tool whose leaf name is `search_content`
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: false`. Set
-   `include_automated: true` only when the user asks to include automated runs
-   such as automated reviews. When the current session identity is available,
-   pass it as `current_session_id`. The full tool name has a client-specific
-   prefix supplied by MCP registration. Do not guess or hard-code that prefix.
+2. Search with the registered AgentsView MCP tool whose leaf name is
+   `search_content`. The full tool name has a client-specific prefix supplied by
+   MCP registration. Do not guess or hard-code that prefix.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when the current session identity is available.
+   Set `include_automated: true` only when the user asks to include automated
+   runs such as automated reviews. Any setting or filter the request names,
+   such as a date range, wins over these defaults on every search.
    To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
    registered or fails, search without a project filter.
-   Never invent a project filter from a display name. Carry any `project_key`,
-   `date_from`, `date_to`, and `current_session_id` filters from the request on
-   every search call. If the request already supplies any search filters, keep
-   those values instead of resetting them to the defaults shown above.
-   For a full GitHub reference, follow the literal GitHub lookup below instead.
+   Never invent a project filter from a display name.
+   For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.
@@ -59,25 +58,16 @@ why the code exists; the repository is the authority for what it contains now.
 
 ### Literal GitHub lookup
 
-When the request includes a full GitHub reference, use the same selected
-`search_content` server with `mode: substring` and the exact `owner/repo#N`
-shorthand. Keep `scope`, project/date filters, inclusion, current-session
-exclusion, and revision settings unchanged across all three literal probes and
-the hybrid fallback. Change only `mode` and the query pattern; do not reset an
-explicit filter to a default. Treat the issue or PR number as a whole number: a
-`#30` hit is valid only when the character after `30` is not a digit, so `#300`
-is not a hit. If shorthand misses or only finds a later mention, try both
-canonical GitHub URL paths: `https://github.com/owner/repo/issues/N` and
+Search for the exact `owner/repo#N` with `mode: substring`. Skip hits where
+another digit follows the number: `#300` is not a hit for `#30`. If this misses
+or finds only a later mention, search for
+`https://github.com/owner/repo/issues/N` and
 `https://github.com/owner/repo/pull/N`.
 
-Read around each validated hit with the same server's `get_messages` tool. Use
-the match's full `session_id`, and when it has `transcript_revision`, pass that
-exact value as `expected_revision`; if the revision changed, repeat the search
-and use the new citation. Stop before hybrid search when the messages answer
-the question. If none of the three literal probes explains the decision, use
-the same selected server and configured search filters for a hybrid search with
-the issue title or problem description. Do not use this shortcut for a partial
-`#N`, a repository name alone, or an open-ended question.
+Read each hit by the same steps as any other result, and stop when the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A partial `#N` or a repository name alone does not qualify
+for this lookup.
 
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
@@ -118,10 +108,8 @@ conversation never happened.
 ## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence. For a full GitHub reference, run the
-literal query first; only use the hybrid query after the literal and URL probes
-do not answer the question. Keep the same project/date, inclusion, and session
-exclusion flags on every CLI attempt.
+preserve the same search-and-read sequence. For a full GitHub reference, start
+with the literal query. Add any filter the request names to every search:
 
 ```bash
 agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10

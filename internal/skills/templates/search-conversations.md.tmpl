@@ -14,27 +14,22 @@ decision.
 
 ## Search and read
 
-1. {{if .AlternateToolPrefix}}Choose exactly one server for this task. Use `{{.ToolPrefix}}search_content` when registered; otherwise use `{{.AlternateToolPrefix}}search_content`. Use only the chosen server for every search and message read.{{else}}Use the registered `{{.ToolPrefix}}search_content` server for every search and message read.{{end}}
+1. {{if .AlternateToolPrefix}}Choose exactly one server for this task. Use `{{.ToolPrefix}}search_content` when registered; otherwise use `{{.AlternateToolPrefix}}search_content`. Use only the chosen server for every search and message read.{{else}}Search with `{{.ToolPrefix}}search_content`.{{end}}
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when the parent supplies the current session
+   identity. Set `include_automated: true` only when the parent asks to include
+   automated runs such as automated reviews. Any setting or filter the parent
+   names, such as a date range, wins over these defaults on every search.
    To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
    `search_content` when `has_sessions` is true. If `has_sessions` is false, or
    `resolve_project` is not registered or fails, search without a project
-   filter. Never invent a project filter from a display name. Carry any
-   `project_key`, `date_from`, `date_to`, and `current_session_id` filters from
-   the parent on every search call. If the parent already supplied any search
-   filters, keep those values instead of resetting them to the defaults shown
-   below.
-2. Search sequence: if the parent request contains a full GitHub issue or
-   pull-request reference (`owner/repo#N` or a `github.com/owner/repo/issues/N`
-   or `/pull/N` URL), follow the literal lookup below. Stop if its evidence
-   answers the parent. Otherwise, or for an open-ended question without a full
-   reference, call {{if .AlternateToolPrefix}}the chosen search tool{{else}}`{{.ToolPrefix}}search_content`{{end}}
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: false`. Set
-   `include_automated: true` only when the parent asks to include automated runs
-   such as automated reviews. When the parent supplies the current session
-   identity, pass it as `current_session_id`.
+   filter. Never invent a project filter from a display name.
+2. For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry.{{if .ServerArgs}} For thin
    or empty results, try short `mode: substring` queries with key terms or

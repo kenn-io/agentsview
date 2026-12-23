@@ -29,25 +29,24 @@ why the code exists; the repository is the authority for what it contains now.
    reports that it could not search, or the AgentsView MCP tools are
    not registered in this session, follow the remaining steps directly
    instead of delegating.{{end}}{{end}}
-2. For an open-ended question without a full GitHub issue or pull-request
-   reference (`owner/repo#N` or a `github.com/owner/repo/issues/N` or `/pull/N`
-   URL), call the registered AgentsView MCP tool whose leaf name is `search_content`
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: false`. Set
-   `include_automated: true` only when the user asks to include automated runs
-   such as automated reviews. When the current session identity is available,
-   pass it as `current_session_id`. The full tool name has a client-specific
-   prefix supplied by MCP registration. Do not guess or hard-code that prefix.
+2. Search with the registered AgentsView MCP tool whose leaf name is
+   `search_content`. The full tool name has a client-specific prefix supplied by
+   MCP registration. Do not guess or hard-code that prefix.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when the current session identity is available.
+   Set `include_automated: true` only when the user asks to include automated
+   runs such as automated reviews. Any setting or filter the request names,
+   such as a date range, wins over these defaults on every search.
    To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
    registered or fails, search without a project filter.
-   Never invent a project filter from a display name. Carry any `project_key`,
-   `date_from`, `date_to`, and `current_session_id` filters from the request on
-   every search call. If the request already supplies any search filters, keep
-   those values instead of resetting them to the defaults shown above.
-   For a full GitHub reference, follow the literal GitHub lookup below instead.
+   Never invent a project filter from a display name.
+   For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
    the hit ordinal as `around`{{end}}. Search snippets and
@@ -107,10 +106,8 @@ conversation never happened.
 {{if not .DirectMCP}}## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence. For a full GitHub reference, run the
-literal query first; only use the hybrid query after the literal and URL probes
-do not answer the question. Keep the same project/date, inclusion, and session
-exclusion flags on every CLI attempt.
+preserve the same search-and-read sequence. For a full GitHub reference, start
+with the literal query. Add any filter the request names to every search:
 
 ```bash
 agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
