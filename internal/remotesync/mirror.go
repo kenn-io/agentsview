@@ -56,7 +56,7 @@ func sanitizeMirrorHost(host string) string {
 // mirrorListMemoryBytes bounds the fetch and deletion lists a mirror diff
 // keeps in memory. A larger list moves to a temporary file next to the
 // mirror, so memory stays flat however large the change is.
-const mirrorListMemoryBytes = 4 << 20
+var mirrorListMemoryBytes = 4 << 20
 
 // MirrorDelta is the result of diffing a manifest against the mirror. Close
 // releases the lists.

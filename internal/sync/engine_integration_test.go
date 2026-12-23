@@ -3386,9 +3386,9 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			result := env.engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
-			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 			assert.LessOrEqual(t, result.Metrics.MaxProviderBuffered, 64)
-			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, sync.PageSizeForTest)
 			// Up to 8 senders, 16 buffered results, and one received result
 			// awaiting the collector's metric decrement can be counted at once.
 			assert.LessOrEqual(t, result.Metrics.MaxWorkerResults, 25)
