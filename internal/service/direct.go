@@ -754,6 +754,7 @@ func (b *directBackend) Sync(
 
 	sourcePath := path
 	if in.ID == "" {
+		path = filepath.Clean(path)
 		sourcePath = parser.ResolveSourceFilePath(path)
 		if !filepath.IsAbs(path) {
 			return nil, fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)

@@ -1905,6 +1905,22 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 	})
 }
 
+func TestDirectBackendSyncPathWithParentDirectory(t *testing.T) {
+	const id = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	d := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
+	path := filepath.Join(root, "p", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-12-10T12:00:00Z", id, "/p")+"\n"))
+
+	input := service.SyncInput{Path: root + filepath.FromSlash("/p/../p/"+id+".jsonl")}
+	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	assert.Equal(t, id, detail.ID)
+}
+
 func TestDirectBackendSyncPathFailures(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	root := t.TempDir()
