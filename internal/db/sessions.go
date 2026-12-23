@@ -7422,7 +7422,7 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 }
 
 // TrashedWithParentSQL marks subagents trashed along with their parent. Trash
-// lists them last, so its row limit never hides the session that restores them.
+// lists them after the session that restores them.
 const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
 	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
 	  AND sessions.relationship_type = 'subagent')`
@@ -7433,7 +7433,7 @@ func (db *DB) ListTrashedSessions(
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)
