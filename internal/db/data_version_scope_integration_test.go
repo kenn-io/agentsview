@@ -4238,7 +4238,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 }
 
 func TestToolCallFactsUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(259))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(260))
 	ctx := t.Context()
 	root, codex := t.TempDir(), t.TempDir()
 	const plain = "c0000000-0000-4000-8000-000000000259"
@@ -4259,7 +4259,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='' WHERE tool_name='Read';
 			UPDATE tool_calls SET category='Other' WHERE tool_name='PowerShell';
-			UPDATE sessions SET data_version=258; PRAGMA user_version=258`)
+			UPDATE sessions SET data_version=259; PRAGMA user_version=259`)
 		return err
 	}))
 	path := database.Path()
@@ -4267,9 +4267,9 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.Equal(t, 259, database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, 258, database.GetSessionDataVersion(ctx, plain))
-	assert.Equal(t, 258, database.GetSessionDataVersion(ctx, session))
+	assert.Equal(t, 260, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 259, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 259, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)

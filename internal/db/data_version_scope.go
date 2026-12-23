@@ -165,7 +165,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentGoose,
 	},
 	258: {parser.AgentClaude},
-	259: {
+	259: {parser.AgentKimi, parser.AgentKimiWork},
+	260: {
 		parser.AgentIflow, parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentGemini, parser.AgentQwen,
 		parser.AgentOmnigent, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude,
 	},

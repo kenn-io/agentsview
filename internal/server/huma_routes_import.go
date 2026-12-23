@@ -386,7 +386,7 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		stats, importErr = importer.ImportClaudeAIWithOptions(s.importContext(ctx), s.db, reader, cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
+	// Always refresh because an import can commit changes before it fails.
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}
@@ -538,7 +538,7 @@ func (s *Server) importChatGPTFromFile(
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
+	// Always refresh because an import can commit changes before it fails.
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}

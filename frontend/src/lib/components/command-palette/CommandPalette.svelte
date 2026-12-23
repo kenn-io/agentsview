@@ -99,13 +99,11 @@
     searchStore.resetRange();
   });
 
-  // Most Chinese, Japanese, and Korean words are one or two characters long,
-  // so the three-character minimum that suits Latin text would keep common
-  // CJK queries such as "消融" from ever reaching the server.
-  const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  // Two characters can form a whole word in unspaced text, such as 消融 or ดี.
+  const UNSPACED_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
   function isServerSearchQuery(query: string): boolean {
-    if (CJK_TEXT.test(query)) return Array.from(query).length >= 2;
+    if (UNSPACED_TEXT.test(query)) return Array.from(query).length >= 2;
     return query.length >= 3;
   }
 

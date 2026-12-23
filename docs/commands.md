@@ -2697,6 +2697,9 @@ Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
 [pull request links](/docs/session-api/#pull-request-links), exact model name,
 and Git branch (`session search` also accepts `--branch` with `--project`).
 
+`session list` and `session search` count `--date`, `--date-from`, and
+`--date-to` days in your computer's local time zone.
+
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports
 progress. The wait ends after 30 seconds without progress. For
