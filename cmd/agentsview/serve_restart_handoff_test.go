@@ -51,9 +51,8 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
 	t.Setenv("AGENTSVIEW_TEST_FIXED_PRICING", "1")
-	// Without a token, every settings response runs the host's `gh auth
-	// token`, which can take longer than the tests' one-second client timeout
-	// on a busy Windows runner.
+	// Avoid running `gh auth token` for every settings response.
+	// It can delay requests on busy Windows runners.
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "test-github-token")
 	return dir, dataDir
 }
