@@ -573,7 +573,13 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 func (db *DB) searchContentSubstring(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
+	pattern := f.Pattern
 	f, q, words := routeContentWords(f)
+	if !words && hasSource(f, "messages") && containsCJK(pattern) &&
+		!strings.ContainsAny(pattern, `"“”„`) && len(strings.Fields(pattern)) > 1 {
+		q = contentWords{terms: parseContentSearchTerms(pattern, true), literal: true}
+		words = true
+	}
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {

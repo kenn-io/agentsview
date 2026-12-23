@@ -226,3 +226,50 @@ func TestCJKSearchLongQuery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, page.Results, 1)
 }
+
+func TestSearchContentCJKWords(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "partial", "proj", [][2]string{{"user", "崩溃 C 검색"}, {"user", "修复 기능"}})
+	seedSearchSession(t, d, "both", "proj", [][2]string{{"user", "修复崩溃，기능을검색합니다。使用C++"}})
+	for _, pattern := range []string{"崩溃 修复", "검색 기능", "崩溃 C++"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{{"both", "message", 2}}, wordHits(page), pattern)
+	}
+}
+
+func TestSearchContentCJKExactFirst(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "proj",
+		[3]string{"new", "修复崩溃", "修复崩溃"},
+		[3]string{"old", "崩溃 修复", "崩溃 修复"},
+	)
+	f := ContentSearchFilter{Pattern: "崩溃 修复", Sources: []string{"messages"}, Limit: 1}
+	page, err := d.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, []wordHit{{"old", "message", 2}}, wordHits(page))
+	require.Equal(t, 1, page.NextCursor)
+	f.Cursor = page.NextCursor
+	page, err = d.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, []wordHit{{"new", "message", 2}}, wordHits(page))
+	assert.Zero(t, page.NextCursor)
+
+	for _, tc := range []struct{ source, pattern string }{
+		{"messages", `"崩溃 修复"`},
+		{"tool_result", "崩溃 修复"},
+	} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: tc.pattern, Sources: []string{tc.source}, Limit: 10,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, "old", page.Matches[0].SessionID)
+	}
+}

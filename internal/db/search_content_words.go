@@ -16,7 +16,8 @@ import (
 // contentWords is a natural-language query: the words a message can hold,
 // counted per message, and the quoted phrases it must contain.
 type contentWords struct {
-	terms   []string   // one FTS expression per word, covering its regular forms
+	terms   []string   // one FTS expression per word, or the literal words for CJK
+	literal bool       // require every term as a substring in one message
 	phrases []string   // quoted phrases checked against the message's own words
 	match   string     // FTS expression requiring word-bearing phrases
 	forms   [][]string // each word's regular forms, for the other backends
@@ -2052,7 +2053,11 @@ func (db *DB) searchContentWords(
 		if len(matches) > f.Limit {
 			return matches, nil
 		}
-		words, err := selectContentWordPage(ctx, tx, f, q, filter,
+		selectPage := selectContentWordPage
+		if q.literal {
+			selectPage = db.literalWordRows
+		}
+		words, err := selectPage(ctx, tx, f, q, filter,
 			max(0, f.Cursor-total), f.Limit+1-len(matches))
 		return append(matches, words...), err
 	}
@@ -2072,6 +2077,32 @@ func (db *DB) searchContentWords(
 		return ContentSearchPage{}, err
 	}
 	return db.contentMatchPage(ctx, matches, f.Limit, f.Cursor)
+}
+
+// literalWordRows checks the message itself because tokenization can drop
+// punctuation or split a word in unspaced text.
+func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, offset, need int) ([]ContentMatch, error) {
+	fts := messageFTSQuery{literals: q.terms}
+	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
+	if match := fts.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, tx) {
+		predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
+		args = append(args, match)
+	}
+	scope, scopeArgs := sessionScopeSubquery(f)
+	query := fmt.Sprintf(`SELECT m.session_id, s.project, s.agent, s.transcript_revision,
+		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
+		COALESCE(m.dialogue_text, m.content), '', ?
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE %s AND %s AND m.%s
+		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
+		LIMIT ? OFFSET ?`, predicate, filter.where, scope)
+	args = append([]any{len(q.terms)}, args...)
+	args = append(args, filter.args...)
+	args = append(args, scopeArgs...)
+	args = append(args, need, offset)
+	return scanContentRows(ctx, tx, query, args, func(body, _ string) string {
+		return f.ftsSnippet(body, q.terms[0])
+	})
 }
 
 // substringMaterializeLimit bounds the candidate IDs cached per branch.
