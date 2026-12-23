@@ -195,6 +195,32 @@ function Add-ToPath($dir) {
     return $true
 }
 
+function Install-AgentsviewBinary($source, $installDir) {
+    $ErrorActionPreference = 'Stop'
+    $destPath = Join-Path $installDir $binaryName
+    $previous = $null
+    if ([IO.File]::Exists($destPath)) {
+        $previous = Join-Path $installDir ".agentsview-install-$([guid]::NewGuid()).exe.old"
+        [IO.File]::Move($destPath, $previous)
+    }
+    try {
+        [IO.File]::Move($source, $destPath)
+    } catch {
+        if ($previous) { [IO.File]::Move($previous, $destPath) }
+        throw
+    }
+
+    # Retry backups left by earlier upgrades.
+    $guidPattern = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+    Get-ChildItem -LiteralPath $installDir -Filter '.agentsview-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match "^\.agentsview-install-$guidPattern\.exe\.old$" } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+
+    # Windows won't delete an executable that is still running.
+    return [bool](Get-ChildItem -LiteralPath $installDir -Filter '.agentsview-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match "^\.agentsview-install-$guidPattern\.exe\.old$" })
+}
+
 function Install-Agentsview {
     $ErrorActionPreference = 'Stop'
     # Windows PowerShell 5.1 spends most of the download rendering progress.
@@ -233,9 +259,7 @@ function Install-Agentsview {
     Write-Info "Install directory: $installDir"
     Write-Host ""
 
-    if (-not (Test-Path $installDir)) {
-        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-    }
+    $installDir = (New-Item -ItemType Directory -Path $installDir -Force).FullName
 
     $tmpDir = Join-Path $env:TEMP "agentsview-install-$(Get-Random)"
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
@@ -318,17 +342,18 @@ function Install-Agentsview {
             exit 1
         }
 
-        $destPath = Join-Path $installDir $binaryName
-
-        if (Test-Path $destPath) {
-            Remove-Item $destPath -Force
-        }
-
-        Move-Item $binaryFile.FullName $destPath -Force
+        $oldVersionRunning = Install-AgentsviewBinary $binaryFile.FullName $installDir
 
         Write-Host ""
         Write-Info "Installation complete!"
         Write-Host ""
+
+        if ($oldVersionRunning) {
+            Write-Warn "AgentsView is still running the old version. To switch to $version, run:"
+            Write-Warn "  agentsview daemon restart"
+            Write-Warn "If you started it with other options or another command, such as 'agentsview mcp', stop it and start it again the same way."
+            Write-Host ""
+        }
 
         if (-not (Test-EnvBool 'AGENTSVIEW_NO_MODIFY_PATH')) {
             $pathUpdated = Add-ToPath $installDir
