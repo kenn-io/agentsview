@@ -73,7 +73,7 @@ func (t *toolset) frictionDigest(
 // --- list_friction_patterns ---
 
 type listFrictionPatternsIn struct {
-	Cursor string `json:"cursor,omitempty" jsonschema:"Pass next_cursor from the previous page."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"From next_cursor."`
 	Kind   string `json:"kind,omitempty" jsonschema:"correction, error, workaround, deferral, pattern, frustration or interruption."`
 	Since  string `json:"since,omitempty" jsonschema:"Only patterns last seen on or after this date (YYYY-MM-DD)."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum patterns (default 20, max 100)."`
