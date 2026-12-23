@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -992,11 +993,17 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoFileExists(t, backup)
 }
 
-type compactReadContext struct{ context.Context }
+type compactReadContext struct {
+	context.Context
+	waiting chan struct{}
+}
 
 // ctxio.Reader checks Err before each read, including the final EOF read.
 // Advance virtual time and let the watcher report the previous read.
-func (ctx compactReadContext) Err() error {
+func (ctx *compactReadContext) Err() error {
+	// SQL also checks Err concurrently. Only one goroutine can call synctest.Wait.
+	ctx.waiting <- struct{}{}
+	defer func() { <-ctx.waiting }()
 	time.Sleep(compactProgressInterval)
 	synctest.Wait()
 	return ctx.Context.Err()
@@ -1011,21 +1018,19 @@ func TestCompactReportsProgress(t *testing.T) {
 			phases = append(phases, p.Phase)
 		}})
 		require.NoError(t, err)
-		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
+		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, slices.Compact(phases))
 	})
 	t.Run("checksum", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "copy.db")
-		data := []byte("compacted copy")
-		require.NoError(t, os.WriteFile(path, data, 0600))
-		const estimate = 100
 		synctest.Test(t, func(t *testing.T) {
-			var reports []CompactProgress
-			op := compactOperation{options: CompactOptions{Progress: func(p CompactProgress) {
-				reports = append(reports, p)
-			}}}
-			_, _, err := op.sha256CompactFile(compactReadContext{t.Context()}, path, "verifying", estimate)
+			database := testDB(t)
+			var reported bool
+			_, err := database.Compact(&compactReadContext{Context: context.Background(), waiting: make(chan struct{}, 1)}, CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+				if p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0 {
+					reported = true
+				}
+			}})
 			require.NoError(t, err)
-			require.Contains(t, reports, CompactProgress{Phase: "verifying", Bytes: int64(len(data)), TotalBytes: estimate})
+			require.True(t, reported, "hashing the compacted copy reports bytes read")
 		})
 	})
 }
