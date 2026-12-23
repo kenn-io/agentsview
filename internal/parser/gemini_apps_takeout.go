@@ -363,6 +363,9 @@ func geminiAppsPromptText(nodes []*html.Node) (string, error) {
 		}
 		first := &html.Node{Type: html.TextNode, Data: text[len(geminiAppsPromptedLabel):]}
 		body := append([]*html.Node{first}, nodes[i+1:]...)
+		if strings.TrimSpace(geminiAppsRender(body)) == "" {
+			return "", nil
+		}
 		return geminiAppsContent(body)
 	}
 	return "", nil
@@ -398,14 +401,8 @@ func geminiAppsVisibleTextInContext(n *html.Node, preserved bool) string {
 	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
 		b.WriteByte('\n')
 	}
-	if tag == "pre" {
-		b.WriteString("\ue000")
-	}
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
 		b.WriteString(geminiAppsVisibleTextInContext(child, preserved))
-	}
-	if tag == "pre" {
-		b.WriteString("\ue001")
 	}
 	switch tag {
 	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
