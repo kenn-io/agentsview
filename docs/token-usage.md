@@ -877,8 +877,7 @@ model filters keep the reported session total.
 ### Cline reported costs
 
 When Cline reports a total cost for a session, including `$0`, AgentsView shows
-that total instead of its own estimate. Token counts stay the same. Sessions
-without a reported cost use catalog pricing.
+that total instead of its own estimate.
 
 As with Copilot, some filtered views differ from the session total:
 
@@ -889,10 +888,6 @@ As with Copilot, some filtered views differ from the session total:
 - A date range that holds only the end of a session shows its whole total. Costs
   for separate days can therefore add up to more than the cost of the combined
   range.
-
-For example, a session has $0.035 of estimated usage on Monday, ends on Tuesday,
-and reports $0.08. Monday alone shows $0.035, Tuesday alone shows $0.08, and
-Monday through Tuesday shows $0.08.
 
 Sessions whose Cline files were deleted before you upgraded can't be re-read, so
 they keep their old cost.
