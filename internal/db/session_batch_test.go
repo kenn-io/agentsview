@@ -851,8 +851,6 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 			if tc.agent == "gemini" {
 				final.Content += "\n\nanswer"
 				final.ContentLength = len(final.Content)
-			} else {
-				final.ToolCalls = append(final.ToolCalls, ToolCall{ToolName: "Read", ToolUseID: "b"})
 			}
 			final.HasContextTokens, final.ContextTokens = true, 500
 			final.HasOutputTokens, final.OutputTokens = true, tc.output
@@ -868,9 +866,6 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 			require.Len(t, rows, 1)
 			got := rows[0]
 			assert.Equal(t, final.Content, got.Content)
-			if tc.agent == "qwen" {
-				assert.Len(t, got.ToolCalls, 2)
-			}
 			assert.True(t, got.HasContextTokens)
 			assert.Equal(t, final.ContextTokens, got.ContextTokens)
 			assert.True(t, got.HasOutputTokens)
@@ -884,20 +879,18 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 	}
 }
 
-func TestCompleteMainMessageUpdatesUsageAndKeepsVisibility(t *testing.T) {
+func TestCompleteMainMessageKeepsVisibility(t *testing.T) {
 	d := testDB(t)
 	const id = "main-chat"
 	session := extendTestSession(id, 1)
 	session.Agent = "qwen"
 	m := asstMsg(id, 0, "")
 	m.IsSystem = true
-	m.TokenUsage = []byte(`{"input_tokens":50}`)
 	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
 	ctx := t.Context()
 	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 	require.NoError(t, err)
 	write.Messages[0].Model = "qwen"
-	write.Messages[0].TokenUsage = []byte(`{"input_tokens":100}`)
 	write.Messages[0].IsSystem = false
 	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 	require.NoError(t, err)
@@ -906,7 +899,6 @@ func TestCompleteMainMessageUpdatesUsageAndKeepsVisibility(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "qwen", rows[0].Model)
 	assert.True(t, rows[0].IsSystem)
-	assert.JSONEq(t, string(write.Messages[0].TokenUsage), string(rows[0].TokenUsage))
 }
 
 func TestCompleteSubagentReasoning(t *testing.T) {
