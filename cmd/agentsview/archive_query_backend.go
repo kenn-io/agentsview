@@ -364,8 +364,12 @@ func localDailyUsageFilter(query dailyUsageQuery) db.UsageFilter {
 	if query.NoDefaultRange {
 		return filter
 	}
+	loc, err := time.LoadLocation(filter.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
 	filter.From, filter.To = defaultUsageDateRange(
-		filter.From, filter.To, time.Now(),
+		filter.From, filter.To, time.Now().In(loc),
 	)
 	return filter
 }
