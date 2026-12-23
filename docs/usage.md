@@ -180,10 +180,14 @@ tokens**.
 
 #### Click-to-filter
 
-Click any cell in the heatmap to filter every chart and the session list to that
-single day. The selected cell gets a highlighted border, and an active filter
-chip appears in the toolbar. Click the same cell again or dismiss the filter
-chip to clear the filter.
+Click any cell in the heatmap to filter the dashboard and the session list to
+that single day. The heatmap, activity timeline, and hour of week heatmap keep
+showing the full date range. The selected cell gets a highlighted border, and an
+active filter chip appears in the toolbar. Click the same cell again or dismiss
+the filter chip to clear the filter.
+
+While a day is selected, [Export CSV](#csv-export) downloads only that day's
+data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
