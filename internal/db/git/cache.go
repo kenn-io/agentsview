@@ -159,14 +159,13 @@ func (c *Cache) store(
 	return err
 }
 
-// AggregateLogCached caches each checkout separately and returns only commits new to this report.
-func AggregateLogCached(
+// LogCommitsCached returns per-commit stats for one checkout.
+func LogCommitsCached(
 	ctx context.Context,
 	cache *Cache,
 	repo, author, since, until string,
 	ttl time.Duration,
-	seen map[string]struct{},
-) (LogResult, error) {
+) (map[string]LogResult, error) {
 	key := CacheKey("log-local-branches", repo, author, since, until)
 	payload, err := cache.GetOrCompute(
 		ctx, key, "log-local-branches", ttl,
@@ -179,13 +178,13 @@ func AggregateLogCached(
 		},
 	)
 	if err != nil {
-		return LogResult{}, err
+		return nil, err
 	}
 	var out map[string]LogResult
 	if err := json.Unmarshal(payload, &out); err != nil {
-		return LogResult{}, fmt.Errorf("git_cache decode log payload: %w", err)
+		return nil, fmt.Errorf("git_cache decode log payload: %w", err)
 	}
-	return aggregateCommits(out, seen), nil
+	return out, nil
 }
 
 // AggregatePRsCached wraps AggregatePRs with a TTL-bounded cache.
