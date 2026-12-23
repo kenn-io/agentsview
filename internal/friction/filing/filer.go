@@ -118,7 +118,7 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
-	sig, date, err := f.lastSignal(ctx, p)
+	sig, date, err := f.lastSignal(ctx, p, nil)
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
@@ -130,7 +130,7 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 // link, and so does one a person links while File waits on Kata: File only
 // adds a link, never replaces one.
 func (f *Filer) File(ctx context.Context, fingerprint string) (Result, error) {
-	return f.file(ctx, fingerprint, false)
+	return f.file(ctx, fingerprint, false, nil)
 }
 
 // errPaused reports that a person paused the pattern while automatic filing
@@ -139,7 +139,7 @@ var errPaused = errors.New("a person paused automatic filing for this pattern")
 
 // file is File; automatic filing sets auto, so its link never undoes a
 // pause a person set meanwhile.
-func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result, error) {
+func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, days dailySignals) (Result, error) {
 	p, err := f.pattern(ctx, fingerprint)
 	if err != nil {
 		return Result{}, err
@@ -151,7 +151,7 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result
 		// A person paused it after the pass chose it; Kata is not contacted.
 		return Result{}, errPaused
 	}
-	sig, date, err := f.lastSignal(ctx, p)
+	sig, date, err := f.lastSignal(ctx, p, days)
 	if err != nil {
 		return Result{}, err
 	}
@@ -327,26 +327,44 @@ func (f *Filer) pattern(ctx context.Context, fingerprint string) (db.FrictionPat
 
 // lastSignal loads the signal a fileable pattern was last seen as, from the
 // digest of its last-seen date, and that date.
-func (f *Filer) lastSignal(ctx context.Context, p db.FrictionPattern) (friction.Signal, string, error) {
+func (f *Filer) lastSignal(ctx context.Context, p db.FrictionPattern, days dailySignals) (friction.Signal, string, error) {
 	if !friction.Fileable(friction.Kind(p.Kind)) {
 		return friction.Signal{}, "", fmt.Errorf("%w: %s", ErrNotFileable, p.Kind)
 	}
-	d, err := f.Store.GetFrictionDigest(ctx, p.LastSeenDate)
+	signals, err := days.load(ctx, f.Store, p.LastSeenDate)
 	if err != nil {
 		return friction.Signal{}, "", err
 	}
+	sig, ok := lastOccurrence(signals, p)
+	if !ok {
+		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, p.LastSeenDate)
+	}
+	return sig, p.LastSeenDate, nil
+}
+
+// dailySignals keeps one view of each day for a single automatic pass.
+// A rebuilt digest is visible on the next pass. Preview and File always read it afresh.
+type dailySignals map[string][]friction.Signal
+
+func (days dailySignals) load(ctx context.Context, store Store, date string) ([]friction.Signal, error) {
+	if signals, ok := days[date]; ok {
+		return signals, nil
+	}
+	d, err := store.GetFrictionDigest(ctx, date)
+	if err != nil {
+		return nil, err
+	}
 	if d == nil {
-		return friction.Signal{}, "", fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, p.LastSeenDate)
+		return nil, fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, date)
 	}
 	snap, err := review.DecodeSnapshot(d.SnapshotJSON)
 	if err != nil {
-		return friction.Signal{}, "", err
+		return nil, err
 	}
-	sig, ok := lastOccurrence(snap.Signals, p)
-	if !ok {
-		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, d.Date)
+	if days != nil {
+		days[date] = snap.Signals
 	}
-	return sig, d.Date, nil
+	return snap.Signals, nil
 }
 
 // lastOccurrence picks the signal p was last seen as. Error and workaround

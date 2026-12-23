@@ -390,6 +390,16 @@ func TestReconcileFilesOnlyPatternsSeenInEnoughSessions(t *testing.T) {
 	assert.Nil(t, patternRow(t, d, once.Fingerprint()).Issue, "a one-session pattern waits for a person")
 }
 
+type countingDigestStore struct {
+	filing.Store
+	reads int
+}
+
+func (s *countingDigestStore) GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error) {
+	s.reads++
+	return s.Store.GetFrictionDigest(ctx, date)
+}
+
 func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	// Three recurring errors seen in 3, 2 and 2 sessions, and a correction
 	// already waiting to retry.
@@ -402,6 +412,8 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	sigs = append(sigs, correction)
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, sigs...)
+	store := &countingDigestStore{Store: d}
+	f.Store = store
 	now := f.Now()
 	next := now.Add(-time.Minute)
 	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
@@ -413,6 +425,7 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 		Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 2, MaxNew: 1,
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 1, store.reads, "the retry and new filing share one digest")
 	assert.Equal(t, filing.ReconcileReport{Created: 2}, rep, "the retry plus one new pattern")
 	assert.NotNil(t, patternRow(t, d, correction.Fingerprint()).Issue, "a retry does not count against the cap")
 	assert.NotNil(t, patternRow(t, d, toolError("failure 0", "claude:s0").Fingerprint()).Issue, "the most frequent goes first")
@@ -422,5 +435,6 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 		Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 2, MaxNew: 1,
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 2, store.reads, "a new pass reads the digest again")
 	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep, "the next pass takes the next one")
 }
