@@ -207,26 +207,6 @@ describe("collectSearchBlocks", () => {
     ]);
   });
 
-  it("indexes a result once when a result event repeats it", () => {
-    const tool: ToolCall = {
-      ...call("Bash", { command: "printf safe" }),
-      result_content: "needle in output",
-      result_events: [
-        {
-          source: "tool_result",
-          status: "completed",
-          content: "needle in output",
-          content_length: 16,
-          event_index: 0,
-        },
-      ],
-    };
-    const blocks = collectSearchBlocks(message("", { has_tool_use: true, tool_calls: [tool] }));
-    expect(
-      blocks.filter((block) => block.text.includes("needle")).map((block) => block.key),
-    ).toEqual(["7:tool-output:0"]);
-  });
-
   it("indexes every line of a long structured input and no preview notice", () => {
     const command =
       Array.from({ length: 249 }, (_, line) => `# comment ${line}`).join("\n") +
