@@ -310,6 +310,7 @@ func (s *Store) scanActivityMessages(
 		FROM messages m
 		INNER JOIN activity_pairing_ids p ON p.id = m.session_id
 		WHERE m.session_id >= ? AND m.session_id <= ? AND m.session_id IN (SELECT id FROM activity_pairing_ids)
+		AND m.source_type != 'inherited'
 		ORDER BY p.idx, m.ordinal`+activityPairingSettings, ids[0], ids[len(ids)-1])
 	if err != nil {
 		return fmt.Errorf("querying pairing messages: %w", err)

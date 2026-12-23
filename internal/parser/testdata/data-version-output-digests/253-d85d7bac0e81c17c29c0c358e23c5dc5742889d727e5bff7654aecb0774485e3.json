@@ -1,7 +1,7 @@
 {
-  "version": 252,
+  "version": 253,
   "bump": true,
-  "digest": "e1f1d5a95663554d7391c7325cbda51a9aa2493a8d8e443f0da5b198760869ac",
+  "digest": "d85d7bac0e81c17c29c0c358e23c5dc5742889d727e5bff7654aecb0774485e3",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -97,6 +97,7 @@
       "account-key/thread-a.jsonl.zstd": "32ebbfc31cd4b33482ce3afd70c35cbebe832f5b8de802173f407e6f857bb9a2"
     },
     "commandcode": {
+      "project/fork.jsonl": "c74a339b7cdc8906cc0f8712ca3c275d2247b1282e701b9ec87cda6af2feb4f3",
       "project/sess_123.jsonl": "d8cee2adaa56aba8d6025447f101fc193612a057b1f25bf16381fbca746448aa"
     },
     "copilot": {
@@ -263,6 +264,7 @@
       "086c7ecf6cb746b69fbcb900358d1247": "b7ff5b4041a9b98172667d26ce72738f6c6207211e67ab504bbb3604a251def7"
     },
     "pi": {
+      "encoded-cwd/fork.jsonl": "1b6e384ec14aaf1311e0f9f09700a9b076750aa1f71ed52bf54d2e03af64f0b9",
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
       "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",

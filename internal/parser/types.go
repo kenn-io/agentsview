@@ -1578,6 +1578,16 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceTypeInherited marks transcript rows copied from a fork's parent.
+const SourceTypeInherited = "inherited"
+
+func (m *ParsedMessage) markInherited() {
+	m.SourceType = SourceTypeInherited
+	m.TokenUsage = nil
+	m.ContextTokens, m.OutputTokens = 0, 0
+	m.HasContextTokens, m.HasOutputTokens = false, false
+}
+
 // SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
 const SourceSubtypeWithdrawn = "withdrawn"
 
