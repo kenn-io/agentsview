@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,10 +15,17 @@ import (
 
 func TestGptmeCostUpgradeReparsesUnchangedSource(t *testing.T) {
 	t.Parallel()
-	const (
-		sessionID       = "gptme:2026-10-20-provider-cost"
-		previousVersion = 140
-	)
+	testGptmeUpgrade(t, 140)
+}
+
+func TestGptmeTimestampUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
+	testGptmeUpgrade(t, 246)
+}
+
+func testGptmeUpgrade(t *testing.T, previousVersion int) {
+	t.Helper()
+	const sessionID = "gptme:2026-10-20-provider-cost"
 	root := t.TempDir()
 	path := filepath.Join(root, "2026-10-20-provider-cost", "conversation.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -44,17 +52,22 @@ func TestGptmeCostUpgradeReparsesUnchangedSource(t *testing.T) {
 	engine.Close()
 	require.NoError(t, database.Close())
 
-	// Recreate version 140's catalog-priced message, leaving its source unchanged.
+	// Recreate the old archive without changing the source.
 	conn, err := sql.Open("sqlite3", archivePath)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "DELETE FROM usage_events WHERE session_id = ?", sessionID)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `UPDATE messages SET token_usage = ? WHERE session_id = ? AND role = 'assistant'`,
-		`{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":50,"cache_creation_input_tokens":0}`, sessionID)
-	require.NoError(t, err)
+	if previousVersion == 140 {
+		_, err = conn.ExecContext(t.Context(), "DELETE FROM usage_events WHERE session_id = ?", sessionID)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), `UPDATE messages SET token_usage = ? WHERE session_id = ? AND role = 'assistant'`,
+			`{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":50,"cache_creation_input_tokens":0}`, sessionID)
+		require.NoError(t, err)
+	} else {
+		_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET started_at = '2026-10-20T02:00:00Z' WHERE id = ?", sessionID)
+		require.NoError(t, err)
+	}
 	_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET data_version = ? WHERE id = ?", previousVersion, sessionID)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 140")
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", previousVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
@@ -70,6 +83,7 @@ func TestGptmeCostUpgradeReparsesUnchangedSource(t *testing.T) {
 	after, err := reopened.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, before.ID, after.ID)
+	assert.Equal(t, before.StartedAt, after.StartedAt)
 	assert.Equal(t, before.FilePath, after.FilePath)
 	hashAfter, ok := reopened.GetSessionFileHash(t.Context(), sessionID)
 	require.True(t, ok)
