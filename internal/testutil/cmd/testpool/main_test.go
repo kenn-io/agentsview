@@ -21,11 +21,12 @@ func runFixture(t *testing.T, source string) ([]event, error) {
 }
 
 // runPackages runs testpool on a module with one package for each directory.
-func runPackages(t *testing.T, sources map[string]string) ([]event, error) {
+func runPackages(t *testing.T, sources map[string]string, flags ...string) ([]event, error) {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.27\n"), 0o600))
 	args := []string{"-p", "2", "-shuffle", "7", "-timeout", "1m"}
+	args = append(args, flags...)
 	for name, source := range sources {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, name), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name, "fixture_test.go"), []byte(source), 0o600))
@@ -53,6 +54,19 @@ func actions(events []event, test string) []string {
 		}
 	}
 	return found
+}
+
+func TestPoolFiltersTopLevelTests(t *testing.T) {
+	events, err := runPackages(t, map[string]string{".": `package fixture
+import "testing"
+func TestUsage(t *testing.T) { t.Run("detail", func(t *testing.T) {}) }
+func TestUsageSlow(t *testing.T) {}
+func TestOther(t *testing.T) {}
+`}, "-run", "^TestUsage", "-skip", "Slow$")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"run", "pass"}, actions(events, "TestUsage/detail"))
+	assert.Empty(t, actions(events, "TestUsageSlow"))
+	assert.Empty(t, actions(events, "TestOther"))
 }
 
 func TestPoolRunsEveryTestInSeparateBatches(t *testing.T) {

@@ -36,12 +36,13 @@ import (
 const batchesPerWorker = 8
 
 type options struct {
-	race     bool
-	tags     string
-	timeout  time.Duration
-	workers  int
-	shuffle  uint64
-	packages []string
+	run, skip *regexp.Regexp
+	race      bool
+	tags      string
+	timeout   time.Duration
+	workers   int
+	shuffle   uint64
+	packages  []string
 }
 
 // event holds the fields of a go test JSON event that testpool reads or writes.
@@ -86,6 +87,16 @@ func main() {
 func parseOptions(args []string) (options, error) {
 	o := options{}
 	flags := flag.NewFlagSet("testpool", flag.ContinueOnError)
+	flags.Func("run", "Run top-level tests matching this regexp", func(pattern string) error {
+		var err error
+		o.run, err = regexp.Compile(pattern)
+		return err
+	})
+	flags.Func("skip", "Skip top-level tests matching this regexp", func(pattern string) error {
+		var err error
+		o.skip, err = regexp.Compile(pattern)
+		return err
+	})
 	flags.BoolVar(&o.race, "race", false, "Build the tests with the race detector")
 	flags.StringVar(&o.tags, "tags", "", "Go build tags")
 	flags.DurationVar(&o.timeout, "timeout", 20*time.Minute, "Time limit for each batch of tests")
@@ -123,7 +134,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 
 	perPackage := make([][]batch, len(packages))
 	for i, pkg := range packages {
-		tests, err := listTests(ctx, pkg, env)
+		tests, err := listTests(ctx, o, pkg, env)
 		if err != nil {
 			return err
 		}
@@ -206,7 +217,7 @@ func build(ctx context.Context, o options, work string, stderr io.Writer) ([]*te
 
 var topLevelTest = regexp.MustCompile(`^(Test|Example|Fuzz)`)
 
-func listTests(ctx context.Context, pkg *testPackage, env []string) ([]string, error) {
+func listTests(ctx context.Context, o options, pkg *testPackage, env []string) ([]string, error) {
 	cmd := consolewindow.CommandContext(ctx, pkg.binary, "-test.list="+topLevelTest.String())
 	cmd.Dir, cmd.Env = pkg.Dir, env
 	var stderr bytes.Buffer
@@ -217,9 +228,11 @@ func listTests(ctx context.Context, pkg *testPackage, env []string) ([]string, e
 	}
 	var tests []string
 	for line := range strings.Lines(string(output)) {
-		if name := strings.TrimSpace(line); topLevelTest.MatchString(name) {
-			tests = append(tests, name)
+		name := strings.TrimSpace(line)
+		if !topLevelTest.MatchString(name) || (o.run != nil && !o.run.MatchString(name)) || (o.skip != nil && o.skip.MatchString(name)) {
+			continue
 		}
+		tests = append(tests, name)
 	}
 	if len(tests) == 0 {
 		return nil, fmt.Errorf("%s lists no tests", pkg.ImportPath)
