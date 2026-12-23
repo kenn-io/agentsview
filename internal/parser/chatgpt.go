@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,22 +97,11 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 ) error {
 	// Support both numbered shards (conversations-000.json)
 	// and a single conversations.json file.
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return fmt.Errorf("listing conversations: %w", err)
-	}
-	var matches []string
-	var single string
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "conversations.json" {
-			single = filepath.Join(dir, name)
-		} else if strings.HasPrefix(name, "conversations-") && strings.HasSuffix(name, ".json") {
-			matches = append(matches, filepath.Join(dir, name))
+	matches, _ := fs.Glob(os.DirFS(dir), "conversations-*.json")
+	if len(matches) == 0 {
+		if _, err := os.Stat(filepath.Join(dir, "conversations.json")); err == nil {
+			matches = []string{"conversations.json"}
 		}
-	}
-	if len(matches) == 0 && single != "" {
-		matches = append(matches, single)
 	}
 
 	if len(matches) == 0 {
@@ -120,7 +110,8 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 		)
 	}
 
-	for _, path := range matches {
+	for _, name := range matches {
+		path := filepath.Join(dir, name)
 		if err := parseChatGPTFile(
 			path, assets, onConversation,
 		); err != nil {

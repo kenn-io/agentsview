@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,19 +25,16 @@ func BuildAssetIndex(exportDir string) AssetIndex {
 	scanAssetDir(dalleDir, idx.entries)
 
 	// User uploads in user-*/ subdirectories.
-	files, _ := os.ReadDir(exportDir)
-	for _, f := range files {
-		if !strings.HasPrefix(f.Name(), "user-") {
-			continue
-		}
-		path := filepath.Join(exportDir, f.Name())
+	matches, _ := fs.Glob(os.DirFS(exportDir), "user-*")
+	for _, name := range matches {
+		path := filepath.Join(exportDir, name)
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			scanAssetDir(path, idx.entries)
 		}
 	}
 
 	// User uploads as loose file-* in the root directory.
-	scanAssetFiles(exportDir, files, idx.entries)
+	scanAssetFiles(exportDir, idx.entries)
 
 	return idx
 }
@@ -60,7 +58,11 @@ func scanAssetDir(dir string, entries map[string]string) {
 
 // scanAssetFiles indexes only file-* and file_* entries in a
 // directory. Used for the root dir where non-asset files exist.
-func scanAssetFiles(dir string, files []os.DirEntry, entries map[string]string) {
+func scanAssetFiles(dir string, entries map[string]string) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
 	for _, f := range files {
 		if f.IsDir() {
 			continue

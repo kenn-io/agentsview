@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -227,16 +228,9 @@ func doctorReadOnlyDSN(path string) string {
 
 func listDoctorResyncTempFiles(dbPath string) []string {
 	dir := filepath.Dir(dbPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	prefix := filepath.Base(dbPath) + "-resync"
-	var matches []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			matches = append(matches, filepath.Join(dir, entry.Name()))
-		}
+	matches, _ := fs.Glob(os.DirFS(dir), filepath.Base(dbPath)+"-resync*")
+	for i, name := range matches {
+		matches[i] = filepath.Join(dir, name)
 	}
 	return matches
 }
