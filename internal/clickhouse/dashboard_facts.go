@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -73,9 +72,9 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		}
 		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
 		if m.Role == "assistant" {
-			timing.ContentLength = utf8.RuneCountInString(m.Content)
-			if !strings.Contains(m.Content, "[Thinking]") {
-				timing.ContentLength += utf8.RuneCountInString(m.ThinkingText)
+			timing.ContentLength -= len(m.Content) - utf8.RuneCountInString(m.Content)
+			if m.ContentLength == len(m.Content)+len(m.ThinkingText) {
+				timing.ContentLength -= len(m.ThinkingText) - utf8.RuneCountInString(m.ThinkingText)
 			}
 		}
 		if t := timeValue(m.Timestamp); t != nil {

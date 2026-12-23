@@ -3446,10 +3446,12 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
-// Count separate thinking text only when the reply omits the inline block.
-// Use the same expression for index maintenance and report reads.
-const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN length(content) +
-	CASE WHEN replace(content, '[Thinking]', '') = content THEN length(thinking_text) ELSE 0 END
+// Preserve the parser's byte total, which may exclude display markup.
+// Correct separate reasoning only when its bytes contributed to that total.
+const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - (octet_length(content) - length(content)) -
+	CASE WHEN content_length = octet_length(content) + octet_length(thinking_text)
+		THEN octet_length(thinking_text) - length(thinking_text) ELSE 0 END
 	ELSE content_length END`
 
 // queryVelocityMsgs fetches messages for a chunk of session IDs

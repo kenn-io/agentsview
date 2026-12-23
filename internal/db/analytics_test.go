@@ -5791,24 +5791,35 @@ func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
 	}
 }
 
-func TestVelocityCodeBuddyInlineThinking(t *testing.T) {
-	d := testDB(t)
-	const id = "origin~codebuddy:demo"
-	insertSession(t, d, id, "proj", func(s *Session) {
-		s.StartedAt = new("2024-06-01T09:00:00Z")
-		s.EndedAt = new("2024-06-01T09:01:00Z")
-		s.MessageCount = 2
-		s.Agent = "codebuddy"
-	})
-	insertMessages(t, d,
-		Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
-		Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: "[Thinking]考晴天", ThinkingText: "考", ContentLength: 19},
-	)
-	for _, model := range []string{"", "gpt"} {
-		f := baseFilter()
-		f.Model = model
-		v, err := d.GetAnalyticsVelocity(t.Context(), f)
-		require.NoError(t, err)
-		assert.Equal(t, 13.0, v.Overall.CharsPerActiveMin)
+func TestVelocityThinkingCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		agent, content, thinking string
+		bytes, chars             int
+	}{
+		{"codebuddy", "[Thinking]考晴天", "考", 19, 13},
+		{"forge", "[Thinking]\nabc\n[/Thinking]\nReady.", "abc", 9, 9},
+		{"piebald", "[Thinking]晴天", "考", 19, 13},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			id := "origin~" + tc.agent + ":demo"
+			insertSession(t, d, id, "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 2
+				s.Agent = tc.agent
+			})
+			insertMessages(t, d,
+				Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+				Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: tc.content, ThinkingText: tc.thinking, ContentLength: tc.bytes},
+			)
+			for _, model := range []string{"", "gpt"} {
+				f := baseFilter()
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.Equal(t, float64(tc.chars), v.Overall.CharsPerActiveMin)
+			}
+		})
 	}
 }
