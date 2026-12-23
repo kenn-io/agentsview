@@ -1220,6 +1220,8 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 				}
 				if reader < 3 && i == 0 {
 					assert.GreaterOrEqual(t, reads, 2, "reader %d must recapture its displaced install", reader)
+					assert.Equal(t, 3003, got.Totals.InputTokens, "reader %d must see all three writes", reader)
+					continue
 				}
 				assert.GreaterOrEqual(t, got.Totals.InputTokens, 3000)
 				assert.LessOrEqual(t, got.Totals.InputTokens, 3003)
