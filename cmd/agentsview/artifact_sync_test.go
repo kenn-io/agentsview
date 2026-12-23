@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -380,12 +381,13 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 
 func TestRunDaemonArtifactExchangeReadsAllOmissions(t *testing.T) {
 	t.Parallel()
-	want := artifact.SyncResult{Origin: "node-a1b2c3"}
-	for i := range 12000 {
-		want.Omitted = append(want.Omitted, artifact.SessionOmission{
-			SessionID: fmt.Sprintf("node-a1b2c3~conversation-%08d", i),
-			Reason:    "session closure has duplicate message ordinal",
-		})
+	// Put the last omission beyond the CLI's former 1 MiB response limit.
+	want := artifact.SyncResult{
+		Origin: "node-a1b2c3",
+		Omitted: []artifact.SessionOmission{
+			{SessionID: "node-a1b2c3~first", Reason: strings.Repeat("x", 1<<20)},
+			{SessionID: "node-a1b2c3~last", Reason: "session closure has duplicate message ordinal"},
+		},
 	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
