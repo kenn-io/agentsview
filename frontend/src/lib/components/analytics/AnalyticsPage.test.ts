@@ -1068,7 +1068,15 @@ describe("AnalyticsPage refresh behavior", () => {
     analytics.summary = makeSummary();
     analytics.selectedDate = "2026-08-03";
 
-    document.querySelector<HTMLButtonElement>(".export-btn")!.click();
+    const button = document.querySelector<HTMLButtonElement>(".export-btn")!;
+    analytics.querying.activity = false;
+    analytics.querying.summary = true;
+    await flushEffects();
+    expect(button.disabled).toBe(true);
+    analytics.querying.summary = false;
+    await flushEffects();
+
+    button.click();
     analytics.selectedDate = "2026-08-04";
     finish();
     await vi.waitFor(() => expect(csv).toBeDefined());
@@ -1081,6 +1089,36 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(text).toContain("Summary");
     expect(text).not.toContain("2026-08-01");
     expect(text.includes("2026-08-03,7,9")).toBe(succeeds);
+    expect(text.includes("Activity\nNot included")).toBe(!succeeds);
+  });
+
+  it("drops the selected day when the sidebar clears its dates", async () => {
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    for (const panel of [
+      "Summary",
+      "Projects",
+      "SessionShape",
+      "Velocity",
+      "Tools",
+      "Skills",
+      "TopSessions",
+      "Signals",
+    ] as const) {
+      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+    }
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-08-03");
+    await flushEffects();
+    expect(analytics.selectedDate).toBe("2026-08-03");
+    fetchAll.mockClear();
+
+    sessions.clearSessionFilters();
+    await flushEffects();
+
+    expect(analytics.selectedDate).toBeNull();
+    expect(fetchAll).toHaveBeenCalled();
   });
 
   it("keeps requested GitHub totals through automatic refresh", async () => {

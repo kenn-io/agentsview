@@ -1638,7 +1638,7 @@ describe("App root Sessions landing", () => {
   });
 
   it.each(["/", "/sessions?window_days=30"])(
-    "keeps the page range and date chip when a heatmap day reaches the URL from %s",
+    "keeps a heatmap day out of the URL and saved dates from %s",
     async (url) => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-04-25T12:00:00"));
@@ -1666,27 +1666,32 @@ describe("App root Sessions landing", () => {
       component = mount(App, { target: document.body });
       await flushEffects();
       const range = [analytics.from, analytics.to];
+      const location = window.location.pathname + window.location.search;
+      const shared = yokedDates.range;
 
       analytics.selectDate("2026-04-10");
       await flushEffects();
 
-      expect(window.location.pathname).toBe("/sessions");
-      expect(router.params.date_from).toBe("2026-04-10");
-      expect(router.params.date_to).toBe("2026-04-10");
-      expect(analytics.selectedDate).toBe("2026-04-10");
+      expect(window.location.pathname + window.location.search).toBe(location);
+      expect(yokedDates.range).toEqual(shared);
       expect([analytics.from, analytics.to]).toEqual(range);
+      expect(analytics.selectedDate).toBe("2026-04-10");
+      expect(sessions.listDay).toBe("2026-04-10");
 
-      if (url === "/") {
-        window.history.replaceState(null, "", "/");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      } else {
-        analytics.clearDate();
-      }
+      sessions.activeSessionId = "session-1";
+      await flushEffects();
+      expect(router.sessionId).toBe("session-1");
+      sessions.activeSessionId = null;
+      await flushEffects();
+
+      expect(analytics.selectedDate).toBe("2026-04-10");
+      expect(sessions.listDay).toBe("2026-04-10");
+
+      sessions.clearSessionFilters();
       await flushEffects();
 
       expect(analytics.selectedDate).toBeNull();
-      expect([analytics.from, analytics.to]).toEqual(range);
-      expect(sessions.filters.dateFrom).toBe(url === "/" ? "" : range[0]);
+      expect(sessions.listDay).toBeNull();
     },
   );
 

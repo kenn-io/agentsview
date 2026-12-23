@@ -259,8 +259,9 @@ class AnalyticsStore {
   }
 
   clearAllFilters() {
-    const hadSessionsRange = this.selectedDate !== null || this.selectedActivityRange !== null;
+    const hadActivityRange = this.selectedActivityRange !== null;
     this.selectedDate = null;
+    sessions.listDay = null;
     this.selectedActivityRange = null;
     this.project = "";
     this.machine = "";
@@ -284,12 +285,7 @@ class AnalyticsStore {
     sessions.filters.includeOneShot = true;
     sessions.filters.includeAutomated = false;
     sessions.filters.recentlyActive = false;
-    if (hadSessionsRange) {
-      sessions.applyPanelDateFilters(
-        { date_from: this.from, date_to: this.to },
-        this.isPinned ? null : this.windowDays,
-      );
-    }
+    if (hadActivityRange) this.applySessionsParentRange();
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
@@ -380,7 +376,7 @@ class AnalyticsStore {
 
   clearDate() {
     this.selectedDate = null;
-    this.restoreSessionsParentRange();
+    this.showSessionsDay(null);
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchSessionShape();
@@ -847,10 +843,11 @@ class AnalyticsStore {
 
   async fetchSignalsForQuality() {
     this.rollDates();
-    const hadSessionsRange = this.selectedDate !== null || this.selectedActivityRange !== null;
-    this.selectedDate = null;
-    this.selectedActivityRange = null;
-    if (hadSessionsRange) this.restoreSessionsParentRange();
+    this.dropSelectedDay();
+    if (this.selectedActivityRange !== null) {
+      this.selectedActivityRange = null;
+      this.restoreSessionsParentRange();
+    }
     this.selectedDow = null;
     this.selectedHour = null;
     // The Quality page has no model control and the model filter is an
@@ -887,7 +884,7 @@ class AnalyticsStore {
     this.isPinned = true;
     this.from = from;
     this.to = to;
-    this.selectedDate = null;
+    this.dropSelectedDay();
     this.selectedDow = null;
     this.selectedHour = null;
   }
@@ -895,7 +892,7 @@ class AnalyticsStore {
   applyRollingWindow(days: number) {
     this.windowDays = days;
     this.isPinned = false;
-    this.selectedDate = null;
+    this.dropSelectedDay();
     this.selectedDow = null;
     this.selectedHour = null;
     this.selectedActivityRange = null;
@@ -904,8 +901,11 @@ class AnalyticsStore {
 
   setActivitySelection(from: string, to: string) {
     this.selectedDate = null;
+    sessions.listDay = null;
     this.selectedActivityRange = { from, to };
-    this.showSessionsRange(from, to, null);
+    sessions.applyPanelDateFilters({ date_from: from, date_to: to }, null);
+    sessions.activeSessionId = null;
+    void sessions.load();
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchHourOfWeek();
@@ -945,13 +945,9 @@ class AnalyticsStore {
   selectDate(date: string) {
     const hadActivityRange = this.selectedActivityRange !== null;
     this.selectedActivityRange = null;
-    if (this.selectedDate === date) {
-      this.selectedDate = null;
-      this.restoreSessionsParentRange();
-    } else {
-      this.selectedDate = date;
-      this.showSessionsRange(date, date, null);
-    }
+    this.selectedDate = this.selectedDate === date ? null : date;
+    if (hadActivityRange) this.applySessionsParentRange();
+    this.showSessionsDay(this.selectedDate);
     void this.fetchSummary();
     void this.fetchProjects();
     if (hadActivityRange) void this.fetchHourOfWeek(this.baseParams({ includeTime: false }));
@@ -964,12 +960,28 @@ class AnalyticsStore {
   }
 
   private restoreSessionsParentRange() {
-    this.showSessionsRange(this.from, this.to, this.isPinned ? null : this.windowDays);
+    this.applySessionsParentRange();
+    sessions.activeSessionId = null;
+    void sessions.load();
   }
 
-  private showSessionsRange(from: string, to: string, windowDays: number | null) {
-    sessions.applyPanelDateFilters({ date_from: from, date_to: to }, windowDays);
+  private applySessionsParentRange() {
+    sessions.applyPanelDateFilters(
+      { date_from: this.from, date_to: this.to },
+      this.isPinned ? null : this.windowDays,
+    );
+  }
+
+  private showSessionsDay(day: string | null) {
+    sessions.listDay = day;
     sessions.activeSessionId = null;
+    void sessions.load();
+  }
+
+  private dropSelectedDay() {
+    if (this.selectedDate === null) return;
+    this.selectedDate = null;
+    sessions.listDay = null;
     void sessions.load();
   }
 

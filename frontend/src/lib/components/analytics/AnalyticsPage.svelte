@@ -225,11 +225,19 @@
 
   function applyAnalyticsPanelDate(state: PanelDateState): boolean {
     const before = analyticsPanelDateSignature();
+    const unchanged = state.mode === "rolling" && state.windowDays
+      ? !analytics.isPinned && analytics.windowDays === state.windowDays
+      : analytics.isPinned && analytics.from === state.from &&
+        analytics.to === state.to;
+    // Coming back to the page with the same range keeps the heatmap day.
+    const day = unchanged ? sessions.listDay : null;
+    if (day) analytics.selectedDate = null;
     if (state.mode === "rolling" && state.windowDays) {
       analytics.applyRollingWindow(state.windowDays);
     } else {
       analytics.applyDateRange(state.from, state.to);
     }
+    if (day) analytics.selectedDate = day;
     const after = analyticsPanelDateSignature();
     return before !== after;
   }
@@ -330,6 +338,7 @@
       projects: analytics.projects,
       tools: analytics.tools,
       velocity: analytics.velocity,
+      activityFailed: false,
     };
     // The timeline keeps the full range while a day is selected, so the
     // day's Activity table needs its own read.
@@ -337,7 +346,10 @@
       data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
         ...analytics.filterParams(),
         granularity: "day",
-      }).catch(() => null);
+      }).catch(() => {
+        data.activityFailed = true;
+        return null;
+      });
     }
     exportAnalyticsCSV(data);
   }
@@ -451,6 +463,7 @@
       sessions.filters.includeOneShot;
     const headerIncludeAutomated =
       sessions.filters.includeAutomated;
+    const headerDay = sessions.listDay;
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
@@ -472,8 +485,14 @@
     const curAutomatedScope = untrack(
       () => analytics.automatedScope,
     );
+    const curSelectedDate = untrack(() => analytics.selectedDate);
 
     let changed = false;
+    // A heatmap day lasts only while the session list still shows it.
+    if (curSelectedDate !== null && headerDay !== curSelectedDate) {
+      analytics.selectedDate = null;
+      changed = true;
+    }
     if (curProject !== headerProject) {
       analytics.project = headerProject;
       changed = true;
@@ -538,11 +557,7 @@
     untrack(() => {
       if (route !== "sessions") return;
       if (router.isRootPath) {
-        // InitRan is still set here after a heatmap day left the root URL.
-        if (
-          lastAnalyticsDateUrlSignature !== "root-landing" ||
-          analyticsDateUrlInitRan
-        ) {
+        if (lastAnalyticsDateUrlSignature !== "root-landing") {
           analytics.applyRollingWindow(
             ANALYTICS_DEFAULT_WINDOW_DAYS,
           );
@@ -573,19 +588,6 @@
       const firstRun = !analyticsDateUrlInitRan;
       const initialHydration = firstRun && !userDateSelectionPending;
       userDateSelectionPending = false;
-      // A selected heatmap day narrows the Sessions dates, not the page range.
-      if (
-        state && state.from === analytics.selectedDate &&
-        state.to === analytics.selectedDate
-      ) {
-        // Without an earlier URL the page just mounted and has not loaded yet.
-        if (lastAnalyticsDateUrlSignature === null) {
-          startAnalyticsLoad(initialHydration);
-        }
-        analyticsDateUrlInitRan = true;
-        analyticsDateUrlInitComplete = true;
-        return;
-      }
       const dateSignature = sessionAnalyticsDateUrlSignature(
         params,
         state,
@@ -727,7 +729,7 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
-    <button class="export-btn" onclick={handleExportCSV}>
+    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying}>
       {m.analytics_export_csv()}
     </button>
   </div>
@@ -888,7 +890,12 @@
     margin-left: auto;
   }
 
-  .export-btn:hover {
+  .export-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .export-btn:hover:not(:disabled) {
     background: var(--bg-surface-hover);
     color: var(--text-secondary);
   }

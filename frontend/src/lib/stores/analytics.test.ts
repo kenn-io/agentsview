@@ -243,13 +243,14 @@ describe("AnalyticsStore.selectDate", () => {
 });
 
 describe("AnalyticsStore heatmap date in the session list", () => {
-  it("narrows the session dates to the selected day and loads once", () => {
+  it("narrows the list to the selected day, keeps its dates and loads once", () => {
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
+    const dates = [sessions.filters.dateFrom, sessions.filters.dateTo];
 
     analytics.selectDate("2024-01-15");
 
-    expect(sessions.filters.dateFrom).toBe("2024-01-15");
-    expect(sessions.filters.dateTo).toBe("2024-01-15");
+    expect(sessions.listDay).toBe("2024-01-15");
+    expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(loadSessions).toHaveBeenCalledOnce();
   });
 
@@ -258,17 +259,16 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     ["the date chip", () => analytics.clearDate()],
     ["Clear all", () => analytics.clearAllFilters()],
     ["the Quality page", () => void analytics.fetchSignalsForQuality()],
-  ])("restores the page range after %s", (_name, clear) => {
+    ["a new page range", () => analytics.applyDateRange("2024-02-01", "2024-02-28")],
+  ])("shows the whole list again after %s", (_name, clear) => {
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
-    analytics.isPinned = true;
     analytics.selectDate("2024-01-15");
     loadSessions.mockClear();
 
     clear();
 
     expect(analytics.selectedDate).toBeNull();
-    expect(sessions.filters.dateFrom).toBe("2024-01-01");
-    expect(sessions.filters.dateTo).toBe("2024-01-31");
+    expect(sessions.listDay).toBeNull();
     expect(loadSessions).toHaveBeenCalledOnce();
   });
 });
@@ -705,8 +705,9 @@ describe("AnalyticsStore activity range selection", () => {
 
     expect(analytics.selectedActivityRange).toBeNull();
     expect(analytics.selectedDate).toBe("2024-01-15");
-    expect(sessions.filters.dateFrom).toBe("2024-01-15");
-    expect(sessions.filters.dateTo).toBe("2024-01-15");
+    expect(sessions.filters.dateFrom).toBe("2024-01-01");
+    expect(sessions.filters.dateTo).toBe("2024-01-31");
+    expect(sessions.listDay).toBe("2024-01-15");
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek.mock.lastCall?.[0]).toEqual(
