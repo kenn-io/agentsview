@@ -155,7 +155,9 @@ const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCre
 // Legacy headers allow space-separated arguments like [Read file.go].
 // Match newer markers only in the form parsers emit, so links and prose stay text.
 func exportToolHeader(names string) string {
-	return `(?:\[(` + names + `)([^\]]*)\]|(?m:^)\[((?:List|Find|Web|Undo|FileEditor|TaskTracker): [^\n]*|TaskTracker)\](?m:\r?$))`
+	// Allow nested brackets in paths and multiline queries that end at the first closing bracket.
+	const argument = `(?:[^\[\]\n]|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*` + `|[^\]]*`
+	return `(?:\[(` + names + `)([^\]]*)\]|(?m:^)\[((?:List|Find|Web|Undo|FileEditor|TaskTracker): (?:` + argument + `)|TaskTracker)\](?m:\r?$))`
 }
 
 var (

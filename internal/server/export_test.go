@@ -1108,13 +1108,13 @@ func TestGenerateExportMarkdown_ListBeforeShell(t *testing.T) {
 
 func TestExportToolHeaders(t *testing.T) {
 	t.Parallel()
-	for _, header := range []string{"[List: src]", "[List: app/[id]]", "[Find: *.go]", "[Web: example.org]", "[Undo: a.go]", "[FileEditor: view a]", "[TaskTracker: plan]", "[TaskTracker]"} {
+	for _, header := range []string{"[List: src]", "[List: app/[id]]", "[Find: *.go]", "[Find: where is auth\nhandled?]", "[Web: example.org]", "[Undo: a.go]", "[FileEditor: view a]", "[TaskTracker: plan]", "[TaskTracker]"} {
 		segments := parseMarkdownText(header, true, false, false)
 		require.Len(t, segments, 1, header)
 		assert.Equal(t, markdownSegmentTool, segments[0].Type, header)
 		assert.Contains(t, formatContentForExport(header), `class="tool-block"`, header)
 	}
-	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Web: docs](url)", "[Undo] the edit", "[FileEditor notes]", "[TaskTracker](url)"} {
+	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Web: docs](url)", "[Web: docs][guide]", "[List: one] and [two]", "[Undo] the edit", "[FileEditor notes]", "[TaskTracker](url)"} {
 		segments := parseMarkdownText(line, true, false, false)
 		require.Len(t, segments, 1, line)
 		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
