@@ -85,6 +85,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		"narrow message count index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
+		"missing recent files index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -101,6 +102,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_reporting_hour`)
 			case "missing tool reporting hour index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_result_events_reporting_hour`)
+			case "missing recent files index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_calls_category_file_path`)
 			case "missing cursor cache index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 			case "missing cursor index":
