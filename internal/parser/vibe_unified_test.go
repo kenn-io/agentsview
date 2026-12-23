@@ -116,6 +116,7 @@ func writeVibeUnifiedSession(t *testing.T, root, sessionID string) string {
 }
 
 func TestVibeUnifiedParseSourceSize(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 	parentDir := writeVibeUnifiedSession(t, root, "parent")

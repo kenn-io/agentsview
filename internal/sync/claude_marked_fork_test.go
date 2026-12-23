@@ -32,6 +32,7 @@ func newClaudeForkTestEngine(t *testing.T, root string) (*db.DB, *sync.Engine) {
 }
 
 func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -65,6 +66,7 @@ func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
 }
 
 func TestClaudeLaunchedForkStoresForkSource(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")

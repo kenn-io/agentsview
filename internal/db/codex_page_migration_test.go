@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {
+	t.Parallel()
 	const rollout = "22222222-2222-4222-8222-222222222222"
 	const page = "codex:11111111-1111-4111-8111-111111111111_" + rollout
 	ctx := t.Context()
@@ -192,6 +193,7 @@ func TestCodexPageUpgradeRetainsRecallEvidence(t *testing.T) {
 }
 
 func TestCodexPageUpgradeRetainsColdConversationState(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	ctx := t.Context()

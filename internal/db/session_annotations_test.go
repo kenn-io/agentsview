@@ -15,6 +15,7 @@ import (
 )
 
 func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.mu.Lock()
 	t.Cleanup(d.mu.Unlock)
@@ -109,6 +110,7 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 }
 
 func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "text-number", "proj")
 	insertSession(t, d, "real-number", "proj")
@@ -122,6 +124,7 @@ func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
 }
 
 func TestSessionLabelsLifecycle(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -188,6 +191,7 @@ func TestSessionLabelsRejectInvalidInput(t *testing.T) {
 }
 
 func TestScopedSpawnLinkRecomputesMovedChildLauncherCycle(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"q", "p", "b", "a"} {
@@ -219,6 +223,7 @@ func TestScopedSpawnLinkRecomputesMovedChildLauncherCycle(t *testing.T) {
 }
 
 func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "worker", "proj")
 	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = '{' WHERE id = 'worker'")
@@ -242,6 +247,7 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 }
 
 func TestSessionPRLinksUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "pr-links-upgrade")
 	insertSession(t, d, "worker", "proj", func(s *Session) {
@@ -274,6 +280,7 @@ func TestSessionPRLinksUpgrade(t *testing.T) {
 }
 
 func TestSessionPRLinksDuringFullRebuild(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "pr-links-rebuild")
 	insertSession(t, d, "worker", "proj", func(s *Session) {
@@ -301,6 +308,7 @@ func TestSessionPRLinksDuringFullRebuild(t *testing.T) {
 }
 
 func TestFreshIsolatedSessionPRLinks(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	f, err := os.Create(path)
 	require.NoError(t, err)
@@ -503,6 +511,7 @@ func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
 }
 
 func TestSessionExternalParentApplication(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "manager", "proj")
@@ -543,6 +552,7 @@ func TestSessionExternalParentApplication(t *testing.T) {
 }
 
 func TestSessionExternalParentYieldsToParserParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "manager", "proj")
@@ -566,6 +576,7 @@ func TestSessionExternalParentYieldsToParserParent(t *testing.T) {
 }
 
 func TestSessionExternalParentClearAbsent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	parent := "native-parent"
 	insertSession(t, d, "native", "proj", func(s *Session) {
@@ -588,6 +599,7 @@ func TestSessionExternalParentClearAbsent(t *testing.T) {
 }
 
 func TestSessionExternalParentSkipsLinkThatClosesCycle(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.SetSessionExternalParent(ctx, "a", "b")
@@ -664,6 +676,7 @@ func TestSessionExternalParentRejectsInvalidLinks(t *testing.T) {
 }
 
 func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
@@ -870,6 +883,7 @@ func TestAnnotationFiltersFindLaunchedWorkers(t *testing.T) {
 }
 
 func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "manager", "proj")
@@ -959,6 +973,7 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 }
 
 func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	managerID := "manager-fixture"
@@ -1082,6 +1097,7 @@ func TestAnnotationTreeSkipsHiddenAncestors(t *testing.T) {
 }
 
 func TestParsePRFilter(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		value   string
 		want    PRFilter

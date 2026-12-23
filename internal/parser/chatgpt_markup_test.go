@@ -359,11 +359,13 @@ func TestCleanChatGPTMarkup(t *testing.T) {
 }
 
 func TestCleanChatGPTMarkupWithoutMarkupReturnsInput(t *testing.T) {
+	t.Parallel()
 	in := "no markup at all\n\n\n  spacing kept  "
 	assert.Equal(t, in, cleanChatGPTMarkup(in, nil))
 }
 
 func TestParseChatGPTConversationCleansAnswerMarkup(t *testing.T) {
+	t.Parallel()
 	result, err := ParseChatGPTConversation([]byte(`{
   "conversation_id": "conv-markup", "title": "Markup",
   "create_time": 1700000000.0, "update_time": 1700000060.0,
@@ -397,6 +399,7 @@ func TestParseChatGPTConversationCleansAnswerMarkup(t *testing.T) {
 }
 
 func TestAssembleTextPartsCleansAcrossParts(t *testing.T) {
+	t.Parallel()
 	parts := []jsontext.Value{
 		jsontext.Value(`"Code:\n` + "```" + `jsx\n<Entity value=\"x\"/>"`),
 		jsontext.Value(`"<Entity value=\"y\"/>\n` + "```" + `"`),

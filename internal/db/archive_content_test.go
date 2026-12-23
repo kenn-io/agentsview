@@ -123,6 +123,7 @@ func TestUsageOnlyUpsertsPreserveAutomationWithoutPreview(t *testing.T) {
 }
 
 func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetArchiveContent(config.ArchiveContentUsage)
 	require.Equal(t, config.ArchiveContentUsage, database.ArchiveContent())
@@ -336,6 +337,7 @@ func assertUsageOnlyStoredSession(
 }
 
 func TestTranscriptsArchiveContentKeepsTextAndDropsToolPayloads(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
 
@@ -1111,6 +1113,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 }
 
 func TestArchiveContentImageText(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	source := testDB(t)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
@@ -1126,6 +1129,7 @@ func TestArchiveContentImageText(t *testing.T) {
 }
 
 func TestUsageArchiveRefusesDerivedText(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetArchiveContent(config.ArchiveContentUsage)
 
@@ -1207,6 +1211,7 @@ func TestUsageArchiveRefusesDerivedText(t *testing.T) {
 // rebuilt yet: every write path must drop the titles and pin notes the rows
 // still carry, not only the fields the write itself supplies.
 func TestUsageArchiveClearsTextLeftByAnEarlierPolicy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sessions.db")
 	full := testDBAtPath(t, path, "full")
@@ -1559,6 +1564,7 @@ func TestCodexUsageProjectionRetainsClassification(t *testing.T) {
 }
 
 func TestCopyCodexUsagePreservesClassification(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "codex-test", Agent: "traex", FilePath: new("/synthetic/session.jsonl")}))
 	require.NoError(t, source.InsertMessages(t.Context(), []Message{

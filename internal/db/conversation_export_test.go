@@ -47,6 +47,7 @@ func TestConversationExportUsesStoredMessagesForEveryAgent(t *testing.T) {
 }
 
 func TestConversationExportFreshArchiveSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "capture.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	d, err := OpenFreshIsolatedContext(t.Context(), path)
@@ -127,6 +128,7 @@ func TestConversationExportUsageReopenRejectsStoredBodies(t *testing.T) {
 // A token-only rewrite must not resend prose, while a streamed text change
 // must retain the source message's identity and publish the new body.
 func TestConversationExportNativeMessageChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -163,6 +165,7 @@ func TestConversationExportNativeMessageChanges(t *testing.T) {
 }
 
 func TestConversationExportChunksPinBodyAndDatabase(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -207,6 +210,7 @@ func TestConversationExportChunksPinBodyAndDatabase(t *testing.T) {
 }
 
 func TestConversationExportPaginationDefersConcurrentChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -250,6 +254,7 @@ func TestConversationExportPaginationDefersConcurrentChanges(t *testing.T) {
 }
 
 func TestConversationExportProjectChangeDoesNotReviseBodies(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -273,6 +278,7 @@ func TestConversationExportProjectChangeDoesNotReviseBodies(t *testing.T) {
 }
 
 func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	for _, id := range []string{"chat", "orphan", "legacy"} {
@@ -319,6 +325,7 @@ func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
 }
 
 func TestConversationExportReadsTextFromArchivedMessage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -354,6 +361,7 @@ func TestConversationExportReadsTextFromArchivedMessage(t *testing.T) {
 }
 
 func TestConversationExportUpgradeRetiresStoredBodies(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -710,6 +718,7 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 }
 
 func TestConversationExportNoSourceIdentityIsExplicit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -737,6 +746,7 @@ func TestConversationExportNoSourceIdentityIsExplicit(t *testing.T) {
 }
 
 func TestConversationExportDeletionAndRestore(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -828,6 +838,7 @@ func TestConversationExportWriterLifecycle(t *testing.T) {
 }
 
 func TestConversationExportArchivedRewritePreservesText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
@@ -844,6 +855,7 @@ func TestConversationExportArchivedRewritePreservesText(t *testing.T) {
 }
 
 func TestConversationExportUsageOnlySessionGap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, d.RenameSession(t.Context(), "missing", new("Name")))
@@ -890,6 +902,7 @@ func TestConversationExportUsageOnlySessionGap(t *testing.T) {
 }
 
 func TestConversationExportNativeRemovalAndReturn(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"}}
@@ -924,6 +937,7 @@ func TestConversationExportNativeRemovalAndReturn(t *testing.T) {
 }
 
 func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
@@ -978,6 +992,7 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 }
 
 func TestConversationExportInitializationBatchesAcrossSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	var msgs []Message
 	for _, session := range []string{"long", "short"} {
@@ -1169,6 +1184,7 @@ func conversationProjectionState(t *testing.T, d *DB) (rows int, active bool) {
 }
 
 func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -1220,6 +1236,7 @@ func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
 }
 
 func TestConversationExportActiveArchiveExportsWhileWriterClosed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -1275,6 +1292,7 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 }
 
 func TestConversationExportColdCopyKeepsSessionEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	source.SetArchiveContent(config.ArchiveContentUsage)
@@ -1304,6 +1322,7 @@ func TestConversationExportColdCopyKeepsSessionEvidence(t *testing.T) {
 }
 
 func TestConversationExportCopyRejectsMismatchedState(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	require.NoError(t, source.UpsertSession(ctx, Session{ID: "orphan", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -1321,6 +1340,7 @@ func TestConversationExportCopyRejectsMismatchedState(t *testing.T) {
 }
 
 func TestConversationExportReopenKeepsColdArchiveCold(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -1336,6 +1356,7 @@ func TestConversationExportReopenKeepsColdArchiveCold(t *testing.T) {
 }
 
 func TestConversationExportFailedWritePublishesNothing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	before, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
@@ -1350,6 +1371,7 @@ func TestConversationExportFailedWritePublishesNothing(t *testing.T) {
 }
 
 func TestConversationExportProjectSnapshotDuringTrash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -1390,6 +1412,7 @@ func TestConversationExportProjectSnapshotDuringTrash(t *testing.T) {
 }
 
 func TestConversationExportDuplicateSourceIdentityRemainsAmbiguous(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "First", SourceUUID: "duplicate"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Second", SourceUUID: "duplicate"}}
@@ -1689,6 +1712,7 @@ func TestConversationExportReplaceReusingSourceID(t *testing.T) {
 // message write is a diff: the policy-gap rows below the diff can project
 // messages the table no longer holds.
 func TestConversationExportDiffedReplaceAfterUsageOnlyStorage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -1742,6 +1766,7 @@ func TestConversationExportDiffedReplaceAfterUsageOnlyStorage(t *testing.T) {
 // just a session coverage gap. Leaving usage-only storage projects every
 // stored message even when the next write is a diffed append.
 func TestConversationExportDiffedReplaceProjectsUsageOnlySession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetArchiveContent(config.ArchiveContentUsage)

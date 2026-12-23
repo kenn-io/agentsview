@@ -45,6 +45,7 @@ func writeEvenerMeta(t *testing.T, path string, meta map[string]any) {
 }
 
 func TestEvenerSemanticSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	answer := evenerTestTurn("ASSISTANT", "Hello")
 	answer["response_model"] = "response-model"
@@ -153,6 +154,7 @@ func TestEvenerKindsAndContent(t *testing.T) {
 }
 
 func TestEvenerTools(t *testing.T) {
+	t.Parallel()
 	call := evenerTestTurn("ASSISTANT", "")
 	call["message"] = map[string]any{"content": []any{map[string]any{"kind": "tool_call", "tool_call": map[string]any{"id": "call-1", "name": "shell", "arguments": map[string]any{"command": "pwd"}}}}}
 	result := evenerTestTurn("TOOL_RESULTS", "")
@@ -177,6 +179,7 @@ func TestEvenerTools(t *testing.T) {
 }
 
 func TestEvenerModelTimelineAndUsagePresence(t *testing.T) {
+	t.Parallel()
 	response := func() map[string]any {
 		v := evenerTestTurn("ASSISTANT", "answer")
 		v["usage"] = map[string]any{"input_tokens": 0, "output_tokens": 0}
@@ -374,6 +377,7 @@ func TestEvenerDelegateStructuredState(t *testing.T) {
 }
 
 func TestEvenerParentTranscriptDependency(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeEvenerFixture(t, dir, "child", map[string]any{"parent_session_id": "parent"})
 	for _, tc := range []struct {
@@ -394,6 +398,7 @@ func TestEvenerParentTranscriptDependency(t *testing.T) {
 }
 
 func TestEvenerHeaderContextPreservesInitialInstructions(t *testing.T) {
+	t.Parallel()
 	path := writeEvenerFixture(t, t.TempDir(), "session", map[string]any{
 		"system_prompt": "Use the repository conventions.",
 		"task":          "Inspect the build failure.",
@@ -458,6 +463,7 @@ func TestEvenerRelationshipRequiresMetadataEvidence(t *testing.T) {
 }
 
 func TestEvenerRedactedThinkingOmitsOpaquePayload(t *testing.T) {
+	t.Parallel()
 	turn := evenerTestTurn("ASSISTANT", "")
 	turn["message"] = map[string]any{"content": []any{map[string]any{"kind": "redacted_thinking", "thinking": map[string]any{"text": "opaque-encrypted-payload", "redacted": true}}, map[string]any{"kind": "text", "text": "Visible answer"}}}
 	path := writeEvenerFixture(t, t.TempDir(), "session", nil, turn)
@@ -472,6 +478,7 @@ func TestEvenerRedactedThinkingOmitsOpaquePayload(t *testing.T) {
 }
 
 func TestEvenerContentUsesTranscriptRenderingMarkers(t *testing.T) {
+	t.Parallel()
 	turn := evenerTestTurn("ASSISTANT", "")
 	turn["message"] = map[string]any{"content": []any{
 		map[string]any{"kind": "text", "text": "Before reasoning"},

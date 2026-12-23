@@ -12,6 +12,7 @@ import (
 )
 
 func TestOpenHandsProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "086c7ecf-6cb7-46b6-9fbc-b900358d1247"
 	dirName := "086c7ecf6cb746b69fbcb900358d1247"
@@ -112,6 +113,7 @@ func TestOpenHandsProviderSourceMethods(t *testing.T) {
 }
 
 func TestOpenHandsProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "086c7ecf-6cb7-46b6-9fbc-b900358d1247"
 	sessionDir := openHandsProviderWriteSession(

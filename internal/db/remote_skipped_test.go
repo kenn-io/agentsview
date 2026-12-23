@@ -141,6 +141,7 @@ func TestRemoteSkippedFiles(t *testing.T) {
 }
 
 func TestClearRemoteSkippedFiles(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	require.NoError(t, d.ReplaceRemoteSkippedFiles(t.Context(),

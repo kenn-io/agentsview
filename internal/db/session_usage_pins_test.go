@@ -10,6 +10,7 @@ import (
 // sessions with and without usage, including one that gains usage after its
 // first read.
 func TestSQLiteSessionUsagePins(t *testing.T) {
+	t.Parallel()
 	local := dbtest.OpenTestDB(t)
 	dbtest.SeedSessionUsagePins(t, local)
 	dbtest.AssertSessionUsagePins(t, local)

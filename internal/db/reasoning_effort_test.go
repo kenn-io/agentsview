@@ -10,6 +10,7 @@ import (
 )
 
 func TestReasoningEffortMessageRoundTripAndBatchBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "effort-session", "proj")
 
@@ -41,6 +42,7 @@ func TestReasoningEffortMessageRoundTripAndBatchBoundary(t *testing.T) {
 }
 
 func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -85,6 +87,7 @@ func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
 }
 
 func TestReasoningEffortChangesMessageFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "fingerprint-session", "proj")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{

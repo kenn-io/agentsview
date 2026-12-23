@@ -79,6 +79,7 @@ func (f fakeHitsVectorSearcher) ResolveMessageUnits(
 // scope query param: an out-of-enum value is rejected up front (Huma 422
 // remapped to 400), matching how mode is validated.
 func TestSearchContentScopeInvalidValueRejected(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
 
@@ -90,6 +91,7 @@ func TestSearchContentScopeInvalidValueRejected(t *testing.T) {
 }
 
 func TestSearchContentScopeRejectedForFTS(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/search/content?pattern=fox&mode=fts&scope=subordinate")
@@ -98,6 +100,7 @@ func TestSearchContentScopeRejectedForFTS(t *testing.T) {
 }
 
 func TestSearchContentTermsAndExactFiltersThroughHTTP(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, id := range []string{"target-session", "other-session"} {
 		te.seedSession(t, id, "proj", 2, func(s *db.Session) {
@@ -122,6 +125,7 @@ func TestSearchContentTermsAndExactFiltersThroughHTTP(t *testing.T) {
 // keeps only it, and the default returns both even though include_children
 // is not set (precedence over the sidebar-child exclusion).
 func TestSearchContentScopeFiltersSemanticResults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "top-sess", "proj", 2)
 	te.seedMessages(t, "top-sess", 1, func(_ int, m *db.Message) {
@@ -179,6 +183,7 @@ func TestSearchContentScopeFiltersSemanticResults(t *testing.T) {
 // ordinal 0 still serializes "ordinal_range":[0,0] even though its other
 // zero-valued unit/lineage fields are omitted via omitempty.
 func TestSearchContentSemanticResponseCarriesUnitRangeAndLineage(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "top-sess", "proj", 2)
 	te.seedMessages(t, "top-sess", 1, func(_ int, m *db.Message) {
@@ -261,6 +266,7 @@ func (f queryHitsVectorSearcher) ResolveMessageUnits(
 }
 
 func TestSearchContentConceptsIntersectDifferentExchangesThroughHTTP(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, id := range []string{"both", "auth-only"} {
 		te.seedSession(t, id, "proj", 4)

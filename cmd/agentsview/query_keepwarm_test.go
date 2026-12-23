@@ -134,6 +134,7 @@ func TestQueryKeepWarmRespectsShortRetention(t *testing.T) {
 }
 
 func TestQueryKeepWarmAfterWait(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

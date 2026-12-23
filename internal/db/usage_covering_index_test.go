@@ -12,6 +12,7 @@ import (
 )
 
 func TestUsageIndexesConcurrentRepair(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	_, err := database.getWriter().Exec(t.Context(), `
 		DROP INDEX idx_messages_usage_session_covering;
@@ -51,6 +52,7 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 }
 
 func TestUsageIndexesMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -128,6 +130,7 @@ func TestUsageIndexesMigration(t *testing.T) {
 }
 
 func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	usageIndexes := []string{
 		"idx_messages_usage_timestamp",
@@ -222,6 +225,7 @@ func requireIndexPresence(t *testing.T, path, name string, want int) {
 // index that excludes rows without one. Reopening must replace it so lookups
 // by message ID alone can use the index.
 func TestClaudeSnapshotIndexMigratesFromRequestIDPredicate(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err)

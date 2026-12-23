@@ -31,6 +31,7 @@ import (
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
+	t.Parallel()
 	flags := newServeCommand().Flags()
 	require.NoError(t, flags.Parse([]string{"--host=127.0.0.1", "--base-path=/example", "--public-origin=https://example.com", "--public-origin=https://example.org", "--allowed-subnet=192.0.2.0/24", "--no-sync", "--background", "--port=1234", "--skip-initial-sync"}))
 	args := serveRestartArgs(flags)
@@ -1084,6 +1085,7 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 }
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
+	t.Parallel()
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 

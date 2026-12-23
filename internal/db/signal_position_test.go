@@ -10,6 +10,7 @@ import (
 )
 
 func TestToolCallsByPositionResultEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	cases := []struct {
@@ -45,6 +46,7 @@ func TestToolCallsByPositionResultEvidence(t *testing.T) {
 }
 
 func TestToolCallsByPositionWithinSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	calls := make([]ToolCall, 501)
@@ -77,6 +79,7 @@ func TestToolCallsByPositionWithinSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestToolCallsByPositionKeepsExactOccurrences(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, sessionID := range []string{"s1", "s2"} {
 		insertSession(t, d, sessionID, "project-a")

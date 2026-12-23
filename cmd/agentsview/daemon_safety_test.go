@@ -379,6 +379,7 @@ func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 }
 
 func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		rec := testWritableRecord(501, "/runtime/501.json")
@@ -457,6 +458,7 @@ func TestDaemonMutationRejectsLoadedDataDirMismatch(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildWithWriterReportsCanonicalOutput(t *testing.T) {
+	t.Parallel()
 	requirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
 	pid, reaped := startReapedSleepProcess(t)
 	created, ok := processCreateTimeMillis(pid)
