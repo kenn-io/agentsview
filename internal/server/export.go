@@ -670,7 +670,7 @@ func generateExportHTML(
 			role = label
 			contentHTML = html.EscapeString(content)
 		} else {
-			contentHTML = formatContentForExport(content)
+			contentHTML = formatContentForExport(content, session.Agent, m.ToolCalls)
 		}
 
 		data.Messages[i] = exportMessage{
@@ -740,7 +740,7 @@ func generateInsightExportHTML(insight *db.Insight) string {
 		Agent:       agentDisplayName(insight.Agent),
 		Model:       strings.TrimSpace(derefString(insight.Model)),
 		CreatedAt:   formatTimestamp(insight.CreatedAt),
-		ContentHTML: template.HTML(formatContentForExport(insight.Content)),
+		ContentHTML: template.HTML(formatContentForExport(insight.Content, "", nil)),
 	}
 
 	var b strings.Builder
@@ -763,9 +763,12 @@ var (
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
-	toolBlockRe = regexp.MustCompile(
-		exportToolHeader(exportToolNames) + `[^\n]*(?:\n[^\n\[][^\n]*)*`)
 )
+
+const legacyToolPattern = `\[(?:` + exportToolNames + `)\b[^\]]*\]`
+const toolBodyPattern = `[^\n]*(?:\n[^\n\[][^\n]*)*`
+
+var toolBlockRe = regexp.MustCompile(legacyToolPattern + toolBodyPattern)
 
 const thinkingHTML = `<div class="thinking-block">` +
 	`<div class="thinking-label">Thinking</div>$1</div>`
@@ -833,13 +836,27 @@ func exportCodeBlocks(input string) (string, []string) {
 	return text.String(), blocks
 }
 
-func formatContentForExport(text string) string {
+func formatContentForExport(text, agent string, calls []db.ToolCall) string {
+	tools := toolBlockRe
+	if headers := exportToolHeaders(text, agent, calls); len(headers) > 0 {
+		var patterns []string
+		for _, header := range headers {
+			pattern := `(?m:^` + regexp.QuoteMeta(html.EscapeString(header)) + `\r?$)`
+			if !headerOnlyTool(header) {
+				pattern += toolBodyPattern
+			}
+			patterns = append(patterns, pattern)
+		}
+		if re, err := regexp.Compile(strings.Join(patterns, "|") + "|" + toolBlockRe.String()); err == nil {
+			tools = re
+		}
+	}
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">$0</div>`)
+	s = tools.ReplaceAllString(s, `<div class="tool-block">$0</div>`)
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
@@ -887,7 +904,7 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if isExportToolOnly(m) {
+		if isExportToolOnly(m, agent) {
 			if hasPendingAssistant && !keepAnswerBeforeTrailingTools {
 				toolAfterPendingAssistant = true
 			}
@@ -911,11 +928,11 @@ func focusedExportOrdinals(
 	return visible
 }
 
-func isExportToolOnly(m db.Message) bool {
+func isExportToolOnly(m db.Message, agent string) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m, false) {
+	for _, segment := range parseMarkdownSegments(m, agent, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue

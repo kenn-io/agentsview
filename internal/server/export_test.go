@@ -187,7 +187,7 @@ func TestFormatContentForExport_FencedCode(t *testing.T) {
 	t.Parallel()
 	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
 	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, "", nil))
 }
 
 func TestFormatContentForExport_UnclosedFence(t *testing.T) {
@@ -197,7 +197,7 @@ func TestFormatContentForExport_UnclosedFence(t *testing.T) {
 		{"- item\n  ```js\n  `value`\n- next", "- item\n  <pre><code>`value`\n</code></pre>\n- next"},
 		{"> ```js\n> `value`\n\nafter", "&gt; <pre><code>`value`\n</code></pre>\n\nafter"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, "", nil))
 	}
 }
 
@@ -205,7 +205,7 @@ func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
 	t.Parallel()
 	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
 	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, "", nil))
 }
 
 func TestFormatContentForExport_FenceVariants(t *testing.T) {
@@ -217,7 +217,7 @@ func TestFormatContentForExport_FenceVariants(t *testing.T) {
 		}
 		for _, newline := range []string{"\n", "\r\n"} {
 			input := fence + newline + "`value`" + newline + delim
-			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input, "", nil))
 		}
 	}
 }
@@ -230,7 +230,7 @@ func TestFormatContentForExport_FenceContents(t *testing.T) {
 				t.Parallel()
 				body := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
 				want := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
-				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" "))
+				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" ", "", nil))
 			})
 		}
 	}
@@ -246,7 +246,7 @@ func TestFormatContentForExport_ParsedFences(t *testing.T) {
 		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div><pre><code>x\n[/Thinking]\n</code></pre></div>"},
 		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, "", nil))
 	}
 }
 
@@ -363,7 +363,7 @@ func TestFormatContentForExport_Escaping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := formatContentForExport(tt.input)
+			got := formatContentForExport(tt.input, "", nil)
 			assertContainsAll(t, got, tt.contains)
 			assertContainsNone(t, got, tt.excludes)
 		})
@@ -1085,40 +1085,45 @@ func TestGenerateExportMarkdown_OmitsEmptyOptionalAttributes(t *testing.T) {
 	})
 }
 
-func TestGenerateExportMarkdown_ListBeforeShell(t *testing.T) {
-	t.Parallel()
-	msg := db.Message{
-		Role: "assistant", HasToolUse: true,
-		Content: "[List: src]\n[Bash]\n$ npm test",
-		ToolCalls: []db.ToolCall{
-			{ToolName: "list_directory", Category: "Read", InputJSON: `{"dir_path":"src"}`, ResultContent: "app.js"},
-			{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
-		},
-	}
-	out := generateExportMarkdown(testSession(), []db.Message{msg}, exportMarkdownOptions{})
-	list, shell, found := strings.Cut(out, `name="run_shell_command"`)
-	require.True(t, found)
-	assert.Contains(t, list, `name="list_directory"`)
-	assert.Contains(t, list, "app.js")
-	assert.NotContains(t, list, "npm test")
-	assert.Contains(t, shell, "$ npm test")
-	assert.Contains(t, shell, "12 passed")
-	assert.Equal(t, 2, strings.Count(formatContentForExport(msg.Content), `class="tool-block"`))
-}
-
 func TestExportToolHeaders(t *testing.T) {
 	t.Parallel()
-	for _, header := range []string{"[List: src]", "[List: app/[id]]", "[Find: *.go]", "[Find: where is auth\nhandled?]", "[Web: example.org]", "[Undo: a.go]", "[FileEditor: view a]", "[TaskTracker: plan]", "[TaskTracker]"} {
-		segments := parseMarkdownText(header, true, false, false)
-		require.Len(t, segments, 1, header)
-		assert.Equal(t, markdownSegmentTool, segments[0].Type, header)
-		assert.Contains(t, formatContentForExport(header), `class="tool-block"`, header)
+	for _, tt := range []struct{ agent, header, name, input string }{
+		{"gemini", "[List: src]", "list_directory", `{"dir_path":"src"}`},
+		{"gemini", "[List: app/[id]]", "list_directory", `{"dir_path":"app/[id]"}`},
+		{"amp", "[Find: where is [0]\nhandled?]", "finder", `{"query":"where is [0]\nhandled?"}`},
+		{"amp", "[Web: example.org]", "read_web_page", `{"url":"example.org"}`},
+		{"amp", "[Undo: a.go]", "undo_edit", `{"path":"a.go"}`},
+		{"openhands", "[TaskTracker: plan]", "task_tracker", `{"command":"plan"}`},
+		{"grok", "[backend web_search] search: docs", "web_search", `{"type":"search","query":"docs"}`},
+	} {
+		t.Run(tt.name+tt.header, func(t *testing.T) {
+			t.Parallel()
+			session := &db.Session{Agent: tt.agent}
+			msg := db.Message{Role: "assistant", HasToolUse: true, Content: tt.header + "\n[Bash]\n$ npm test",
+				ToolCalls: []db.ToolCall{
+					{ToolName: tt.name, InputJSON: tt.input, ResultContent: "app.js"},
+					{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
+				}}
+			out := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+			first, shell, found := strings.Cut(out, `name="run_shell_command"`)
+			require.True(t, found)
+			assert.Contains(t, first, `name="`+tt.name+`"`)
+			assert.Contains(t, first, "app.js")
+			assert.NotContains(t, first, "npm test")
+			assert.Contains(t, shell, "$ npm test")
+			assert.Contains(t, shell, "12 passed")
+			assert.Contains(t, generateExportHTML(session, []db.Message{msg}), `<div class="tool-block">`+tt.header+"</div>\n"+`<div class="tool-block">[Bash]`)
+		})
 	}
+	msg := db.Message{Role: "assistant", HasToolUse: true, Content: "[Find: x]\nAll done here.", ToolCalls: []db.ToolCall{{ToolName: "finder", InputJSON: `{"query":"x"}`}}}
+	out := generateExportMarkdown(&db.Session{Agent: "amp"}, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+	assert.Contains(t, out, "All done here.")
+	assert.NotContains(t, out, "[Find:")
 	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Web: docs](url)", "[Web: docs][guide]", "[List: one] and [two]", "[Undo] the edit", "[FileEditor notes]", "[TaskTracker](url)"} {
-		segments := parseMarkdownText(line, true, false, false)
+		segments := parseMarkdownText(line, true, nil, false, false)
 		require.Len(t, segments, 1, line)
 		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
-		assert.Equal(t, line, formatContentForExport(line))
+		assert.Equal(t, line, formatContentForExport(line, "", nil))
 	}
 }
 

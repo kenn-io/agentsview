@@ -146,18 +146,47 @@ var (
 	mdSkillRe           = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
 )
 
-const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task\\b|Agent|" +
+const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
 	"SendMessage|Question|Todo List|Entering Plan Mode|" +
 	"Exiting Plan Mode|exec_command|shell_command|" +
 	"write_stdin|apply_patch|ApplyPatch|shell|parallel|view_image|" +
 	"request_user_input|update_plan"
 
-// Legacy headers allow space-separated arguments like [Read file.go].
-// Match newer markers only in the form parsers emit, so links and prose stay text.
-func exportToolHeader(names string) string {
-	// Allow nested brackets in paths and multiline queries that end at the first closing bracket.
-	const argument = `(?:[^\[\]\n]|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*` + `|[^\]]*`
-	return `(?:\[(` + names + `)([^\]]*)\]|(?m:^)\[((?:List|Find|Web|Undo|FileEditor|TaskTracker): (?:` + argument + `)|TaskTracker)\](?m:\r?$))`
+// Match whole lines in call order. A header may contain brackets and newlines.
+func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
+	if len(calls) == 0 {
+		return nil
+	}
+	headers := make(map[int]string)
+	lines := "\n" + text + "\n"
+	pos := 0
+	for _, call := range calls {
+		best := len(text)
+		var matched string
+		for _, pair := range parser.ToolUseRenderingCandidates(parser.AgentType(agent), call.Category, call.ToolName, call.InputJSON) {
+			for _, header := range []string{pair.Full, pair.Redacted} {
+				if !strings.HasPrefix(header, "[") {
+					continue
+				}
+				if i := strings.Index(header, "]\n"); i >= 0 && !headerOnlyTool(header) {
+					header = header[:i+1]
+				}
+				if i := strings.Index(lines[pos:], "\n"+header+"\n"); i >= 0 && pos+i < best {
+					best, matched = pos+i, header
+				}
+			}
+		}
+		if best < len(text) {
+			headers[best] = matched
+			pos = best + len(matched)
+		}
+	}
+	return headers
+}
+
+func headerOnlyTool(header string) bool {
+	name, _, _ := strings.Cut(header, ":")
+	return name == "[List" || name == "[Find" || name == "[Web" || name == "[Undo"
 }
 
 var (
@@ -182,7 +211,7 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdToolStartRe = regexp.MustCompile(`^` + exportToolHeader(exportToolNames+"|Skill"))
+	mdToolStartRe = regexp.MustCompile(`^\[(` + exportToolNames + `|Skill)\b([^\]]*)\]`)
 )
 
 func generateExportMarkdown(
@@ -291,7 +320,7 @@ func renderMarkdownMessage(
 	if opts.filtering() && markdownHiddenRow(*msg) {
 		return
 	}
-	segments := parseMarkdownSegments(*msg, opts.filtering())
+	segments := parseMarkdownSegments(*msg, tree.Session.Agent, opts.filtering())
 	visible := segments[:0]
 	for _, seg := range segments {
 		if markdownBlockVisible(*msg, seg, opts.Hide) {
@@ -732,7 +761,7 @@ func markdownAgentDisplay(agent string) string {
 	return agent
 }
 
-func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
+func parseMarkdownSegments(msg db.Message, agent string, filtering bool) []markdownSegment {
 	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
@@ -742,10 +771,10 @@ func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
 			return []markdownSegment{{Type: markdownSegmentSkill, Label: m[1], Content: m[2]}}
 		}
 	}
-	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, filtering, filtering && msg.Role == "user"), msg.ToolCalls)
+	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, exportToolHeaders(msg.Content, agent, msg.ToolCalls), filtering, filtering && msg.Role == "user"), msg.ToolCalls)
 }
 
-func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownMatch {
+func extractMarkdownMatches(text string, parseTools bool, headers map[int]string, filtering bool) []markdownMatch {
 	codeBlockSpans := scanCodeBlockSpans(text)
 	spans := scanInlineCodeSpans(text, codeBlockSpans)
 	matches := []markdownMatch{}
@@ -766,7 +795,7 @@ func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownM
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentSkill, Label: text[m[2]:m[3]], Content: strings.TrimSpace(text[m[4]:m[5]])}})
 	}
 	if parseTools {
-		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, filtering)...)
+		matches = append(matches, extractLegacyToolMatches(text, headers, spans, codeBlockSpans, filtering)...)
 	}
 	for _, m := range markdownCodeBlockIndexes(text) {
 		start, end := m[0], m[1]
@@ -824,6 +853,7 @@ func extractLegacyThinkingMatches(
 
 func extractLegacyToolMatches(
 	text string,
+	headers map[int]string,
 	inlineSpans, codeBlockSpans [][2]int,
 	filtering bool,
 ) []markdownMatch {
@@ -838,27 +868,26 @@ func extractLegacyToolMatches(
 			search = start + 1
 			continue
 		}
-		loc := mdToolStartRe.FindStringSubmatchIndex(text[start:])
-		if loc == nil || loc[0] != 0 {
-			search = start + 1
-			continue
-		}
+		header := headers[start]
 		var name, args string
-		if loc[6] >= 0 {
-			if start > 0 && text[start-1] != '\n' {
+		if header != "" {
+			name, args, _ = strings.Cut(strings.TrimSuffix(header[1:], "]"), ": ")
+		} else {
+			match := mdToolStartRe.FindStringSubmatch(text[start:])
+			if match == nil {
 				search = start + 1
 				continue
 			}
-			name, args, _ = strings.Cut(text[start+loc[6]:start+loc[7]], ": ")
-		} else {
-			name = text[start+loc[2] : start+loc[3]]
-			args = strings.TrimSpace(text[start+loc[4] : start+loc[5]])
+			header, name, args = match[0], match[1], strings.TrimSpace(match[2])
 		}
-		contentStart := start + loc[1]
+		contentStart := start + len(header)
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
-		end := findLegacyBlockEnd(text, contentStart, filtering)
+		end := contentStart
+		if !headerOnlyTool(header) {
+			end = findLegacyBlockEnd(text, contentStart, filtering)
+		}
 		if overlapsMarkdownMatch(start, end, matches) {
 			search = start + 1
 			continue

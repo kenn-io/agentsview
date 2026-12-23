@@ -22,13 +22,13 @@ const (
 
 // Parse a message the way parseContent in frontend/src/lib/utils/content-parser.ts
 // does: user turns fold harness envelopes, and the text between them is parsed on its own.
-func parseMarkdownText(content string, hasToolUse, filtering, foldHarness bool) []markdownSegment {
+func parseMarkdownText(content string, hasToolUse bool, headers map[int]string, filtering, foldHarness bool) []markdownSegment {
 	if foldHarness {
 		if folds := markdownFoldMatches(content); len(folds) > 0 {
 			return markdownSegmentsAroundFolds(content, folds, hasToolUse)
 		}
 	}
-	return mergeThinkingSegments(buildMarkdownSegments(content, extractMarkdownMatches(content, hasToolUse, filtering)))
+	return mergeThinkingSegments(buildMarkdownSegments(content, extractMarkdownMatches(content, hasToolUse, headers, filtering)))
 }
 
 func markdownSegmentsAroundFolds(text string, folds []markdownMatch, hasToolUse bool) []markdownSegment {
@@ -50,7 +50,7 @@ func markdownGapSegments(gap string, hasToolUse bool) []markdownSegment {
 	if at := strings.LastIndex(gap[:lead], "\n"); at >= 0 {
 		gap = gap[at+1:]
 	}
-	return parseMarkdownText(gap, hasToolUse, true, false)
+	return parseMarkdownText(gap, hasToolUse, nil, true, false)
 }
 
 // Length of the attachment paragraph before the prompt, which the UI strips before folding.
