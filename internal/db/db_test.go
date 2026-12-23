@@ -2982,6 +2982,36 @@ func collectIDs(sessions []Session) []string {
 	return ids
 }
 
+func TestFindPruneCandidatesSubagents(t *testing.T) {
+	d := testDB(t)
+	for _, s := range []Session{
+		{ID: "parent"},
+		{ID: "child", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		{ID: "nested", ParentSessionID: new("child"), RelationshipType: "subagent"},
+		{ID: "short"},
+	} {
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(s.ID, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("parent", 1, "follow-up"))
+
+	for _, tt := range []struct {
+		name   string
+		filter PruneFilter
+		want   []string
+	}{
+		{"keep nested subagents", PruneFilter{MaxMessages: new(1)}, []string{"short"}},
+		{"explicit leaf", PruneFilter{IDs: []string{"nested"}}, []string{"nested"}},
+		{"complete tree", PruneFilter{MaxMessages: new(2)}, []string{"parent", "child", "nested", "short"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, collectIDs(got))
+		})
+	}
+}
+
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
