@@ -48,21 +48,50 @@ func TestSessionSearchFailedToolFilter(t *testing.T) {
 }
 
 func TestSessionSearchToolFilterOldServer(t *testing.T) {
-	var searches atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/version" {
-			searches.Add(1)
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, service.ToolSearchFilterAPIVersion-1)
+	for _, tc := range []struct {
+		name    string
+		version int
+		args    []string
+	}{
+		{"failed", service.ToolSearchFilterAPIVersion - 1, []string{"--failed"}},
+		{"operation", service.OperationSearchFilterAPIVersion - 1, []string{"--operation", "write"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var searches atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/version" {
+					searches.Add(1)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, tc.version)
+			}))
+			t.Cleanup(ts.Close)
+			root := newRootCommand()
+			root.SetOut(&bytes.Buffer{})
+			root.SetErr(&bytes.Buffer{})
+			args := append([]string{"session", "search", "--server", ts.URL}, tc.args...)
+			root.SetArgs(append(args, "TS2322"))
+			require.ErrorContains(t, root.ExecuteContext(t.Context()), "restart or upgrade the server")
+			assert.Zero(t, searches.Load(), "an older server would ignore the filter, so the search must not run")
+		})
+	}
+}
+
+func TestSessionSearchOperation(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	seedSessionWithOpts(t, dataDir, "operation-session", "example", nil)
+	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	require.NoError(t, err)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-session", []db.Message{
+		{SessionID: "operation-session", Ordinal: 0, Role: "user", Content: "change settings"},
+		{SessionID: "operation-session", Ordinal: 1, Role: "assistant", Content: "editing", ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", InputJSON: `{"new_string":"model_reasoning_effort"}`, FilePath: "settings.toml", ObservedOutcome: new("success")}}},
 	}))
-	t.Cleanup(ts.Close)
-	root := newRootCommand()
-	root.SetOut(&bytes.Buffer{})
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"session", "search", "--server", ts.URL, "--failed", "TS2322"})
-	require.ErrorContains(t, root.ExecuteContext(t.Context()), "restart or upgrade the server")
-	assert.Zero(t, searches.Load(), "an older server would ignore the filter, so the search must not run")
+	require.NoError(t, d.Close())
+	out, err := executeCommand(newRootCommand(), "session", "search", "model_reasoning_effort", "--operation", "write", "--json")
+	require.NoError(t, err)
+	got := decodeCLIJSON[service.ContentSearchResult](t, out)
+	require.Len(t, got.Matches, 1)
+	assert.Equal(t, "settings.toml", got.Matches[0].FilePath)
 }

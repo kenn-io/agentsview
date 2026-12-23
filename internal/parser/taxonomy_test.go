@@ -16,6 +16,8 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"Edit", "Edit"},
 		{"Write", "Write"},
 		{"NotebookEdit", "Write"},
+		{"MultiEdit", "Edit"},
+		{"developer__text_editor", "Edit"},
 		{"Bash", "Bash"},
 		{"Grep", "Grep"},
 		{"Glob", "Glob"},

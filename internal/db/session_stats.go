@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -134,7 +135,7 @@ func (db *DB) GetSessionStats(
 
 	computeAgentPortfolio(stats, rowsWithSubagents, rows)
 
-	if err := computeCacheEconomics(stats, rows, facts); err != nil {
+	if err := computeCacheEconomics(stats, sessionIDsAll, sessionIDs, facts); err != nil {
 		return nil, fmt.Errorf(
 			"computing cache economics: %w", err,
 		)
@@ -253,15 +254,20 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
-		preds, _ = appendSessionVisibilityPredicates(
+		var oneShot string
+		preds, oneShot = appendSessionVisibilityPredicates(
 			preds,
 			SessionFilter{
+				IncludeChildren:  includeSubagents,
 				ExcludeOneShot:   !f.IncludeOneShot,
 				ExcludeAutomated: !f.IncludeAutomated,
 			},
 			visibilityBuilder,
 			func(col string) string { return "s." + col },
 		)
+		if oneShot != "" {
+			preds = append(preds, "("+oneShot+" OR s.relationship_type = 'subagent')")
+		}
 		args = append(args, visibilityBuilder.Args()...)
 	}
 
@@ -344,44 +350,6 @@ func accumulateToolMix(
 		}
 		facts.session(id).tools[category] += count
 		facts.session(id).toolCalls += count
-	}
-	return rows.Err()
-}
-
-// accumulateModelMix fills each session's model facts for one chunk of IDs.
-// Token contribution is messages.output_tokens summed per session and model.
-//
-// Eligibility mirrors usageMessageEligibility (internal/db/usage.go):
-// rows without parsed token_usage and rows tagged as "<synthetic>" are
-// excluded so model_mix never disagrees with the dollar/usage views.
-// Messages with zero output_tokens are also dropped since they cannot
-// move the by_tokens distribution.
-func accumulateModelMix(
-	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
-) error {
-	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT session_id, model, SUM(output_tokens)
-		FROM messages
-		WHERE session_id IN ` + ph + `
-			AND token_usage != ''
-			AND model != ''
-			AND model != '<synthetic>'
-		GROUP BY session_id, model`
-	rows, err := reader.QueryContext(ctx, q, args...)
-	if err != nil {
-		return fmt.Errorf("querying model mix: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, model string
-		var total int64
-		if err := rows.Scan(&id, &model, &total); err != nil {
-			return fmt.Errorf("scanning model mix: %w", err)
-		}
-		if total == 0 {
-			continue
-		}
-		facts.session(id).models[model] += total
 	}
 	return rows.Err()
 }
@@ -1023,12 +991,7 @@ type sessionCacheTotals struct {
 }
 
 // computeCacheEconomics populates stats.CacheEconomics from every
-// agent's root sessions in the window, matching the per-message token
-// usage model_mix reads. The field is a nullable pointer — it is left nil
-// whenever no session in rows carries per-message token usage, so the
-// JSON output stays absent rather than reporting zero savings for agents
-// that never record cache tokens (see spec: "Section 6 hidden if
-// cache_economics absent").
+// agent, including subagents. Leave it absent when none records usage or cost.
 //
 // Overall hit ratio is the weighted mean of cache_read over
 // (input + cache_read + cache_creation), weighted by each session's
@@ -1039,22 +1002,14 @@ type sessionCacheTotals struct {
 // the same way keeps merge semantics stable.
 //
 // dollars_spent and dollars_saved_vs_uncached price every eligible
-// message the way GetDailyUsage prices it (priceUsageFact): billed
+// response the way GetDailyUsage prices it (priceUsageFact): billed
 // provider rates, recorded costs, and reasoning-only output all apply.
 // The saving reprices cache_read and cache_creation tokens at the input
 // rate (the counterfactual where the workload never cached). A missing
 // pricing row zeroes out that model's contribution — the same
 // graceful-degrade behaviour as GetDailyUsage.
-func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts sessionStatsFactsByID) error {
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		if facts.session(r.id).cache != nil {
-			ids = append(ids, r.id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
+func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts sessionStatsFactsByID) error {
+	hasUsage := false
 	ce := &StatsCacheEconomics{
 		CacheHitRatio: CacheHitRatioDistribution{
 			Buckets: buildCacheHitRatioBuckets(),
@@ -1071,6 +1026,10 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 	sort.Strings(ids)
 	for _, id := range ids {
 		totals := facts.session(id).cache
+		if totals == nil {
+			continue
+		}
+		hasUsage = true
 		denom := totals.inputTok + totals.cacheReadT +
 			totals.cacheCreateT
 		dollarsSpent, err = money.Add(dollarsSpent, totals.dollarsSpent)
@@ -1086,9 +1045,23 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 		}
 		cacheReadSum += totals.cacheReadT
 		denominatorSum += denom
+	}
+	// A shared response can belong to a subagent in the overall totals.
+	for _, id := range rootIDs {
+		totals := facts.session(id).rootCache
+		if totals == nil {
+			continue
+		}
+		denom := totals.inputTok + totals.cacheReadT + totals.cacheCreateT
+		if denom <= 0 {
+			continue
+		}
 		ratio := float64(totals.cacheReadT) / float64(denom)
 		addBucket(ce.CacheHitRatio.Buckets,
 			cacheHitRatioEdges, ratio)
+	}
+	if !hasUsage {
+		return nil
 	}
 	if denominatorSum > 0 {
 		ce.CacheHitRatio.Overall =
@@ -1119,91 +1092,53 @@ func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 	return out
 }
 
-// accumulateCacheTotals folds one chunk of session IDs into
-// perSession. Messages with empty token_usage or empty model are
-// skipped — they match usageMessageEligibility's filter and keep the
-// dollar numbers consistent with GetDailyUsage.
-func accumulateCacheTotals(
-	ctx context.Context, reader messageRowsQuerier, sessionIDs []string,
-	pricing *export.PricingResolver,
-	perSession map[string]*sessionCacheTotals,
-) error {
-	ph, args := InPlaceholders(sessionIDs)
-	// ORDER BY (session_id, ordinal) so floating-point sums are
-	// reproducible across runs: SQLite is free to return rows in any
-	// physical order otherwise, and (a+b)+c != a+(b+c) in IEEE 754.
-	// The cross-session fold in computeCacheEconomics already sorts
-	// session IDs; the per-message order completes the determinism
-	// chain so golden tests stay byte-stable.
-	q := `SELECT session_id, model, provider_id, token_usage,
-			COALESCE(timestamp, '')
-		FROM messages
-		WHERE session_id IN ` + ph + `
-			AND token_usage != ''
-			AND model != ''
-			AND model != '<synthetic>'
-		ORDER BY session_id, ordinal`
-	sqlRows, err := reader.QueryContext(ctx, q, args...)
-	if err != nil {
-		return fmt.Errorf("querying cache tokens: %w", err)
-	}
-	defer sqlRows.Close()
-	for sqlRows.Next() {
-		var sessionID, model, providerID, tokenJSON, timestamp string
-		if err := sqlRows.Scan(
-			&sessionID, &model, &providerID, &tokenJSON, &timestamp,
-		); err != nil {
-			return fmt.Errorf("scanning cache tokens: %w", err)
+func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *usageRateMemo) error {
+	bills := map[string]*money.Money{}
+	seen := make(map[activity.UsageDedupToken]struct{})
+	err := forEachUsageCreditInRows(rows, ids, resolver, memo, func(c sessionUsageCredit) error {
+		if len(ids) > 1 && !activity.KeepSessionUsageRow(seen, c.row.UsageIdentity()) {
+			return nil
 		}
-		if err := addMessageToCacheTotals(
-			perSession, sessionID, model, providerID, tokenJSON, timestamp,
-			pricing,
-		); err != nil {
+		f := facts.session(c.owner)
+		if c.outputTokens != 0 {
+			f.models[c.row.model] += int64(c.outputTokens)
+		}
+		if f.cache == nil {
+			f.cache = &sessionCacheTotals{}
+			f.rootCache = f.cache
+		}
+		totals := f.cache
+		totals.inputTok += int64(c.inputTokens)
+		totals.cacheCreateT += int64(c.cacheCreationInputTokens)
+		totals.cacheReadT += int64(c.cacheReadInputTokens)
+		if c.authoritative != nil {
+			bills[c.owner] = c.authoritative
+		}
+		var err error
+		totals.dollarsSpent, err = money.Add(totals.dollarsSpent, c.cost)
+		if err != nil {
 			return err
 		}
-	}
-	return sqlRows.Err()
-}
-
-// addMessageToCacheTotals parses one message's token_usage JSON and
-// folds its contribution into perSession. Pricing goes through
-// priceUsageFact so this section charges and credits each message the
-// same way GetDailyUsage does.
-func addMessageToCacheTotals(
-	perSession map[string]*sessionCacheTotals,
-	sessionID, model, providerID, tokenJSON, timestamp string,
-	pricing *export.PricingResolver,
-) error {
-	fact, ok := usagefacts.FromMessage(usagefacts.MessageInput{
-		Role: "assistant", Timestamp: timestamp, Model: model,
-		ProviderID: providerID, TokenUsage: tokenJSON,
+		fact := usagefacts.Fact{
+			InputTokens: int64(c.inputTokens), OutputTokens: int64(c.outputTokens), ReasoningTokens: int64(c.reasoningTokens),
+			CacheCreationTokens: int64(c.cacheCreationInputTokens), CacheCreation1hTokens: int64(c.cacheCreation1hInputTokens),
+			CacheReadTokens: int64(c.cacheReadInputTokens), RequestScoped: c.requestScoped,
+		}
+		if c.reported {
+			fact.ReportedCostMicrodollars = &c.cost.Microdollars
+		}
+		priced, err := priceUsageFactWithMemo(usagePriceInput{Fact: fact, Timestamp: c.row.pricingTS, ReportedModel: c.row.model, ProviderID: c.row.providerID}, resolver, memo)
+		if err != nil {
+			return err
+		}
+		totals.dollarsSaved, err = money.Add(totals.dollarsSaved, priced.Savings)
+		return err
 	})
-	if !ok {
-		return nil
-	}
-	totals, ok := perSession[sessionID]
-	if !ok {
-		totals = &sessionCacheTotals{}
-		perSession[sessionID] = totals
-	}
-	totals.inputTok += fact.InputTokens
-	totals.cacheCreateT += fact.CacheCreationTokens
-	totals.cacheReadT += fact.CacheReadTokens
-
-	priced, err := priceUsageFact(usagePriceInput{
-		Fact: fact, Timestamp: timestamp, ReportedModel: model,
-		ProviderID: providerID,
-	}, pricing)
 	if err != nil {
-		return fmt.Errorf("pricing cache usage for model %q: %w", model, err)
+		return err
 	}
-	totals.dollarsSpent, err = money.Add(totals.dollarsSpent, priced.Cost)
-	if err != nil {
-		return fmt.Errorf("summing cache usage for model %q: %w", model, err)
-	}
-	totals.dollarsSaved, err = money.Add(totals.dollarsSaved, priced.Savings)
-	if err != nil {
-		return fmt.Errorf("summing cache savings for model %q: %w", model, err)
+	for id, bill := range bills {
+		facts.session(id).cache.dollarsSpent = *bill
 	}
 	return nil
 }

@@ -8,6 +8,8 @@ import (
 
 func TestSearchContentToolFilters(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
+	dbtest.SeedOperationFilters(t, d)
 	dbtest.SeedToolFilters(t, d)
+	dbtest.AssertOperationFilters(t, d)
 	dbtest.AssertToolFilters(t, d)
 }

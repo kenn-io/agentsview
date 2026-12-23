@@ -221,7 +221,7 @@ func buildTermsSearchSQL(
 				CASE WHEN m.role = 'user' THEN 1 ELSE 0 END AS user_start%s
 			FROM messages m
 			JOIN scoped sc ON sc.id = m.session_id
-			WHERE m.role IN ('user','assistant')
+			WHERE (m.role IN ('user','assistant') OR (m.role = 'tool' AND m.source_subtype = 'tool_result'))
 			  AND m.is_system = %s AND %s%s
 		), tagged AS (
 			SELECT *, SUM(user_start) OVER (

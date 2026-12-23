@@ -11,11 +11,18 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
+Windows lint checks only what the Linux lint job cannot: files that build on
+Windows but not on Linux, and the lint setup. A pull request runs it when
+`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
+the Go jobs always run it, which also catches a Windows-only file that a change
+elsewhere made unused.
+
 ## Merge queue checks
 
-Every PR runs the full CI suite before it can join the merge queue, and every
-push to `main` runs it again. A merge group therefore runs only the checks that
-two PRs, each green on its own, are likely to break together:
+Every PR runs the CI suite, except the [race detector](#race-detector), before
+it can join the merge queue, and every push to `main` runs all of it. A merge
+group therefore runs only the checks that two PRs, each green on its own, are
+likely to break together:
 
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
@@ -43,6 +50,22 @@ drop an `include` entry by event, so split queue entries into their own job (as
 `test` and `test-extended` share steps through a YAML anchor), or list the
 matrix values in an expression (as `e2e` does). Branch protection requires
 `CI gate`, not individual CI jobs, so these changes need no ruleset update.
+
+## Race detector
+
+The `test-race` jobs repeat the regular Go tests with the race detector. They
+run on pushes to `main`, not on pull requests or merge groups, so a data race
+shows up after the merge. A newer push cancels a running `main` run, and the
+newer run then covers both. Nothing sends an alert: a failure appears as a
+failed `CI` run on the `main` commit. Before merging a change to goroutines or
+locking, run every job on its branch:
+
+```bash
+gh workflow run ci.yml --ref <branch>
+```
+
+A test that builds only with the `race` tag does not run on pull requests, so
+give it a second tag that a regular job builds.
 
 ## CI runner policy
 
@@ -120,10 +143,10 @@ ancestor permissions satisfy their checks.
   shards do, or jobs that restore its cache rebuild SQLite.
 - Jobs that restore the Linux test cache must compile with the exact flags its
   owner used: the `fts5` tag, `-trimpath`, and `CGO_CFLAGS` from the
-  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys its
-  cache on these strings, so a missing tag or a repeated flag recompiles SQLite
-  and most of the module. The Makefile leaves `CGO_CFLAGS` alone when it already
-  holds these flags.
+  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys
+  its cache on these strings, so a missing tag or a repeated flag recompiles
+  SQLite and most of the module. The Makefile leaves `CGO_CFLAGS` alone when
+  it already holds these flags.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs

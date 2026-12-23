@@ -140,3 +140,46 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		assert.Len(t, rows, 2, "dedup should keep exactly 2 rows")
 	})
 }
+
+func TestScopeUsageOutput(t *testing.T) {
+	d := testDB(t)
+	const start = "2026-06-10T09:59:00Z"
+	const end = "2026-06-10T10:01:00Z"
+	insertSession(t, d, "chat", "proj", func(s *Session) { s.StartedAt = Ptr(start) })
+	insertMessages(t, d,
+		Message{SessionID: "chat", Ordinal: 0, Role: "user", Content: "q", Timestamp: start},
+		Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "a", Model: "alpha", Timestamp: end, HasOutputTokens: true, OutputTokens: 70})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "chat", []UsageEvent{
+		{Source: "posit-assistant-classifier", Model: "alpha", OutputTokens: 500, DedupKey: "background"},
+		{Source: "provider", Model: "alpha", OutputTokens: 10, DedupKey: "no-time"},
+		{Source: "provider", Model: "alpha", OutputTokens: 20, DedupKey: "early", OccurredAt: start},
+		{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "late", OccurredAt: end},
+		{Source: "provider", Model: "beta", OutputTokens: 99, DedupKey: "other", OccurredAt: start},
+	}))
+	for _, tc := range []struct {
+		hour             *int
+		messages, tokens int
+	}{{nil, 2, 70}, {Ptr(9), 1, 0}, {Ptr(10), 1, 70}} {
+		stats, err := d.summaryMessageStats(t.Context(), []string{"chat"}, AnalyticsFilter{Model: "alpha", Timezone: "UTC", Hour: tc.hour})
+		require.NoError(t, err)
+		stat := stats["chat"]
+		assert.Equal(t, tc.messages, stat.Messages)
+		assert.Equal(t, tc.tokens, stat.OutputTokens)
+	}
+}
+
+func TestModelOutputSources(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "mixed", "proj")
+	insertMessages(t, d, Message{SessionID: "mixed", Role: "assistant", Model: "alpha", Content: "a", HasOutputTokens: true, OutputTokens: 50}, Message{SessionID: "mixed", Ordinal: 1, Role: "assistant", Model: "beta", Content: "b"})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "mixed", []UsageEvent{{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "a"}, {Source: "provider", Model: "beta", OutputTokens: 100, DedupKey: "b"}}))
+	stats, err := d.summaryMessageStats(t.Context(), []string{"mixed"}, AnalyticsFilter{Model: "alpha,beta"})
+	require.NoError(t, err)
+	assert.Equal(t, 150, stats["mixed"].OutputTokens)
+}
+
+func TestAnalyticsDurationCoveringIndex(t *testing.T) {
+	d := testDB(t)
+	plan := queryPlanOf(t, d, analyticsScopeSQL("(?, ?)", false, true), "a", "b")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_velocity")
+}

@@ -183,12 +183,13 @@ func TestSessionSearchFTSWithToolSource(t *testing.T) {
 
 func TestResolveContentSearchModeMapping(t *testing.T) {
 	tests := []struct {
-		name                                     string
-		useRegex, useFTS, useSemantic, useHybrid bool
-		wantMode                                 string
+		name                                                 string
+		useRegex, useFTS, useSemantic, useHybrid, useLiteral bool
+		wantMode                                             string
 	}{
 		{name: "default substring", wantMode: "substring"},
 		{name: "regex", useRegex: true, wantMode: "regex"},
+		{name: "literal", useLiteral: true, wantMode: "literal"},
 		{name: "fts", useFTS: true, wantMode: "fts"},
 		{name: "semantic", useSemantic: true, wantMode: "semantic"},
 		{name: "hybrid", useHybrid: true, wantMode: "hybrid"},
@@ -196,7 +197,7 @@ func TestResolveContentSearchModeMapping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mode, err := resolveContentSearchMode(
-				tt.useRegex, tt.useFTS, tt.useSemantic, tt.useHybrid, nil)
+				tt.useRegex, tt.useFTS, tt.useSemantic, tt.useHybrid, tt.useLiteral, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantMode, mode)
 		})
@@ -205,9 +206,10 @@ func TestResolveContentSearchModeMapping(t *testing.T) {
 
 func TestResolveContentSearchModeMutualExclusion(t *testing.T) {
 	tests := []struct {
-		name                                     string
-		useRegex, useFTS, useSemantic, useHybrid bool
+		name                                                 string
+		useRegex, useFTS, useSemantic, useHybrid, useLiteral bool
 	}{
+		{name: "literal and regex", useLiteral: true, useRegex: true},
 		{name: "regex and fts", useRegex: true, useFTS: true},
 		{name: "semantic and hybrid", useSemantic: true, useHybrid: true},
 		{name: "regex and semantic", useRegex: true, useSemantic: true},
@@ -216,7 +218,7 @@ func TestResolveContentSearchModeMutualExclusion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := resolveContentSearchMode(
-				tt.useRegex, tt.useFTS, tt.useSemantic, tt.useHybrid, nil)
+				tt.useRegex, tt.useFTS, tt.useSemantic, tt.useHybrid, tt.useLiteral, nil)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "mutually exclusive")
 		})
