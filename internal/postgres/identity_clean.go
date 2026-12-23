@@ -24,7 +24,10 @@ func storablePGIdentities(identities []export.ProjectIdentityObservation) []expo
 			&obs.GitRemoteName, &obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath, &obs.GitBranch,
 			&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
 		} {
-			*field = sanitizePG(*field)
+			// PostgreSQL can store a control character in a path, so it stays.
+			if !storablePGText(*field) {
+				*field = sanitizePG(*field)
+			}
 		}
 		obs.WorktreeRelationship = export.WorktreeRelationship(sanitizePG(string(obs.WorktreeRelationship)))
 		obs.CheckoutState = export.CheckoutState(sanitizePG(string(obs.CheckoutState)))
@@ -34,7 +37,14 @@ func storablePGIdentities(identities []export.ProjectIdentityObservation) []expo
 	return identities
 }
 
-func dropUnstorablePGDeletes(delta *db.ProjectIdentityPublicationDelta) {
+func preparePGIdentityDeletes(delta *db.ProjectIdentityPublicationDelta) {
+	// A snapshot that can no longer be stored must not leave its old row behind.
+	for _, obs := range delta.Snapshots {
+		if len(storablePGIdentities([]export.ProjectIdentityObservation{obs})) == 0 {
+			delta.SnapshotDeletes = append(delta.SnapshotDeletes,
+				db.SessionProjectIdentitySnapshotKey{SessionID: obs.SessionID, Project: obs.Project})
+		}
+	}
 	delta.ObservationDeletes = slices.DeleteFunc(delta.ObservationDeletes, func(key db.ProjectIdentityObservationKey) bool {
 		return !storablePGText(key.Project, key.Machine, key.RootPath, key.GitRemote)
 	})

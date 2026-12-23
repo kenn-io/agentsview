@@ -54,11 +54,16 @@ func (s *Sync) syncMachineMetadata(ctx context.Context) error {
 		db.MachineAliasKeyPrefix: aliases,
 	} {
 		for machine, value := range values {
+			// An alias names a machine, as its key does, and changing either could
+			// give it the name of another machine. A label is only shown.
+			if !storablePGText(machine) || prefix == db.MachineAliasKeyPrefix && !storablePGText(value) {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO sync_metadata (key, value) VALUES ($1, $2)
 				ON CONFLICT(key) DO UPDATE SET value = excluded.value
 				WHERE sync_metadata.value IS DISTINCT FROM excluded.value`,
-				sanitizePG(prefix+machine), sanitizePG(value)); err != nil {
+				prefix+machine, sanitizePG(value)); err != nil {
 				return fmt.Errorf("syncing machine metadata: %w", err)
 			}
 		}

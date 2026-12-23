@@ -33,7 +33,9 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 		}))
 	}
 	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?)`, db.MachineLabelKeyPrefix+"m\x00", "lap\xfftop")
+		_, err := tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?), (?, ?), (?, ?), (?, ?)`,
+			db.MachineLabelKeyPrefix+"m\x00", "wrong", db.MachineLabelKeyPrefix+"m", "lap\xfftop",
+			db.MachineAliasKeyPrefix+"old", "m\x00", db.MachineAliasKeyPrefix+"older", "m")
 		return err
 	}))
 	syncer := &Sync{pg: pg, local: local, machine: "laptop", schema: schema, schemaDone: true}
@@ -41,9 +43,49 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 	require.NoError(t, syncer.syncProjectIdentityObservations(ctx, true, nil))
 	require.NoError(t, syncer.syncMachineMetadata(ctx))
 
+	metadata := map[string]string{}
+	rows, err := pg.QueryContext(ctx, `SELECT key, value FROM sync_metadata WHERE key LIKE 'machine%'`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		require.NoError(t, rows.Scan(&key, &value))
+		metadata[key] = value
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, map[string]string{db.MachineLabelKeyPrefix + "m": "laptop", db.MachineAliasKeyPrefix + "older": "m"}, metadata)
+
 	var roots []string
 	for _, row := range readIdentityRows(t, ctx, pg) {
 		roots = append(roots, row.RootPath)
 	}
 	assert.ElementsMatch(t, []string{"/work/ab", "/work/a\x01b"}, roots)
+}
+
+func TestPushRemovesSnapshotThatCannotBeStoredAnyMore(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const schema = "agentsview_identity_snapshot_test"
+	pg, err := Open(ctx, testPGSchemaURL(t, schema), schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pg.Close() })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = local.Close() })
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "s1", Project: "app", Machine: "laptop", Agent: "codex"}))
+	require.NoError(t, local.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "app", Machine: "laptop", RootPath: "/work/app",
+	}))
+	syncer := &Sync{pg: pg, local: local, machine: "laptop", schema: schema, schemaDone: true}
+	require.NoError(t, syncer.syncProjectIdentityObservations(ctx, true, nil))
+	const count = `SELECT COUNT(*) FROM source_session_project_identity_snapshots`
+	require.Equal(t, 1, countRows(t, pg, count))
+
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 's1'`, "/work/\xff")
+		return err
+	}))
+	require.NoError(t, syncer.syncProjectIdentityObservations(ctx, false, nil))
+	assert.Zero(t, countRows(t, pg, count))
 }
