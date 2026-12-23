@@ -1,8 +1,6 @@
 # agentsview installer for Windows
 # Usage: powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/kenn-io/agentsview/main/scripts/install.ps1 | iex"
 
-$ErrorActionPreference = 'Stop'
-
 $repo = 'kenn-io/agentsview'
 $binaryName = 'agentsview.exe'
 
@@ -198,6 +196,9 @@ function Add-ToPath($dir) {
 }
 
 function Install-Agentsview {
+    $ErrorActionPreference = 'Stop'
+    # Windows PowerShell 5.1 spends most of the download rendering progress.
+    $ProgressPreference = 'SilentlyContinue'
     Write-Info "Installing agentsview..."
     Write-Host ""
 
