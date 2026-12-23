@@ -168,7 +168,7 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 
 // countedPairs returns the pairs earlier builds of the date counted. Older
 // snapshots lack that list and their signals were not all counted, so a pair
-// counts only if its fingerprint has a pattern row.
+// counts only if the pattern's date range covers the snapshot date.
 func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[patternSubject]bool, error) {
 	counted := map[patternSubject]bool{}
 	if prior == nil {
@@ -189,7 +189,7 @@ func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[pattern
 			return nil, err
 		}
 		for _, row := range rows {
-			recorded[row.Fingerprint] = true
+			recorded[row.Fingerprint] = row.FirstSeenDate <= prior.Date && prior.Date <= row.LastSeenDate
 		}
 	}
 	for _, pair := range pairs {

@@ -544,12 +544,16 @@ func TestRebuildPatternCounts(t *testing.T) {
 		f := failure(id)
 		return db.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
 	}
+	earlier, later := counted("c"), counted("c")
+	earlier.Date, later.Date = "2026-09-14", "2026-09-16"
 	for _, tc := range []struct {
 		name             string
 		initialErrors    int
 		preUpgrade, drop bool
 		patterns         []db.FrictionPatternUpdate
 	}{
+		{name: "only_earlier", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{earlier}},
+		{name: "only_later", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{later}},
 		{name: "never_counted", initialErrors: 2, preUpgrade: true},
 		{name: "already_counted", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{counted("a"), counted("b")}},
 		{name: "one", initialErrors: 1},
@@ -593,6 +597,12 @@ func TestRebuildPatternCounts(t *testing.T) {
 					require.NoError(t, d.UpdateSessionSignals(t.Context(), s.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: []db.FrictionFinding{failure(s.id)}, RulesVersion: friction.RulesVersion, Hash: "updated-" + s.id}}))
 				}
 			}
+			want := len(sessions)
+			for _, pattern := range tc.patterns {
+				if pattern.Date != day {
+					want++
+				}
+			}
 			for range 2 {
 				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
 				require.NoError(t, err)
@@ -600,8 +610,8 @@ func TestRebuildPatternCounts(t *testing.T) {
 				rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: len(sessions)})
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
-				assert.Equal(t, len(sessions), rows[0].SessionCount)
-				assert.Equal(t, len(sessions), rows[0].OccurrenceCount)
+				assert.Equal(t, want, rows[0].SessionCount)
+				assert.Equal(t, want, rows[0].OccurrenceCount)
 			}
 		})
 	}
