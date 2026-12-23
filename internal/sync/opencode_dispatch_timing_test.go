@@ -70,8 +70,10 @@ func TestOpenCodeDispatchTiming(t *testing.T) {
 			case "call_missing":
 				assert.Empty(t, call.ResultEvents)
 			case "call_interrupted":
-				t.Logf("call_interrupted parser event_count=%d", len(call.ResultEvents))
-				assert.Empty(t, call.ResultEvents)
+				require.Len(t, call.ResultEvents, 1)
+				assert.Equal(t, "errored", call.ResultEvents[0].Status)
+				assert.Equal(t, "interrupted", call.ResultEvents[0].Content)
+				assert.Empty(t, call.ResultEvents[0].Timestamp)
 			}
 		}
 	}
@@ -129,7 +131,7 @@ func TestOpenCodeDispatchTiming(t *testing.T) {
 			eventCount += len(call.ResultEvents)
 		}
 	}
-	assert.Equal(t, 2, eventCount)
+	assert.Equal(t, 3, eventCount)
 	revision, err := env.db.TranscriptRevision(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
 	stats = env.engine.SyncAll(t.Context(), nil)
