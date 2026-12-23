@@ -3,7 +3,6 @@
 package db
 
 import (
-	"context"
 	"sync"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestOutcomeStatsWriterCloseRaceDoesNotPanic(t *testing.T) {
 	for range 300 {
 		// The race detector validates synchronization; transient errors while
 		// the writer is closed are acceptable for this stress case.
-		_, _ = d.GetSessionStats(context.Background(), StatsFilter{
+		_, _ = d.GetSessionStats(t.Context(), StatsFilter{
 			Since: "28d", IncludeGitOutcomes: true,
 		})
 	}
