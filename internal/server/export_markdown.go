@@ -152,6 +152,8 @@ const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCre
 	"write_stdin|apply_patch|ApplyPatch|shell|parallel|view_image|" +
 	"request_user_input|update_plan"
 
+const markdownToolNames = exportToolNames + "|Skill"
+
 // Match whole lines in call order. A header may contain brackets and newlines.
 func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 	if len(calls) == 0 {
@@ -165,7 +167,11 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 	for _, call := range calls {
 		best := len(text)
 		var matched string
-		for _, pair := range parser.ToolUseRenderingCandidates(parser.AgentType(agent), call.Category, call.ToolName, call.InputJSON) {
+		input := call.InputJSON
+		if input == "" {
+			input = "{}"
+		}
+		for _, pair := range parser.ToolUseRenderingCandidates(parser.AgentType(agent), call.Category, call.ToolName, input) {
 			for _, header := range []string{pair.Full, pair.Redacted} {
 				if !strings.HasPrefix(header, "[") {
 					continue
@@ -174,12 +180,26 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 					header = header[:i+1]
 				}
 				needle := "\n" + header + "\n"
+				// Transcript-only archives retain the header but omit its arguments.
+				if call.InputJSON == "" {
+					label, _, _ := strings.Cut(header, "]")
+					label, _, _ = strings.Cut(label, ":")
+					needle = "\n" + label
+				}
 				for start := pos; start < best; {
 					i := strings.Index(lines[start:], needle)
 					if i < 0 || start+i >= best {
 						break
 					}
 					start += i
+					if call.InputJSON == "" {
+						suffix, _, _ := strings.Cut(lines[start+len(needle):], "\n")
+						if suffix != "]" && !(strings.HasPrefix(suffix, ": ") && strings.HasSuffix(suffix, "]")) {
+							start++
+							continue
+						}
+						header = needle[1:] + suffix
+					}
 					if !insideCodeBlockSpan(start, blocks) && !insideInlineCodeSpan(start, inline) {
 						best, matched = start, header
 						break
@@ -223,7 +243,7 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdToolStartRe = regexp.MustCompile(`^\[(` + exportToolNames + `|Skill)\b([^\]]*)\]`)
+	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
 )
 
 func generateExportMarkdown(

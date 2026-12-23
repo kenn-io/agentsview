@@ -557,11 +557,11 @@ func formatOpenHandsAction(
 	default:
 		if summary != "" {
 			return fmt.Sprintf(
-				"[Tool: %s: %s]",
+				"[%s: %s]",
 				toolName, summary,
 			)
 		}
-		return fmt.Sprintf("[Tool: %s]", toolName)
+		return fmt.Sprintf("[%s]", toolName)
 	}
 }
 
