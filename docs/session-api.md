@@ -1171,8 +1171,9 @@ the query requires its words together and in order. `--fts` and hybrid's
 keyword leg use the same word matching unless the query starts with a quote and
 holds only quoted phrases or FTS5 operators, which keeps FTS5 behavior. On
 SQLite, a default multi-word search containing Chinese, Japanese, or Korean text
-and no quotation marks returns exact text matches first, then only messages
-containing every word. Other searches report `matched_words` as `0`.
+returns exact text matches first, then only messages containing every word and,
+exactly as written, every quoted phrase; a query that is one quoted phrase
+returns exact text matches only. Other searches report `matched_words` as `0`.
 
 On PostgreSQL, an explicit `--fts` query starting with a quote honors `AND`,
 `OR`, `NOT`, and parentheses as SQLite does. `NEAR(...)` and prefix `*`

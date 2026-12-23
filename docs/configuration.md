@@ -2461,7 +2461,9 @@ use the standard FTS5 index, which can miss words inside unspaced text.
 
 With or without the index, a default `session search` for several words that
 include CJK text lists exact text first, then messages containing every word you
-type. A CJK query with a double quotation mark matches exact text only.
+type. A quoted phrase inside a longer query must appear exactly as written:
+`修复 "login page"` finds messages containing both `修复` and `login page`. A query
+that is a single quoted phrase matches exact text only.
 
 When every word is under three characters, a search may read every message, which
 can take several seconds or longer on a large archive.
