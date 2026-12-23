@@ -757,12 +757,13 @@ func substringUnion(
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
 		// Both branches use the same predicate, once per call and once per event.
-		imagePredicate := contains("c.text")
-		imageArg := b.args[len(b.args)-1]
+		image := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		imagePredicate := termsContainsPredicate(image, "c.text", f.Pattern)
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
+		b.args = append(b.args, image.args...)
 		b.args = append(b.args, scopeArgs...)
 		b.args = append(b.args, callArgs...)
-		b.args = append(b.args, imageArg)
+		b.args = append(b.args, image.args...)
 		b.args = append(b.args, scopeArgs...)
 		b.args = append(b.args, eventArgs...)
 	}
