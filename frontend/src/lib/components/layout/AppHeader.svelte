@@ -112,19 +112,24 @@
     tabs.some((tab) => tab.id === router.route) ? router.route : "",
   );
 
-  async function handleCopyMarkdownExportLink() {
+  async function copyMarkdownLink(visible = false) {
     if (!sessions.activeSessionId) return;
     // A host app sets this only for a daemon running on this computer.
     const hostOrigin = (window as Window & { __EMBED_HOST_LOCAL_ORIGIN__?: unknown })
       .__EMBED_HOST_LOCAL_ORIGIN__;
     const url = new URL(
-      getMarkdownExportUrl(sessions.activeSessionId),
+      visible
+        ? getMarkdownExportUrl(sessions.activeSessionId, undefined, ui.hiddenBlocks, true)
+        : getMarkdownExportUrl(sessions.activeSessionId),
       typeof hostOrigin === "string" && hostOrigin ? hostOrigin : window.location.origin,
     ).toString();
     const ok = await copyToClipboard(url);
     if (!ok) return;
     reportTelemetry("export_run", { format: "markdown_link" });
   }
+
+  const handleCopyMarkdownExportLink = () => copyMarkdownLink();
+  const handleCopyVisibleMarkdownLink = () => copyMarkdownLink(true);
 
   async function handleCopySourceFilePath() {
     const filePath = sessions.activeSession?.file_path;
@@ -297,7 +302,7 @@
           <MoreHorizontalIcon size="16" aria-hidden="true" />
         {/if}
       </MenuTrigger>
-      <MenuContent ariaLabel={m.header_actions_more_actions()}>
+      <MenuContent class="header-menu" ariaLabel={m.header_actions_more_actions()}>
         {#if hasActiveSession}
           <MenuItem onselect={exportActiveSession} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
@@ -307,6 +312,10 @@
           <MenuItem onselect={handleCopyMarkdownExportLink}>
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
             {m.header_actions_copy_markdown_link()}
+          </MenuItem>
+          <MenuItem onselect={handleCopyVisibleMarkdownLink}>
+            {#snippet icon()}<LinkIcon size="14" />{/snippet}
+            {m.header_actions_copy_markdown_link_visible()}
           </MenuItem>
           {#if activeSessionFilePath}
             <MenuItem onselect={handleCopySourceFilePath}>
@@ -616,6 +625,18 @@
     color: var(--text-primary);
   }
 
+  /* At a large interface zoom the menu keeps its viewport-width cap, so
+     labels wrap instead of running off its right edge. */
+  :global(:root .header-menu .kit-menu__item) {
+    white-space: normal;
+    text-align: left;
+  }
+
+  :global(:root .header-menu .kit-menu__trailing) {
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+
   .menu-key {
     font-family: var(--font-mono);
     font-size: 10.5px;
@@ -761,6 +782,14 @@
       border-width: 6px;
       border-radius: calc(var(--radius-sm) + 6px);
       background-clip: padding-box;
+    }
+  }
+
+  /* A phone has no keyboard to press the shortcut, and the key chip would
+     squeeze labels to one word per line. */
+  @media (max-width: 640px) {
+    .menu-key {
+      display: none;
     }
   }
 

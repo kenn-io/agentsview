@@ -721,6 +721,8 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   // A skill expansion is a system row, so the system toggle owns it rather
   // than the user toggle its role would otherwise select.
   if (isSkillInvocationMessage(msg)) return isVisible("system");
+  // Attached output is one tool block, whatever markup the file holds.
+  if (msg.role === "tool") return isVisible("tool");
   const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
   const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
   // Empty messages (e.g. initial assistant streaming state) should

@@ -106,6 +106,7 @@ func testModelPricing(pattern string) ModelPricing {
 }
 
 func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
 		require.NoError(t, d.SetSyncState(t.Context(), "read_only_probe", "before"))
 	})
@@ -135,6 +136,7 @@ func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
 // silently handed out writable reader handles. A write attempted directly on
 // the reader pool must fail inside SQLite itself.
 func TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel(t *testing.T) {
+	t.Parallel()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	readonly := openReadOnlyTestDB(t, path)
 
@@ -153,6 +155,7 @@ func TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel(t *testing.T) {
 // writable and read-only opens must escape the path, and the read-only
 // reader must still refuse writes.
 func TestOpenPathWithSpecialCharacters(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "we%41rd dir")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "sessions.db")
@@ -186,6 +189,7 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 // a mode=ro connection. The reader adopts the file's DELETE journal mode and
 // still refuses writes.
 func TestOpenReadOnlyNonWALJournalMode(t *testing.T) {
+	t.Parallel()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
 		require.NoError(t, d.SetSyncState(t.Context(), "journal_probe", "delete-mode"))
 	})
@@ -275,6 +279,7 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 }
 
 func TestOpenReadOnlyRejectsMissingMigratedColumn(t *testing.T) {
+	t.Parallel()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	// deletion_cause has no index and is deliberately excluded from the
 	// artifact_sessions_update_queue trigger's change-detection list (it is
@@ -382,6 +387,7 @@ func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
 }
 
 func TestReadOnlyRequiredSchemaDerivedFromSchemaDDL(t *testing.T) {
+	t.Parallel()
 	required, err := readOnlyRequiredSchema(t.Context())
 	require.NoError(t, err)
 
@@ -444,6 +450,7 @@ func requireReadOnlySchemaCompatibilityFails(
 }
 
 func TestOpenReadOnlyAllowsMissingFTSTable(t *testing.T) {
+	t.Parallel()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	execRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_ai")
 	execRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_au")
@@ -498,6 +505,7 @@ func TestOpenReadOnlyCopyHelpersReturnErrReadOnly(t *testing.T) {
 }
 
 func TestOpenReadOnlyMissingDBFailsWithoutCreatingFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "missing", "sessions.db")
 
@@ -513,6 +521,7 @@ func TestOpenReadOnlyMissingDBFailsWithoutCreatingFiles(t *testing.T) {
 }
 
 func TestOpenReadOnlyEmptyDBFailsWithoutMigrating(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o644))
 
@@ -526,6 +535,7 @@ func TestOpenReadOnlyEmptyDBFailsWithoutMigrating(t *testing.T) {
 }
 
 func TestReadOnlySchemaAfterInitialCancellation(t *testing.T) {
+	t.Parallel()
 	// A separate process ensures no earlier open has initialized the schema cache.
 	if os.Getenv("AGENTSVIEW_TEST_SCHEMA_CANCELLATION") != "1" {
 		exe, err := os.Executable()

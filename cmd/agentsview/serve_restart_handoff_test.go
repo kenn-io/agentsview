@@ -31,6 +31,7 @@ import (
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
+	t.Parallel()
 	flags := newServeCommand().Flags()
 	require.NoError(t, flags.Parse([]string{"--host=127.0.0.1", "--base-path=/example", "--public-origin=https://example.com", "--public-origin=https://example.org", "--allowed-subnet=192.0.2.0/24", "--no-sync", "--background", "--port=1234", "--skip-initial-sync"}))
 	args := serveRestartArgs(flags)
@@ -50,9 +51,8 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
 	t.Setenv("AGENTSVIEW_TEST_FIXED_PRICING", "1")
-	// Without a token, every settings response runs the host's `gh auth
-	// token`, which can take longer than the tests' one-second client timeout
-	// on a busy Windows runner.
+	// Avoid running `gh auth token` for every settings response.
+	// It can delay requests on busy Windows runners.
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "test-github-token")
 	return dir, dataDir
 }
@@ -820,14 +820,8 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/daemon/restart", nil)
-			require.NoError(t, err)
-			req.Header.Set("Origin", base)
-			client := &http.Client{Timeout: time.Second}
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NoError(t, resp.Body.Close())
+			restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
+			client := &http.Client{Timeout: 10 * time.Second}
 			require.Eventually(t, func() bool {
 				resp, err := restartTestPing(t, client, base)
 				if err != nil {
@@ -837,10 +831,10 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 				return resp.StatusCode == http.StatusUnauthorized
 			}, 30*time.Second, 100*time.Millisecond)
 			require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dataDir, token) != nil }, 30*time.Second, 100*time.Millisecond)
-			req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err = client.Do(req)
+			resp, err := client.Do(req)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			require.NoError(t, resp.Body.Close())
@@ -867,7 +861,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 			var rt *DaemonRuntime
 			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-			client := &http.Client{Timeout: time.Second}
+			client := &http.Client{Timeout: 10 * time.Second}
 			save, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(`{"require_auth":false}`))
 			require.NoError(t, err)
 			save.Header.Set("Origin", base)
@@ -1084,6 +1078,7 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 }
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
+	t.Parallel()
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 

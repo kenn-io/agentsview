@@ -1420,7 +1420,7 @@ func decodeOpenCodeMessageRowsContext(
 			}
 		}
 
-		pm := buildOpenCodeMessage(
+		pm, attached := buildOpenCodeMessage(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
@@ -1434,7 +1434,10 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		parsed = append(parsed, pm)
-		ordinal++
+		if attached != "" {
+			parsed = append(parsed, attachedText(pm, attached))
+		}
+		ordinal = len(parsed)
 	}
 	return parsed, hasUserOrAst, malformed
 }
@@ -1720,7 +1723,8 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-) ParsedMessage {
+) (ParsedMessage, string) {
+	var synthetic []string
 	var (
 		texts       []string
 		thinking    []string
@@ -1733,7 +1737,12 @@ func buildOpenCodeMessage(
 		partType := extractOpenCodePartType(p.data)
 		switch partType {
 		case "text":
-			text := extractOpenCodeText(p.data)
+			d := decodeOpenCodeText(p.data)
+			text := d.Text
+			if role == RoleUser && d.Synthetic && text != "" {
+				synthetic = append(synthetic, text)
+				continue
+			}
 			if text != "" {
 				texts = append(texts, text)
 			}
@@ -1756,10 +1765,16 @@ func buildOpenCodeMessage(
 	}
 
 	content := strings.Join(texts, "\n")
+	hidden := len(synthetic) > 0 && strings.TrimSpace(content) == ""
+	if hidden {
+		content = strings.Join(synthetic, "\n")
+		synthetic = nil
+	}
 	return ParsedMessage{
-		Ordinal: ordinal,
-		Role:    role,
-		Content: content,
+		IsSystem: hidden,
+		Ordinal:  ordinal,
+		Role:     role,
+		Content:  content,
 		// Reasoning text is carried separately for consumers that read
 		// thinking_text; the inline marker above stays for older renderers.
 		ThinkingText: strings.Join(thinking, "\n\n"),
@@ -1770,8 +1785,8 @@ func buildOpenCodeMessage(
 		HasThinking:   hasThinking,
 		HasToolUse:    hasToolUse,
 		ContentLength: len(content),
-		ToolCalls:     toolCalls,
-	}
+		ToolCalls:     expandPatchCalls(toolCalls, "patchText"),
+	}, strings.Join(synthetic, "\n")
 }
 
 // openCodePartTypeData extracts just the type from a part's
@@ -1790,19 +1805,21 @@ func extractOpenCodePartType(data string) string {
 
 // openCodeTextData is the JSON structure for a text part's data.
 type openCodeTextData struct {
-	Content string `json:"content"`
-	Text    string `json:"text"`
+	Synthetic bool   `json:"synthetic"`
+	Content   string `json:"content"`
+	Text      string `json:"text"`
 }
 
-func extractOpenCodeText(data string) string {
+func extractOpenCodeText(data string) string { return decodeOpenCodeText(data).Text }
+func decodeOpenCodeText(data string) openCodeTextData {
 	var d openCodeTextData
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
-		return ""
+		return openCodeTextData{}
 	}
 	if d.Content != "" {
-		return d.Content
+		d.Text = d.Content
 	}
-	return d.Text
+	return d
 }
 
 // openCodeToolData is the JSON structure for a tool part's data.
@@ -1815,6 +1832,8 @@ type openCodeToolData struct {
 // openCodeToolState holds the nested state of a tool call.
 type openCodeToolState struct {
 	Input    jsontext.Value `json:"input"`
+	Output   jsontext.Value `json:"output"`
+	Error    jsontext.Value `json:"error"`
 	Metadata jsontext.Value `json:"metadata"`
 	Status   string         `json:"status"`
 	Time     struct {
@@ -1892,16 +1911,30 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	}
 
 	terminal := stateValid && (state.Status == "completed" || state.Status == "error")
+	content := gjson.ParseBytes(state.Output).Str
+	errorText := gjson.ParseBytes(state.Error).Str
+	if errorText != "" {
+		content = errorText
+	}
+	status := "completed"
+	if state.Status == "error" || isFailure {
+		status = "errored"
+	}
 	started := state.Time.Start > 0
 	ordered := state.Time.End >= state.Time.Start
 	interrupted := metadataValid && metadata.Interrupted
+	if state.Status == "error" && gjson.ParseBytes(state.Output).Str == "" {
+		// A failed or interrupted call keeps what it streamed in its metadata.
+		if output := gjson.GetBytes(state.Metadata, "output").Str; output != "" {
+			content = output
+			if errorText != "" {
+				content += "\n" + errorText
+			}
+		}
+	}
 	syntheticInterrupted := state.Status == "error" && interrupted && state.Time.Start == state.Time.End
 	// Interrupted calls can carry equal synthetic bounds without running.
 	if terminal && started && ordered && !syntheticInterrupted {
-		status := "completed"
-		if state.Status == "error" || isFailure {
-			status = "errored"
-		}
 		tc.ResultEvents = append(tc.ResultEvents,
 			ParsedToolResultEvent{
 				ToolUseID: d.CallID,
@@ -1913,13 +1946,15 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 				ToolUseID: d.CallID,
 				Source:    "tool_execution",
 				Status:    status,
+				Content:   content,
 				Timestamp: millisToTime(state.Time.End),
 			},
 		)
-	} else if isFailure {
+	} else if isFailure || (terminal && content != "") {
 		tc.ResultEvents = append(tc.ResultEvents, ParsedToolResultEvent{
 			ToolUseID: d.CallID,
-			Status:    "errored",
+			Status:    status,
+			Content:   content,
 		})
 	}
 

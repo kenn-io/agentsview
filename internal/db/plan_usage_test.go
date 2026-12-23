@@ -33,6 +33,7 @@ func rootPlanUsage() *SessionPlanUsage {
 }
 
 func TestPlanUsageReplaceAndRead(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "codex-cloud:thread-a", "proj")
@@ -82,6 +83,7 @@ func TestPlanUsageReplaceAndRead(t *testing.T) {
 }
 
 func TestPlanUsageBumpsLocalModified(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "codex-cloud:thread-a", "proj")
@@ -113,6 +115,7 @@ func TestPlanUsageBumpsLocalModified(t *testing.T) {
 }
 
 func TestPlanUsageFingerprints(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "codex-cloud:thread-a", "proj")
@@ -142,6 +145,7 @@ func TestPlanUsageFingerprints(t *testing.T) {
 }
 
 func TestPlanUsageWrittenByBatchAndRemovedWithSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := Session{ID: "codex-cloud:thread-a", Project: "proj", Machine: defaultMachine, Agent: "codex-cloud"}
@@ -167,6 +171,7 @@ func TestPlanUsageWrittenByBatchAndRemovedWithSession(t *testing.T) {
 }
 
 func TestFullResyncKeepsOrphanAndTrashPlanUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")

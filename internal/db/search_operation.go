@@ -33,7 +33,7 @@ func (match ContentMatcher) Match(f ContentSearchFilter, m *ContentMatch, src in
 	}
 	path := ""
 	m.FilePath, m.Outcome = envelope.Path, envelope.Outcome
-	if m.ToolName == "apply_patch" {
+	if m.ToolName == "apply_patch" || m.ToolName == "patch" {
 		path = envelope.Path
 	}
 	for _, input := range operationInput(envelope.Input, path, f.Mode == "literal") {
@@ -50,8 +50,12 @@ func operationInput(input, path string, literal bool) []string {
 	}
 	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
-		if patch, ok := obj["patch"].(string); ok && path != "" && strings.Contains(patch, "*** Begin Patch") {
-			return []string{parser.PatchSection(patch, path)}
+		if path != "" {
+			for _, key := range []string{"patch", "patchText", "input"} {
+				if patch, ok := obj[key].(string); ok && strings.Contains(patch, "*** Begin Patch") {
+					return []string{parser.PatchSection(patch, path)}
+				}
+			}
 		}
 		if literal {
 			return []string{input}

@@ -1080,6 +1080,14 @@
       gap: 0;
     }
 
+    /* Wrap controls at narrow zoomed widths. */
+    .session-breadcrumb > :global(.transcript-controls) {
+      flex-shrink: 1;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+
     .session-breadcrumb > :global(.transcript-controls .view-trigger) {
       margin-right: 0;
       padding: 0 6px;

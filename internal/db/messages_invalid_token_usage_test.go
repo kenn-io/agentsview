@@ -103,6 +103,7 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 
 // Valid usage must still round-trip untouched.
 func TestReadPathPreservesValidTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedMessageWithUsage(t, d)
 

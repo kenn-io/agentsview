@@ -81,6 +81,7 @@ func TestFTSSearchIgnoresContentScanDeadline(t *testing.T) {
 }
 
 func TestFTSSearchReturnsCallerCancellation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -188,6 +189,7 @@ func TestSearchContentThinkingDedupeMatches(t *testing.T) {
 }
 
 func TestSearchContentSubstringMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
 		{"user", "please find the DATABASE_URL value"},
@@ -212,6 +214,7 @@ func TestSearchContentSubstringMessages(t *testing.T) {
 // the snippet window must not leak. A snippet-only redaction would cut the PEM
 // block short and ship raw key bytes.
 func TestSearchContentRedactsStraddlingSecret(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	pem := "-----BEGIN RSA PRIVATE KEY-----\n" +
 		strings.Repeat("MIIBSECRETKEYMATERIAL0123456789ABCDEF\n", 5) +
@@ -244,6 +247,7 @@ func TestSearchContentRedactsStraddlingSecret(t *testing.T) {
 // snippet-centering helper every backend calls (SQLite, the PostgreSQL keyword
 // and hybrid legs, ClickHouse).
 func TestFTSSnippetRangeRuneAligned(t *testing.T) {
+	t.Parallel()
 	body := "prefix a\u212Ab suffix"
 	start, end := FTSSnippetRange("k", body)
 	assert.Equal(t, "\u212A", body[start:end],
@@ -257,6 +261,7 @@ func TestFTSSnippetRangeRuneAligned(t *testing.T) {
 // 3-byte U+2C65, so a ToLower-derived offset runs past the original bounds and
 // slicing panics; the offset-preserving search must center on the real match.
 func TestSubstringSnippetUnicodeOffset(t *testing.T) {
+	t.Parallel()
 	pat := "MATCH"
 	body := strings.Repeat("Ⱥ", 100) + pat + " trailing context here"
 	f := ContentSearchFilter{Pattern: pat, Mode: "substring"}
@@ -265,6 +270,7 @@ func TestSubstringSnippetUnicodeOffset(t *testing.T) {
 }
 
 func TestSearchContentToolIO(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s2", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -304,6 +310,7 @@ func TestSearchContentToolIO(t *testing.T) {
 // when one empty-tool_use_id call has a result event, it must not suppress the
 // result_content of a different empty-tool_use_id call.
 func TestSearchContentEmptyToolUseIDNotSuppressed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "empti", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -393,6 +400,7 @@ func TestSearchContentLegacyCallPositions(t *testing.T) {
 // the UNION could duplicate or skip these rows; the src/row_id keys make
 // page-by-page retrieval reproduce the single-page order exactly.
 func TestSearchContentPaginationStableAcrossTies(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "tie", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -447,6 +455,7 @@ func TestSearchContentPaginationStableAcrossTies(t *testing.T) {
 }
 
 func TestSearchContentRegex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "r1", "proj", [][2]string{
 		{"user", "key AKIA" + "7QHWN2DKR4FYPLJM here"},
@@ -462,6 +471,7 @@ func TestSearchContentRegex(t *testing.T) {
 }
 
 func TestSearchContentUnknownSource(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.SearchContent(t.Context(), ContentSearchFilter{
 		Pattern: "x", Mode: "substring", Sources: []string{"messages", "bogus"},
@@ -471,6 +481,7 @@ func TestSearchContentUnknownSource(t *testing.T) {
 }
 
 func TestSearchContentRegexInvalid(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.SearchContent(t.Context(), ContentSearchFilter{
 		Pattern: `(unclosed`, Mode: "regex", Sources: []string{"messages"},
@@ -480,6 +491,7 @@ func TestSearchContentRegexInvalid(t *testing.T) {
 }
 
 func TestSearchContentFTS(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -618,6 +630,7 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 // SQLite over every rune: a safe rune folds to the same trigram token as the
 // rune Go lower-cases it to.
 func TestTermsTrigramSafeMatchesSQLite(t *testing.T) {
+	t.Parallel()
 	probe, err := sql.Open(sqliteArchiveDriverName, ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, probe.Close()) })
@@ -649,11 +662,13 @@ func TestTermsTrigramSafeMatchesSQLite(t *testing.T) {
 }
 
 func TestParseContentSearchTermsFirstSpelling(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, []string{"kelvin"}, ParseContentSearchTerms("kelvin Kelvin"))
 	assert.Equal(t, []string{"Kelvin"}, ParseContentSearchTerms("Kelvin kelvin"))
 }
 
 func TestSearchContentTermsAcrossExchange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terms-main", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -709,6 +724,7 @@ func TestSearchContentTermsAcrossExchange(t *testing.T) {
 }
 
 func TestSearchContentTermsRequiresOneExchange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terms-split", "proj", func(s *Session) {
 		s.UserMessageCount = 2
@@ -728,6 +744,7 @@ func TestSearchContentTermsRequiresOneExchange(t *testing.T) {
 }
 
 func TestSearchContentTermsKeepsWholeExchangeAroundOneHit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terms-one-hit", "proj", func(s *Session) {
 		s.UserMessageCount = 2
@@ -759,6 +776,7 @@ func TestSearchContentTermsKeepsWholeExchangeAroundOneHit(t *testing.T) {
 }
 
 func TestSearchContentTermsIgnoresAssistantPrelude(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terms-prelude", "proj", func(s *Session) {
 		s.UserMessageCount = 1
@@ -789,6 +807,7 @@ func TestSearchContentTermsIgnoresAssistantPrelude(t *testing.T) {
 }
 
 func TestSearchContentTermsSnippetStaysBoundedForDistantTerms(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terms-long", "proj", func(s *Session) {
 		s.UserMessageCount = 2
@@ -818,6 +837,7 @@ func TestSearchContentTermsSnippetStaysBoundedForDistantTerms(t *testing.T) {
 }
 
 func TestSearchContentTermsScopeAndStablePaging(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, session := range []struct {
 		id        string
@@ -877,6 +897,7 @@ func TestSearchContentTermsScopeAndStablePaging(t *testing.T) {
 }
 
 func TestSearchContentExactSessionAndBranchFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "exact-parent", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -931,6 +952,7 @@ func TestSearchContentExactSessionAndBranchFilters(t *testing.T) {
 }
 
 func TestSearchContentFTSPhraseSnippetFallsBackToFirstToken(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -993,6 +1015,7 @@ func TestSearchContentFTSBooleanSnippetCentersOnMatchedOperand(t *testing.T) {
 }
 
 func TestSearchContentFTSInvalidQuery(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -1012,6 +1035,7 @@ func TestSearchContentFTSInvalidQuery(t *testing.T) {
 }
 
 func TestSearchContentFTSUnavailable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -1032,6 +1056,7 @@ func TestSearchContentFTSUnavailable(t *testing.T) {
 }
 
 func TestSearchContentExcludeSystem(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s3", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -1063,6 +1088,7 @@ func TestSearchContentExcludeSystem(t *testing.T) {
 }
 
 func TestSearchContentExcludesAutomatedByDefault(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// Automated sessions are single-turn by definition (UserMessageCount <= 1
 	// plus a recognized first message, per sessionIsAutomated), so this one is
@@ -1096,6 +1122,7 @@ func TestSearchContentExcludesAutomatedByDefault(t *testing.T) {
 }
 
 func TestSearchContentExcludesOneShotByDefault(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// A one-shot session: user_message_count <= 1.
 	insertSession(t, d, "one", "proj", func(s *Session) {
@@ -1124,6 +1151,7 @@ func TestSearchContentExcludesOneShotByDefault(t *testing.T) {
 }
 
 func TestSearchContentToolResultDedup(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "dup", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -1157,6 +1185,7 @@ func TestSearchContentToolResultDedup(t *testing.T) {
 }
 
 func TestSearchContentCursorPagination(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "pg", "proj", func(s *Session) { s.UserMessageCount = 2 })
 	insertMessages(t, d,
@@ -1183,6 +1212,7 @@ func TestSearchContentCursorPagination(t *testing.T) {
 }
 
 func TestSearchContentMultiSourceWithProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, p := range [][2]string{{"a", "alpha"}, {"b", "beta"}} {
 		id, project := p[0], p[1]
@@ -1215,6 +1245,7 @@ func TestSearchContentMultiSourceWithProjectFilter(t *testing.T) {
 }
 
 func TestSearchContentDateFilterUsesRequestedTimezone(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, row := range []struct {
 		id, started, ended string
@@ -1245,6 +1276,7 @@ func TestSearchContentDateFilterUsesRequestedTimezone(t *testing.T) {
 }
 
 func TestSnippetWindowRuneBoundaries(t *testing.T) {
+	t.Parallel()
 	// "é" and "ü" are two bytes each, so a byte-radius that lands inside them
 	// would slice mid-rune. The match itself is ASCII; only the padding edges
 	// are at risk.
@@ -1329,6 +1361,7 @@ func matchesByOrdinal(t *testing.T, page ContentSearchPage) map[int]ContentMatch
 // embeddable user row and a system row are their own units, and ExcludeSystem
 // changes nothing but which rows match.
 func TestSearchContentSubstringDerivedRunRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "run1", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "the RUNHIT question"},
@@ -1378,6 +1411,7 @@ func TestSearchContentSubstringDerivedRunRange(t *testing.T) {
 // a sidechain run's members are Subordinate + Sidechain, and the sidechain
 // flip bounds both the sidechain run and the following top-level run.
 func TestSearchContentSubstringSidechainRunSubordinate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "side1", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "the question"},
@@ -1414,6 +1448,7 @@ func TestSearchContentSubstringSidechainRunSubordinate(t *testing.T) {
 // lexical rows: a match inside a subagent session is Subordinate with
 // Relationship and ParentSessionID populated from the sessions join.
 func TestSearchContentSubstringSubagentLineage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "parent", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -1445,6 +1480,7 @@ func TestSearchContentSubstringSubagentLineage(t *testing.T) {
 // both locations carry the enclosing run's range while the wire Role stays
 // the hard-coded "assistant".
 func TestSearchContentToolDerivedRunRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "tool1", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "the question"},
@@ -1486,6 +1522,7 @@ func TestSearchContentToolDerivedRunRange(t *testing.T) {
 // by the REAL row's role — an embeddable user row is its own unit, never an
 // assistant run member.
 func TestSearchContentToolAnchorUsesRealRowRole(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "toolu", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "prompt"},
@@ -1516,6 +1553,7 @@ func TestSearchContentToolAnchorUsesRealRowRole(t *testing.T) {
 // lineage, while an event whose message row sits inside a run gets the run's
 // range via the post-scan anchor lookup.
 func TestSearchContentToolResultEventsDerived(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "boss", "proj", func(s *Session) {
@@ -1598,6 +1636,7 @@ func TestSearchContentToolResultEventsDerived(t *testing.T) {
 // TestSearchContentRegexDerivedRange spot-checks that regex mode routes
 // through the shared derivation pass.
 func TestSearchContentRegexDerivedRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "rx1", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "the question"},
@@ -1618,6 +1657,7 @@ func TestSearchContentRegexDerivedRange(t *testing.T) {
 // TestSearchContentFTSDerivedRange spot-checks that fts mode routes through
 // the shared derivation pass.
 func TestSearchContentFTSDerivedRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -1640,6 +1680,7 @@ func TestSearchContentFTSDerivedRange(t *testing.T) {
 }
 
 func TestNormalizeExcludeSessionIDs(t *testing.T) {
+	t.Parallel()
 	assert.Nil(t, NormalizeExcludeSessionIDs(nil))
 	assert.Nil(t, NormalizeExcludeSessionIDs([]string{"", "  "}))
 	assert.Equal(t, []string{"keep", "other"},
@@ -1647,6 +1688,7 @@ func TestNormalizeExcludeSessionIDs(t *testing.T) {
 }
 
 func TestAppendExcludeSessionIDs(t *testing.T) {
+	t.Parallel()
 	where, args := AppendExcludeSessionIDs("message_count > 0", nil, "id", nil)
 	assert.Equal(t, "message_count > 0", where)
 	assert.Nil(t, args)
@@ -1658,6 +1700,7 @@ func TestAppendExcludeSessionIDs(t *testing.T) {
 }
 
 func TestSearchContentExcludeSessionIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "keep", "proj", [][2]string{
 		{"user", "needle in keep"},
@@ -1750,4 +1793,17 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 		require.True(t, ok)
 		releases = append(releases, release)
 	}
+}
+
+func TestTermsAcrossAttachedText(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "attached", "proj")
+	insertMessages(t, d,
+		Message{SessionID: "attached", Role: "user", Content: "review @notes.txt"},
+		Message{SessionID: "attached", Ordinal: 1, Role: "tool", Content: "quartz", SourceSubtype: "tool_result"},
+		Message{SessionID: "attached", Ordinal: 2, Role: "assistant", Content: "approved"})
+	got, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "quartz approved", Mode: "terms", Scope: "all", Limit: 50, IncludeOneShot: true})
+	require.NoError(t, err)
+	require.Len(t, got.Matches, 1)
+	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
 }

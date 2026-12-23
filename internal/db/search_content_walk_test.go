@@ -199,6 +199,7 @@ func TestSearchContentSubstringPageParity(t *testing.T) {
 }
 
 func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "session", "demo", [][2]string{
 		{"user", "needle first"},
@@ -507,6 +508,7 @@ func TestRegexSearchCapsNarrowingLiterals(t *testing.T) {
 }
 
 func TestNarrowSessionScopeAndOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct{ id, project, ended string }{

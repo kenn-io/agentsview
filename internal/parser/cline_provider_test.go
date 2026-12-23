@@ -31,6 +31,7 @@ func clineDiscoverPaths(t *testing.T, provider Provider) ([]string, error) {
 }
 
 func TestClineDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	meta1 := writeClineDiscoverySession(t, sessionsDir, "1789000000001_aaa")
@@ -53,6 +54,7 @@ func TestClineDiscovery(t *testing.T) {
 }
 
 func TestClineDiscovery_DirectSessionsRoot(t *testing.T) {
+	t.Parallel()
 	sessionsDir := filepath.Join(t.TempDir(), "sessions")
 	meta := writeClineDiscoverySession(t, sessionsDir, "1789000000003_ccc")
 
@@ -133,6 +135,7 @@ func TestClineClassifyPath(t *testing.T) {
 }
 
 func TestClineFindFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	sessionID := "1789000000005_eee"
@@ -161,6 +164,7 @@ func TestClineFindFile(t *testing.T) {
 }
 
 func TestClineFingerprintSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "1789000000006_fff"
 	dir := filepath.Join(root, sessionID)
@@ -238,6 +242,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 }
 
 func TestClineSessionDirectorySymlinkEscapingRootIsRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -279,6 +284,7 @@ func TestClineSessionDirectorySymlinkEscapingRootIsRejected(t *testing.T) {
 }
 
 func TestClineDiscovery_MissingDataSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "settings"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "settings", "settings.json"), []byte("{}"), 0o644))
@@ -296,6 +302,7 @@ func TestClineDiscovery_MissingDataSessions(t *testing.T) {
 }
 
 func TestClineFingerprint_Teammates(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "sess-fp-test"
 	sessDir := filepath.Join(dir, sessionID)
@@ -326,6 +333,7 @@ func TestClineFingerprint_Teammates(t *testing.T) {
 }
 
 func TestClineClassifyPath_Teammates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "sess-classify-1"
 	sessDir := filepath.Join(root, "data", "sessions", sessionID)

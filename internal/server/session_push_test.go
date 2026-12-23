@@ -31,6 +31,7 @@ func (w *sessionPushDeadlineRecorder) SetReadDeadline(deadline time.Time) error 
 }
 
 func TestSessionPushReadDeadlineScalesWithPayload(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	s.cfg.AcceptSessionPush, s.cfg.RequireAuth, s.cfg.AuthToken = true, true, "secret"
 	body := strings.NewReader(strings.Repeat(" ", int(artifact.MaxSessionPushBytes)-1024))
@@ -44,6 +45,7 @@ func TestSessionPushReadDeadlineScalesWithPayload(t *testing.T) {
 }
 
 func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	s.cfg.AcceptSessionPush, s.cfg.RequireAuth, s.cfg.AuthToken = true, true, "secret"
 	d := s.db.(*db.DB)
@@ -83,6 +85,7 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 }
 
 func TestSessionPushFiltersBlockedResults(t *testing.T) {
+	t.Parallel()
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
@@ -126,6 +129,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 }
 
 func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
+	t.Parallel()
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.ResultContentBlockedCategories = []string{"Grep", "Bash"}
@@ -170,6 +174,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 }
 
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
+	t.Parallel()
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "selected", Agent: "claude", Machine: "source"}))
 	packet, _, err := artifact.EncodeSessionPush(t.Context(), source, "selected", "")
@@ -200,6 +205,7 @@ func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 }
 
 func TestSessionPushReceiverReportsErrors(t *testing.T) {
+	t.Parallel()
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
 	message := db.Message{SessionID: session.ID, Role: "user", Content: "first"}
@@ -334,6 +340,7 @@ func TestSessionPushRejectsBeforeReadingUnauthorizedOrOversizeBody(t *testing.T)
 }
 
 func TestSessionPushOpenAPIRepresentsObjectAndSegmentArray(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	path := s.api.OpenAPI().Paths["/api/v1/sessions/ingest"]
 	require.NotNil(t, path)

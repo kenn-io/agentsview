@@ -12,6 +12,7 @@ import (
 // answer, for rows that are active, user-deleted, source-missing, or shared
 // between agents.
 func TestSourceFreshnessSnapshotMatchesLiveQueries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()

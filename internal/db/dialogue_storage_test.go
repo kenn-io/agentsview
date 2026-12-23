@@ -48,6 +48,7 @@ func dialogueStorageMessages(sessionID string) []Message {
 }
 
 func TestDuplicateDialogueStoredOnceAndRestoredOnRead(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "proj")
 	insertMessages(t, d, dialogueStorageMessages("s")...)
@@ -64,6 +65,7 @@ func TestDuplicateDialogueStoredOnceAndRestoredOnRead(t *testing.T) {
 }
 
 func TestOpenMovesExistingDuplicateDialogue(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "s", "proj")

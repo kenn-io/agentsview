@@ -830,9 +830,18 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
 // (245: classify Gemini and Qwen read_many_files results as Read.)
 // (246: distinguish Aider prompts from assistant headings and decode empty turns.)
+// (247: attribute gptme tool output to the active model.)
+// (248: index notebook, patch, and legacy editor calls.)
+// (249: separate shell output, injected messages, and attachments from prompts.)
+// (250: correct WorkBuddy prompt cache reads and writes.)
+// (251: replay Reasonix event logs and import message times.)
+// (252: distinguish copied Command Code and Pi fork messages.)
+// (253: distinguish local Claude commands from unanswered prompts.)
+// (254: count visible replies using existing archive rows.)
+// (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 246
+	dataVersion                         = 255
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4957,7 +4966,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype",
+	"model", "is_system", "source_subtype", "source_type", "has_thinking",
 }
 
 var usageSessionCoveringIndexColumns = []string{
@@ -5482,7 +5491,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.role FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_role,
@@ -5490,7 +5499,7 @@ func loadAutomatedSignalRefreshesTx(
 		            SELECT m.content FROM messages m
 		            WHERE m.session_id = s.id
 		              AND m.is_system = 0
-		              AND m.source_subtype <> 'tool_result'
+		              AND m.source_subtype NOT IN ('tool_result', 'local_command')
 		            ORDER BY m.ordinal DESC
 		            LIMIT 1
 		        ), '') AS last_content
@@ -5574,6 +5583,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
@@ -5582,7 +5592,11 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	if needed {
 		return true, nil
 	}
-	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err := indexHasColumns(ctx, w, "idx_messages_velocity", messageVelocityIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
@@ -6665,6 +6679,10 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		db.dashboardFlights.Stop(ctx),
 		db.usageFlights.Stop(ctx),
 	)
+	// A detached fill can reach the cache after its last query. Finish or
+	// prevent lazy initialization before disabling disk access.
+	db.trendsDiskOnce.Do(func() {})
+	db.trendsDisk.Close()
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()

@@ -394,6 +394,7 @@ func TestGetHourlyUsageCrossMidnightClaudeSnapshotsMatchDaily(t *testing.T) {
 }
 
 func TestGetHourlyUsageMultiDayAuthoritativeCostParity(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{
@@ -439,6 +440,7 @@ func TestGetHourlyUsageMultiDayAuthoritativeCostParity(t *testing.T) {
 }
 
 func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
@@ -475,6 +477,7 @@ func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
 }
 
 func TestHourlyWindowSessionsDetectsStaleFactRevisions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
@@ -574,6 +577,7 @@ func TestGetHourlyUsageWarmCacheActiveSinceAndTerminationFilters(t *testing.T) {
 }
 
 func TestGetHourlyUsageWarmReadUsesCacheWithoutExtracting(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
