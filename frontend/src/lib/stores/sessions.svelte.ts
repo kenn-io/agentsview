@@ -1421,6 +1421,21 @@ class SessionsStore {
     this.selectedIds = new Set();
   }
 
+  /** Close the open session if a delete took it, including as a subagent. */
+  private async closeIfDeleted(deleted: Set<string>) {
+    const id = this.activeSessionId;
+    if (!id) return;
+    if (!deleted.has(id)) {
+      try {
+        await SessionsService.getApiV1SessionsById({ id });
+        return;
+      } catch (err) {
+        if (!isNotFoundError(err)) return;
+      }
+    }
+    if (this.activeSessionId === id) this.setActiveSession(null);
+  }
+
   async deleteSession(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsById({ id });
@@ -1428,9 +1443,7 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    if (this.activeSessionId === id) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set([id]));
     this.addRecentlyDeleted([id]);
     this.invalidateFilterCaches();
     void starred.refresh();
@@ -1445,10 +1458,7 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    const idSet = new Set(ids);
-    if (this.activeSessionId && idSet.has(this.activeSessionId)) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set(ids));
     this.addRecentlyDeleted(ids);
     this.selectedIds = new Set();
     this.selectMode = false;
@@ -1475,7 +1485,12 @@ class SessionsStore {
     const results = await Promise.allSettled(
       ids.map((id) => SessionsService.postApiV1SessionsByIdRestore({ id })),
     );
-    const failed = ids.filter((_, i) => results[i]!.status === "rejected");
+    // A 404 means the ID already left Trash, for example restored or purged
+    // with its parent, so there is nothing left to undo.
+    const failed = ids.filter((_, i) => {
+      const result = results[i]!;
+      return result.status === "rejected" && !isNotFoundError(result.reason);
+    });
     this.updateRecentlyDeletedBatch(deleted, failed);
     await this.reloadAfterRestore(failed.length < ids.length);
     if (failed.length > 0) {

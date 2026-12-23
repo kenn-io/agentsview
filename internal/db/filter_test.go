@@ -1904,3 +1904,17 @@ func TestSidebarShowsLaunchedAutomatedRun(t *testing.T) {
 		requireSidebarIndexIDs(t, index.Sessions, []string{"launcher"})
 	}
 }
+
+func TestSessionFilterActiveSinceInstants(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "ongoing", "p", func(s *Session) { s.StartedAt = Ptr("2026-01-01T11:00:00Z") })
+	insertMessages(t, d, Message{SessionID: "ongoing", Role: "user", Content: "hello", Timestamp: "2026-01-01T12:30:00Z"})
+	insertSession(t, d, "ended", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:15:00Z") })
+	for _, since := range []string{"2026-01-01T14:30:00+02:00", "2026-01-01T12:30:00.000Z"} {
+		assert.Equal(t, []string{"ongoing"}, listSortedIDs(t, d, SessionFilter{ActiveSince: since}))
+	}
+	const cutoff = "2026-01-01T13:00:00.1234Z"
+	insertSession(t, d, "equal", "p", func(s *Session) { s.EndedAt = Ptr(cutoff) })
+	insertSession(t, d, "before", "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T13:00:00.1231Z") })
+	assert.Equal(t, []string{"equal"}, listSortedIDs(t, d, SessionFilter{ActiveSince: cutoff}))
+}

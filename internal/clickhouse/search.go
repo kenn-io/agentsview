@@ -90,10 +90,20 @@ func chImageTextSearched(f db.ContentSearchFilter) bool {
 // chToolCallFilter narrows a branch over tool_calls aliased tc. Its argument
 // follows every placeholder before it in the branch.
 func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
-	if f.Tool == "" {
-		return "", nil
+	sql := ""
+	var args []any
+	if f.Tool != "" {
+		sql += " AND tc.tool_name = ?"
+		args = append(args, f.Tool)
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	// ApplyToolFilters validates the operation before search builds this filter.
+	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		for _, c := range categories {
+			args = append(args, c)
+		}
+	}
+	return sql, args
 }
 
 // chToolEventFilter narrows a branch over tool_result_events aliased tre. An
@@ -429,7 +439,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	}
 	var matches []db.ContentMatch
 	var err error
-	if f.Mode == "regex" {
+	if f.Mode == "regex" || f.Operation != "" {
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	} else {
 		matches, err = s.collectContentSubstringMatches(ctx, f)
@@ -668,11 +678,11 @@ func (s *Store) collectContentSubstringPass(
 func (s *Store) collectContentRegexMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
-	re, err := regexp.Compile(f.Pattern)
+	re, err := regexp.Compile(db.OperationPattern(f))
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	literals := boundRegexRequiredText(db.RegexRequiredText(re))
+	literals := boundRegexRequiredText(db.OperationLiterals(f, db.RegexRequiredText(re)))
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
@@ -684,7 +694,13 @@ func (s *Store) collectContentRegexMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
-		if loc := re.FindStringIndex(m.body); loc != nil {
+		var loc []int
+		if f.Operation != "" {
+			m.body, m.match.FilePath, m.match.Outcome, loc = db.OperationBody(m.body, m.match.ToolName, re)
+		} else {
+			loc = re.FindStringIndex(m.body)
+		}
+		if loc != nil {
 			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
 			filtered = append(filtered, m)
 		}
@@ -773,9 +789,13 @@ func (s *Store) collectContentSource(
 		query += prefixFilter("m.thinking_text")
 		query += " ORDER BY m.session_id, m.ordinal, m.id"
 	case "tool_input":
+		body := "tc.input_json"
+		if f.Operation != "" {
+			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, '')))"
+		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,
-			tc.input_json,
+			` + body + `,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			1 AS src, tc.message_id AS row_id,
 			tc.call_index AS call_index, toInt64(0) AS event_index, false AS legacy_thinking

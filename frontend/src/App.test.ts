@@ -182,6 +182,30 @@ it("reveals the final ordinal for msg=last from a newest window with a saved fil
   expect(ui.linkedMessage).toEqual({ sessionId: "s1", ordinal: 5499 });
 });
 
+it("keeps a jump into another session until that session loads", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("previous");
+  sessions.activeSessionId = "previous";
+  messages.sessionId = "previous";
+  messages.messages = [msg({ session_id: "previous", ordinal: 1 })];
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  router.navigateToSession("s1");
+  ui.scrollToOrdinal(1, "s1");
+  await flushEffects();
+  expect(ui.pendingScrollOrdinal).toBe(1);
+
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.messages = [msg({ session_id: "s1", ordinal: 1 })];
+  await vi.waitFor(() => expect(ui.pendingScrollOrdinal).toBeNull());
+  expect(ui.selectedOrdinal).toBe(1);
+});
+
 it("cancels a pending last-message link when its URL parameter disappears", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();

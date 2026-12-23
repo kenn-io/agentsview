@@ -112,6 +112,10 @@ type ContentSearchFilter struct {
 	// the tool sources (see ApplyToolFilters).
 	FailedOnly bool
 	Tool       string
+	// Operation keeps tool inputs of calls in one normalized file-operation
+	// category: "write" (Edit, Write) or "read" (Read). It searches tool_input
+	// only and cannot combine with FailedOnly (see ApplyToolFilters).
+	Operation string
 
 	Project, ExcludeProject, Machine, Agent           string
 	SessionID, GitBranchExact                         string
@@ -179,6 +183,10 @@ type ContentMatch struct {
 	Ordinal        int      `json:"ordinal"`
 	Timestamp      string   `json:"timestamp"`
 	Snippet        string   `json:"snippet"`
+	// FilePath and Outcome are the matched tool call's recorded file path and
+	// observed outcome. They are filled only when the search sets Operation.
+	FilePath string `json:"file_path,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
 	// MatchedWords counts the query words a ranked word search found.
 	MatchedWords int `json:"matched_words" doc:"Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches."`
 	// Score is the searcher's relevance score for "semantic"/"hybrid" modes,
@@ -439,6 +447,9 @@ func (db *DB) SearchContent(
 	}
 	switch f.Mode {
 	case "", "substring":
+		if f.Operation != "" {
+			return db.searchContentRegex(ctx, f)
+		}
 		return db.searchContentSubstring(ctx, f)
 	case "regex":
 		return db.searchContentRegex(ctx, f)
@@ -454,21 +465,45 @@ func hasSource(f ContentSearchFilter, name string) bool {
 	return slices.Contains(f.Sources, name)
 }
 
-// ApplyToolFilters checks FailedOnly and Tool, and limits Sources to the tool
-// sources they describe: tool results for FailedOnly, tool inputs and results
-// for Tool. Only substring and regex search read those sources row by row.
+// FileOperationCategories maps a file operation to the stored tool call
+// categories it covers.
+func FileOperationCategories(operation string) ([]string, error) {
+	switch operation {
+	case "write":
+		return []string{"Edit", "Write"}, nil
+	case "read":
+		return []string{"Read"}, nil
+	}
+	return nil, searchInputErrorf("search: invalid operation %q (want read or write)", operation)
+}
+
+// ApplyToolFilters checks FailedOnly, Tool, and Operation, and limits Sources
+// to the tool sources they describe: tool results for FailedOnly, tool inputs
+// and results for Tool, tool inputs for Operation. Only substring and regex
+// search read those sources row by row.
 func ApplyToolFilters(f *ContentSearchFilter) error {
-	if !f.FailedOnly && f.Tool == "" {
+	if !f.FailedOnly && f.Tool == "" && f.Operation == "" {
 		return nil
+	}
+	if f.Operation != "" {
+		if _, err := FileOperationCategories(f.Operation); err != nil {
+			return err
+		}
+		if f.FailedOnly {
+			return searchInputErrorf("search: operation searches tool input and failed searches tool results, so they cannot be combined")
+		}
 	}
 	switch f.Mode {
 	case "", "substring", "regex":
 	default:
-		return searchInputErrorf("search: failed and tool filters need substring or regex mode")
+		return searchInputErrorf("search: failed, tool, and operation filters need substring or regex mode")
 	}
 	allowed := []string{"tool_input", "tool_result"}
 	if f.FailedOnly {
 		allowed = []string{"tool_result"}
+	}
+	if f.Operation != "" {
+		allowed = []string{"tool_input"}
 	}
 	if len(f.Sources) == 0 {
 		f.Sources = allowed
@@ -476,7 +511,7 @@ func ApplyToolFilters(f *ContentSearchFilter) error {
 	}
 	for _, s := range f.Sources {
 		if !slices.Contains(allowed, s) {
-			return searchInputErrorf("search: failed and tool filters cannot search source %q", s)
+			return searchInputErrorf("search: failed, tool, and operation filters cannot search source %q", s)
 		}
 	}
 	return nil
@@ -493,10 +528,20 @@ func (f ContentSearchFilter) imageTextBranches() bool { return !f.FailedOnly }
 
 // toolCallFilterSQL narrows tool_calls rows aliased tc.
 func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
-	if f.Tool == "" {
-		return "", nil
+	sql := ""
+	var args []any
+	if f.Tool != "" {
+		sql += " AND tc.tool_name = ?"
+		args = append(args, f.Tool)
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	// ApplyToolFilters validates the operation before search builds this filter.
+	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		for _, c := range categories {
+			args = append(args, c)
+		}
+	}
+	return sql, args
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -1112,7 +1157,7 @@ func (d *LegacyThinkingDedupe) Suppress(m ContentMatch, legacyThinking bool) boo
 func (db *DB) searchContentRegex(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	re, err := regexp.Compile(f.Pattern)
+	re, err := regexp.Compile(OperationPattern(f))
 	if err != nil {
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
@@ -1124,10 +1169,10 @@ func (db *DB) searchContentRegex(
 		defer release()
 	}
 
-	groups := requiredLiteralGroups(f.Pattern)
+	groups := requiredLiteralGroups(OperationPattern(f))
 	texts := make([][]string, len(groups))
 	for i := range groups {
-		groups[i] = regexBodyLiterals(re, groups[i])
+		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	var probe func(*sql.Tx) ([]ContentMatch, bool, error)
@@ -1211,15 +1256,19 @@ func (p *regexPage) read(rows *sql.Rows) error {
 	for rows.Next() {
 		var m ContentMatch
 		var body string
-		var rowID int64
 		var legacyThinking bool
 		if err := rows.Scan(&m.SessionID, &m.Project, &m.Agent,
 			&m.TranscriptRevision,
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
-			&m.Timestamp, &body, &rowID, &legacyThinking); err != nil {
+			&m.Timestamp, &body, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
-		loc := re.FindStringIndex(body)
+		var loc []int
+		if f.Operation != "" {
+			body, m.FilePath, m.Outcome, loc = OperationBody(body, m.ToolName, re)
+		} else {
+			loc = re.FindStringIndex(body)
+		}
 		if loc == nil {
 			continue
 		}
@@ -1263,6 +1312,10 @@ func regexCandidateRows(
 ) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
+	body := "tc.input_json"
+	if f.Operation != "" {
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
+	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
@@ -1296,6 +1349,7 @@ func regexCandidateRows(
 				clause = "(" + clause + ")"
 			}
 			alternatives = append(alternatives, clause)
+
 		}
 		addLiterals()
 		clause := strings.Join(alternatives, " OR ")
@@ -1356,12 +1410,12 @@ func regexCandidateRows(
 				'tool_input' AS location,
 				'assistant' AS role, tc.tool_name AS tool_name,
 				mm.ordinal AS ordinal, COALESCE(mm.timestamp,'') AS ts,
-				tc.input_json AS body,
+				%s AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				1 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
+			WHERE %s AND tc.%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
@@ -1430,7 +1484,7 @@ func regexCandidateRows(
 	}
 
 	query := "SELECT session_id, project, agent, transcript_revision, location, role, tool_name, " +
-		"ordinal, ts, body, row_id, legacy_thinking FROM (" +
+		"ordinal, ts, body, legacy_thinking FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") ORDER BY julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return q.QueryContext(ctx, query, args...)
@@ -1643,6 +1697,29 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 		return empty
 	}
 	return visit(re)
+}
+
+// OperationLiterals keeps the literals that stored input holds as written.
+// Operation text is decoded before it is matched, so a literal JSON would
+// escape can be absent from the stored text of a row that matches.
+func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
+	if f.Operation == "" {
+		return literals
+	}
+	var out []RegexText
+	for _, literal := range literals {
+		for _, run := range strings.FieldsFunc(literal.Text, jsonEscapes) {
+			if len(run) >= 3 {
+				out = append(out, RegexText{Text: run, Fold: literal.Fold})
+			}
+		}
+	}
+	return out
+}
+
+// jsonEscapes reports characters whose stored JSON may differ from decoded text.
+func jsonEscapes(r rune) bool {
+	return r < 0x20 || r >= 0x7f || strings.ContainsRune(`"\<>&/`, r)
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.

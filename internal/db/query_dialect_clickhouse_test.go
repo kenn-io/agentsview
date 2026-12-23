@@ -67,10 +67,10 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 	cursor := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	pred := cursor.CursorPredicate(rs, filter, []any{"2026-06-08T12:00:00Z", int64(3)}, "sess-1")
 	assert.Contains(t, pred,
-		"COALESCE(ended_at, started_at, created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
+		"COALESCE(ended_at, last_message_at, started_at, created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
 	assert.Contains(t, pred, "message_count > toInt64(?)")
 	assert.Equal(t,
-		"ORDER BY COALESCE(ended_at, started_at, created_at) DESC, message_count ASC, id ASC",
+		"ORDER BY COALESCE(ended_at, last_message_at, started_at, created_at) DESC, message_count ASC, id ASC",
 		cursor.OrderByClause(rs, filter))
 }
 

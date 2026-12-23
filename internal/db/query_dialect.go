@@ -43,6 +43,8 @@ type QueryDialect struct {
 	falseLiteral       string
 	dateStartExpr      func(func(string) string) string
 	dateEndExpr        func(func(string) string) string
+	rawActivityExpr    func(func(string) string) string
+	instantExpr        func(string) string
 	dateParam          func(string) string
 	activityParam      func(string) string
 	cursorActivityExpr string
@@ -190,6 +192,35 @@ func outerSessionID(q func(string) string) string {
 	return id
 }
 
+func sqliteInstant(expr string) string {
+	// Trim the UTC suffix and trailing zeros so equivalent instants tie.
+	return "rtrim(" + expr + ", 'Z0.')"
+}
+
+func sqliteLastActivity(q func(string) string) string {
+	return "COALESCE(NULLIF(" + q("ended_at") +
+		", ''), (SELECT m.timestamp FROM messages m" +
+		" WHERE m.session_id = " + outerSessionID(q) +
+		" AND m.timestamp != '' ORDER BY " + sqliteInstant("m.timestamp") +
+		" DESC, m.timestamp DESC LIMIT 1), NULLIF(" + q("started_at") +
+		", ''), " + q("created_at") + ")"
+}
+
+func (d QueryDialect) lastActivity() string {
+	q := func(col string) string { return col }
+	if d.rawActivityExpr != nil {
+		return d.rawActivityExpr(q)
+	}
+	return d.dateEndExpr(q)
+}
+
+func (d QueryDialect) instant(expr string) string {
+	if d.instantExpr != nil {
+		return d.instantExpr(expr)
+	}
+	return expr
+}
+
 // SQLiteQueryDialect returns the SQLite SQL fragments used by the local store.
 func SQLiteQueryDialect() QueryDialect {
 	return QueryDialect{
@@ -202,19 +233,27 @@ func SQLiteQueryDialect() QueryDialect {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
 		},
+		rawActivityExpr: sqliteLastActivity,
+		instantExpr:     sqliteInstant,
 		dateEndExpr: func(q func(string) string) string {
-			return "julianday(COALESCE(NULLIF(" + q("ended_at") +
-				", ''), (SELECT m.timestamp FROM messages m" +
-				" WHERE m.session_id = " + outerSessionID(q) +
-				" AND m.timestamp != '' ORDER BY julianday(m.timestamp)" +
-				" DESC, m.timestamp DESC LIMIT 1), NULLIF(" + q("started_at") +
-				", ''), " + q("created_at") + "))"
+			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
-		dateParam:              func(ph string) string { return "julianday(" + ph + ")" },
-		activityParam:          func(ph string) string { return ph },
-		cursorActivityExpr:     activityCoalesceSQLite,
-		cursorParam:            func(ph string) string { return ph },
-		castCursor:             func(ph string, _ valueKind) string { return ph },
+		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
+			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				ts = t.UTC().Format(time.RFC3339Nano)
+			}
+			return sqliteInstant(sqliteLastActivity(q)) + " >= " + sqliteInstant(b.Add(ts))
+		},
+		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
+		activityParam:      func(ph string) string { return ph },
+		cursorActivityExpr: activityCoalesceSQLite,
+		cursorParam:        func(ph string) string { return ph },
+		castCursor: func(ph string, kind valueKind) string {
+			if kind == kindTimestamp {
+				return sqliteInstant(ph)
+			}
+			return ph
+		},
 		emptyStringIsNull:      true,
 		terminationExpr:        activityExprSQLite,
 		terminationKind:        timestampUnixSeconds,

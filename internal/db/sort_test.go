@@ -506,3 +506,36 @@ func TestValidSortKeyAndDefaultDirection(t *testing.T) {
 	assert.True(t, SortDefaultDescending(""), "empty key defaults to recent (descending)")
 	assert.False(t, SortDefaultDescending("messages"), "non-recent keys default ascending")
 }
+
+func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
+	d := testDB(t)
+	for id, ts := range map[string]string{
+		"whole": "2026-01-01T12:00:00Z",
+		"a":     "2026-01-01T12:00:00.1231Z",
+		"b":     "2026-01-01T12:00:00.1231Z",
+		"last":  "2026-01-01T12:00:00.1234Z",
+	} {
+		insertSession(t, d, id, "p", func(s *Session) { s.StartedAt = &ts; s.EndedAt = &ts })
+	}
+	insertSession(t, d, "message", "p", func(s *Session) { s.StartedAt = Ptr("2026-01-01T11:00:00Z") })
+	insertMessages(t, d, Message{SessionID: "message", Role: "user", Content: "first", Timestamp: "2026-01-01T12:00:00.123Z"},
+		Message{SessionID: "message", Ordinal: 1, Role: "assistant", Content: "second", Timestamp: "2026-01-01T12:00:00.1232Z"})
+	for key, want := range map[string][]string{
+		"recent":  {"whole", "a", "b", "message", "last"},
+		"started": {"message", "whole", "a", "b", "last"},
+	} {
+		for _, desc := range []bool{false, true} {
+			if desc {
+				want = reversed(want)
+			}
+			f := SessionFilter{Limit: 1, OrderBy: key, Descending: &desc}
+			for _, id := range want {
+				page, err := d.ListSessions(t.Context(), f)
+				require.NoError(t, err)
+				require.Equal(t, []string{id}, idsOf(page.Sessions), "%s desc=%v", key, desc)
+				f.Cursor = page.NextCursor
+			}
+			require.Empty(t, f.Cursor)
+		}
+	}
+}

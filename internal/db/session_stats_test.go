@@ -2046,6 +2046,7 @@ func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
 						msg.TokenUsage = jsontext.Value(`{"output_tokens":300}`)
 					}
 				} else {
+					msg.TokenUsage = jsontext.Value(`{"input_tokens":10,"output_tokens":200}`)
 					msg.ClaudeMessageID = "response"
 					msg.ClaudeRequestID = "request"
 				}
@@ -2057,6 +2058,9 @@ func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
 				require.NotNil(t, stats.CacheEconomics)
 				assert.Equal(t, money.MustParseDollars("0.003"), stats.CacheEconomics.DollarsSpent)
 				assert.Equal(t, int64(200), stats.ModelMix.ByTokens["test-model"])
+				if tc.agent == "claude" {
+					assert.Equal(t, 1, stats.CacheEconomics.CacheHitRatio.Buckets[0].Count)
+				}
 			}
 		})
 	}
@@ -3464,4 +3468,27 @@ func TestStatsUsageCrossSessionKeys(t *testing.T) {
 	_, _, facts, err := d.readSessionStatsFacts(t.Context(), StatsFilter{Timezone: "UTC"}, from.Add(-time.Hour), from.Add(time.Hour))
 	require.NoError(t, err)
 	require.Len(t, facts.session("s").usageKeys, 1)
+}
+
+func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
+	d := testDB(t)
+	const model = "claude-test-subagent"
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"),
+		CacheReadPerMTok: money.MustParseDollars("1"),
+	}}))
+	insertSessionFixture(t, d, sessionFixture{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)})
+	insertSessionFixture(t, d, sessionFixture{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"})
+	seedCacheEconomicsMessage(t, d, "parent", 1, model, cacheTokenBreakdown{input: 10})
+	seedCacheEconomicsMessage(t, d, "child", 1, model, cacheTokenBreakdown{input: 990, cacheRead: 9000})
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce)
+	assert.Equal(t, int64(19000), ce.DollarsSpent.Microdollars)
+	assert.Equal(t, int64(81000), ce.DollarsSavedVsUncached.Microdollars)
+	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
+	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
+	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
 }

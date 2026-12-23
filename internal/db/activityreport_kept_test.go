@@ -774,8 +774,7 @@ func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
 
 	require.NoError(t, d.SoftDeleteSession(ctx, "parent"))
 	deleted := keptActivityBuild(t, d, f, q, true)
-	require.Len(t, deleted.Sessions, 1)
-	assert.Equal(t, "project-a", deleted.Sessions[0].Title)
+	require.Empty(t, deleted.Sessions)
 	keptActivityBuild(t, d, f, q, false)
 
 	_, err := d.RestoreSession(ctx, "parent")
