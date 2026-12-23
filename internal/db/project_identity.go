@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -1845,17 +1844,6 @@ func upsertProjectIdentityObservationExecExcludingRemote(
 func normalizeProjectIdentityObservation(
 	obs export.ProjectIdentityObservation,
 ) (export.ProjectIdentityObservation, error) {
-	// Another machine or a file can supply these values.
-	for _, field := range []*string{
-		&obs.SessionID, &obs.SourceArchiveID, &obs.SourceArchiveSalt, &obs.Project, &obs.Machine, &obs.RootPath,
-		&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath, &obs.GitBranch,
-	} {
-		*field = SanitizeUTF8(*field)
-	}
-	obs.RemoteCandidateCount = min(max(obs.RemoteCandidateCount, 0), math.MaxInt32)
-	if !isPlausibleTime(obs.ObservedAt) {
-		obs.ObservedAt = time.Time{}
-	}
 	obs.Project = strings.TrimSpace(obs.Project)
 	obs.SessionID = strings.TrimSpace(obs.SessionID)
 	obs.SourceArchiveID = strings.TrimSpace(obs.SourceArchiveID)

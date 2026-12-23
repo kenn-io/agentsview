@@ -14,8 +14,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // AssetResolver resolves and copies image assets from exports.
@@ -225,7 +223,7 @@ func convertChatGPTConversation(
 	}
 
 	sess := ParsedSession{
-		ID:               "chatgpt:" + stringutil.SanitizeUTF8(convID),
+		ID:               "chatgpt:" + convID,
 		Project:          "chatgpt.com",
 		Machine:          "local",
 		Agent:            AgentChatGPT,
