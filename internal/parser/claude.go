@@ -1485,12 +1485,17 @@ func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
 	if !strings.HasPrefix(content.Str, "Base directory for this skill:") {
 		return false
 	}
-	if len(messages) == 0 || messages[len(messages)-1].SourceUUID != e.parentUuid {
+	i := len(messages) - 1
+	for i >= 0 && messages[i].SourceUUID != e.parentUuid {
+		i--
+	}
+	if i < 0 {
 		return true
 	}
-	parent := &messages[len(messages)-1]
-	if parent.Role == RoleUser && strings.HasPrefix(parent.Content, "/") {
-		name := strings.TrimPrefix(strings.Fields(parent.Content)[0], "/")
+	parent := &messages[i]
+	text, _ := SplitUserImageLines(parent.Content)
+	if parent.Role == RoleUser && strings.HasPrefix(text, "/") {
+		name := strings.TrimPrefix(strings.Fields(text)[0], "/")
 		if name != "" {
 			parent.DirectSkills = []SkillInvocation{{SkillName: name}}
 		}

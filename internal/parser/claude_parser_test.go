@@ -3425,3 +3425,27 @@ func TestClaudeTypedSkill(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Empty(t, msgs[0].DirectSkills)
 }
+
+func TestClaudeTypedSkillParent(t *testing.T) {
+	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":"Base directory for this skill: /skills/deploy-it"}}`}
+	for _, tc := range []struct {
+		name     string
+		messages []ParsedMessage
+	}{
+		{"screenshot", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: PrependUserImageLines("/deploy-it stage", "![image](data:image/png;base64,AAAA)")},
+		}},
+		{"intervening command", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: "/deploy-it stage"},
+			{SourceUUID: "other", Role: RoleUser, Content: "/cost"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.False(t, recordClaudeSkill(expansion, tc.messages))
+			assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, tc.messages[0].DirectSkills)
+			for _, msg := range tc.messages[1:] {
+				assert.Empty(t, msg.DirectSkills)
+			}
+		})
+	}
+}
