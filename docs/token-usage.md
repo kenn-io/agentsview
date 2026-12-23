@@ -338,9 +338,11 @@ uncached input, cache writes, and cache reads to show the full prompt volume the
 models read. **Uncached Input** counts input not reported as a cache read or
 cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
-active days. When Copilot-family sessions have priced usage, an extra
-**Copilot AI Credits** card shows the same spend converted at 100 credits per
-dollar.
+active days. **Daily Burn** divides the total cost, or total tokens in **Tokens**
+mode, by every calendar day in the selected range, including days without usage.
+A range that ends in the future counts only the days through today. When
+Copilot-family sessions have priced usage, an extra **Copilot AI Credits** card
+shows the same spend converted at 100 credits per dollar.
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -871,6 +873,26 @@ model.
 
 Comma-separated usage filters trim spaces and ignore blank entries, and blank
 model filters keep the reported session total.
+
+### Cline reported costs
+
+When Cline reports a total cost for a session, including `$0`, AgentsView shows
+that total instead of its own estimate. Token counts stay the same. Sessions
+without a reported cost use catalog pricing.
+
+As with Copilot, some filtered views differ from the session total:
+
+- A model filter shows catalog estimates for sessions with per-message token
+  counts, because Cline's total covers the whole session.
+- AgentsView dates the total at the end of the session. A date range that stops
+  before then shows catalog estimates.
+- A date range that holds only the end of a session shows its whole total. Costs
+  for separate days can therefore add up to more than the cost of the combined
+  range.
+
+For example, a session has $0.035 of estimated usage on Monday, ends on Tuesday,
+and reports $0.08. Monday alone shows $0.035, Tuesday alone shows $0.08, and
+Monday through Tuesday shows $0.08.
 
 ### Copilot AI Credits
 
