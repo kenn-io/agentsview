@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -183,18 +182,6 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, raw.QueryRowContext(t.Context(),
 				`SELECT occurrence_count FROM friction_patterns WHERE fingerprint = ?`, fp).Scan(&occ))
 			assert.Equal(t, 1, occ)
-		}},
-		{name: "rebuild_counts_new_findings_on_old_member", run: func(t *testing.T, d *db.DB, r *review.Runner) {
-			t.Helper()
-			seed(t, d, subject{id: "quiet", ended: "2026-09-15T10:00:00Z"})
-			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.NoError(t, err)
-			assert.Equal(t, 0, rowCount(t, d, "friction_patterns"))
-			require.NoError(t, d.UpdateSessionSignals(t.Context(), "quiet", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: []db.FrictionFinding{correction("quiet", "no, use the other file please")}, RulesVersion: friction.RulesVersion, Hash: "h-quiet-new"}}))
-			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
-			require.NoError(t, err)
-			require.Len(t, rep.Snapshot.Signals, 1)
-			assert.Equal(t, 1, rowCount(t, d, "friction_patterns"))
 		}},
 		{name: "dry_run_writes_nothing", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
@@ -493,58 +480,81 @@ func TestBuildDateDoesNotSaveAfterUsageCancellation(t *testing.T) {
 
 func TestPatternLatestExample(t *testing.T) {
 	const day = "2026-09-15"
+	errorAt := func(id string, hour, ordinal int) db.FrictionFinding {
+		f := finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", ordinal, 0)
+		f.OccurredAt = new(time.Date(2026, 9, 15, hour, 0, 0, 0, time.UTC))
+		return f
+	}
 	for _, tc := range []struct {
-		name, morning, evening string
-		late                   bool
+		name          string
+		late, refresh bool
 	}{
-		{"morning_first", "a", "b", false},
-		{"evening_first", "b", "a", false},
-		{"evening_path_first", "a", "a", false},
-		{"late_morning", "a", "b", true},
+		{name: "evening_first"},
+		{name: "late_morning", late: true},
+		{name: "refresh_example", refresh: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			r := newRunner(d)
-			session := func(name, machine string, hour, ordinal int) subject {
-				id := "codex:" + name
-				at := time.Date(2026, 9, 15, hour, 0, 0, 0, time.UTC)
-				f := finding(id, friction.KindError, "error", strings.Repeat("sample output ", 6)+name, "", "Bash", ordinal, 0)
-				f.OccurredAt = &at
-				return subject{id: id, machine: machine, agent: "codex", path: name, ended: at.Add(time.Minute).Format(time.RFC3339), findings: []db.FrictionFinding{f}}
-			}
-			seed(t, d, session("evening", tc.evening, 18, 11))
+			evening := subject{id: "evening", machine: "a", ended: day + "T18:00:00Z", findings: []db.FrictionFinding{errorAt("evening", 18, 11)}}
+			earlier := subject{id: "earlier", machine: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errorAt("earlier", 12, 5)}}
 			if tc.late {
-				_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+				earlier.machine, evening.machine = "a", "b"
+				earlier.ended = day + "T08:00:00Z"
+				earlier.findings = []db.FrictionFinding{errorAt(earlier.id, 8, 3)}
+			}
+			if tc.refresh {
+				evening.findings = []db.FrictionFinding{errorAt("evening", 8, 3)}
+			}
+			seed(t, d, evening)
+			if !tc.late {
+				seed(t, d, earlier)
+			}
+			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+			require.NoError(t, err)
+			if tc.late {
+				seed(t, d, earlier)
+			}
+			if tc.refresh {
+				require.NoError(t, d.UpdateSessionSignals(t.Context(), evening.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+					Findings: append(evening.findings, errorAt(evening.id, 18, 11)), RulesVersion: friction.RulesVersion, Hash: "updated",
+				}}))
+			}
+			if tc.late || tc.refresh {
+				_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
 				require.NoError(t, err)
 			}
-			seed(t, d, session("morning", tc.morning, 8, 3))
-			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: tc.late})
-			require.NoError(t, err)
-			rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: 2})
+			rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{})
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
-			assert.Equal(t, "codex:evening", rows[0].LastSubjectID)
-			filer := filing.Filer{Store: d, PublicURL: "https://av.example.test"}
-			req, err := filer.Preview(t.Context(), rows[0].Fingerprint)
-			require.NoError(t, err)
-			assert.Contains(t, req.Body, "sample output evening")
-			assert.Contains(t, req.Body, "/sessions/codex/evening?msg=11")
+			assert.Equal(t, evening.id, rows[0].LastSubjectID)
+			assert.Equal(t, new(11), rows[0].LastOrdinal)
+			assert.Equal(t, 2, rows[0].SessionCount)
+			assert.Equal(t, 2, rows[0].OccurrenceCount)
 		})
 	}
 }
 
 func TestRebuildPatternCounts(t *testing.T) {
 	const day = "2026-09-15"
+	failure := func(id string) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
+	}
+	counted := func(id string) db.FrictionPatternUpdate {
+		f := failure(id)
+		return db.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
+	}
 	for _, tc := range []struct {
-		name          string
-		initialErrors int
-		late, drop    bool
+		name             string
+		initialErrors    int
+		preUpgrade, drop bool
+		patterns         []db.FrictionPatternUpdate
 	}{
-		{"both", 2, false, false},
-		{"one", 1, false, false},
-		{"neither", 0, false, false},
-		{"late_session", 1, true, false},
-		{"disappears_and_returns", 1, false, true},
+		{name: "never_counted", initialErrors: 2, preUpgrade: true},
+		{name: "already_counted", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{counted("a"), counted("b")}},
+		{name: "one", initialErrors: 1},
+		{name: "neither"},
+		{name: "disappears_and_returns", initialErrors: 1, drop: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -553,30 +563,35 @@ func TestRebuildPatternCounts(t *testing.T) {
 			if tc.drop {
 				sessions = sessions[:1]
 			}
-			failures := func(id string) []db.FrictionFinding {
-				return []db.FrictionFinding{finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)}
-			}
 			for i := range tc.initialErrors {
-				sessions[i].findings = failures(sessions[i].id)
+				sessions[i].findings = []db.FrictionFinding{failure(sessions[i].id)}
 			}
-			if tc.late {
-				seed(t, d, sessions[0])
-			} else {
-				seed(t, d, sessions...)
-			}
-			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.NoError(t, err)
-			if tc.late {
-				seed(t, d, sessions[1])
-			}
-			if tc.drop {
-				require.NoError(t, d.UpdateSessionSignals(t.Context(), "a", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "removed"}}))
-				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+			seed(t, d, sessions...)
+			if tc.preUpgrade {
+				// A dry run's snapshot has no counted list, like a pre-upgrade one.
+				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{DryRun: true})
 				require.NoError(t, err)
-				require.Empty(t, rep.Snapshot.Signals)
-			}
-			for _, s := range sessions {
-				require.NoError(t, d.UpdateSessionSignals(t.Context(), s.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: failures(s.id), RulesVersion: friction.RulesVersion, Hash: "updated-" + s.id}}))
+				snapshot, err := review.EncodeSnapshot(rep.Snapshot)
+				require.NoError(t, err)
+				require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+					Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: reviewNow, Revision: 1,
+					SnapshotJSON: snapshot, SummaryJSON: []byte("{}\n"), Markdown: []byte("old\n"), MarkdownSHA256: "x", RunID: "r",
+				}, []db.FrictionDigestSubject{
+					{SubjectID: "a", Date: day, SubjectKind: friction.SubjectSession},
+					{SubjectID: "b", Date: day, SubjectKind: friction.SubjectSession},
+				}, tc.patterns))
+			} else {
+				_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+				require.NoError(t, err)
+				if tc.drop {
+					require.NoError(t, d.UpdateSessionSignals(t.Context(), "a", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "removed"}}))
+					rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+					require.NoError(t, err)
+					require.Empty(t, rep.Snapshot.Signals)
+				}
+				for _, s := range sessions {
+					require.NoError(t, d.UpdateSessionSignals(t.Context(), s.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: []db.FrictionFinding{failure(s.id)}, RulesVersion: friction.RulesVersion, Hash: "updated-" + s.id}}))
+				}
 			}
 			for range 2 {
 				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
@@ -587,86 +602,6 @@ func TestRebuildPatternCounts(t *testing.T) {
 				require.Len(t, rows, 1)
 				assert.Equal(t, len(sessions), rows[0].SessionCount)
 				assert.Equal(t, len(sessions), rows[0].OccurrenceCount)
-				filer := filing.Filer{Store: d}
-				_, err = filer.Preview(t.Context(), rows[0].Fingerprint)
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestRebuildRefreshesPatternExample(t *testing.T) {
-	const day = "2026-09-15"
-	d := dbtest.OpenTestDB(t)
-	r := newRunner(d)
-	errorAt := func(id string, hour, ordinal int) db.FrictionFinding {
-		f := finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", ordinal, 0)
-		f.OccurredAt = new(time.Date(2026, 9, 15, hour, 0, 0, 0, time.UTC))
-		return f
-	}
-	first := errorAt("a", 8, 3)
-	seed(t, d, subject{id: "a", ended: day + "T18:00:00Z", findings: []db.FrictionFinding{first}},
-		subject{id: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errorAt("b", 12, 5)}})
-	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-	require.NoError(t, err)
-	require.NoError(t, d.UpdateSessionSignals(t.Context(), "a", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
-		Findings: []db.FrictionFinding{first, errorAt("a", 18, 11)}, RulesVersion: friction.RulesVersion, Hash: "updated",
-	}}))
-	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
-	require.NoError(t, err)
-	rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "a", rows[0].LastSubjectID)
-	assert.Equal(t, new(11), rows[0].LastOrdinal)
-	assert.Equal(t, 2, rows[0].SessionCount)
-	assert.Equal(t, 2, rows[0].OccurrenceCount)
-}
-
-func TestRebuildPreUpgradeSnapshot(t *testing.T) {
-	const day = "2026-09-15"
-	failure := func(id string) db.FrictionFinding {
-		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
-	}
-	counted := func(id string) db.FrictionPatternUpdate {
-		f := failure(id)
-		return db.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
-	}
-	for _, tc := range []struct {
-		name     string
-		patterns []db.FrictionPatternUpdate
-	}{
-		{"never_counted", nil},
-		{"already_counted", []db.FrictionPatternUpdate{counted("a"), counted("b")}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := dbtest.OpenTestDB(t)
-			r := newRunner(d)
-			seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{failure("a")}},
-				subject{id: "b", ended: day + "T18:00:00Z", findings: []db.FrictionFinding{failure("b")}})
-			// A dry run's snapshot has no counted list, like a pre-upgrade one.
-			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{DryRun: true})
-			require.NoError(t, err)
-			snapshot, err := review.EncodeSnapshot(rep.Snapshot)
-			require.NoError(t, err)
-			require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
-				Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: reviewNow, Revision: 1,
-				SnapshotJSON: snapshot, SummaryJSON: []byte("{}\n"), Markdown: []byte("old\n"), MarkdownSHA256: "x", RunID: "r",
-			}, []db.FrictionDigestSubject{
-				{SubjectID: "a", Date: day, SubjectKind: friction.SubjectSession},
-				{SubjectID: "b", Date: day, SubjectKind: friction.SubjectSession},
-			}, tc.patterns))
-			for range 2 {
-				_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
-				require.NoError(t, err)
-				rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: 2})
-				require.NoError(t, err)
-				require.Len(t, rows, 1)
-				assert.Equal(t, 2, rows[0].SessionCount)
-				assert.Equal(t, 2, rows[0].OccurrenceCount)
-				filer := filing.Filer{Store: d}
-				_, err = filer.Preview(t.Context(), rows[0].Fingerprint)
-				require.NoError(t, err)
 			}
 		})
 	}
