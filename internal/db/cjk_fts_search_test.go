@@ -244,27 +244,38 @@ func TestSearchContentCJKWords(t *testing.T) {
 
 func TestSearchContentCJKQuotedTerms(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	seedSearchSession(t, d, "both", "proj", [][2]string{{"user", "修复崩溃时出现 login page 错误"}})
-	seedSearchSession(t, d, "split", "proj", [][2]string{{"user", "修复崩溃时出现 login on page 错误"}})
-	for _, pattern := range []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`} {
-		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
-			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, []wordHit{{"both", "message", 4}}, wordHits(page), pattern)
+	const exact = `修复 "login page"`
+	for _, tc := range []struct {
+		patterns []string
+		records  [][2]string
+		want     []wordHit
+	}{
+		{
+			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`},
+			records:  [][2]string{{"both", "修复崩溃时出现 login page 错误"}, {"split", "修复崩溃时出现 login on page 错误"}},
+			want:     []wordHit{{"both", "message", 4}},
+		},
+		{
+			patterns: []string{exact},
+			records:  [][2]string{{"exact", exact}, {"fallback", "login page 已修复"}},
+			want:     []wordHit{{"exact", "message", 3}, {"fallback", "message", 3}},
+		},
+		{
+			patterns: []string{`修复 "login ""try again"" page"`},
+			records:  [][2]string{{"phrase", `修复 login "try again" page`}, {"split", "修复 login page please try again"}},
+			want:     []wordHit{{"phrase", "message", 5}},
+		},
+	} {
+		d := testDB(t)
+		for _, record := range tc.records {
+			seedSearchSession(t, d, record[0], "proj", [][2]string{{"user", record[1]}})
+		}
+		for _, pattern := range tc.patterns {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Sources: []string{"messages"}, Limit: 10})
+			require.NoError(t, err, pattern)
+			assert.Equal(t, tc.want, wordHits(page), pattern)
+		}
 	}
-}
-
-func TestSearchContentCJKPhraseWordCount(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	const pattern = `修复 "login page"`
-	seedSearchSession(t, d, "exact", "proj", [][2]string{{"user", pattern}})
-	seedSearchSession(t, d, "fallback", "proj", [][2]string{{"user", "login page 已修复"}})
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Sources: []string{"messages"}, Limit: 10})
-	require.NoError(t, err)
-	assert.Equal(t, []wordHit{{"exact", "message", 3}, {"fallback", "message", 3}}, wordHits(page))
 }
 
 func TestSearchContentCJKExactFirst(t *testing.T) {
@@ -323,15 +334,4 @@ func TestSearchContentCJKStopsAfterPage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "a", rows[0].SessionID)
-}
-
-func TestSearchContentCJKDoubledQuotes(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	seedSearchSession(t, d, "phrase", "proj", [][2]string{{"user", `修复 login "try again" page`}})
-	seedSearchSession(t, d, "split", "proj", [][2]string{{"user", "修复 login page please try again"}})
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: `修复 "login ""try again"" page"`, Sources: []string{"messages"}, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 1)
-	assert.Equal(t, "phrase", page.Matches[0].SessionID)
 }
