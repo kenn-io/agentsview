@@ -305,7 +305,8 @@ func TestParseKimiSession_SessionLevelTokensEmitUsageEvent(t *testing.T) {
 			`{"type": "metadata", "protocol_version": "1.3"}`,
 			`{"timestamp": 1704067200.0, "message": {"type": "TurnBegin", "payload": {"user_input": [{"type": "text", "text": "Hello"}]}}}`,
 			`{"timestamp": 1704067201.0, "message": {"type": "ContentPart", "payload": {"type": "text", "text": "Hi"}}}`,
-			`{"timestamp": 1704067201.5, "message": {"type": "StatusUpdate", "payload": {"context_tokens": 5000, "token_usage": {"output": 42}}}}`,
+			`{"timestamp": 1704067201.5, "message": {"type": "StatusUpdate", "payload": {"context_tokens": 5000, "token_usage": {"input_other": 10, "input_cache_read": 20, "input_cache_creation": 30, "output": 42}}}}`,
+			`{"timestamp": 1704067201.6, "message": {"type": "StatusUpdate", "payload": {"token_usage": {"input_other": 1, "input_cache_read": 2, "input_cache_creation": 3, "output": 0}}}}`,
 			`{"timestamp": 1704067202.0, "message": {"type": "TurnEnd", "payload": {}}}`,
 		},
 	)
@@ -319,8 +320,29 @@ func TestParseKimiSession_SessionLevelTokensEmitUsageEvent(t *testing.T) {
 	assert.Equal(t, "kimi:proj-usage:sess-usage", ev.SessionID)
 	assert.Equal(t, "session", ev.Source)
 	assert.Equal(t, defaultKimiModel, ev.Model)
+	assert.Equal(t, 11, ev.InputTokens)
+	assert.Equal(t, 22, ev.CacheReadInputTokens)
+	assert.Equal(t, 33, ev.CacheCreationInputTokens)
 	assert.Equal(t, 42, ev.OutputTokens)
 	assert.Equal(t, "kimi:session:proj-usage:sess-usage", ev.DedupKey)
+}
+
+func TestParseKimiSession_InputWithoutOutput(t *testing.T) {
+	t.Parallel()
+	path := writeKimiWireJSONL(t, "proj-input", "sess-input", []string{
+		`{"type":"metadata","protocol_version":"1.3"}`,
+		`{"timestamp":1704067200,"message":{"type":"TurnBegin","payload":{"user_input":"Hello"}}}`,
+		`{"timestamp":1704067201,"message":{"type":"StatusUpdate","payload":{"token_usage":{"input_other":100,"output":0}}}}`,
+		`{"timestamp":1704067202,"message":{"type":"TurnEnd","payload":{}}}`,
+	})
+	sess, _, err := parseKimiSession(t.Context(), path, "testproj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, path, sess.File.Path)
+	assert.Equal(t, "kimi:proj-input:sess-input", sess.ID)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 100, sess.UsageEvents[0].InputTokens)
+	assert.Zero(t, sess.UsageEvents[0].OutputTokens)
 }
 
 func TestParseKimiSession_PerMessageTokensSkipUsageEvent(t *testing.T) {

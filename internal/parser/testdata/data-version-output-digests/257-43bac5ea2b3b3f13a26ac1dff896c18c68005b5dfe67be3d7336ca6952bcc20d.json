@@ -1,0 +1,9 @@
+{
+  "version": 257,
+  "digest": "43bac5ea2b3b3f13a26ac1dff896c18c68005b5dfe67be3d7336ca6952bcc20d",
+  "providers": {
+    "kimi": {
+      "abc123/usage/wire.jsonl": "05d586cc9a5a29f7266556d2775fc9919b6e8eee4185d3f45fcb15074d892109"
+    }
+  }
+}
