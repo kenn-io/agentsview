@@ -10701,18 +10701,20 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 }
 
 func TestRewoundPromptPin(t *testing.T) {
-	for _, agent := range []string{"codex", "qwen"} {
-		t.Run(agent, func(t *testing.T) {
+	for _, tc := range []struct{ agent, role string }{
+		{"codex", "user"}, {"codex", "assistant"}, {"gemini", "user"}, {"qwen", "user"},
+	} {
+		t.Run(tc.agent+"/"+tc.role, func(t *testing.T) {
 			ctx := t.Context()
 			d := testDB(t)
-			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = agent })
-			old := Message{SessionID: "s", Role: "user", Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
 			first := old
 			first.IsSystem, first.SourceSubtype = true, "withdrawn"
 			next := old
 			next.Ordinal = 1
 			next.Timestamp = "2026-01-01T10:01:00Z"
-			if agent == "qwen" {
+			if tc.agent == "qwen" {
 				old.Content += "\nfile contents"
 				next = Message{SessionID: "s", Ordinal: 1, Role: "tool", IsSystem: true, SourceSubtype: "withdrawn", Content: "file contents"}
 			}

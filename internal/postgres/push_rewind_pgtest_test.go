@@ -13,13 +13,19 @@ import (
 
 func TestPushKeepsPinsOnWithdrawnMessages(t *testing.T) {
 	t.Parallel()
+	for _, agent := range []string{"codex", "gemini", "qwen"} {
+		t.Run(agent, func(t *testing.T) { testPushRewind(t, agent) })
+	}
+}
+
+func testPushRewind(t *testing.T, agent string) {
 	const schema = pgPushTestSchema
 	url := testPGSchemaURL(t, schema)
 	if !takeFreshSchemaCopy(t, url, schema) {
 		cleanNamedPGSchema(t, url, schema)
 	}
 	local := testDB(t)
-	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "s1", Agent: "codex", Project: "project", Machine: "machine", MessageCount: 3}))
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "s1", Agent: agent, Project: "project", Machine: "machine", MessageCount: 3}))
 	messages := []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "intro"},
 		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "use port 8080"},
