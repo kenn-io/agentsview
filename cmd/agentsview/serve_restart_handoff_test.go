@@ -821,14 +821,8 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/daemon/restart", nil)
-			require.NoError(t, err)
-			req.Header.Set("Origin", base)
+			restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
 			client := &http.Client{Timeout: time.Second}
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NoError(t, resp.Body.Close())
 			require.Eventually(t, func() bool {
 				resp, err := restartTestPing(t, client, base)
 				if err != nil {
@@ -838,10 +832,10 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 				return resp.StatusCode == http.StatusUnauthorized
 			}, 30*time.Second, 100*time.Millisecond)
 			require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dataDir, token) != nil }, 30*time.Second, 100*time.Millisecond)
-			req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err = client.Do(req)
+			resp, err := client.Do(req)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			require.NoError(t, resp.Body.Close())
