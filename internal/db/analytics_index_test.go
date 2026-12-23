@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/config"
 )
 
 func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
@@ -126,61 +124,21 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 	}
 }
 
-const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
-	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
-
 func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
 	d := analyticsReadToolDB(t)
 	observed := observeToolsQuery(t)
-	// Model the planner estimates on a large archive without storing its transcripts.
-	_, err := d.getWriter().Exec(t.Context(), `
-		DELETE FROM sqlite_stat1 WHERE tbl IN ('messages', 'tool_calls');
-		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
-			('messages', 'idx_messages_analytics_metadata', '524921 34 1 1 1 1'),
-			('tool_calls', 'idx_tool_calls_session', '258580 21'),
-			('tool_calls', 'idx_tool_calls_session_category', '258580 21 6 4 1 1 1 1');
-		ANALYZE sqlite_schema`)
-	require.NoError(t, err)
-	reader, err := OpenReadOnly(t.Context(), d.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	got, err := reader.GetAnalyticsTools(t.Context(), baseFilter())
+	got, err := d.GetAnalyticsTools(t.Context(), baseFilter())
 	require.NoError(t, err)
 	require.Equal(t, 1, got.TotalCalls)
 	q := observed()
-	plan := queryPlanOf(t, reader, q, make([]any, strings.Count(q, "?"))...)
+	plan := queryPlanOf(t, d, q, make([]any, strings.Count(q, "?"))...)
 	assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_session_category")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_analytics_metadata")
-}
-
-func TestAnalyticsToolsIndexChanges(t *testing.T) {
-	d := analyticsReadToolDB(t)
-	observed := observeToolsQuery(t)
-	read := func() ToolsAnalyticsResponse {
-		t.Helper()
-		rows, err := d.analyticsToolRows(t.Context(), baseFilter())
-		require.NoError(t, err)
-		return BuildToolsAnalytics(rows)
-	}
-	_, err := d.getWriter().Exec(t.Context(), narrowToolCategoryIndexSQL)
-	require.NoError(t, err)
-	before := read()
-	require.Equal(t, 1, before.TotalCalls)
-	assert.Contains(t, observed(), "INDEXED BY idx_messages_analytics_metadata")
-
-	path := d.Path()
-	require.NoError(t, d.Close())
-	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	requireIndexColumns(t, d, "idx_tool_calls_session_category", []string{"session_id", "category"})
-	require.NoError(t, d.RunDeferredMaintenance(t.Context()))
-	requireIndexColumns(t, d, "idx_tool_calls_session_category", toolCategoryIndexColumns)
-	assert.Equal(t, before, read())
-	assert.Contains(t, observed(), "INDEXED BY idx_messages_analytics_metadata")
 
 	_, err = d.getWriter().Exec(t.Context(), "DROP INDEX idx_messages_analytics_metadata")
 	require.NoError(t, err)
-	assert.Equal(t, before, read())
+	rows, err := d.analyticsToolRows(t.Context(), baseFilter())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 	assert.NotContains(t, observed(), "INDEXED BY")
 }

@@ -73,6 +73,9 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 	assert.False(t, needed)
 }
 
+const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
+	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
+
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,
@@ -117,6 +120,9 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, daemon.DeferredMaintenancePending())
+			if signal == "narrow tool category index" {
+				requireIndexColumns(t, daemon, "idx_tool_calls_session_category", []string{"session_id", "category"})
+			}
 			if signal == "narrow message count index" || signal == "narrow tool category index" {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
