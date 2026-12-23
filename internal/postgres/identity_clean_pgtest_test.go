@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func TestPushStoresIdentitiesThatNeedCleaning(t *testing.T) {
+func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	const schema = "agentsview_identity_clean_test"
@@ -26,7 +26,7 @@ func TestPushStoresIdentitiesThatNeedCleaning(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "s1", Project: "app", Machine: "laptop", Agent: "codex"}))
-	for _, root := range []string{"/work/a\x00b", "/work/ab", "/work/\xff"} {
+	for _, root := range []string{"/work/a\x00b", "/work/ab", "/work/\xff", "/work/a\x01b"} {
 		require.NoError(t, local.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
 			SessionID: "s1", Project: "app", Machine: "laptop", RootPath: root,
 			GitBranch: "main\x00", CheckoutState: "branch\x00", RemoteCandidateCount: 1 << 40,
@@ -45,5 +45,5 @@ func TestPushStoresIdentitiesThatNeedCleaning(t *testing.T) {
 	for _, row := range readIdentityRows(t, ctx, pg) {
 		roots = append(roots, row.RootPath)
 	}
-	assert.Equal(t, []string{"/work/", "/work/ab"}, roots)
+	assert.ElementsMatch(t, []string{"/work/ab", "/work/a\x01b"}, roots)
 }
