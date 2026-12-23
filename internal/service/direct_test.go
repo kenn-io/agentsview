@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1114,7 +1115,7 @@ func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
 			}
 			body := content.Load().(string)
 			w.Header().Set("Last-Modified", "Thu, 08 Oct 2026 12:00:00 GMT")
-			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			if r.Method == http.MethodGet {
 				_, _ = w.Write([]byte(body))
 			}
