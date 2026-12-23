@@ -927,30 +927,35 @@ func lastExportLabel(content, label string) int {
 	}
 }
 
+type exportToolBlock struct {
+	call db.ToolCall
+	view string
+	used []string
+}
+
 // A move is indexed under both paths. Show its patch section once, using
 // the row that carries the result.
 func formatToolCallsForExport(calls []db.ToolCall) string {
-	type block struct {
-		call db.ToolCall
-		view string
-		used []string
-	}
 	type editKey struct{ id, diff string }
 	edits := make(map[editKey]int)
-	blocks := make([]block, 0, len(calls))
+	blocks := make([]exportToolBlock, 0, len(calls))
 	for _, tc := range calls {
+		hasOutput := tc.ResultContent != "" || hasEventContent(tc)
+		if tc.InputJSON == "" && !hasOutput {
+			continue
+		}
 		view, used := exportToolView(tc)
 		if tc.Category == "Edit" && tc.ToolUseID != "" && view != "" {
 			key := editKey{tc.ToolUseID, view}
 			if i, ok := edits[key]; ok {
-				if tc.ResultContent != "" || hasEventContent(tc) {
-					blocks[i] = block{tc, view, used}
+				if hasOutput {
+					blocks[i] = exportToolBlock{tc, view, used}
 				}
 				continue
 			}
 			edits[key] = len(blocks)
 		}
-		blocks = append(blocks, block{tc, view, used})
+		blocks = append(blocks, exportToolBlock{tc, view, used})
 	}
 	var b strings.Builder
 	for _, item := range blocks {

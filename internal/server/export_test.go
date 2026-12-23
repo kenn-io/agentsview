@@ -475,6 +475,16 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 	})
 }
 
+func TestGenerateExportHTML_TranscriptOnlyCall(t *testing.T) {
+	t.Parallel()
+	out := generateExportHTML(testSession(), []db.Message{{
+		Role: "assistant", Content: "[Read: cart.py]", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read"}},
+	}})
+	assert.Contains(t, out, "[Read: cart.py]")
+	assert.Zero(t, strings.Count(out, "[Read]"))
+}
+
 func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
 	t.Parallel()
 	content := "Checking.\n[Read: cart.py]\n[Bash: Run tests]\n$ pytest -q\n" +
