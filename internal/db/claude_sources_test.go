@@ -9,6 +9,7 @@ import (
 )
 
 func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := SessionBatchWrite{
 		Session:               Session{ID: "agent-reviewer", Project: "project", Agent: "claude", Machine: "local"},
@@ -61,6 +62,7 @@ func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
 }
 
 func TestClaudeSubagentSourcesWritableUpgradePreservesHistory(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
 		ID: "existing", Project: "project", Agent: "claude",

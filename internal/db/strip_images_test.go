@@ -14,6 +14,7 @@ import (
 )
 
 func TestStripToolImagesScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "alpha", "alpha")
 	insertSession(t, d, "beta", "beta")
@@ -83,6 +84,7 @@ func TestStripToolImagesScope(t *testing.T) {
 }
 
 func TestStripToolImagesBeforeUsesSessionTimestampFallbacks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesKeep)
 
@@ -145,6 +147,7 @@ func TestStripToolImagesBeforeUsesSessionTimestampFallbacks(t *testing.T) {
 }
 
 func TestStripToolImagesRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.PreviewStripToolImages(
 		t.Context(), StripImagesFilter{Before: "2026-02-30"},
@@ -155,6 +158,7 @@ func TestStripToolImagesRejectsInvalidBefore(t *testing.T) {
 }
 
 func TestStripToolImagesUpdatesDeduplicatedCallLength(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "deduped", "project")
 	insertMessages(t, d, testTimedImageMessage("deduped"))
@@ -191,6 +195,7 @@ func TestStripToolImagesUpdatesDeduplicatedCallLength(t *testing.T) {
 }
 
 func TestStripToolImagesPublication(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "publish", "project")
 	d.SetToolResultImages(config.ToolResultImagesKeep)
@@ -227,6 +232,7 @@ func TestStripToolImagesPublication(t *testing.T) {
 }
 
 func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "event-only", "project")
@@ -320,6 +326,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 }
 
 func TestStripToolImagesRollsBackWhenEventUpdateFails(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "committed", "earlier-project")
 	insertMessages(t, d, testImageMessage("committed"))
@@ -369,6 +376,7 @@ func TestStripToolImagesRollsBackWhenEventUpdateFails(t *testing.T) {
 }
 
 func TestStripToolImagesCopiedSessionsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	for _, id := range []string{"orphan", "trashed", "fresh", "excluded"} {
@@ -422,6 +430,7 @@ func TestStripToolImagesCopiedSessionsOnly(t *testing.T) {
 }
 
 func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "secrets", "project")
 	key := "AKIA" + "7QHWN2DKR4FYPLJA"
@@ -517,6 +526,7 @@ func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 // TestStripToolResultImagesGolden covers placeholders, unsupported headers,
 // mixed blocks, and summaries with anonymous sections.
 func TestStripToolResultImagesGolden(t *testing.T) {
+	t.Parallel()
 	inputs := []string{
 		// 1. Simple PNG inline.
 		`[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`,
@@ -556,6 +566,7 @@ func TestStripToolResultImagesGolden(t *testing.T) {
 // TestStripPublicationSequence verifies that stripping changes stored content
 // and its revision once, while a second strip is a no-op.
 func TestStripPublicationSequence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "pub-unchanged", "project")
@@ -610,6 +621,7 @@ func TestStripPublicationSequence(t *testing.T) {
 }
 
 func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	dir := t.TempDir()
 	d.SetAssetsDir(dir)
@@ -653,6 +665,7 @@ func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
 }
 
 func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "copied", "alpha")
 	content := "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\nhello"
@@ -666,6 +679,7 @@ func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
 }
 
 func TestStripPromptImageRefreshesConversationExport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "export", "project")
@@ -690,6 +704,7 @@ func TestStripPromptImageRefreshesConversationExport(t *testing.T) {
 }
 
 func TestStripMidMessagePromptImage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesKeep)
 	insertSession(t, d, "mid", "project")
@@ -709,6 +724,7 @@ func TestStripMidMessagePromptImage(t *testing.T) {
 }
 
 func TestStripPromptDialogueImages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "dialogue", "project")
 	insertSession(t, d, "null-dialogue", "project")

@@ -11,6 +11,7 @@ import (
 )
 
 func TestResolveSessionIDsEndpoint(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "older-partial-match", "alpha", 2)
 	te.seedSession(t, "newer-other-session", "alpha", 2)
@@ -25,6 +26,7 @@ func TestResolveSessionIDsEndpoint(t *testing.T) {
 }
 
 func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "host~uuid", "host", 1)
 	te.seedSession(t, "host~uuid-fork", "fork", 1)
@@ -50,6 +52,7 @@ func TestResolveSessionIDsEndpointRawSuffix(t *testing.T) {
 }
 
 func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "abc", "project", 1)
 	te.seedSession(t, "codex:abc", "project", 1)
@@ -63,6 +66,7 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 }
 
 func TestResolveSessionIDsEndpointT3Thread(t *testing.T) {
+	t.Parallel()
 	const (
 		thread = "3b8f2a61-1111-4222-8333-444455556666"
 		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"

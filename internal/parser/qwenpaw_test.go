@@ -146,6 +146,7 @@ func TestParseQwenPawTimestamp(t *testing.T) {
 }
 
 func TestParseQwenPawSession_BasicUserAssistant(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1776607601691",
 		[]string{
 			`{"id":"msg_u1","name":"user","role":"user","content":[{"type":"text","text":"你好"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.004"}`,
@@ -180,6 +181,7 @@ func TestParseQwenPawSession_BasicUserAssistant(t *testing.T) {
 }
 
 func TestParseQwenPawSession_ThinkingExtracted(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"hi"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.000"}`,
@@ -196,6 +198,7 @@ func TestParseQwenPawSession_ThinkingExtracted(t *testing.T) {
 }
 
 func TestParseQwenPawSession_ToolUseAndResult(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"看下文件"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.000"}`,
@@ -228,6 +231,7 @@ func TestParseQwenPawSession_ToolUseAndResult(t *testing.T) {
 }
 
 func TestParseQwenPawSession_MultipleToolUsesInOneMessage(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"a1","name":"Friday","role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"read_file","input":{"file_path":"a"}},{"type":"tool_use","id":"call_2","name":"read_file","input":{"file_path":"b"}}],"metadata":{},"timestamp":"2026-04-19 22:37:35.000"}`,
@@ -242,6 +246,7 @@ func TestParseQwenPawSession_MultipleToolUsesInOneMessage(t *testing.T) {
 }
 
 func TestParseQwenPawSession_EmptyContentArray(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"a1","name":"Friday","role":"assistant","content":[],"metadata":{},"timestamp":"2026-04-19 22:37:35.000"}`,
@@ -256,6 +261,7 @@ func TestParseQwenPawSession_EmptyContentArray(t *testing.T) {
 }
 
 func TestParseQwenPawSession_MissingTimestamp(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"hi"}],"metadata":{}}`,
@@ -271,6 +277,7 @@ func TestParseQwenPawSession_MissingTimestamp(t *testing.T) {
 }
 
 func TestParseQwenPawSession_NonexistentFile(t *testing.T) {
+	t.Parallel()
 	_, _, err := parseQwenPawTestSession(t,
 		"/nonexistent/default/sessions/foo.json",
 		"default", "local",
@@ -279,6 +286,7 @@ func TestParseQwenPawSession_NonexistentFile(t *testing.T) {
 }
 
 func TestParseQwenPawSession_FileMtimeIsNanoseconds(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"hi"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.000"}`,
@@ -294,6 +302,7 @@ func TestParseQwenPawSession_FileMtimeIsNanoseconds(t *testing.T) {
 }
 
 func TestParseQwenPawSession_SystemTextMessage(t *testing.T) {
+	t.Parallel()
 	path := writeQwenPawSession(t, "default", "default_1",
 		[]string{
 			`{"id":"u1","name":"user","role":"user","content":[{"type":"text","text":"hi"}],"metadata":{},"timestamp":"2026-04-19 22:37:34.000"}`,
@@ -311,6 +320,7 @@ func TestParseQwenPawSession_SystemTextMessage(t *testing.T) {
 }
 
 func TestParseQwenPawSession_MalformedJsonReturnsError(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "default", "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "broken.json")
@@ -354,6 +364,7 @@ func TestParseQwenPawSession_RejectsColonInIDParts(t *testing.T) {
 }
 
 func TestParseQwenPawSession_EmptyContentArrayTopLevel(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "default", "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "empty.json")
@@ -368,6 +379,7 @@ func TestParseQwenPawSession_EmptyContentArrayTopLevel(t *testing.T) {
 }
 
 func TestParseQwenPawSession_SkipsNonMessageEntries(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "default", "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	content := `{"agent":{"memory":{"content":[` +
@@ -387,6 +399,7 @@ func TestParseQwenPawSession_SkipsNonMessageEntries(t *testing.T) {
 }
 
 func TestDiscoverQwenPawSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"default_1", "default_2"} {
 		dir := filepath.Join(root, "default", "sessions")
@@ -417,6 +430,7 @@ func TestDiscoverQwenPawSessions(t *testing.T) {
 }
 
 func TestDiscoverQwenPawSessions_IncludesConsoleSubdir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	consoleDir := filepath.Join(root, "default", "sessions", "console")
 	require.NoError(t, os.MkdirAll(consoleDir, 0o755))
@@ -431,6 +445,7 @@ func TestDiscoverQwenPawSessions_IncludesConsoleSubdir(t *testing.T) {
 }
 
 func TestDiscoverQwenPawSessions_SkipsHiddenSubdirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacyDir := filepath.Join(root, "default", "sessions", ".weixin-legacy")
 	require.NoError(t, os.MkdirAll(legacyDir, 0o755))
@@ -444,6 +459,7 @@ func TestDiscoverQwenPawSessions_SkipsHiddenSubdirs(t *testing.T) {
 }
 
 func TestDiscoverQwenPawSessions_FiltersNonSessionFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "default", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -471,11 +487,13 @@ func TestDiscoverQwenPawSessions_FiltersNonSessionFiles(t *testing.T) {
 }
 
 func TestDiscoverQwenPawSessions_EmptyAndMissing(t *testing.T) {
+	t.Parallel()
 	assert.Nil(t, discoverQwenPawTestSessions(t, ""))
 	assert.Nil(t, discoverQwenPawTestSessions(t, "/nonexistent"))
 }
 
 func TestDiscoverQwenPawSessions_SkipsFilesAtRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "loose.json"),
@@ -490,6 +508,7 @@ func TestDiscoverQwenPawSessions_SkipsFilesAtRoot(t *testing.T) {
 // would otherwise collapse to qwenpaw:default:foo:bar. Discovery must
 // emit only the unambiguous subdir file.
 func TestDiscoverQwenPawSessions_RejectsColliding(t *testing.T) {
+	t.Parallel()
 	skipColonFilenamesOnWindows(t)
 	content := []byte(`{"agent":{"memory":{"content":[]}}}`)
 	root := t.TempDir()
@@ -521,6 +540,7 @@ func TestDiscoverQwenPawSessions_RejectsColliding(t *testing.T) {
 }
 
 func TestFindQwenPawSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "default", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -538,6 +558,7 @@ func TestFindQwenPawSourceFile(t *testing.T) {
 }
 
 func TestFindQwenPawSourceFile_ConsoleSubdir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	consoleDir := filepath.Join(root, "default", "sessions", "console")
 	require.NoError(t, os.MkdirAll(consoleDir, 0o755))
@@ -552,6 +573,7 @@ func TestFindQwenPawSourceFile_ConsoleSubdir(t *testing.T) {
 }
 
 func TestParseQwenPawSession_IDsDifferBySubdir(t *testing.T) {
+	t.Parallel()
 	// Two files with the same stem under sessions/ and sessions/console/
 	// must produce distinct session IDs — otherwise the second sync
 	// overwrites the first.
@@ -583,6 +605,7 @@ func TestParseQwenPawSession_IDsDifferBySubdir(t *testing.T) {
 }
 
 func TestFindQwenPawSourceFile_RootAndConsoleResolveIndependently(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rootDir := filepath.Join(root, "default", "sessions")
 	consoleDir := filepath.Join(root, "default", "sessions", "console")
@@ -602,6 +625,7 @@ func TestFindQwenPawSourceFile_RootAndConsoleResolveIndependently(t *testing.T) 
 }
 
 func TestIsValidQwenPawIDPart(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"default", "note_keeper", "main_main",
 		"user@example.com_1700000000002",
@@ -624,6 +648,7 @@ func TestIsValidQwenPawIDPart(t *testing.T) {
 }
 
 func TestFindQwenPawSourceFile_AcceptsWeirdFilenames(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "default", "sessions")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -637,6 +662,7 @@ func TestFindQwenPawSourceFile_AcceptsWeirdFilenames(t *testing.T) {
 }
 
 func TestFindQwenPawSourceFile_RejectsTraversal(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "root")
 	require.NoError(t, os.MkdirAll(root, 0o755))
@@ -668,6 +694,7 @@ func TestFindQwenPawSourceFile_RejectsTraversal(t *testing.T) {
 // Rejecting ":" in stems keeps the root file out of discovery so the
 // subdir file is the unambiguous owner of that ID.
 func TestFindQwenPawSourceFile_RejectsColonInStem(t *testing.T) {
+	t.Parallel()
 	assert.False(t, IsValidQwenPawIDPart("foo:bar"),
 		"IsValidQwenPawIDPart should reject the separator char")
 
@@ -689,6 +716,7 @@ func TestFindQwenPawSourceFile_RejectsColonInStem(t *testing.T) {
 // produce its expected canonical ID. This guards against malformed or
 // drifting fixtures that would otherwise pass CI unnoticed.
 func TestQwenPawFixtures(t *testing.T) {
+	t.Parallel()
 	files := discoverQwenPawTestSessions(t, filepath.Join("testdata", "qwenpaw"))
 	require.Len(t, files, 5)
 

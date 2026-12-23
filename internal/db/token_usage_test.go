@@ -12,6 +12,7 @@ import (
 )
 
 func TestMigrationIdempotent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -26,6 +27,7 @@ func TestMigrationIdempotent(t *testing.T) {
 }
 
 func TestInsertAndGetMessagesTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -82,6 +84,7 @@ func TestInsertAndGetMessagesTokenUsage(t *testing.T) {
 }
 
 func TestGetAllMessagesTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -108,6 +111,7 @@ func TestGetAllMessagesTokenUsage(t *testing.T) {
 }
 
 func TestGetMessageByOrdinalTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj")
@@ -133,6 +137,7 @@ func TestGetMessageByOrdinalTokenUsage(t *testing.T) {
 }
 
 func TestUpsertSessionTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -171,6 +176,7 @@ func TestUpsertSessionTokenUsage(t *testing.T) {
 }
 
 func TestSessionTokenUsageDefaultsToZero(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -187,6 +193,7 @@ func TestSessionTokenUsageDefaultsToZero(t *testing.T) {
 }
 
 func TestMessageTokenUsageDefaultsToZero(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -206,6 +213,7 @@ func TestMessageTokenUsageDefaultsToZero(t *testing.T) {
 }
 
 func TestGetSessionFullTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -228,6 +236,7 @@ func TestGetSessionFullTokenUsage(t *testing.T) {
 }
 
 func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -272,6 +281,7 @@ func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
 }
 
 func TestListSessionsTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

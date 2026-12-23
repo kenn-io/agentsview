@@ -184,6 +184,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,
 	}, ScopedDataVersionProviders(243, 244))
+	assert.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, ScopedDataVersionProviders(249, 250))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -196,6 +197,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 }
 
 func TestCommitLinkUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
@@ -212,6 +214,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 }
 
 func TestImageTextCompatibilityVersion(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, 173, ImageTextDataVersion)
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(170, 171))
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentCursorIDE}, ScopedDataVersionProviders(171, 172))
@@ -283,6 +286,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
+	t.Parallel()
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -482,6 +486,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 }
 
 func TestScopedUpgradePending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -512,6 +517,7 @@ func TestScopedUpgradePending(t *testing.T) {
 }
 
 func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -588,6 +594,7 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
@@ -613,6 +620,7 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

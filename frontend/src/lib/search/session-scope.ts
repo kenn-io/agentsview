@@ -53,6 +53,11 @@ export function keepsAnswerBeforeTrailingTools(
   );
 }
 
+/** The filter that owns a row's own text. */
+function textBlockType(role: Message["role"]): BlockType {
+  return role === "user" || role === "tool" ? role : "assistant";
+}
+
 /** Map a searchable block kind to the filter that owns it. */
 function kindVisible(
   isVisible: (type: BlockType) => boolean,
@@ -73,7 +78,7 @@ function kindVisible(
       return isVisible("tool");
     case "text":
     case "skill":
-      return isVisible(role === "user" ? "user" : "assistant");
+      return isVisible(textBlockType(role));
   }
 }
 
@@ -155,7 +160,7 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
   const revealBlocks =
     !!revealed &&
     (!normalItems.some((item) => item.ordinals.includes(revealed.ordinal)) ||
-      !isVisible(revealed.role === "user" ? "user" : "assistant"));
+      !isVisible(textBlockType(revealed.role)));
   let revealedItem: DisplayItem | undefined;
   if (revealed && !items.some((item) => item.ordinals.includes(revealed.ordinal))) {
     revealedItem = buildDisplayItems([revealed])[0]!;

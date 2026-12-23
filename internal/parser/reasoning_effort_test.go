@@ -11,6 +11,7 @@ import (
 )
 
 func TestReasoningEffortClaudeFullAndIncremental(t *testing.T) {
+	t.Parallel()
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("hello", tsEarly),
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","requestId":"r1","effort":"high","message":{"model":"claude-test","content":[{"type":"text","text":"answer"}],"usage":{"input_tokens":1,"output_tokens":1}}}`,
@@ -40,6 +41,7 @@ func TestReasoningEffortClaudeFullAndIncremental(t *testing.T) {
 }
 
 func TestReasoningEffortCodexContextAndAssistantCarriers(t *testing.T) {
+	t.Parallel()
 	turn := testjsonl.CodexTurnContextJSON("gpt-test", tsEarlyS1)
 	turn = strings.Replace(turn, `"model":"gpt-test"`, `"model":"gpt-test","effort":"xhigh"`, 1)
 	content := testjsonl.JoinJSONL(
@@ -57,6 +59,7 @@ func TestReasoningEffortCodexContextAndAssistantCarriers(t *testing.T) {
 }
 
 func TestReasoningEffortCodexResetAndSeed(t *testing.T) {
+	t.Parallel()
 	turn := testjsonl.CodexTurnContextJSON("gpt-test", tsEarlyS1)
 	turn = strings.Replace(turn, `"model":"gpt-test"`, `"model":"gpt-test","effort":"high"`, 1)
 	reset := testjsonl.CodexTurnContextJSON("gpt-test", tsLate)

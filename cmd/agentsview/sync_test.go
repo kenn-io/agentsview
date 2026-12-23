@@ -68,6 +68,7 @@ func (p *fakeCLIPreparedHTTPRebuild) Commit() error {
 }
 
 func TestPreparedHTTPRebuildLeaseCLIForwardsCommitOnce(t *testing.T) {
+	t.Parallel()
 	prepared := &fakeCLIPreparedHTTPRebuild{}
 	lease := &preparedHTTPRebuildLeaseCLI{prepared: prepared, release: func() {}}
 	require.NoError(t, lease.Commit())
@@ -944,6 +945,7 @@ token = "remote-token"
 }
 
 func TestRunRemoteHosts_AttemptsAllAndCollectsFailures(t *testing.T) {
+	t.Parallel()
 	hosts := []config.RemoteHost{
 		{Host: "alpha"},
 		{Host: "beta", URL: "https://beta.example.test", Token: "token"},
@@ -971,6 +973,7 @@ func TestRunRemoteHosts_AttemptsAllAndCollectsFailures(t *testing.T) {
 }
 
 func TestRunRemoteHosts_AllSucceedReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	hosts := []config.RemoteHost{{Host: "alpha"}, {Host: "beta"}}
 	failures, blocked := runRemoteHosts(hosts, false, nil, func(config.RemoteHost, bool) error {
 		return nil
@@ -980,6 +983,7 @@ func TestRunRemoteHosts_AllSucceedReturnsEmpty(t *testing.T) {
 }
 
 func TestRunRemoteHostsSkipsOfflineConfiguredHTTPHost(t *testing.T) {
+	t.Parallel()
 	hosts := []config.RemoteHost{
 		{Host: "offline", Transport: config.RemoteTransportHTTP},
 		{Host: "broken", Transport: config.RemoteTransportHTTP},
@@ -1065,6 +1069,7 @@ destination = "user@ssh-box.example.test"
 }
 
 func TestRunRemoteSyncTransportRejectsUnknownTransportBeforeSync(t *testing.T) {
+	t.Parallel()
 	_, err := runRemoteSyncTransport(
 		t.Context(), config.Config{DataDir: t.TempDir()}, nil,
 		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false,
@@ -1319,6 +1324,7 @@ func TestUseDaemonForSync(t *testing.T) {
 }
 
 func TestParseDaemonSyncSSEAllowsLargeDoneEvent(t *testing.T) {
+	t.Parallel()
 	largeWarning := strings.Repeat("x", 70*1024)
 	want := agentsync.SyncStats{
 		TotalSessions: 12,
@@ -1335,6 +1341,7 @@ func TestParseDaemonSyncSSEAllowsLargeDoneEvent(t *testing.T) {
 }
 
 func TestParseDaemonSyncSSEFlushesUnterminatedDoneEvent(t *testing.T) {
+	t.Parallel()
 	want := agentsync.SyncStats{
 		TotalSessions: 12,
 		Synced:        3,
@@ -1359,6 +1366,7 @@ func TestParseDaemonSyncSSEReportsErrorEventPayload(t *testing.T) {
 }
 
 func TestParseDaemonSyncSSEReportsProgressEvents(t *testing.T) {
+	t.Parallel()
 	want := agentsync.SyncStats{
 		TotalSessions: 12,
 		Synced:        3,
@@ -1382,6 +1390,7 @@ func TestParseDaemonSyncSSEReportsProgressEvents(t *testing.T) {
 }
 
 func TestWriteSyncProgressClearsShorterOverwritesInTerminalStyle(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	writeSyncProgress(&out, true, agentsync.Progress{
 		Detail: "Rebuilding search index",
@@ -1543,6 +1552,7 @@ func TestUsageResyncProgressStaysCleanOnNonTerminalStderr(t *testing.T) {
 }
 
 func TestNonTerminalProgressOutputIsBounded(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	printer := newRemoteProgressPrinter(&out, func() time.Time { return now })
@@ -1600,6 +1610,7 @@ func TestResyncProgressPrinterShowsRepairCounts(t *testing.T) {
 }
 
 func TestResyncProgressPrinterWritesPhaseTimingsOnNewLines(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -1667,6 +1678,7 @@ func TestResyncProgressPrinterWritesPhaseTimingsOnNewLines(t *testing.T) {
 }
 
 func TestResyncProgressPrinterRendersDoneProgressBeforeCompletion(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -1698,6 +1710,7 @@ func TestResyncProgressPrinterRendersDoneProgressBeforeCompletion(t *testing.T) 
 }
 
 func TestRemoteProgressPrinterWritesTimedStepLines(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -1750,6 +1763,7 @@ func TestRemoteProgressPrinterWritesTimedStepLines(t *testing.T) {
 }
 
 func TestRemoteProgressPrinterRendersByteProgressInPlace(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -1786,6 +1800,7 @@ func TestRemoteProgressPrinterRendersByteProgressInPlace(t *testing.T) {
 }
 
 func TestRemoteProgressPrinterRendersLocalSyncProgressWithoutDetail(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -1817,6 +1832,7 @@ func TestRemoteProgressPrinterRendersLocalSyncProgressWithoutDetail(t *testing.T
 }
 
 func TestRemoteProgressPrinterKeepsResyncLabelOnDoneProgress(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
@@ -2060,6 +2076,7 @@ token = "remote-token"
 }
 
 func TestRunDaemonSyncTrimsBaseURLTrailingSlash(t *testing.T) {
+	t.Parallel()
 	var syncCalled bool
 	ts := syncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !assert.Equal(t, "/api/v1/sync", r.URL.Path) {
@@ -2309,6 +2326,7 @@ token = "remote-token"
 }
 
 func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
+	t.Parallel()
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !assert.Equal(t, "/api/v1/sync/remotes", r.URL.Path) {
 			return
@@ -2335,6 +2353,7 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 }
 
 func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
+	t.Parallel()
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if !assert.Equal(t, "/api/v1/sync/remotes", r.URL.Path) {
 			return
@@ -2373,6 +2392,7 @@ func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
 }
 
 func TestRunDaemonRemoteSyncJSONReturnsTopLevelErrorWithEarlierFailures(t *testing.T) {
+	t.Parallel()
 	const blocked = "HTTP remote sync failed: pending cleanup still owns resources"
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2420,6 +2440,7 @@ func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
 }
 
 func TestRunDaemonRemoteSyncSSEReturnsTopLevelErrorWithEarlierFailures(t *testing.T) {
+	t.Parallel()
 	const blocked = "HTTP remote sync failed: pending cleanup still owns resources"
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -2779,6 +2800,7 @@ func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {
 }
 
 func TestResyncProgressPrinterFailDoesNotReportCompletion(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
 	printer := newResyncProgressPrinter(&out, func() time.Time { return now })

@@ -17,6 +17,7 @@ import (
 // counting fork copies twice. Revisions, lineage, Recall evidence, export
 // IDs and pins must survive a repeated stale open and subsequent reparse.
 func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	path := d.Path()

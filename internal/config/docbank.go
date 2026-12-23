@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/environ"
 )
 
 type IntegrationsConfig struct {
@@ -13,6 +14,8 @@ type IntegrationsConfig struct {
 }
 
 type DocbankIntegration struct {
+	env environ.Env // set by Config.shareEnv
+
 	URL       string `json:"url,omitempty" toml:"url"`
 	WebURL    string `json:"web_url,omitempty" toml:"web_url"`
 	APIKeyEnv string `json:"api_key_env,omitempty" toml:"api_key_env"`
@@ -40,7 +43,7 @@ func (c DocbankIntegration) APIKey() string {
 	if c.apiKey != "" {
 		return c.apiKey
 	}
-	return os.Getenv(strings.TrimSpace(c.APIKeyEnv))
+	return c.env.Get(strings.TrimSpace(c.APIKeyEnv))
 }
 
 // resolveDocbankSecrets validates the section and reads api_key_file.
@@ -51,7 +54,7 @@ func resolveDocbankSecrets(c *DocbankIntegration) error {
 	if strings.TrimSpace(c.APIKeyFile) == "" {
 		return nil
 	}
-	key, err := readSettingSecretFile("[integrations.docbank] api_key_file", c.APIKeyFile)
+	key, err := readSettingSecretFile(c.env, "[integrations.docbank] api_key_file", c.APIKeyFile)
 	if err != nil {
 		return err
 	}

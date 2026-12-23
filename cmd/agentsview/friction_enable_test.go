@@ -398,6 +398,7 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 }
 
 func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
+	t.Parallel()
 	// Fake time keeps the poll ticker from firing before the progress line,
 	// so the first ping always follows it.
 	synctest.Test(t, func(t *testing.T) {
@@ -431,6 +432,7 @@ func (tr unchangedInstanceTransport) RoundTrip(req *http.Request) (*http.Respons
 }
 
 func TestFrictionRunReportsRestartTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{}})
 		require.NoError(t, err)

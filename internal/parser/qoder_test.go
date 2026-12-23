@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseQoderSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cwd := filepath.Join(root, "code", "sample-project")
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
@@ -45,6 +46,7 @@ func TestParseQoderSession(t *testing.T) {
 }
 
 func TestParseQoderSessionSidecarMetadata(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "22222222-2222-4222-8222-222222222222.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","uuid":"u1","timestamp":"2026-06-04T09:47:27.966Z","message":{"role":"user","content":"fork"}}
@@ -96,6 +98,7 @@ func TestQoderSidecarForkFromPreservesParserForkParent(t *testing.T) {
 }
 
 func TestQoderProviderParseStampsCompositeFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "-Users-alice-project", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -131,6 +134,7 @@ func TestQoderProviderParseStampsCompositeFingerprint(t *testing.T) {
 }
 
 func TestParseQoderSubagentSession(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"agentId":"123","type":"user","uuid":"u1","timestamp":"2026-06-04T09:47:27.966Z","message":{"role":"user","content":[{"type":"text","text":"sub task"}]},"sessionId":"child-session"}
@@ -148,6 +152,7 @@ func TestParseQoderSubagentSession(t *testing.T) {
 }
 
 func TestParseQoderSubagentExclusionIDs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -181,6 +186,7 @@ func TestParseQoderSubagentExclusionIDs(t *testing.T) {
 }
 
 func TestParseQoderSessionRetagsToolCallSubagentIDs(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := `{"type":"user","uuid":"u1","timestamp":"2026-06-04T09:47:27.966Z","message":{"role":"user","content":"delegate"},"sessionId":"11111111-1111-4111-8111-111111111111"}
@@ -201,6 +207,7 @@ func TestParseQoderSessionRetagsToolCallSubagentIDs(t *testing.T) {
 }
 
 func TestParseQoderForkedSessionRetagsToolCallSubagentIDsToFileStem(t *testing.T) {
+	t.Parallel()
 	fileStem := "11111111-1111-4111-8111-111111111111"
 	path := filepath.Join(t.TempDir(), "proj", fileStem+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -247,6 +254,7 @@ func TestParseQoderForkedSessionRetagsToolCallSubagentIDsToFileStem(t *testing.T
 }
 
 func TestDiscoverQoderSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mainPath := filepath.Join(root, "-Users-alice-project", "11111111-1111-4111-8111-111111111111.jsonl")
 	sidecarPath := filepath.Join(root, "-Users-alice-project", "11111111-1111-4111-8111-111111111111-session.json")
@@ -269,6 +277,7 @@ func TestDiscoverQoderSessions(t *testing.T) {
 }
 
 func TestFindQoderSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mainPath := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111.jsonl")
 	subPath := filepath.Join(root, "proj", "11111111-1111-4111-8111-111111111111", "subagents", "agent-123.jsonl")
@@ -304,6 +313,7 @@ func TestDecodeQoderProjectDir(t *testing.T) {
 }
 
 func TestQoderFlatDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// SharedClientCache-style flat layout: files directly under root with
 	// dotted suffixes such as task-<uuid>.session.execution.jsonl.
@@ -333,6 +343,7 @@ func TestQoderFlatDiscovery(t *testing.T) {
 }
 
 func TestQoderFlatSourceFileLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stem := "task-abcdef1234567890abcdef1234567890.session.execution"
 	flatPath := filepath.Join(root, stem+".jsonl")

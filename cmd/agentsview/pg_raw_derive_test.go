@@ -40,6 +40,7 @@ func TestPGRawReparseRequiresNonemptyRunID(t *testing.T) {
 }
 
 func TestPGRawRuntimeChild(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("RAW_RUNTIME_CHILD") != "1" {
 		return
 	}
@@ -47,6 +48,7 @@ func TestPGRawRuntimeChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	entered := make(chan *exec.Cmd, 1)
 	joined := make(chan struct{})
@@ -85,6 +87,7 @@ func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeClosedBeforeReadinessNeverStarts(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	r := newPGRawRuntime(t.Context(), time.Second, func(context.Context) { calls.Add(1) })
 	r.Stop()
@@ -308,6 +311,7 @@ func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
 }
 
 func TestHostedRawDerivationRejectsImageOffloadBeforeOpeningDatabase(t *testing.T) {
+	t.Parallel()
 	_, err := prepareHostedPGServe(
 		t.Context(),
 		config.Config{RequireAuth: true, ToolResultImages: config.ToolResultImagesOffload},
@@ -322,6 +326,7 @@ func hostedRuntimeClaudeFixture() []byte {
 }
 
 func TestHostedRuntimeClaudeFixtureHasTwoPreparedMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "runtime-session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

@@ -7,6 +7,7 @@ import (
 )
 
 func TestBoundedLRUTrimToByteBudget(t *testing.T) {
+	t.Parallel()
 	var memo boundedLRU[string, string]
 	memo.add("a", "value-a", 1)
 	memo.add("b", "value-b", 2)

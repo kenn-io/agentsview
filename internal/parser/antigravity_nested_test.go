@@ -60,6 +60,7 @@ func TestAntigravityNestedHomes(t *testing.T) {
 }
 
 func TestAntigravityDirectBrainHome(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := antigravityBrainTranscriptPath(root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 	mustMkdir(t, filepath.Dir(path))

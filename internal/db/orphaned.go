@@ -3492,10 +3492,10 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
                 SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
                 WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
                   AND new_s.agent = old_s.agent)`
-		if err := copyLegacyPromptImagePinsTx(ctx, tx); err != nil {
+		if err := copyLegacyAttachmentPinsTx(ctx, tx); err != nil {
 			return err
 		}
-		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasPromptImages + `)`
+		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.pinned_messages
@@ -3823,36 +3823,38 @@ func excludeLegacyCodexPagesByFileName(ctx context.Context, conn *sql.Conn) erro
 	return nil
 }
 
-const rebuiltSessionHasPromptImages = `EXISTS (
+const rebuiltSessionHasAttachments = `EXISTS (
 	SELECT 1 FROM main.messages prompt
 	WHERE prompt.session_id = COALESCE(mapped.target_id, old_m.session_id)
-		AND prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content)
+		AND ((prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content))
+			OR (prompt.role = 'tool' AND prompt.source_subtype = 'tool_result'
+				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = prompt.session_id AND s.agent IN ('gemini', 'qwen', 'codex'))))
 )`
 
 // Use the same exact-content and attachment-aware rank checks as a scoped
-// reparse when a rebuilt transcript contains prompt images.
-func copyLegacyPromptImagePinsTx(ctx context.Context, tx *sql.Tx) error {
+// reparse when a rebuilt transcript contains prompt images or files.
+func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT old_m.session_id, COALESCE(mapped.target_id, old_m.session_id)
 		FROM old_db.pinned_messages p
 		JOIN old_db.messages old_m ON old_m.id = p.message_id
 		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old_m.session_id
 		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user' AND old_m.is_system = 0
-			AND `+rebuiltSessionHasPromptImages)
+			AND `+rebuiltSessionHasAttachments)
 	if err != nil {
-		return fmt.Errorf("listing legacy image prompt pin sessions: %w", err)
+		return fmt.Errorf("listing legacy attachment pin sessions: %w", err)
 	}
 	defer rows.Close()
 	var sessions [][2]string
 	for rows.Next() {
 		var pair [2]string
 		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-			return fmt.Errorf("scanning legacy image prompt pin sessions: %w", err)
+			return fmt.Errorf("scanning legacy attachment pin sessions: %w", err)
 		}
 		sessions = append(sessions, pair)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterating legacy image prompt pin sessions: %w", err)
+		return fmt.Errorf("iterating legacy attachment pin sessions: %w", err)
 	}
 	for _, pair := range sessions {
 		pins, err := savePinsFromSchemaTx(tx, "old_db", pair[0], math.MinInt)

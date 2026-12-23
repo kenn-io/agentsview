@@ -156,6 +156,7 @@ func TestCursorProviderSourceMethods(t *testing.T) {
 }
 
 func TestCursorStreamingDiscoveryUsesCanonicalMixedLayoutPrecedence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -196,6 +197,7 @@ func TestCursorStreamingDiscoveryUsesCanonicalMixedLayoutPrecedence(t *testing.T
 }
 
 func TestCursorProviderParseCarriesPathDerivedCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-helix-Code-app"
 	if filepath.Separator == '\\' {
@@ -264,6 +266,7 @@ func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *test
 }
 
 func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	healthy := cursorProviderWriteJSONLTranscript(
@@ -305,6 +308,7 @@ func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T)
 }
 
 func TestCursorProviderResolvesDuplicateStemsWithinProject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	firstProject := "Users-fiona-Documents-first"
 	secondProject := "Users-fiona-Documents-second"
@@ -343,6 +347,7 @@ func TestCursorProviderResolvesDuplicateStemsWithinProject(t *testing.T) {
 }
 
 func TestCursorProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	resolverRoot := filepath.Join(root, "resolver")
@@ -431,6 +436,7 @@ func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 }
 
 func TestCursorPathFromSourceMaterializedFile(t *testing.T) {
+	t.Parallel()
 	s := newCursorSourceSet([]string{t.TempDir()})
 	path := filepath.Join(t.TempDir(), "abc.jsonl")
 	got, ok := s.pathFromSource(SourceRef{
@@ -477,6 +483,7 @@ func cursorProviderWriteJSONLTranscript(
 }
 
 func TestCursorProviderResolutionIsOperationLocalAndFresh(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-helix-Code-app"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")
@@ -600,6 +607,7 @@ func TestCursorProviderPathRewriterMakesResolutionRemote(t *testing.T) {
 }
 
 func TestCursorProviderSourceMachineMakesResolutionRemote(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := cursorProviderWriteJSONLTranscript(
 		t, filepath.Join(root, "Users-helix-Code-app", "agent-transcripts"),

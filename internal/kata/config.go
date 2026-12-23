@@ -15,6 +15,7 @@ func ConfigFrom(c config.KataConfig, hub bool) Config {
 		Endpoint:      strings.TrimSpace(c.Endpoint),
 		Token:         c.FileToken(),
 		TokenEnv:      strings.TrimSpace(c.TokenEnv),
+		Env:           c.Env(),
 		TokenRequired: strings.TrimSpace(c.TokenEnv) != "" || strings.TrimSpace(c.TokenFile) != "",
 		Project:       strings.TrimSpace(c.Project),
 		Actor:         strings.TrimSpace(c.Actor),

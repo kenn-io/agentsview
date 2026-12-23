@@ -183,6 +183,7 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 }
 
 func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	parent := "root"
 	seedFrictionSession(t, d, "root", "", "2026-09-15T01:00:00Z", nil)
@@ -312,6 +313,7 @@ func TestSaveFrictionDigest(t *testing.T) {
 }
 
 func TestEarliestSessionDate(t *testing.T) {
+	t.Parallel()
 	tokyo, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	d := testDB(t)
@@ -329,6 +331,7 @@ func TestEarliestSessionDate(t *testing.T) {
 }
 
 func TestEarliestSessionDateUsesInstantAcrossOffsets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "earlier", "", "2026-09-16T08:30:00+09:00", nil)
 	seedFrictionSession(t, d, "later", "", "2026-09-16T00:00:00Z", nil)
@@ -392,6 +395,7 @@ func TestFrictionMembershipConflictRollsBack(t *testing.T) {
 }
 
 func TestFrictionFindingsForSubjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "s1", "", "2026-09-15T01:00:00Z", nil)
 	seedFrictionSession(t, d, "s2", "", "2026-09-15T02:00:00Z", nil)
@@ -452,6 +456,7 @@ func countRows(t *testing.T, d *DB, table string) int {
 }
 
 func TestCopyFrictionStateFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -495,6 +500,7 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 }
 
 func TestCopyFrictionStateFromOldArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
 	src := testDBAtPath(t, srcPath, "old")
@@ -511,6 +517,7 @@ func TestCopyFrictionStateFromOldArchive(t *testing.T) {
 }
 
 func TestCopyFrictionStateFromRejectsUsageOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -525,6 +532,7 @@ func TestCopyFrictionStateFromRejectsUsageOnly(t *testing.T) {
 }
 
 func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	original := testDigest("2026-09-15", 1)
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), original, nil, nil))
@@ -599,6 +607,7 @@ func TestFrictionDayBounds(t *testing.T) {
 }
 
 func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	loc, err := time.LoadLocation("America/Santiago")
 	require.NoError(t, err)

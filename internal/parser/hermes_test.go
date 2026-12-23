@@ -293,6 +293,7 @@ func createHermesTestStateDB(
 // newest-is-last guarantee comes from readHermesStateMessages' own
 // ORDER BY timestamp ASC, not from insertion order.
 func TestParseHermesArchiveOpenStateSessionEndsAtLatestMessage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 	createHermesTestStateDB(t, root,
@@ -407,6 +408,7 @@ func TestParseHermesArchiveReconcilesTranscriptAndStateEndedAt(t *testing.T) {
 // last-element read is genuinely gated the same way row 1 gates the
 // container path's readHermesStateMessages ordering.
 func TestHermesParseStateMemberMatchesContainerPathForOpenSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 	createHermesTestStateDB(t, root,
@@ -449,6 +451,7 @@ func TestHermesParseStateMemberMatchesContainerPathForOpenSession(t *testing.T) 
 // of row 8; the supporting signature-fact half (no added conn.Query,
 // QueryRow or Exec) is a git diff read, recorded in the proof report.
 func TestParseHermesArchiveBackfillsEndedAtAcrossManyOpenSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 
@@ -564,6 +567,7 @@ func TestParseHermesArchive_FallsBackToTranscriptsWhenStateDBUnreadable(
 }
 
 func TestWriteHermesSessionJSONL_UsesMatchingProfileStateDB(t *testing.T) {
+	t.Parallel()
 	defaultRoot := t.TempDir()
 	defaultSessions := filepath.Join(defaultRoot, "sessions")
 	require.NoError(t, os.MkdirAll(defaultSessions, 0o755))
@@ -633,6 +637,7 @@ func TestWriteHermesSessionJSONL_UsesMatchingProfileStateDB(t *testing.T) {
 }
 
 func TestWriteHermesSessionJSONL_TranscriptSourceCopiesFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -655,6 +660,7 @@ func TestWriteHermesSessionJSONL_TranscriptSourceCopiesFile(t *testing.T) {
 }
 
 func TestWriteHermesSessionJSONL_FallsBackWhenStoredStateDBMissesSession(t *testing.T) {
+	t.Parallel()
 	defaultRoot := t.TempDir()
 	defaultSessions := filepath.Join(defaultRoot, "sessions")
 	require.NoError(t, os.MkdirAll(defaultSessions, 0o755))
@@ -702,6 +708,7 @@ func TestWriteHermesSessionJSONL_FallsBackToStateMemberWhenStoredSourceMissing(
 }
 
 func TestWriteHermesSessionJSONL_PreservesHashInTranscriptPath(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "state.db#profile")
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -727,6 +734,7 @@ func TestWriteHermesSessionJSONL_PreservesHashInTranscriptPath(t *testing.T) {
 }
 
 func TestWriteHermesSessionJSONL_FallsBackToTranscriptWhenStateDBMissesSessionInSameRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -763,6 +771,7 @@ func TestWriteHermesSessionJSONL_FallsBackToTranscriptWhenStateDBMissesSessionIn
 }
 
 func TestWriteHermesSessionJSONL_FallsBackWhenStoredStateDBUnreadable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -848,6 +857,7 @@ func TestWriteHermesSessionJSONL_PrioritizesAdjacentTranscriptBeforeRoots(t *tes
 }
 
 func TestWriteHermesSessionJSONL_PrefersTranscriptWhenQualityWins(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -970,6 +980,7 @@ func TestHermesCronTranscriptProjects(t *testing.T) {
 // TestBuildHermesStateResultKeepsUsageEventPinnedToStartedAtWhenEndedAtBackfills
 // below, where the branch genuinely fires, is P7's proof.
 func TestBuildHermesStateResultKeepsUsageOnlySessions(t *testing.T) {
+	t.Parallel()
 	res, ok := buildHermesStateResult(
 		hermesStateSession{
 			id:          "usage-only",
@@ -995,6 +1006,7 @@ func TestBuildHermesStateResultKeepsUsageOnlySessions(t *testing.T) {
 // nil) and no state messages, so both halves of the early return's
 // condition are hit at once, unlike the usage-only case above.
 func TestBuildHermesStateResultReturnsFalseWhenNoMessagesAndNoUsage(t *testing.T) {
+	t.Parallel()
 	res, ok := buildHermesStateResult(
 		hermesStateSession{
 			id:        "empty",
@@ -1047,6 +1059,7 @@ func TestBuildHermesStateResultReconcilesRecordedEndedAt(t *testing.T) {
 // usable timestamp to back-fill from and EndedAt stays zero rather than
 // becoming a spurious 1970-ish date.
 func TestBuildHermesStateResultKeepsEndedAtZeroWhenMessageTimestampsAreNonPositive(t *testing.T) {
+	t.Parallel()
 	res, ok := buildHermesStateResult(
 		hermesStateSession{
 			id:        "raw-nonpositive",
@@ -1105,6 +1118,7 @@ func TestBuildHermesStateResultKeepsEndedAtZeroWhenNewestMessagePrecedesStartedA
 }
 
 func TestBuildHermesStateResultPopulatesSessionAggregateTokens(t *testing.T) {
+	t.Parallel()
 	res, ok := buildHermesStateResult(
 		hermesStateSession{
 			id:              "agg",
@@ -1127,6 +1141,7 @@ func TestBuildHermesStateResultPopulatesSessionAggregateTokens(t *testing.T) {
 }
 
 func TestHermesSummaryUsageEvents_UnknownCostStatusLeavesCostUnpriced(t *testing.T) {
+	t.Parallel()
 	// estimated_cost_usd is a literal 0 with cost_status "unknown":
 	// Hermes does not actually know the cost, so the event must leave
 	// Cost nil and let agentsview price it from the catalog rather
@@ -1143,6 +1158,7 @@ func TestHermesSummaryUsageEvents_UnknownCostStatusLeavesCostUnpriced(t *testing
 }
 
 func TestHermesSummaryUsageEvents_IncludedCostStatusIsKnownZero(t *testing.T) {
+	t.Parallel()
 	// cost_status "included" backed by a real cost_source means the
 	// usage is genuinely covered/free, so a known $0 is correct even
 	// when no estimated cost is recorded.
@@ -1159,6 +1175,7 @@ func TestHermesSummaryUsageEvents_IncludedCostStatusIsKnownZero(t *testing.T) {
 }
 
 func TestHermesSummaryUsageEvents_IncludedWithoutCostSourceLeavesCostUnpriced(t *testing.T) {
+	t.Parallel()
 	// Hermes marks models it does not price (e.g. gpt-5.5) cost_status
 	// "included" with cost_source "none". That is a default placeholder,
 	// not a confident free-usage signal, so the event must leave Cost
@@ -1180,6 +1197,7 @@ func TestHermesSummaryUsageEvents_IncludedWithoutCostSourceLeavesCostUnpriced(t 
 }
 
 func TestHermesSummaryUsageEvents_ActualCostTakesPrecedence(t *testing.T) {
+	t.Parallel()
 	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:         "gpt-5.5",
 		inputTokens:   100,
@@ -1193,6 +1211,7 @@ func TestHermesSummaryUsageEvents_ActualCostTakesPrecedence(t *testing.T) {
 }
 
 func TestHermesSummaryUsageEvents_InvalidCostPreservesTokenUsage(t *testing.T) {
+	t.Parallel()
 	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:       "gpt-5.5",
 		inputTokens: 123,
@@ -1205,6 +1224,7 @@ func TestHermesSummaryUsageEvents_InvalidCostPreservesTokenUsage(t *testing.T) {
 }
 
 func TestHermesSummaryUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing.T) {
+	t.Parallel()
 	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:         "gpt-5.5",
 		inputTokens:   100,
@@ -1232,6 +1252,7 @@ func TestHermesSummaryUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing
 // outputTokens is still 0, so TotalOutputTokens/HasTotalOutputTokens stay
 // unset, and PeakContextTokens now reflects the input tokens.
 func TestBuildHermesStateResultKeepsUsageEventPinnedToStartedAtWhenEndedAtBackfills(t *testing.T) {
+	t.Parallel()
 	startedAt := time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC)
 	newestMessage := time.Date(2026, 5, 14, 12, 0, 1, 0, time.UTC)
 	res, ok := buildHermesStateResult(
@@ -1264,6 +1285,7 @@ func TestBuildHermesStateResultKeepsUsageEventPinnedToStartedAtWhenEndedAtBackfi
 }
 
 func TestCountHermesUsersSkipsToolResultOnlyMessages(t *testing.T) {
+	t.Parallel()
 	got := countHermesUsers([]ParsedMessage{
 		{Role: RoleUser, Content: "real prompt"},
 		{Role: RoleUser, ToolResults: []ParsedToolResult{{ToolUseID: "tc1"}}},
@@ -1287,6 +1309,7 @@ func TestDiscoverHermesSessionsFindsTranscriptOnlyRoot(
 }
 
 func TestParseHermesSession_CompactionBoundaryIsSystem(t *testing.T) {
+	t.Parallel()
 	sess, msgs := runHermesJSONTest(t, "", `{
 		"platform":"darwin",
 		"session_start":"2026-05-14T10:00:00Z",
@@ -1309,6 +1332,7 @@ func TestParseHermesSession_CompactionBoundaryIsSystem(t *testing.T) {
 // --- JSONL format tests ---
 
 func TestParseHermesSession_JSONL_Basic(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","platform":"linux","model":"gpt-4","timestamp":"2026-04-03T15:27:00.000000"}`,
 		`{"role":"user","content":"Fix the tests","timestamp":"2026-04-03T15:27:21.014566"}`,
@@ -1335,6 +1359,7 @@ func TestParseHermesSession_JSONL_Basic(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_ToolCalls(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","platform":"darwin","timestamp":"2026-04-03T15:00:00.000000"}`,
 		`{"role":"user","content":"Read main.go","timestamp":"2026-04-03T15:00:01.000000"}`,
@@ -1474,6 +1499,7 @@ func TestParseHermesSkillViewInputEncodings(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_MultipleToolCalls(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","timestamp":"2026-04-03T15:00:00.000000"}`,
 		`{"role":"user","content":"Check both files","timestamp":"2026-04-03T15:00:01.000000"}`,
@@ -1489,6 +1515,7 @@ func TestParseHermesSession_JSONL_MultipleToolCalls(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_NoPlatform(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","model":"gpt-4"}`,
 		`{"role":"user","content":"hello","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1500,6 +1527,7 @@ func TestParseHermesSession_JSONL_NoPlatform(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_ExplicitProject(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","platform":"darwin"}`,
 		`{"role":"user","content":"hello","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1517,6 +1545,7 @@ func TestParseHermesSession_JSONL_ExplicitProject(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_EmptyMessages(t *testing.T) {
+	t.Parallel()
 	content := `{"role":"session_meta","platform":"linux"}`
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	assert.Nil(t, sess)
@@ -1524,6 +1553,7 @@ func TestParseHermesSession_JSONL_EmptyMessages(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_EmptyUserContent(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
 		`{"role":"user","content":"","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1540,6 +1570,7 @@ func TestParseHermesSession_JSONL_EmptyUserContent(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_EmptyAssistant(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
 		`{"role":"user","content":"hi","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1554,6 +1585,7 @@ func TestParseHermesSession_JSONL_EmptyAssistant(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_ToolResultNoID(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
 		`{"role":"user","content":"hi","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1568,6 +1600,7 @@ func TestParseHermesSession_JSONL_ToolResultNoID(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_InvalidJSON(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
 		`not valid json`,
@@ -1582,6 +1615,7 @@ func TestParseHermesSession_JSONL_InvalidJSON(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_Timestamps(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta","timestamp":"2026-04-03T10:00:00.000000"}`,
 		`{"role":"user","content":"first","timestamp":"2026-04-03T10:00:05.000000"}`,
@@ -1602,6 +1636,7 @@ func TestParseHermesSession_JSONL_Timestamps(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_FirstMessageTruncation(t *testing.T) {
+	t.Parallel()
 	longMsg := strings.Repeat("a", 400)
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
@@ -1626,6 +1661,7 @@ func TestParseHermesSession_JSONL_Errors(t *testing.T) {
 // --- JSON format tests ---
 
 func TestParseHermesSession_JSON_Basic(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"platform": "darwin",
 		"session_start": "2026-04-03T15:00:00.000000",
@@ -1653,6 +1689,7 @@ func TestParseHermesSession_JSON_Basic(t *testing.T) {
 }
 
 func TestParseHermesSession_JSON_ToolCalls(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"session_start": "2026-04-03T15:00:00.000000",
 		"messages": [
@@ -1685,6 +1722,7 @@ func TestParseHermesSession_JSON_ToolCalls(t *testing.T) {
 }
 
 func TestParseHermesSession_JSON_ReasoningDetails(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"messages": [
 			{"role": "user", "content": "think hard", "timestamp": "2026-04-03T15:00:00.000000"},
@@ -1699,6 +1737,7 @@ func TestParseHermesSession_JSON_ReasoningDetails(t *testing.T) {
 }
 
 func TestParseHermesSession_JSON_EmptyMessages(t *testing.T) {
+	t.Parallel()
 	content := `{"platform":"linux","messages":[]}`
 	sess, msgs := runHermesJSONTest(t, "", content)
 	assert.Nil(t, sess)
@@ -1706,6 +1745,7 @@ func TestParseHermesSession_JSON_EmptyMessages(t *testing.T) {
 }
 
 func TestParseHermesSession_JSON_NoPlatform(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"messages": [
 			{"role": "user", "content": "hi", "timestamp": "2026-04-03T15:00:00.000000"}
@@ -2140,6 +2180,7 @@ func TestHermesToolTaxonomy(t *testing.T) {
 // --- File info ---
 
 func TestParseHermesSession_FileInfo(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"role":"session_meta"}`,
 		`{"role":"user","content":"hi","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -2356,6 +2397,7 @@ func TestHermesLedgerMalformedNumberFallsBackPerSession(t *testing.T) {
 }
 
 func TestHermesLedgerZeroCostSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createHermesStateDB(t, root)
 	conn, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
@@ -2413,6 +2455,7 @@ func TestIsHermesCompactBoundary(t *testing.T) {
 }
 
 func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRestatement(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 
@@ -2675,6 +2718,7 @@ func TestHermesCompactedStateDBBeatsUnfilteredCompanionTranscript(t *testing.T) 
 }
 
 func TestHermesDisplayMetadataChangeUpdatesFingerprintAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 	createHermesStateDB(t, root)

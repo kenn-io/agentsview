@@ -14,6 +14,7 @@ import (
 )
 
 func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
+	t.Parallel()
 	const id = "0123456789abcdef0123456789abcdef"
 	te := setup(t, func(c *config.Config) { c.InstallationID = id })
 	_, err := te.db.EnsureInstallationIdentity(t.Context(), id)
