@@ -252,7 +252,7 @@ func (p *pass) threadStep(ctx context.Context, acct AccountState, logins []Login
 	if err := p.dialFirst(ctx, logins); err != nil {
 		return p.finish(ctx, err)
 	}
-	defer func() { _ = p.conn.closeUntil(ctx) }()
+	defer p.conn.closeFor(ctx)
 	return p.finish(ctx, p.threads(ctx))
 }
 
