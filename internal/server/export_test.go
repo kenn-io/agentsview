@@ -467,7 +467,7 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre>" +
 			`<div class="tool-section">Arguments</div>` +
 			"<pre><code>{\n\t&#34;replace_all&#34;: true\n}</code></pre></details>",
-		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
+		`<summary>[Bash]<span class="tool-preview"> $ pytest -q</span></summary><pre><code>$ pytest -q</code></pre>` +
 			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
 	})
 }
@@ -495,9 +495,9 @@ func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
 		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
 	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
 		`<div class="tool-block tool-call">[Read] cart.py</div>`+
-		`<details class="tool-block tool-call"><summary>[Bash: Run tests] $ pytest -q</summary>`+
+		`<details class="tool-block tool-call"><summary>[Bash: Run tests]<span class="tool-preview"> $ pytest -q</span></summary>`+
 		`<pre><code>$ pytest -q</code></pre></details>`+
-		`<details class="tool-block tool-call"><summary>[Grep] pattern: total</summary>`+
+		`<details class="tool-block tool-call"><summary>[Grep]<span class="tool-preview"> pattern: total</span></summary>`+
 		"<pre><code>{\n\t&#34;pattern&#34;: &#34;total&#34;\n}</code></pre></details></div>")
 }
 
@@ -579,6 +579,10 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 		"*** Begin Patch": "\n+last-patch-line",
 	} {
 		_, body, found := strings.Cut(out, "<summary>[apply_patch] "+summary+"</summary><pre><code>")
+		if summary == "*** Begin Patch" {
+			_, body, found = strings.Cut(out,
+				`<summary>[apply_patch]<span class="tool-preview"> `+summary+"</span></summary><pre><code>")
+		}
 		require.True(t, found, "missing patch for %s", summary)
 		patch, _, found := strings.Cut(body, "</code>")
 		require.True(t, found)
@@ -607,7 +611,7 @@ func TestGenerateExportHTML_ShowsEachCallsPatchSection(t *testing.T) {
 
 			for _, file := range []string{"a", "b"} {
 				header := "*** Update File: " + file + ".go"
-				assert.Contains(t, out, "<summary>[apply_patch] "+header+"</summary>"+
+				assert.Contains(t, out, `<summary>[apply_patch]<span class="tool-preview"> `+header+"</span></summary>"+
 					"<pre><code>"+header+"\n+only "+file+"</code></pre></details>")
 			}
 		})

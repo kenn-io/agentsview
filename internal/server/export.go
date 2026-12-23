@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yuin/goldmark/v2/ast"
 	goldparser "github.com/yuin/goldmark/v2/parser"
@@ -398,6 +399,7 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
   font-size: 12px; color: var(--text-secondary);
 }
 .tool-call summary { cursor: pointer; }
+.tool-call[open] > summary .tool-preview { display: none; }
 .message-content .tool-call pre { max-height: 400px; overflow: auto; white-space: pre-wrap; }
 .tool-section { margin-top: 16px; font-weight: 600; }
 #sort-toggle:checked ~ main .messages {
@@ -957,7 +959,18 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 	if path != "" && short == path {
 		used = append(used, pathKey)
 	}
-	title := html.EscapeString(strings.TrimSpace("[" + name + "] " + short))
+	// The title previews the input so closed blocks differ. A preview the body
+	// repeats is hidden while the block is open.
+	title := html.EscapeString("[" + name + "]")
+	repeated := tc.InputJSON != "" &&
+		(view == "" || path == "" || (view == path && short != path))
+	switch preview := strings.TrimRightFunc(short, unicode.IsSpace); {
+	case preview == "":
+	case repeated:
+		title += `<span class="tool-preview"> ` + html.EscapeString(preview) + `</span>`
+	default:
+		title += " " + html.EscapeString(preview)
+	}
 	var body strings.Builder
 
 	// Each input shows once: its readable view, then only the fields that
