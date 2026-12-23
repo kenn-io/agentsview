@@ -1787,8 +1787,6 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
 }
 
-// Sync by an ID the archive hasn't stored leaves a --no-sync archive
-// unchanged and answers 409 with code session_not_found.
 func TestHumaSyncSessionRemoteID(t *testing.T) {
 	t.Parallel()
 	f := newSyncRouteFixture(t)
@@ -1806,6 +1804,8 @@ func TestHumaSyncSessionRemoteID(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 409")
 }
 
+// Sync by an ID the archive hasn't stored leaves a --no-sync archive
+// unchanged and answers 409 with code session_not_found.
 func TestHumaSyncSessionUnindexedID(t *testing.T) {
 	t.Parallel()
 	const id = "4d5e6f7a-8b9c-4d0e-8f1a-3b4c5d6e7f80"
