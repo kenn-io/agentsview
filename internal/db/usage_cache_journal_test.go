@@ -1215,7 +1215,8 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 			}
 			for i := range 10 {
 				got, err := database.getDailyUsageUncached(t.Context(), filter)
-				if !assert.NoError(t, err) {
+				if err != nil {
+					assert.Failf(t, "usage read failed", "reader %d: %v", reader, err)
 					return
 				}
 				if reader < 3 && i == 0 {
@@ -1231,11 +1232,13 @@ func TestUsageJournaledConcurrentWriterInstallConflicts(t *testing.T) {
 	ready.Wait()
 	for ordinal := 1; ordinal <= 3; ordinal++ {
 		err := other.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: ordinal, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":1}`)}})
-		if !assert.NoError(t, err) {
+		if err != nil {
+			assert.Failf(t, "message insert failed", "ordinal %d: %v", ordinal, err)
 			break
 		}
 		_, err = other.getDailyUsageUncached(t.Context(), UsageFilter{Timezone: "UTC", SkipSessionCounts: true})
-		if !assert.NoError(t, err) {
+		if err != nil {
+			assert.Failf(t, "usage install failed", "ordinal %d: %v", ordinal, err)
 			break
 		}
 	}
