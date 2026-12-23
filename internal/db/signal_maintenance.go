@@ -291,7 +291,7 @@ const toolOutcomeStatusSQL = `COALESCE((
     WHERE tre.session_id = tc.session_id
       AND tre.tool_call_message_ordinal = m.ordinal
       AND tre.call_index = COALESCE(tc.call_index, 0)
-    ORDER BY CASE WHEN tre.source = 'wait_output' AND tre.status = 'errored' THEN 0 ELSE 1 END,
+    ORDER BY CASE WHEN tre.source IN ('wait_output', 'subagent_notification') AND tre.status = 'errored' THEN 0 ELSE 1 END,
              tre.event_index DESC, tre.id DESC
     LIMIT 1
 ), '')`

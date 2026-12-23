@@ -1210,15 +1210,24 @@ func TestCodexWaitOutcomeParity(t *testing.T) {
 	var baseline *db.FrictionFinding
 	for _, tc := range []struct {
 		statuses, first string
+		notify          bool
 	}{
-		{failed + "," + otherFailure, "a"}, {otherFailure + "," + failed, "b"},
+		{failed + "," + otherFailure, "a", false},
+		{otherFailure + "," + failed, "b", false},
+		{failed + `,"b":{"completed":"ok"}`, "a", true},
 	} {
-		transcript := testjsonl.JoinJSONL(
+		lines := []string{
 			testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2024-01-01T10:00:00Z"),
 			testjsonl.CodexMsgJSON("user", "check the change", "2024-01-01T10:00:01Z"),
 			testjsonl.CodexFunctionCallWithCallIDJSON("wait_agent", "call_wait", map[string]any{"ids": []string{"a", "b"}}, "2024-01-01T10:00:02Z"),
-			testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{`+tc.statuses+`}}`, "2024-01-01T10:00:03Z"),
-		)
+		}
+		if tc.notify {
+			lines = append(lines, testjsonl.CodexMsgJSON("user", `<subagent_notification>
+{"agent_id":"a","status":{"errored":"review failed"}}
+</subagent_notification>`, "2024-01-01T10:00:03Z"))
+		}
+		lines = append(lines, testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{`+tc.statuses+`}}`, "2024-01-01T10:00:04Z"))
+		transcript := testjsonl.JoinJSONL(lines...)
 		for _, threshold := range []int64{0, 1} {
 			t.Run(fmt.Sprintf("%s/staged=%t", tc.statuses, threshold == 1), func(t *testing.T) {
 				ctx := t.Context()
@@ -1229,7 +1238,7 @@ func TestCodexWaitOutcomeParity(t *testing.T) {
 				session, err := database.GetSessionFull(ctx, sessionID)
 				require.NoError(t, err)
 				require.NotNil(t, session)
-				assert.EqualValues(t, 1, session.ToolFailureSignalCount)
+				assert.Equal(t, 1, session.ToolFailureSignalCount)
 				msgs, err := database.GetAllMessages(ctx, sessionID)
 				require.NoError(t, err)
 				var events []db.ToolResultEvent

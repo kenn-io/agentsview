@@ -102,7 +102,13 @@ describe("SessionFrictionFindings", () => {
           message_ordinal: 7,
           seq: 3,
         }),
-        finding({ kind: "workaround", detector: "workaround", text: "Introduction", evidence: "Use CSV for now.", seq: 4 }),
+        finding({
+          kind: "workaround",
+          detector: "workaround",
+          text: "Introduction",
+          evidence: "Use CSV for now.",
+          seq: 4,
+        }),
       ],
       next_cursor: "",
     });

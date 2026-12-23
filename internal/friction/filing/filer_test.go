@@ -247,13 +247,17 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 	}{
 		{
 			name: "short_workaround_evidence", kept: "Workaround:切换打印机。",
-			sig: friction.Signal{Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
-				Text: strings.Repeat("a", 200), Evidence: "Workaround:切换打印机。"},
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+				Text: strings.Repeat("a", 200), Evidence: "Workaround:切换打印机。",
+			},
 		},
 		{
 			name: "workaround_evidence_escaped_key", secret: pemBody[:20], kept: "Use CSV for now",
-			sig: friction.Signal{Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: strings.Repeat("a", 200),
-				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200)},
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: strings.Repeat("a", 200),
+				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200),
+			},
 		},
 		{
 			// The workaround detector keeps 200 runes: the password, not

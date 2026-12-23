@@ -168,7 +168,7 @@ func OutcomeToolResultEvent(events []ToolResultEvent) *ToolResultEvent {
 	var outcome *ToolResultEvent
 	for i := range events {
 		e := &events[i]
-		if e.Source == "wait_output" && e.Status == "errored" && (outcome == nil || e.AgentID < outcome.AgentID) {
+		if (e.Source == "wait_output" || e.Source == "subagent_notification") && e.Status == "errored" && (outcome == nil || e.AgentID < outcome.AgentID) {
 			outcome = e
 		}
 	}
