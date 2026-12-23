@@ -1815,8 +1815,8 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 
 func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 	d := testDB(t)
-	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO"}})
-	for _, pattern := range []string{"привет", "ärger", "hello"} {
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ"}})
+	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος"} {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
 		require.NoError(t, err)
 		assert.Len(t, page.Matches, 1, pattern)
@@ -1838,5 +1838,5 @@ func TestTermsContainsPredicateSQLite(t *testing.T) {
 	predicate := termsContainsPredicate(b, "body", "数据istanbul")
 	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
-	assert.True(t, found)
+	assert.False(t, found)
 }

@@ -14,8 +14,8 @@ import (
 // whose text contains it. A substring search intersects the lists for
 // the pattern's sequences instead of reading every message body. detail=none
 // keeps only message IDs, about a fifth of the indexed text, and the search
-// checks each candidate with LIKE or, for non-ASCII
-// terms, a Go function. The index only has to return a superset.
+// checks each candidate with LIKE or, for terms with cased non-ASCII
+// letters, a Go function. The index only has to return a superset.
 // Dialogue text and thinking text get separate tables because a detail=none
 // table cannot tell which column a sequence came from.
 const schemaSubstringIndex = `
