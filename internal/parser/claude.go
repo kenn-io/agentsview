@@ -1991,6 +1991,15 @@ func parseDAG(
 			}
 		}
 	}
+	// The walk below would never end if an entry were its own ancestor.
+	if claudeEntriesLoop(entries, children, len(uuidSet)) {
+		results, err := parseLinear(
+			ctx, entries, sessionID, project, machine,
+			parentSessionID, fileInfo, subagentMap,
+			globalStart, globalEnd, meta,
+		)
+		return results, nil, err
+	}
 
 	// Walk from the root, collecting branches.
 	// branches[0] is the main branch; subsequent entries are forks.
@@ -2008,6 +2017,8 @@ func parseDAG(
 	var walkBranch func(startIdx int, ownerID string) ([]int, error)
 	var forkBranches []branch
 	var subtreeTurns, subtreeChannel []int
+	// Repeated lines lead to the same fork more than once.
+	walkedForks := make(map[int]bool)
 
 	walkBranch = func(startIdx int, ownerID string) ([]int, error) {
 		var path []int
@@ -2048,6 +2059,10 @@ func parseDAG(
 					mainKid, forkKids = kids[len(kids)-1], kids[:len(kids)-1]
 				}
 				for _, kid := range forkKids {
+					if walkedForks[kid] {
+						continue
+					}
+					walkedForks[kid] = true
 					forkSID := sessionID + "-" +
 						entries[kid].uuid
 					forkPath, err := walkBranch(kid, forkSID)
@@ -3109,6 +3124,38 @@ func pathWithinDir(path, dir string) bool {
 		rel != "" &&
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
 		rel != ".."
+}
+
+// claudeEntriesLoop reports whether an entry is its own ancestor. That takes a
+// uuid that a later line repeats, or lines that name each other as parent.
+func claudeEntriesLoop(entries []dagEntry, children map[string][]int, uuids int) bool {
+	parents := make(map[string]int, uuids)
+	for _, e := range entries {
+		if e.uuid != "" {
+			parents[e.uuid] += min(len(e.parentUuid), 1)
+		}
+	}
+	var ready []string
+	for uuid, n := range parents {
+		if n == 0 {
+			ready = append(ready, uuid)
+		}
+	}
+	reached := 0
+	for ; len(ready) > 0; reached++ {
+		uuid := ready[len(ready)-1]
+		ready = ready[:len(ready)-1]
+		for _, kid := range children[uuid] {
+			kidUUID := entries[kid].uuid
+			if kidUUID == "" {
+				continue
+			}
+			if parents[kidUUID]--; parents[kidUUID] == 0 {
+				ready = append(ready, kidUUID)
+			}
+		}
+	}
+	return reached < len(parents)
 }
 
 // subtreeBranchWeightsContext preserves historical branch selection weights.
