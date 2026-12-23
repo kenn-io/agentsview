@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -3418,7 +3419,7 @@ func TestClaudeTypedSkill(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, appended, 1)
 	assert.Equal(t, msgs[0].DirectSkills, appended[0].DirectSkills)
-	_, _, _, err = callParseClaudeSessionFrom(path, int64(strings.IndexByte(string(data), '\n')+1), 1, "u1")
+	_, _, _, err = callParseClaudeSessionFrom(path, int64(bytes.IndexByte(data, '\n')+1), 1, "u1")
 	require.ErrorIs(t, err, ErrClaudeIncrementalNeedsFullParse)
 	_, msgs = runClaudeParserTest(t, "", strings.Replace(string(data), `"isMeta":true`, `"isMeta":true,"sourceToolUseID":"tool"`, 1))
 	require.Len(t, msgs, 1)

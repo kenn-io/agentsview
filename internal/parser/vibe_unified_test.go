@@ -468,11 +468,18 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 			wantResult: `[{"type":"text","text":"screenshot"},{"type":"input_image","image_url":"data:image/png;base64,AA=="},{"type":"text","text":"resource output"},{"type":"text","text":"[exit code 0]"}]`,
 		},
 		{
+			name:       "MCP returncode is data",
+			before:     `"toolName":"file_system.bash","input":{"command":"ls"}},"id":"effect-1","state":{"output":{"content":[{"text":"file-a\nfile-b","type":"text"}]`,
+			after:      `"toolName":"mcp.lookup","input":{}},"id":"effect-1","state":{"output":{"content":[],"structured_content":{"returncode":42}`,
+			wantResult: `{"returncode":42}`,
+		},
+		{
 			name:       "quiet command 0",
 			before:     `"content":[{"text":"file-a\nfile-b","type":"text"}]`,
 			after:      `"content":[],"structured_content":{"command":"git diff --quiet","stdout":"","stderr":"","returncode":0}`,
 			wantResult: "[exit code 0]",
-		}, {
+		},
+		{
 			name:       "bash structured output",
 			before:     `"state":{"output":{"content":[{"text":"file-a\nfile-b","type":"text"}],"type":"success"},"status":"completed"}`,
 			after:      `"state":{"output":{"content":[],"structured_content":{"command":"ls","returncode":1,"stderr":"ls: missing","stdout":"file-a\n","was_truncated":false},"type":"success"},"outputText":"","status":"completed"}`,

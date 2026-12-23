@@ -2849,6 +2849,33 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
 }
 
+func TestChatGPTReimportHiddenInstructions(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	const history = `{"id":"cg-hidden","current_node":"question","mapping":{
+"hidden":{"message":{"id":"h","author":{"role":"user"},"metadata":{"is_visually_hidden_from_conversation":true},"content":{"content_type":"user_editable_context"}}},
+"question":{"parent":"hidden","message":{"id":"q","author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}`
+	result, err := parser.ParseChatGPTConversation([]byte(history))
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Session.UserMessageCount)
+	assert.Equal(t, "Hello", result.Session.FirstMessage)
+	require.Len(t, result.Messages, 2)
+	id := result.Session.ID
+	old := identityMessages(id, result.Messages)
+	old[0].IsSystem = false
+	session := importedSession(result.Session)
+	session.UserMessageCount = 2
+	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: session, Messages: old}})
+	require.NoError(t, err)
+	status, err := upsertChatGPTConversation(ctx, d, result, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, importSkipped, status)
+	stored, err := d.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 2, stored.UserMessageCount)
+}
+
 func TestImportChatGPTMissingProgram(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
@@ -2956,6 +2983,16 @@ func TestChatGPTLegacyFencedImages(t *testing.T) {
 		assert.Equal(t, in.Content, msgs[0].Content)
 		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
 	})
+}
+
+func TestSameTurnEmptySystemChange(t *testing.T) {
+	old := db.Message{SessionID: "chatgpt:legacy", Role: "user"}
+	incoming := old
+	incoming.IsSystem = true
+	assert.True(t, sameTurn(old, incoming))
+	assert.False(t, sameTurn(incoming, old))
+	old.SessionID, incoming.SessionID = "other", "other"
+	assert.False(t, sameTurn(old, incoming))
 }
 
 const attachmentChatID = "claude-ai:22222222-2222-4222-8222-222222222222"

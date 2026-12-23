@@ -706,12 +706,11 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *ParsedMessa
 		}
 	}
 
-	resultText := ""
 	if entry.State != nil {
 		fallback := firstNonEmptyJSONLString(entry.State.OutputText, entry.State.Reason, entry.State.Error.Message)
-		resultText = fallback
+		resultText := fallback
 		if output := entry.State.Output; output != nil {
-			resultText = vibeUnifiedToolResultContent(gjson.ParseBytes(output.Content), output.StructuredContent, fallback)
+			resultText = vibeUnifiedToolResultContent(toolName, gjson.ParseBytes(output.Content), output.StructuredContent, fallback)
 		}
 		status := entry.State.Status
 		switch status {
@@ -763,9 +762,9 @@ func decodeVibeUnifiedDoc(name string, raw []byte, v any) error {
 	return nil
 }
 
-func vibeUnifiedToolResultContent(content gjson.Result, structured jsontext.Value, fallback string) string {
+func vibeUnifiedToolResultContent(toolName string, content gjson.Result, structured jsontext.Value, fallback string) string {
 	footer := ""
-	if code := gjson.GetBytes(structured, "returncode"); code.Type == gjson.Number {
+	if code := gjson.GetBytes(structured, "returncode"); toolName == "file_system.bash" && code.Type == gjson.Number {
 		footer = "[exit code " + code.Raw + "]"
 	}
 	hasImages := false

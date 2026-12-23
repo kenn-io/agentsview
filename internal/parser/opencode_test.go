@@ -2844,7 +2844,7 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.db")
 	data, err := os.ReadFile("testdata/data-version-corpus/opencode/opencode-images.db")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, data, 0600))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
 	sessions, err := parseOpenCodeAll(path, "local")
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
@@ -2853,7 +2853,7 @@ func TestOpenCodeImagePrompt(t *testing.T) {
 	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
 	assert.Equal(t, 1, s.Session.UserMessageCount)
 	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)
-	msg := buildOpenCodeMessage(t.Context(), 0, "file", RoleUser, 0, []openCodePartRow{
+	msg, _ := buildOpenCodeMessage(t.Context(), 0, "file", RoleUser, 0, []openCodePartRow{
 		{data: `{"type":"file","mime":"application/pdf","filename":"report.pdf"}`},
 		{data: `{"type":"file","mime":"text/plain"}`},
 	}, "")

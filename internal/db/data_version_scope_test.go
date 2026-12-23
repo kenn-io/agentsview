@@ -284,7 +284,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	const completedVersion = 145
-	// Isolate the dialogue upgrade. Version 249 reparses Vibe for images.
+	// Isolate the dialogue upgrade. Version 250 reparses Vibe for shell exit codes.
 	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")

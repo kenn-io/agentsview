@@ -2875,7 +2875,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
 			before, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
-			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "junie", Project: "notes"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
 			unaffected, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)
@@ -4258,7 +4258,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(249))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(250))
 	ctx := t.Context()
 	root := t.TempDir()
 	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
@@ -4275,7 +4275,7 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 2)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=248; PRAGMA user_version=248")
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=249; PRAGMA user_version=249")
 		return err
 	}))
 	path := database.Path()

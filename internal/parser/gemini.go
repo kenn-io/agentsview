@@ -111,24 +111,9 @@ func parseGeminiJSONObject(
 	startTime := parseTimestamp(root.Get("startTime").Str)
 	lastUpdated := parseTimestamp(root.Get("lastUpdated").Str)
 
-	var (
-		messages     []ParsedMessage
-		firstMessage string
-		ordinal      int
-	)
+	var messages []ParsedMessage
 	appendMessage := func(msg gjson.Result) {
-		parsed, ok := parseGeminiMessage(msg, ordinal)
-		if !ok {
-			return
-		}
-		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = truncate(
-				strings.ReplaceAll(parsed.Content, "\n", " "),
-				300,
-			)
-		}
-		messages = append(messages, parsed)
-		ordinal++
+		messages = append(messages, parseGeminiMessage(msg, len(messages))...)
 	}
 
 	root.Get("messages").ForEach(
@@ -140,7 +125,7 @@ func parseGeminiJSONObject(
 	return buildGeminiSession(
 		path, project, machine, info,
 		sessionID, startTime, lastUpdated,
-		firstMessage, root.Get("summary").Str, messages,
+		root.Get("summary").Str, messages,
 	), messages, nil
 }
 
@@ -150,13 +135,12 @@ func parseGeminiJSONL(
 	data []byte,
 ) (*ParsedSession, []ParsedMessage, error) {
 	var (
-		sessionID    string
-		startTime    time.Time
-		lastUpdated  time.Time
-		firstMessage string
-		summary      string
-		records      = make([]gjson.Result, 0)
-		recordIDs    = make(map[string]int)
+		sessionID   string
+		startTime   time.Time
+		lastUpdated time.Time
+		summary     string
+		records     = make([]gjson.Result, 0)
+		recordIDs   = make(map[string]int)
 	)
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -227,31 +211,21 @@ func parseGeminiJSONL(
 
 	messages := make([]ParsedMessage, 0, len(records))
 	for _, rec := range records {
-		parsed, ok := parseGeminiMessage(rec, len(messages))
-		if !ok {
-			continue
-		}
-		if parsed.Role == RoleUser && firstMessage == "" {
-			firstMessage = truncate(
-				strings.ReplaceAll(parsed.Content, "\n", " "),
-				300,
-			)
-		}
-		messages = append(messages, parsed)
+		messages = append(messages, parseGeminiMessage(rec, len(messages))...)
 	}
 	return buildGeminiSession(
 		path, project, machine, info,
 		sessionID, startTime, lastUpdated,
-		firstMessage, summary, messages,
+		summary, messages,
 	), messages, nil
 }
 
 func parseGeminiMessage(
 	msg gjson.Result, ordinal int,
-) (ParsedMessage, bool) {
+) []ParsedMessage {
 	msgType := msg.Get("type").Str
 	if msgType != "user" && msgType != "gemini" {
-		return ParsedMessage{}, false
+		return nil
 	}
 
 	role := RoleUser
@@ -260,7 +234,7 @@ func parseGeminiMessage(
 	}
 	content, hasThinking, hasToolUse, tcs, trs := extractGeminiContent(msg)
 	if strings.TrimSpace(content) == "" && role != RoleAssistant {
-		return ParsedMessage{}, false
+		return nil
 	}
 
 	tok := extractGeminiTokens(msg)
@@ -290,9 +264,29 @@ func parseGeminiMessage(
 		tokenPresenceKnown: true,
 	}
 	if strings.TrimSpace(content) == "" {
-		return usageOnlyMessage(parsed)
+		if usage, ok := usageOnlyMessage(parsed); ok {
+			return []ParsedMessage{usage}
+		}
+		return nil
 	}
-	return parsed, true
+	if role == RoleUser {
+		text := strings.TrimSpace(content)
+		_, session := wrappedText(text, "session_context")
+		_, hook := wrappedText(text, "hook_context")
+		parsed.IsSystem = session || hook
+		display := strings.Join(geminiTextParts(msg.Get("displayContent"), false), "\n\n")
+		if !parsed.IsSystem && display != "" && display != content && strings.Contains(content, "--- Content from referenced files ---") {
+			parts := geminiTextParts(msg.Get("content"), false)
+			if len(parts) > 1 {
+				parts = parts[1:]
+			}
+			parsed.Content, parsed.ContentLength = display, len(display)
+			if len(parts) > 0 {
+				return []ParsedMessage{parsed, attachedText(parsed, strings.Join(parts, "\n\n"))}
+			}
+		}
+	}
+	return []ParsedMessage{parsed}
 }
 
 func applyGeminiCumulativeDeltas(messages []ParsedMessage) {
@@ -343,20 +337,24 @@ func buildGeminiSession(
 	info os.FileInfo,
 	sessionID string,
 	startTime, lastUpdated time.Time,
-	firstMessage, summary string,
+	summary string,
 	messages []ParsedMessage,
 ) *ParsedSession {
 	applyGeminiCumulativeDeltas(messages)
 	// Gemini CLI shows its generated summary as the session's name.
 	sessionName := strings.TrimSpace(summary)
-	if firstMessage == "" {
-		firstMessage = truncate(sessionName, 300)
-	}
+	var firstMessage string
 	var userCount int
 	for _, m := range messages {
-		if m.Role == RoleUser && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
+			if userCount == 0 {
+				firstMessage = truncate(strings.ReplaceAll(m.Content, "\n", " "), 300)
+			}
 			userCount++
 		}
+	}
+	if firstMessage == "" {
+		firstMessage = truncate(sessionName, 300)
 	}
 
 	sess := &ParsedSession{
@@ -378,6 +376,28 @@ func buildGeminiSession(
 	}
 	accumulateMessageTokenUsage(sess, messages)
 	return sess
+}
+
+func geminiTextParts(content gjson.Result, showImages bool) []string {
+	var parts []string
+
+	if content.Type == gjson.String {
+		if t := content.Str; t != "" {
+			parts = append(parts, t)
+		}
+	} else if content.IsArray() {
+		content.ForEach(func(_, part gjson.Result) bool {
+			if showImages && geminiImagePart(part) {
+				parts = append(parts, imageMarker)
+			}
+			if t := part.Get("text").Str; t != "" {
+				parts = append(parts, t)
+			}
+			return true
+		})
+	}
+
+	return parts
 }
 
 // extractGeminiContent builds readable text from a Gemini
@@ -420,22 +440,8 @@ func extractGeminiContent(
 
 	// Extract main content (string or Part[] array)
 	content := msg.Get("content")
-	if content.Type == gjson.String {
-		if t := content.Str; t != "" {
-			parts = append(parts, t)
-		}
-	} else if content.IsArray() {
-		showImages := msg.Get("type").Str == "user" && !content.Get("#(functionResponse)").Exists()
-		content.ForEach(func(_, part gjson.Result) bool {
-			if showImages && geminiImagePart(part) {
-				parts = append(parts, imageMarker)
-			}
-			if t := part.Get("text").Str; t != "" {
-				parts = append(parts, t)
-			}
-			return true
-		})
-	}
+	showImages := msg.Get("type").Str == "user" && !content.Get("#(functionResponse)").Exists()
+	parts = append(parts, geminiTextParts(content, showImages)...)
 
 	// Extract tool calls and inline results
 	toolCalls := msg.Get("toolCalls")

@@ -364,7 +364,7 @@ func TestOpenCodeV2DispatchTiming(t *testing.T) {
 
 func TestOpenCodeV2MessageKinds(t *testing.T) {
 	for _, tc := range []struct {
-		kind, data, content                   string
+		kind, data, content, attachment       string
 		system, compact, tool, usage, invalid bool
 	}{
 		{kind: "system", data: `{"text":"System context"}`, content: "System context", system: true},
@@ -372,7 +372,7 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 		{kind: "skill", data: `{"skill":"skill_a","name":"review","text":"Review instructions"}`, content: "Review instructions", system: true},
 		{kind: "compaction", data: `{"status":"completed","summary":"Earlier work summary","recent":"recent context","reason":"auto"}`, content: "Earlier work summary", system: true, compact: true},
 		{kind: "compaction", data: `{"status":"running","summary":"Partial summary","recent":"","reason":"manual"}`, content: "Partial summary", system: true},
-		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","data":"YWxwaGEK","source":{"type":"inline"}}]}`, content: "[Attachment: input.txt]\nalpha\n"},
+		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","data":"YWxwaGEK","source":{"type":"inline"}}]}`, content: "[Attachment: input.txt]", attachment: "[Attachment: input.txt]\nalpha\n"},
 		{kind: "user", data: `{"text":"","files":[{"mime":"image/png"}]}`, content: "[image]"},
 		{kind: "user", data: `{"text":"Inspect this","files":[{"name":"plot.png","mime":"image/png","data":"","source":{"type":"inline"}}]}`, content: "Inspect this\n[image]\n[Attachment: plot.png]"},
 		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","uri":"file:///workspace/project-a/input.txt"}]}`, content: "[Attachment: input.txt]"},
@@ -397,7 +397,13 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, sess)
-			require.Len(t, msgs, 1)
+			if tc.attachment != "" {
+				require.Len(t, msgs, 2)
+				assert.Equal(t, tc.attachment, msgs[1].Content)
+				assert.Equal(t, SourceSubtypeToolResult, msgs[1].SourceSubtype)
+			} else {
+				require.Len(t, msgs, 1)
+			}
 			assert.Equal(t, tc.content, msgs[0].Content)
 			assert.Equal(t, tc.system, msgs[0].IsSystem)
 			assert.Equal(t, tc.compact, msgs[0].IsCompactBoundary)
@@ -560,12 +566,14 @@ func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 	sess, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	require.Len(t, msgs, 4)
+	require.Len(t, msgs, 5)
 	assert.Equal(t, 1, sess.UserMessageCount)
-	assert.Equal(t, "[Attachment: input.txt]\nalpha\nbeta\ngamma\n", msgs[0].Content)
-	assert.True(t, msgs[3].IsSystem)
-	assert.True(t, msgs[3].IsCompactBoundary)
-	assert.Contains(t, msgs[3].Content, "The user shared a file `input.txt` containing three lines")
+	assert.Equal(t, "[Attachment: input.txt]", msgs[0].Content)
+	assert.Equal(t, SourceSubtypeToolResult, msgs[1].SourceSubtype)
+	assert.Equal(t, "[Attachment: input.txt]\nalpha\nbeta\ngamma\n", msgs[1].Content)
+	assert.True(t, msgs[4].IsSystem)
+	assert.True(t, msgs[4].IsCompactBoundary)
+	assert.Contains(t, msgs[4].Content, "The user shared a file `input.txt` containing three lines")
 }
 
 func TestOpenCodeV2ToolFiles(t *testing.T) {
