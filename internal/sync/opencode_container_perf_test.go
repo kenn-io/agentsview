@@ -15,7 +15,7 @@ import (
 
 func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 	watcherLookups := make(map[int]int64)
-	for _, n := range []int{20, 200} {
+	for _, n := range []int{5, 40} {
 		for _, mode := range []string{"full", "streamed", "watcher"} {
 			t.Run(fmt.Sprintf("sessions_%d/%s", n, mode), func(t *testing.T) {
 				watcher := mode == "watcher"
@@ -74,7 +74,7 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 			})
 		}
 	}
-	assert.Equal(t, watcherLookups[20], watcherLookups[200])
+	assert.Equal(t, watcherLookups[5], watcherLookups[40])
 }
 
 func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {

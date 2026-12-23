@@ -54,7 +54,7 @@ type artifactExportStore interface {
 	ReserveArtifactCheckpointSequence(context.Context, string, int) (int, error)
 }
 
-const artifactExportBatchSize = 128
+var artifactExportBatchSize = 128
 
 // ExportOptions selects artifact publication work. The default and explicit-ID
 // modes process one bounded batch. Full drains bounded claim pages before

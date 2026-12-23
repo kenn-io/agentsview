@@ -36,7 +36,7 @@ func AggregateLog(
 	ctx context.Context, repo, authorEmail, since, until string,
 ) (LogResult, error) {
 	commits, err := logCommits(ctx, repo, authorEmail, since, until)
-	return aggregateCommits(commits, make(map[string]struct{})), err
+	return AggregateCommits(commits, make(map[string]struct{})), err
 }
 
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
@@ -73,7 +73,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 //	<added>\t<removed>\t<path>
 //	-\t-\t<binary-path>
 func parseNumstat(out []byte) LogResult {
-	return aggregateCommits(parseCommitNumstat(out), make(map[string]struct{}))
+	return AggregateCommits(parseCommitNumstat(out), make(map[string]struct{}))
 }
 
 func parseCommitNumstat(out []byte) map[string]LogResult {
@@ -105,7 +105,8 @@ func parseCommitNumstat(out []byte) map[string]LogResult {
 	return commits
 }
 
-func aggregateCommits(commits map[string]LogResult, seen map[string]struct{}) LogResult {
+// AggregateCommits counts only commits new to this report.
+func AggregateCommits(commits map[string]LogResult, seen map[string]struct{}) LogResult {
 	var total LogResult
 	for sha, result := range commits {
 		if _, ok := seen[sha]; ok {

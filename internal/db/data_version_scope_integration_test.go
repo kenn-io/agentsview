@@ -4273,6 +4273,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(253))
 	ctx := t.Context()
 	root := t.TempDir()
 	for id, content := range map[string]string{"exit": "<command-name>/exit</command-name><command-message>exit</command-message>", "shell": "<bash-input>git status</bash-input>", "plain": "Hello"} {
@@ -4438,4 +4439,73 @@ func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
 	require.NotNil(t, usage)
 	assert.Equal(t, 1, usage.SubagentCount)
 	assert.EqualValues(t, 909000, usage.Cost.Microdollars)
+}
+
+func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
+	const version = 258
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const twin = "c0000000-0000-4000-8000-000000000244"
+	const forkA = "c0000000-0000-4000-8000-00000000a244"
+	const forkB = "c0000000-0000-4000-8000-00000000b244"
+	entry := func(kind, uuid, parent, session, text string) string {
+		parentJSON := "null"
+		if parent != "" {
+			parentJSON = `"` + parent + `"`
+		}
+		message := `{"role":"user","content":"` + text + `"}`
+		if kind == "assistant" {
+			message = `{"role":"assistant","id":"msg_` + uuid + `","content":[{"type":"text","text":"` + text + `"}],"usage":{"input_tokens":10,"output_tokens":5}}`
+		}
+		return `{"type":"` + kind + `","uuid":"` + uuid + `","parentUuid":` + parentJSON +
+			`,"timestamp":"2026-12-01T10:00:00Z","sessionId":"` + session + `","sessionKind":"bg","message":` + message + "}\n"
+	}
+	// forkA holds the shared opening plus a uuid-bearing record that makes no
+	// message, so it is the same content as its twin.
+	headOnly := func(id string) string {
+		return entry("user", "u1", "", id, "first question") + entry("assistant", "a1", "u1", id, "first answer") +
+			`{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2026-12-01T10:00:00Z","sessionId":"` + id + `","sessionKind":"bg","subtype":"informational","content":"note"}` + "\n"
+	}
+	forkAPath := filepath.Join(root, "project", forkA+".jsonl")
+	twinPath := filepath.Join(root, "project", twin+".jsonl")
+	dbtest.WriteTestFile(t, forkAPath, []byte(headOnly(forkA)))
+	dbtest.WriteTestFile(t, twinPath, []byte(headOnly(twin)))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.Empty(t, database.GetSessionFilePath(ctx, forkA), "the larger twin trims to nothing and stores no session")
+
+	// Model the archive the previous parser wrote when forkA's sibling had
+	// its own turns: forkA still has no session and its file stays in the skip
+	// cache. Replace the twin with that sibling.
+	require.NoError(t, os.Remove(twinPath))
+	forkB1 := entry("user", "u1", "", forkB, "first question") + entry("assistant", "a1", "u1", forkB, "first answer") +
+		entry("user", "u-b", "a1", forkB, "question b") + entry("assistant", "a-b", "u-b", forkB, "answer b")
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", forkB+".jsonl"), []byte(forkB1))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{"DELETE FROM messages WHERE session_id=?", "DELETE FROM sessions WHERE id=?"} {
+			if _, err := tx.ExecContext(ctx, stmt, twin); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+
+	// The smaller stem keeps the shared opening; forkB trims against it.
+	var first string
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", forkA).Scan(&first))
+	assert.Equal(t, "first question", first)
 }

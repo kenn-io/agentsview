@@ -132,6 +132,12 @@ or oversized image assets stop the push. Raw files, checkpoints, archive-wide
 metadata, and embeddings aren't transferred. Receiver content and image policies
 still apply. Usage-only archives cannot send or receive transcript pushes.
 
+The receiver scans the content it keeps for definite secrets as each session
+arrives, so `agentsview secrets list` there shows any findings at once. Sessions
+received before this scan was added stay unscanned, and pushing them again
+changes nothing. Run `agentsview secrets scan --backfill` once on the receiver
+to scan them.
+
 The first accepted transcript is immutable in this version. Retrying it returns
 `"status":"unchanged"` without rewriting the receiver's session or curation,
 even if the sender's metadata, usage, or parent link changes. Retries don't

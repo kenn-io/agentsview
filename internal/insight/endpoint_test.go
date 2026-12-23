@@ -126,11 +126,15 @@ func TestOpenAIEndpoint_RejectsUnsafeTransport(t *testing.T) {
 
 func TestOpenAIEndpoint_ResponseContract(t *testing.T) {
 	tests := []struct {
-		name string
-		body string
-		code int
-		bad  bool
+		name   string
+		body   string
+		code   int
+		bad    bool
+		cutoff bool
 	}{
+		{name: "complete", body: `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`},
+		{name: "cut off", body: `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"partial"}}]}`, cutoff: true},
+		{name: "cut off without text", body: `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}`, cutoff: true},
 		{name: "valid without model", body: `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`},
 		{name: "wrong role", body: `{"choices":[{"message":{"role":"user","content":"ok"}}]}`, bad: true},
 		{name: "malformed", body: `{`, bad: true},
@@ -149,7 +153,9 @@ func TestOpenAIEndpoint_ResponseContract(t *testing.T) {
 			}))
 			defer server.Close()
 			_, err := generateEndpoint(t.Context(), EndpointConfig{Endpoint: server.URL, Model: "m"}, "p")
-			if tt.bad {
+			if tt.cutoff {
+				require.ErrorContains(t, err, "the model reached its length limit before finishing its reply")
+			} else if tt.bad {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)

@@ -373,8 +373,8 @@ func (days dailySignals) load(ctx context.Context, store Store, date string) ([]
 
 // lastOccurrence picks the signal p was last seen as. Error and workaround
 // fingerprints span sessions, so a digest can hold several signals for one
-// pattern. Recurrence records the subject and ordinal of the last one in
-// digest order; when nothing matches both, prefer the subject, then the
+// pattern. Recurrence records the subject and ordinal of the latest signal
+// by time; when nothing matches both, prefer the subject, then the
 // last signal with the fingerprint.
 func lastOccurrence(sigs []friction.Signal, p db.FrictionPattern) (friction.Signal, bool) {
 	var best friction.Signal
