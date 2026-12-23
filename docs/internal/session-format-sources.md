@@ -3759,7 +3759,12 @@ schemas keep their existing ordering behavior.
   `totalCost` in the `metadata.usage` / `metadata.aggregateUsage` object.
   Individual assistant messages also carry per-turn `metrics` (input, output,
   cache read/write tokens). Agentsview consumes the reported cost, including
-  explicit zero, and tracks the peak context window across turns.
+  explicit zero, and tracks the peak context window across turns. When messages
+  carry metrics, the reported cost replaces their catalog estimates through the
+  `copilot-reported` cost source, which Copilot CLI also uses for whole-session
+  totals. Model filters, and date ranges that end before the session does, show
+  the estimates; a range holding only the session's end shows the whole total.
+  Data version 260 reparses stored Cline sessions to apply this.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only

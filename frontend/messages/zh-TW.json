@@ -1567,6 +1567,7 @@
   "recall_generated_export": "匯出",
   "recall_generated_publish": "發布",
   "recall_generated_publish_secret": "私密",
+  "recall_generated_single_turn_human_hidden": "已隱藏單輪人工工作階段",
   "recall_generated_group_sessions": "工作階段",
   "recall_generated_group_report": "報告",
   "recall_generated_read_only_reason": "此封存為唯讀，無法在此產生新報告。",

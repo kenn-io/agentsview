@@ -507,6 +507,11 @@ jobs:
           CGO_ENABLED: "1"
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
 
+      - name: Test installer upgrades (Windows PowerShell)
+        if: matrix.testSet == 'windows-other'
+        shell: powershell
+        run: ./scripts/install_test.ps1
+
       - name: Run other Go tests (Windows)
         if: ${{ !cancelled() && matrix.testSet == 'windows-other' }}
         shell: pwsh

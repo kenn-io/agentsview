@@ -225,7 +225,10 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 			continue
 		}
 		id := ""
-		if call.ToolName == "apply_patch" {
+		switch call.ToolName {
+		case "patch":
+			id = call.ToolUseID
+		case "apply_patch":
 			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
 		}
 		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {

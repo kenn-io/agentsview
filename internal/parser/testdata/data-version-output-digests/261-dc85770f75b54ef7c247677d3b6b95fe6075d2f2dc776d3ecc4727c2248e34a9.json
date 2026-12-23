@@ -1,7 +1,7 @@
 {
-  "version": 260,
+  "version": 261,
   "bump": true,
-  "digest": "8fb88e23a79988830b7a2ceeb929032660f6fd92195db0fffc5d03624050e373",
+  "digest": "dc85770f75b54ef7c247677d3b6b95fe6075d2f2dc776d3ecc4727c2248e34a9",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -67,7 +67,7 @@
     },
     "cline": {
       "data/sessions/edit_paths/edit_paths.json": "1177bb8237eb03871b27d5bf1e7ce937e52debfe83718d58e56e00ac11c04ea9",
-      "data/sessions/sample_session/sample_session.json": "f58023d55b90f0e392c03d6a2d191d2b0809c5fb01610b68db49525a15cabf22"
+      "data/sessions/sample_session/sample_session.json": "eb3abd193f4a79cc5c9b0f0ae75ab7cff2f9bd94946470fbbf54054fdb815b54"
     },
     "codebuddy": {
       "history/ws_test/conv_001/index.json": "8df2c720323a42061cd1953c6ce729abb6b156035f381cd91a1ce20caf62353f"
