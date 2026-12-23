@@ -651,6 +651,36 @@ describe("AnalyticsPage sidebar controls", () => {
 });
 
 describe("AnalyticsPage refresh behavior", () => {
+  it("preserves an end-only session filter on refresh", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const to = "2026-12-10";
+    window.history.replaceState(null, "", `/sessions?date_to=${to}`);
+    router.isRootPath = false;
+    router.params = { date_to: to };
+    sessions.filters.dateTo = to;
+    analytics.from = "2026-11-01";
+    analytics.to = "2026-12-01";
+    yokedDates.setEnabled(true);
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Refresh analytics"]')!.click();
+    await flushEffects();
+
+    expect(router.params).toEqual({ date_to: to });
+    expect(sessions.filters.dateFrom).toBe("");
+    expect(sessions.filters.dateTo).toBe(to);
+  });
+
   it("does not rematerialize rolling dates after cleared session date params", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-20T12:00:00"));

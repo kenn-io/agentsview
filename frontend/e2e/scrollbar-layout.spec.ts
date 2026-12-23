@@ -139,12 +139,13 @@ test.describe("Scrollbar layout", () => {
   });
 
   test("keeps the Trash column in place when restoring removes the scrollbar", async ({ page }) => {
-    await page.route("**/api/v1/trash", (route) =>
-      route.fulfill({ json: { sessions: syntheticTrashedSessions } }),
-    );
-    await page.route("**/api/v1/sessions/*/restore", (route) =>
-      route.fulfill({ json: { status: "restored" } }),
-    );
+    let trashed = syntheticTrashedSessions;
+    await page.route("**/api/v1/trash", (route) => route.fulfill({ json: { sessions: trashed } }));
+    await page.route("**/api/v1/sessions/*/restore", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-2);
+      trashed = trashed.filter((session) => session.id !== id);
+      return route.fulfill({ json: { status: "restored" } });
+    });
     await page.goto("/trash");
 
     const scroller = page.locator(".page-scroll");

@@ -13,6 +13,7 @@ import (
 // does not sort by time: an offset timestamp lands on its UTC day, and text
 // that does not parse lands on the day its date prefix names.
 func TestBoundedUsageFindsOffsetAndUnparsedEventTimes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -47,6 +48,7 @@ func TestBoundedUsageFindsOffsetAndUnparsedEventTimes(t *testing.T) {
 // column from the stored text. The fill changes no recorded usage, so a change
 // stream reader sees nothing new.
 func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(ctx, path)
@@ -123,6 +125,7 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 // Copying an orphaned session derives occurred_at_us from the old archive's
 // text, so the copy is reachable by the same range seeks as a fresh write.
 func TestCopyOrphanedUsageEventsDerivesMicros(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.db")

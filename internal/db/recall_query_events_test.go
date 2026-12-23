@@ -10,6 +10,7 @@ import (
 )
 
 func TestRecallQueryEventRecordsRankedExposureSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	event := RecallQueryEvent{
 		QueryID:            "query-1",
@@ -58,6 +59,7 @@ func TestRecallQueryEventRecordsRankedExposureSnapshot(t *testing.T) {
 }
 
 func TestRecallQueryEventGeneratesOpaqueID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	first, err := d.RecordRecallQueryEvent(t.Context(), RecallQueryEvent{
@@ -77,6 +79,7 @@ func TestRecallQueryEventGeneratesOpaqueID(t *testing.T) {
 }
 
 func TestRecallQueryEventDuplicateExposureRankRollsBackAtomically(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	_, err := d.RecordRecallQueryEvent(t.Context(), RecallQueryEvent{
@@ -106,6 +109,7 @@ func TestRecallQueryEventDuplicateExposureRankRollsBackAtomically(t *testing.T) 
 }
 
 func TestRecallQueryEventPersistsLargeRankedExposureSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	exposures := make([]RecallQueryExposure, 205)
 	for i := range exposures {
@@ -163,6 +167,7 @@ func TestRecallQueryEventPersistsLargeRankedExposureSnapshot(t *testing.T) {
 }
 
 func TestRecallQueryEventLateDuplicateRankRollsBackAtomically(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	exposures := make([]RecallQueryExposure, 101)
 	for i := range exposures {
@@ -199,6 +204,7 @@ func TestRecallQueryEventLateDuplicateRankRollsBackAtomically(t *testing.T) {
 }
 
 func TestRecallQueryEventSurvivesRecallAndSessionDeletion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -235,6 +241,7 @@ func TestRecallQueryEventSurvivesRecallAndSessionDeletion(t *testing.T) {
 }
 
 func TestRecallQueryEventSurvivesFullResyncWithoutExposedEntry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-query-events.db")
 	src, err := Open(t.Context(), srcPath)
@@ -274,6 +281,7 @@ func TestRecallQueryEventSurvivesFullResyncWithoutExposedEntry(t *testing.T) {
 }
 
 func TestRecallQueryEventCopyToleratesArchiveWithoutLedger(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-without-ledger.db")
 	src, err := Open(t.Context(), srcPath)

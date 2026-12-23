@@ -12,6 +12,7 @@ import (
 )
 
 func TestUpsertModelPricingPricingBandsReplacesCompleteSet(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	initial := ModelPricing{
 		ModelPattern: "banded-model",
@@ -59,6 +60,7 @@ func TestUpsertModelPricingPricingBandsReplacesCompleteSet(t *testing.T) {
 }
 
 func TestFilterChangedModelPricingDetectsPricingBandOnlyChange(t *testing.T) {
+	t.Parallel()
 	existing := []ModelPricing{{
 		ModelPattern: "model",
 		InputPerMTok: money.MustParseDollars("1"),
@@ -85,6 +87,7 @@ func TestFilterChangedModelPricingDetectsPricingBandOnlyChange(t *testing.T) {
 }
 
 func TestUpsertModelPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	prices := []ModelPricing{
@@ -113,6 +116,7 @@ func TestUpsertModelPricing(t *testing.T) {
 }
 
 func TestUpsertModelPricingRoundTrips1hCacheCreationRate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	prices := []ModelPricing{{
@@ -143,6 +147,7 @@ func TestUpsertModelPricingRoundTrips1hCacheCreationRate(t *testing.T) {
 }
 
 func TestFilterChangedModelPricingDetects1hRateOnlyChange(t *testing.T) {
+	t.Parallel()
 	existing := []ModelPricing{{
 		ModelPattern:         "model",
 		InputPerMTok:         money.MustParseDollars("1"),
@@ -162,6 +167,7 @@ func TestFilterChangedModelPricingDetects1hRateOnlyChange(t *testing.T) {
 }
 
 func TestUpsertModelPricingOverwrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	initial := []ModelPricing{
@@ -199,6 +205,7 @@ func TestUpsertModelPricingOverwrites(t *testing.T) {
 }
 
 func TestFilterChangedModelPricingIgnoresUpdatedAtOnlyDifferences(t *testing.T) {
+	t.Parallel()
 	existing := []ModelPricing{
 		{
 			ModelPattern:         "same-model",
@@ -258,6 +265,7 @@ func TestFilterChangedModelPricingIgnoresUpdatedAtOnlyDifferences(t *testing.T) 
 }
 
 func TestPricingMeta(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Initially empty.
@@ -286,6 +294,7 @@ func TestPricingMeta(t *testing.T) {
 }
 
 func TestReconcileModelPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
 		{
@@ -426,11 +435,13 @@ func TestPlanModelPricingSync(t *testing.T) {
 }
 
 func TestPlanModelPricingSyncRejectsCorruptOwnershipList(t *testing.T) {
+	t.Parallel()
 	_, err := PlanModelPricingSync(nil, "not json", nil, "")
 	require.Error(t, err)
 }
 
 func TestGetModelPricingNotFound(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	got, err := d.GetModelPricing("nonexistent-model")
@@ -439,6 +450,7 @@ func TestGetModelPricingNotFound(t *testing.T) {
 }
 
 func TestInsertMissingModelPricing_DoesNotOverwrite(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Seed an existing row (simulating a LiteLLM rate already present).
@@ -471,6 +483,7 @@ func TestInsertMissingModelPricing_DoesNotOverwrite(t *testing.T) {
 }
 
 func TestInsertMissingModelPricingDoesNotAttachBandsToExistingFlatModel(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "existing-model",
@@ -508,6 +521,7 @@ func TestInsertMissingModelPricingDoesNotAttachBandsToExistingFlatModel(t *testi
 }
 
 func TestLoadPricingMapKeepsCustomSourceWhenRatesMatchFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -539,6 +553,7 @@ func TestLoadPricingMapKeepsCustomSourceWhenRatesMatchFallback(t *testing.T) {
 }
 
 func TestDeleteModelPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
@@ -580,6 +595,7 @@ func TestDeleteModelPricing(t *testing.T) {
 }
 
 func TestLoadPricingMapTreatsBandOnlyFallbackMismatchAsFetched(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	fallback, ok := FallbackRateMap()["gpt-5.5"]
 	require.True(t, ok)

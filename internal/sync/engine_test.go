@@ -9113,9 +9113,9 @@ func writeAiderHistory(t *testing.T) string {
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, parser.AiderHistoryFileName())
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n" +
+		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n" +
+		"#### second prompt  \nanswer two\n" +
 		"# aider chat started at 2026-06-09 16:45:00\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	return path
@@ -9226,9 +9226,9 @@ func TestProcessFileAiderProviderSameMtimeContentChangeIgnoresSkipCache(t *testi
 
 	mtime := time.Unix(0, initial.mtime)
 	updated := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one changed\n" +
+		"#### first prompt  \nanswer one changed\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two changed\n"
+		"#### second prompt  \nanswer two changed\n"
 	require.NoError(t, os.WriteFile(path, []byte(updated), 0o644))
 	require.NoError(t, os.Chtimes(path, mtime, mtime))
 
@@ -12979,6 +12979,63 @@ func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
 			} else {
 				require.NotEmpty(t, batches)
 			}
+		})
+	}
+}
+
+func TestEngine_SyncPathsReasonixEventLog(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	root := t.TempDir()
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentReasonix: {root}},
+		Machine:   "local",
+	})
+	dir := filepath.Join(root, "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	checkpoint := filepath.Join(dir, "chat.jsonl")
+	events := filepath.Join(dir, "chat.events.jsonl")
+	require.NoError(t, os.WriteFile(checkpoint, []byte(`{"role":"user","content":"original"}`), 0o644))
+	engine.SyncPaths([]string{checkpoint})
+	for _, content := range []string{"first", "other"} {
+		log := `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"original"}]}
+{"schema_version":1,"type":"append","message_index":1,"messages":[{"role":"assistant","content":"` + content + `"}]}`
+		require.NoError(t, os.WriteFile(events, []byte(log), 0o644))
+		engine.SyncPaths([]string{events})
+		msgs, err := database.GetAllMessages(t.Context(), "reasonix:chat")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, content, msgs[1].Content)
+	}
+}
+
+func TestClaudeLocalCommandOutcome(t *testing.T) {
+	const stamp = "2024-01-01T00:00:00Z"
+	const exit = "<command-name>/exit</command-name><command-message>exit</command-message><command-args></command-args>"
+	for _, name := range []string{"exit", "append"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newEngineFixture(t)
+			t.Cleanup(fx.engine.Close)
+			b := testjsonl.NewSessionBuilder().AddClaudeUser(stamp, "Explain this").AddClaudeAssistant(stamp, "Done.")
+			path := filepath.Join(fx.claudeDir, "project", "commands.jsonl")
+			if name == "append" {
+				dbtest.WriteTestFile(t, path, []byte(b.String()))
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			b.AddClaudeUser(stamp, exit)
+			dbtest.WriteTestFile(t, path, []byte(b.String()))
+			if name == "append" {
+				require.NoError(t, fx.engine.SyncSingleSession("commands"))
+			} else {
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			s, err := fx.db.GetSessionFull(t.Context(), "commands")
+			require.NoError(t, err)
+			require.NotNil(t, s)
+			assert.Equal(t, "assistant", s.EndedWithRole)
+			assert.Equal(t, "completed", s.Outcome)
+			require.NotNil(t, s.HealthScore)
+			assert.Equal(t, 100, *s.HealthScore)
 		})
 	}
 }

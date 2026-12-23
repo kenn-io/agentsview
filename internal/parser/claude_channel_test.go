@@ -67,6 +67,7 @@ func TestClaudeChannelPreviewEnvelopes(t *testing.T) {
 }
 
 func TestClaudeChannelRewindKeepsRetryIdentity(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/channel_rewind.jsonl")
 	path := createTestFile(t, "rewind.jsonl", content)
 	results, err := parseClaudeSession(path, "project", "local")

@@ -18,6 +18,7 @@ import (
 // param per ID — so without the explode tag each ID after the first is
 // silently ignored on remote-daemon searches.
 func TestSearchContentExcludeSessionDropsEveryRepeatedID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, id := range []string{"live-a", "live-b", "history"} {
 		te.seedSession(t, id, "proj", 1)

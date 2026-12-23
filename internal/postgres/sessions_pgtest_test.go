@@ -699,3 +699,28 @@ func TestListSessionsModelFilterAndModels(t *testing.T) {
 	assert.Empty(t, list(db.SessionFilter{Model: "user-selected"}), "a user message's selected model is not use")
 	assert.Empty(t, list(db.SessionFilter{Model: "<synthetic>"}))
 }
+
+func TestListSessions_RecentMessageCursor(t *testing.T) {
+	t.Parallel()
+	url := testPGStoreURL(t)
+	ensureStoreSchema(t, url)
+	store, err := NewStore(t.Context(), url, testSchema, true)
+	require.NoError(t, err)
+	defer store.Close()
+	_, err = store.DB().ExecContext(t.Context(), `
+ INSERT INTO sessions (id,machine,project,agent,started_at,ended_at,message_count,user_message_count)
+ VALUES ('ongoing','m','p','claude','2026-01-01T11:00:00Z',NULL,1,1),
+ ('ended','m','p','claude','2026-01-01T11:00:00Z','2026-01-01T12:15:00Z',1,1);
+ INSERT INTO messages (session_id,ordinal,role,content,timestamp,content_length)
+ VALUES ('ongoing',0,'user','x','2026-01-01T12:30:00Z',1)`)
+	require.NoError(t, err)
+	f := db.SessionFilter{Limit: 1, Project: "p"}
+	for _, id := range []string{"ongoing", "ended"} {
+		page, err := store.ListSessions(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, page.Sessions, 1)
+		require.Equal(t, id, page.Sessions[0].ID)
+		f.Cursor = page.NextCursor
+	}
+	require.Empty(t, f.Cursor)
+}

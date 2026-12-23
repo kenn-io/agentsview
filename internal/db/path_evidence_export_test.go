@@ -9,6 +9,7 @@ import (
 )
 
 func TestUnverifiedPathRemoteRefreshKeepsPathHidden(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	ts := time.Now().UTC().Format(time.RFC3339)

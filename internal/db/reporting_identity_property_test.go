@@ -14,6 +14,7 @@ import (
 )
 
 func TestReportingProjectEvidenceRootConsensus(t *testing.T) {
+	t.Parallel()
 	hegel.Test(t, func(ht *hegel.T) {
 		repository := hegel.Draw(ht, hegel.SampledFrom([]export.ProjectIdentity{
 			{Key: "p1:local", Kind: export.ProjectKindMachineRoot, RepositoryKey: "repo1:local"},

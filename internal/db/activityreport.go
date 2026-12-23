@@ -47,9 +47,8 @@ func activityReportRangeBoundsUTC(q activity.Query) (string, string) {
 // automated sessions included must pass them through with the
 // corresponding exclusions disabled. Subagent and fork sessions are
 // always counted so the cost totals match GetDailyUsage, which never
-// filters by relationship_type. Fork sessions hold only their own
-// rewound-branch messages (the parsers partition entries across
-// branches), so counting them adds no duplicate activity; any usage
+// filters by relationship_type. Fork transcripts can include inherited
+// messages, which we exclude before counting or pairing. Shared usage
 // rows that do recur across sessions collapse in the aggregator's
 // dedup, the same guarantee GetDailyUsage relies on.
 func (db *DB) GetActivityReport(
@@ -732,7 +731,7 @@ func (db *DB) activityReportActivityFrom(
 			timestamp, model, source_type = 'usage_reply_boundary'
 		FROM messages
 		WHERE session_id IN ` + ph + `
-			AND timestamp IS NOT NULL
+			AND source_type != 'inherited' AND timestamp IS NOT NULL
 			AND timestamp != ''
 		ORDER BY session_id, ordinal`
 
@@ -804,7 +803,7 @@ var activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, mo
 	is_system = 0 AND ` + CountsAsPromptSQL("source_subtype") + `
 FROM messages INDEXED BY idx_messages_velocity
 WHERE session_id IN (SELECT value FROM json_each(?))
-	AND timestamp IS NOT NULL AND timestamp != ''
+	AND source_type != 'inherited' AND timestamp IS NOT NULL AND timestamp != ''
 ORDER BY session_id, ordinal`
 
 // activityCountedMessage is a user or assistant message that Activity message

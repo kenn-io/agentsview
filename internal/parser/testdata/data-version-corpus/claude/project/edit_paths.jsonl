@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-09-01T10:00:00Z","message":{"content":"Edit the notebook and script"}}
+{"type":"assistant","timestamp":"2026-09-01T10:00:01Z","message":{"content":[{"type":"tool_use","name":"NotebookEdit","id":"NotebookEdit","input":{"notebook_path":"a.ipynb"}},{"type":"tool_use","name":"MultiEdit","id":"MultiEdit","input":{"file_path":"a.py","edits":[]}}]}}

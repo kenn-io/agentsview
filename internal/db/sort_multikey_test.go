@@ -65,6 +65,7 @@ func TestParseSortSpec(t *testing.T) {
 }
 
 func TestFormatSortSpec(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	got := FormatSortSpec([]SortKey{
 		{Key: "recent"},
@@ -81,6 +82,7 @@ func TestFormatSortSpec(t *testing.T) {
 }
 
 func TestApplyFallbackDirection(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 
 	// nil fallback leaves terms untouched.
@@ -232,6 +234,7 @@ func TestListSessions_MultiKeySort(t *testing.T) {
 // paginating one row at a time through a mixed-direction multi-key sort with
 // ties must return the full ordered set exactly once.
 func TestListSessions_MultiKeyPaginationWalk(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	d := testDB(t)
 	// 12 sessions across 3 message buckets with repeated started timestamps so

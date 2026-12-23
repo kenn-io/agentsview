@@ -43,6 +43,7 @@ func TestSessionMessagesFlags_BeforeAfterRequireAround(t *testing.T) {
 // check on every plain `--around N` call. With only --around set, the
 // built filter must leave Direction empty and From nil.
 func TestSessionMessagesFlags_AroundOnlyOmitsDirectionAndFrom(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5"})
 	require.NoError(t, err)
 	require.NotNil(t, filter.Around)
@@ -61,6 +62,7 @@ func TestSessionMessagesFlags_AroundOnlyOmitsDirectionAndFrom(t *testing.T) {
 // service (whose mutual-exclusion error then surfaces), rather than
 // silently dropped.
 func TestSessionMessagesFlags_AroundWithExplicitFromForwardsIt(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5", "--from", "1"})
 	require.NoError(t, err)
 	require.NotNil(t, filter.From)
@@ -70,12 +72,14 @@ func TestSessionMessagesFlags_AroundWithExplicitFromForwardsIt(t *testing.T) {
 // TestSessionMessagesFlags_AroundWithExplicitDirectionForwardsIt mirrors
 // the From case for --direction.
 func TestSessionMessagesFlags_AroundWithExplicitDirectionForwardsIt(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5", "--direction", "desc"})
 	require.NoError(t, err)
 	assert.Equal(t, "desc", filter.Direction)
 }
 
 func TestSessionMessagesFlags_AroundWithBeforeAfter(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{
 		"--around", "5", "--before", "2", "--after", "3",
 	})
@@ -87,6 +91,7 @@ func TestSessionMessagesFlags_AroundWithBeforeAfter(t *testing.T) {
 }
 
 func TestSessionMessagesFlags_RoleSplitsOnComma(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--role", "user,assistant"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"user", "assistant"}, filter.Roles)
@@ -96,6 +101,7 @@ func TestSessionMessagesFlags_RoleSplitsOnComma(t *testing.T) {
 // comma or stray whitespace (e.g. "user, " or "user,") which must not
 // narrow the filter with a spurious "" role that matches nothing.
 func TestSessionMessagesFlags_RoleTrimsSpacesAndDropsEmpty(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--role", "user, assistant, "})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"user", "assistant"}, filter.Roles)

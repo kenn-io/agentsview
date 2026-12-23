@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-21T01:00:00Z","type":"session_meta","payload":{"id":"12345678-1234-4234-8234-123456789abd","cwd":"/workspace/app","originator":"user"}}
+{"timestamp":"2026-12-21T01:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Find documentation"}]}}
+{"timestamp":"2026-12-21T01:00:02Z","type":"response_item","payload":{"type":"web_search_call","id":"web","action":{"type":"search","queries":["sqlite docs","fts syntax"]}}}
+{"timestamp":"2026-12-21T01:00:03Z","type":"response_item","payload":{"type":"local_shell_call","call_id":"cmd","id":"legacy","status":"completed","action":{"type":"exec","command":["git","status"],"env":{"TOKEN":"private"}}}}
+{"timestamp":"2026-12-21T01:00:04Z","type":"response_item","payload":{"type":"tool_search_call","call_id":"tools","execution":"client","arguments":{"query":"lookup manual"}}}

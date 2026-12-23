@@ -12,6 +12,7 @@ import (
 )
 
 func TestCodexDialogueExcludesStructuredPayloads(t *testing.T) {
+	t.Parallel()
 	const transcript = `{"type":"session_meta","payload":{"id":"dialogue","cwd":"/tmp/sample"},"timestamp":"2026-10-01T10:00:00Z"}
 {"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"EXCLUDED instructions"}]},"timestamp":"2026-10-01T10:00:01Z"}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain literal [Tool: Read] and <thinking> markers"}]},"timestamp":"2026-10-01T10:00:02Z"}

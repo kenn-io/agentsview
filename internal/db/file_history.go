@@ -63,6 +63,15 @@ func ResolveRecordedPath(recorded, cwd string) string {
 	return path.Clean(recorded)
 }
 
+// Pairing can attach a rejection to either end of a multi-file patch.
+const fileHistoryQuery = `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(
+	(SELECT patch.observed_outcome FROM tool_calls patch
+	 WHERE tc.tool_name = 'apply_patch' AND tc.tool_use_id <> ''
+	   AND patch.message_id = tc.message_id AND patch.tool_use_id = tc.tool_use_id
+	   AND patch.tool_name = tc.tool_name
+	 ORDER BY patch.observed_outcome = 'errored' DESC, patch.call_index LIMIT 1),
+	tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+
 // FileHistory returns calls on one lexical path from a consistent archive snapshot.
 func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistoryResult, error) {
 	return db.fileHistory(ctx, p, 900)
@@ -83,7 +92,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+	query := fileHistoryQuery
 	query += filePathSearchClause(name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
