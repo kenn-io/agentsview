@@ -271,6 +271,30 @@ describe("UsageSummaryCards", () => {
     },
   );
 
+  it.each([
+    { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
+    { case: "the selection has no priced model", credits: 0, models: ["demo-preview"] },
+    { case: "every model is priced", credits: 7, models: undefined },
+  ])("notes partial Copilot credits when $case", async ({ credits, models }) => {
+    const data = summary();
+    data.totals.copilotAICredits = credits;
+    data.totals.copilotUnpricedModels = models;
+    usage.summary = data;
+    if (credits === 0) {
+      const range = summary();
+      range.totals.copilotAICredits = 7;
+      usage.selectedProjectKey = "pl1:sha256:selected";
+      usage.referenceSummary = range;
+    }
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    expect(cardValue("Copilot AI Credits")).toBe(String(credits));
+    expect(cardSub("Copilot AI Credits")).toBe(
+      models ? `Partial: no rate for ${models.join(", ")}` : undefined,
+    );
+  });
+
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();
 

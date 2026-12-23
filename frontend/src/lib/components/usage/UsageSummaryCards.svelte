@@ -160,6 +160,14 @@
     return String(v.toFixed(0));
   }
 
+  // Names the models whose requests the credit total leaves out.
+  function partialCreditsNote(): string {
+    const models = usage.summary?.totals.copilotUnpricedModels;
+    return models?.length
+      ? m.usage_summary_copilot_ai_credits_partial({ models: models.join(", ") })
+      : "";
+  }
+
   function hiddenNote() {
     const cost = usage.hiddenCost;
     if (!cost) return undefined;
@@ -193,6 +201,7 @@
     label: () => string;
     value: () => string;
     sub?: () => string;
+    subLines?: () => 1 | 2;
     featured?: boolean;
     note?: () => { prefix?: string; action: string; title: string; onAction: () => void } | undefined;
     /** Context counts (projects, models, days) read one step quieter. */
@@ -271,6 +280,8 @@
             {
               label: () => m.usage_summary_copilot_ai_credits(),
               value: () => fmtCredits(usage.summary?.totals.copilotAICredits ?? 0),
+              sub: partialCreditsNote,
+              subLines: () => (partialCreditsNote() ? 2 : 1) as 1 | 2,
             },
           ]
         : []),
@@ -335,6 +346,7 @@
       value={card.value()}
       label={card.label()}
       sub={card.sub?.() ?? ""}
+      subLines={card.subLines?.() ?? 1}
       tier={card.featured ? "lead" : card.context ? "context" : "standard"}
       featured={card.featured}
       note={card.note?.()}
