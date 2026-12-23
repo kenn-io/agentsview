@@ -173,6 +173,10 @@ func daemonRejectsPushFields(status int, body []byte, fields ...string) bool {
 // --full request, unless the daemon reported that its sync rebuilt the
 // archive: every replica pushes in full after that.
 func consumeDaemonPushEvents[T, P any](stream *runtime.Stream[[]byte], onProgress func(P)) (T, error) {
+	return consumeDaemonEvents[T](stream, onProgress, nil)
+}
+
+func consumeDaemonEvents[T, P any](stream *runtime.Stream[[]byte], onProgress func(P), onIndexing func()) (T, error) {
 	var result, zero T
 	var done, rebuilt bool
 	var pushErr error
@@ -180,6 +184,10 @@ func consumeDaemonPushEvents[T, P any](stream *runtime.Stream[[]byte], onProgres
 	for stream.Next() {
 		frame := stream.Event()
 		if len(frame.Data) == 0 {
+			continue
+		}
+		if frame.Type == "indexing" && onIndexing != nil {
+			onIndexing()
 			continue
 		}
 		switch frame.Type {

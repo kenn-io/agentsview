@@ -36,7 +36,7 @@ func (s *Server) registerImportRoutes() {
 	var results sync.Map
 	localChrome := func(ctx huma.Context, next func(huma.Context)) {
 		r, _ := humago.Unwrap(ctx)
-		if !isLocalhostRequest(r) {
+		if !isLocalConnection(r, r.URL.Path == "/api/v1/import/path") {
 			message := "Chrome Sync requires a local connection"
 			if r.URL.Path == "/api/v1/import/path" {
 				message = "Importing by path only works from the computer running AgentsView"
@@ -560,10 +560,11 @@ func jsonStreamResponse(value any) *huma.StreamResponse {
 }
 
 func (s *Server) notifyImport(stats importer.ImportStats) {
+	// Title-only updates count as skipped.
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 	if stats.Imported+stats.Updated > 0 {
-		if s.broadcaster != nil {
-			s.broadcaster.Emit("sessions")
-		}
 		s.notifySessionMutation()
 		s.notifyRecallCorpusMutation()
 	}
@@ -602,6 +603,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 			var err error
 			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, &importer.ImportCallbacks{
 				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
+				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
 			}, in.Body.Replace...)
 			return err
 		})

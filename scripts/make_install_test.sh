@@ -113,3 +113,17 @@ status=$?
 set -e
 [ "$status" -ne 0 ] || fail "CJK install ignored a failed copy"
 [[ "$output" != *"Installed CJK"* ]] || fail "CJK install reported success"
+
+mkdir -p "$home/.local/lib/agentsview/simple/libsimple.so" "$work/dist/agentsview-simple"
+touch "$work/dist/agentsview-simple/libsimple.so"
+mkdir -p "$work/dist/agentsview-simple/"{dict,licenses}
+touch "$work/dist/agentsview-simple/VERSIONS" "$work/dist/agentsview-simple/dict/"{hmm_model,idf,jieba.dict,stop_words,user.dict}.utf8 "$work/dist/agentsview-simple/licenses/"{simple,cppjieba}-LICENSE
+set +e
+output=$(
+    cd "$work" || exit 1
+    eval "$cjk_recipe"
+)
+status=$?
+set -e
+[ "$status" -ne 0 ] || fail "CJK install succeeded over a directory"
+[[ "$output" != *"Installed CJK"* ]] || fail "CJK install reported success over a directory"

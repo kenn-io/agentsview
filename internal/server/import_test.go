@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -942,4 +943,34 @@ func TestImportPathRequiresLocalConnection(t *testing.T) {
 	srv.mux.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), "computer running AgentsView")
+}
+
+func TestImportPathSameAddress(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8080})
+	for _, forwarded := range []bool{false, true} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/import/path", strings.NewReader(`{"type":"claude-ai","path":"/missing"}`))
+		req.RemoteAddr = "192.0.2.10:1234"
+		req.Header.Set("Content-Type", "application/json")
+		if forwarded {
+			req.Header.Set("X-Forwarded-For", "192.0.2.11")
+		}
+		rec := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rec, req)
+		if forwarded {
+			require.Equal(t, http.StatusForbidden, rec.Code)
+		} else {
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestImportBroadcastsSkippedSessions(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	srv.broadcaster = NewBroadcaster(0)
+	events, unsubscribe := srv.broadcaster.Subscribe()
+	defer unsubscribe()
+	srv.notifyImport(importer.ImportStats{Skipped: 1})
+	require.NotEmpty(t, events)
+	assert.Equal(t, "sessions", (<-events).Scope)
 }

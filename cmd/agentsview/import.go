@@ -24,8 +24,8 @@ type ImportConfig struct {
 }
 
 func importSessions(ctx context.Context, cfg ImportConfig) error {
-	if cfg.Type == "gemini-apps" && len(cfg.Replace) > 0 {
-		return errors.New("--replace is not supported for gemini-apps imports")
+	if err := importer.ValidateImportType(cfg.Type, cfg.Replace); err != nil {
+		return err
 	}
 	expandedPath, err := pathutil.ExpandHome(cfg.Path)
 	if err != nil {
@@ -65,11 +65,8 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 
 		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, &importer.ImportCallbacks{
 			OnProgress: progress,
-			OnIndexing: func() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") },
+			OnIndexing: reportImportIndexing,
 		}, cfg.Replace...)
-	}
-	if errors.Is(err, importer.ErrUnknownImportType) {
-		return err
 	}
 
 	if err != nil {
@@ -88,6 +85,8 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	}
 	return nil
 }
+
+func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") }
 
 func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, progress func(importer.ImportStats)) (importer.ImportStats, error) {
 	var stats importer.ImportStats
@@ -109,7 +108,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if response.StatusCode != http.StatusOK {
 		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
 	}
-	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
+	result, err := consumeDaemonEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) }, reportImportIndexing)
 	if err != nil {
 		return stats, err
 	}

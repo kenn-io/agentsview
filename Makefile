@@ -188,14 +188,18 @@ install-cjk-fts: install simple-fts
 	for name in libsimple.so libsimple.dylib simple.dll; do \
 		if [ -f "dist/agentsview-simple/$$name" ]; then \
 			install -m 0755 "dist/agentsview-simple/$$name" "$$SIMPLE_DIR/$$name"; \
+			[ -f "$$SIMPLE_DIR/$$name" ]; \
 		fi; \
 	done; \
 	install -m 0644 dist/agentsview-simple/VERSIONS "$$SIMPLE_DIR/VERSIONS"; \
+	[ -f "$$SIMPLE_DIR/VERSIONS" ]; \
 	for name in hmm_model.utf8 idf.utf8 jieba.dict.utf8 stop_words.utf8 user.dict.utf8; do \
 		install -m 0644 "dist/agentsview-simple/dict/$$name" "$$SIMPLE_DIR/dict/$$name"; \
+		[ -f "$$SIMPLE_DIR/dict/$$name" ]; \
 	done; \
 	for name in simple-LICENSE cppjieba-LICENSE; do \
 		install -m 0644 "dist/agentsview-simple/licenses/$$name" "$$SIMPLE_DIR/licenses/$$name"; \
+		[ -f "$$SIMPLE_DIR/licenses/$$name" ]; \
 	done; \
 	echo "Installed CJK FTS sidecar to $$SIMPLE_DIR"
 

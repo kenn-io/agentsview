@@ -51,6 +51,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	ts.Start()
 	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())
+	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
 	f, err := os.Create("chat.zip")
 	require.NoError(t, err)
 	z := zip.NewWriter(f)
@@ -74,6 +75,9 @@ func TestImportViaRunningDaemon(t *testing.T) {
 			require.ErrorContains(t, err, "no admissible Prompted records")
 		} else {
 			require.NoError(t, err)
+		}
+		if tc.kind == "chatgpt" {
+			assert.Contains(t, output, "Rebuilding search index")
 		}
 		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
 	}

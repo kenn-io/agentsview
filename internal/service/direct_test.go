@@ -1925,4 +1925,7 @@ func TestDirectBackendSyncPathFailures(t *testing.T) {
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.ErrorContains(t, err, "from Trash, then sync again")
+	_, err = svc.Sync(t.Context(), service.SyncInput{ID: "trashed"})
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.ErrorContains(t, err, "from Trash, then sync again")
 }

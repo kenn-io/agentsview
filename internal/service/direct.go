@@ -685,6 +685,9 @@ func (b *directBackend) Sync(
 	if err := ValidateUsageRefresh(in); err != nil {
 		return nil, err
 	}
+	if in.ID != "" && b.local.IsSessionTrashed(ctx, in.ID) {
+		return nil, syncTrashedError(in.ID)
+	}
 	if in.UsageRefresh {
 		if err := b.engine.TrySyncSessionWithSubagentsContext(ctx, in.ID); err != nil {
 			return nil, err
@@ -759,7 +762,7 @@ func (b *directBackend) Sync(
 		}
 		detail, err := b.Get(ctx, resolved)
 		if err == nil && detail == nil {
-			return nil, fmt.Errorf("sync: %w: restore %q from Trash, then sync again", db.ErrSessionTrashed, resolved)
+			return nil, syncTrashedError(resolved)
 		}
 		return detail, err
 	}
@@ -830,6 +833,10 @@ func (b *directBackend) syncUnindexed(
 
 func noFilePathError(id string) error {
 	return fmt.Errorf("sync: no file_path recorded for session %q: %w", id, ErrSessionNotFound)
+}
+
+func syncTrashedError(id string) error {
+	return fmt.Errorf("sync: %w: restore %q from Trash, then sync again", db.ErrSessionTrashed, id)
 }
 
 func syncSessionNotFoundError(id string) error {
