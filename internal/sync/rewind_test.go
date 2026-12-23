@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncRewind(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		agent            parser.AgentType
 		path, id, marker string

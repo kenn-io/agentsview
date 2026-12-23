@@ -106,7 +106,7 @@ func parseQwenSession(
 			if root.Get("subtype").Str == "rewind" {
 				parent := root.Get("parentUuid")
 				start, known := after[parent.Str]
-				if !known && !(parent.Exists() && parent.Type == gjson.Null) {
+				if !known && (!parent.Exists() || parent.Type != gjson.Null) {
 					continue
 				}
 				flushPending()
