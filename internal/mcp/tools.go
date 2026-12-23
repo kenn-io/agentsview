@@ -1240,10 +1240,11 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal  int    `json:"ordinal"`
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	Truncated bool   `json:"truncated,omitzero" jsonschema:"True when content was shortened to 500 characters."`
+	Ordinal   int    `json:"ordinal"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	IsSystem  bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
@@ -1255,9 +1256,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
 			continue
 		}
-		content, _ := truncate(m.Content, contextMessageMaxChars)
+		content, truncated := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem, Truncated: truncated,
 		})
 	}
 	if len(out) == 0 {
