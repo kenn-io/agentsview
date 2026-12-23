@@ -129,6 +129,7 @@ func (p *gptmeProvider) parseSession(
 				Ordinal:       ordinal,
 				Role:          RoleAssistant,
 				SourceSubtype: SourceSubtypeToolResult,
+				Model:         currentModel,
 				Content:       content,
 				Timestamp:     ts,
 				ContentLength: len(content),
