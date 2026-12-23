@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -109,7 +110,7 @@ func loadKiroMetaStrict(jsonlPath string) (*kiroMeta, error) {
 		return nil, fmt.Errorf("read Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	var m kiroMeta
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal(data, &m, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("decode Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	return &m, nil
