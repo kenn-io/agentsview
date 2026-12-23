@@ -184,9 +184,11 @@ The daily runner adapts jilog `9e8e094`
   its own sync lock, and PostgreSQL defaults to UTC.
 - Subjects use their last activity date. Rebuilds retain prior membership, and
   a pattern's session count includes each session once, even when a rebuild is
-  the first to find the pattern in it. On days built before the upgrade, an
-  error that had disappeared by the last pre-upgrade build can be counted
-  again if it returns. Dry runs write nothing.
+  the first to find the pattern in it. Dry runs write nothing.
+- Days built before the upgrade have two limits, because their snapshots don't
+  record which sessions were counted. If a pattern already exists, sessions it
+  missed stay uncounted. An error that had disappeared by the last pre-upgrade
+  build can be counted again if it returns.
 - Frozen snapshots retain findings, usage totals, and the preceding week's
   native archive spend. Costs use archive microdollars; sub-agent spend uses
   the `subagent` role. The merged Markdown and schema 1 JSON renderers remain

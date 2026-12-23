@@ -388,8 +388,7 @@ func (s *Store) SaveFrictionDigest(
 			INSERT INTO friction_patterns (fingerprint, kind, title,
 				first_seen_date, last_seen_date, occurrence_count, session_count,
 				last_subject_id, last_ordinal)
-			SELECT $1, $2, $3, $4, $4, $5, 1, $6, $7
-			WHERE $5 > 0 OR EXISTS (SELECT 1 FROM friction_patterns WHERE fingerprint = $1)
+			VALUES ($1, $2, $3, $4, $4, $5, 1, $6, $7)
 			ON CONFLICT (fingerprint) DO UPDATE SET
 				kind = EXCLUDED.kind,
 				title = EXCLUDED.title,

@@ -182,9 +182,8 @@ func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[pattern
 	for i, pair := range pairs {
 		fingerprints[i] = pair.Fingerprint
 	}
-	slices.Sort(fingerprints)
 	recorded := map[string]bool{}
-	for chunk := range slices.Chunk(slices.Compact(fingerprints), db.MaxFrictionFingerprints) {
+	for chunk := range slices.Chunk(fingerprints, db.MaxFrictionFingerprints) {
 		rows, _, err := r.Store.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: chunk, Limit: len(chunk)})
 		if err != nil {
 			return nil, err
