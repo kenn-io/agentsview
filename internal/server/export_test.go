@@ -1978,8 +1978,10 @@ func TestExportResultEvents(t *testing.T) {
 
 func TestExportMovedFile(t *testing.T) {
 	t.Parallel()
-	tc := db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: "move", FilePath: "a",
-		InputJSON: "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n+renamed-line\n*** Update File: c\n@@\n+other-line\n*** End Patch"}
+	tc := db.ToolCall{
+		ToolName: "apply_patch", Category: "Edit", ToolUseID: "move", FilePath: "a",
+		InputJSON: "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n+renamed-line\n*** Update File: c\n@@\n+other-line\n*** End Patch",
+	}
 	dest, other := tc, tc
 	dest.FilePath, dest.ResultContent = "b", "moved"
 	other.FilePath = "c"
