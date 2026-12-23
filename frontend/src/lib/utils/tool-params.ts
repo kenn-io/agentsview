@@ -107,7 +107,7 @@ export function extractToolParamMeta(
   const cat = category || toolName;
   const meta: MetaTag[] = [];
   if (cat === "Read") {
-    const filePath = params.file_path ?? params.path;
+    const filePath = filePathParam(params);
     if (filePath)
       meta.push({
         label: "file",
@@ -337,8 +337,20 @@ function nonEmptyText(value: unknown): string | null {
   return value == null || value === "" ? null : paramText(value);
 }
 
+const pathKeys = [
+  "file_path",
+  "path",
+  "filePath",
+  "file",
+  "notebook_path",
+  "absolute_path",
+  "AbsolutePath",
+  "Path",
+  "dir_path",
+];
+
 function filePathParam(params: Params): string | null {
-  return nonEmptyText(params.file_path ?? params.path ?? params.filePath ?? params.file);
+  return nonEmptyText(pathKeys.map((k) => params[k]).find((v) => typeof v === "string" && v));
 }
 
 function visibleEntries(params: Params): Array<[string, unknown]> {

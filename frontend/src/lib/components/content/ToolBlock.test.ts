@@ -306,6 +306,19 @@ describe("ToolBlock output and controls", () => {
     base.remove();
   });
 
+  it.each([
+    { absolute_path: "/w/a.go", offset: 1 },
+    { Path: '"/w/a.go"', offset: 1 },
+    { AbsolutePathURI: "file:///w/a.go", offset: 1 },
+  ])("shows and copies the archived read path for %o", async (params) => {
+    const path = "/w/a.go";
+    await render({ toolCall: call("read_file", params, { category: "Read", file_path: path }) });
+    await click(".tool-header");
+    expect(text(".tool-meta")).toContain(path);
+    await click('button[aria-label="Copy input"]');
+    expect(copyToClipboardMock).toHaveBeenCalledExactlyOnceWith(path);
+  });
+
   it("preserves long path metadata in the accessible text and title", async () => {
     const path = "/home/person/project/" + "very-long-directory/".repeat(6) + "src/example.ts";
     await render({ toolCall: call("Read", { file_path: path }) });
