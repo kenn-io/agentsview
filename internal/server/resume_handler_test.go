@@ -2239,7 +2239,7 @@ func TestResumeClaudeSubagent(t *testing.T) {
 		id, parent, parserParent string
 	}{
 		{"agent-first", "root", ""},
-		{"agent-nested", "agent-first", "root"},
+		{"agent-nested", "agent-orphan", "root"},
 		{"agent-chain", "agent-first", ""},
 		{"agent-orphan", "", ""},
 		{"agent-other", "codex:other", ""},
