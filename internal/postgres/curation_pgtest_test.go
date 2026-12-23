@@ -1599,6 +1599,11 @@ func TestPushLocalStarsAndPins(t *testing.T) {
 	pin("local", "root cause")
 	assert.Zero(t, push(false).SessionsPushed)
 	stars("local")
+	times, err := local.StarTimesForScope(ctx, nil, nil)
+	require.NoError(t, err)
+	var preserved bool
+	require.NoError(t, ps.pg.QueryRowContext(ctx, `SELECT created_at = $1 FROM starred_sessions WHERE session_id = 'local'`, times["local"]).Scan(&preserved))
+	assert.True(t, preserved, "push must preserve the local star time")
 	checkPin("local", "root cause")
 
 	require.NoError(t, store.UnstarSession(ctx, "local"))

@@ -88,7 +88,7 @@ func (s *Sync) pushCuration(ctx context.Context, marker string, legacy []string)
 		UPDATE sessions SET offered_curation = array_append(offered_curation, $2)
 		WHERE id = $1 RETURNING id
 		)
-		INSERT INTO starred_sessions(session_id) SELECT id FROM offered ON CONFLICT DO NOTHING`, d.id, star)
+		INSERT INTO starred_sessions(session_id, created_at) SELECT id, $3 FROM offered ON CONFLICT DO NOTHING`, d.id, star, stars[d.id])
 			if err != nil {
 				return err
 			}
