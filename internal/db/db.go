@@ -7,12 +7,14 @@ import (
 	"database/sql/driver"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -3880,32 +3882,24 @@ func applyColumnMigrations(
 	exec func(string, ...any) (sql.Result, error),
 	progress OpenProgressFunc,
 ) error {
+	columns := make(map[string][]string)
 	for _, m := range migrations {
-		var tableCount int
-		err := queryRow(
-			`SELECT count(*) FROM sqlite_master
-			 WHERE type = 'table' AND name = ?`, m.table,
-		).Scan(&tableCount)
-		if err != nil {
-			return fmt.Errorf("checking table %s: %w", m.table, err)
+		names, checked := columns[m.table]
+		if !checked {
+			var encoded []byte
+			err := queryRow(`SELECT json_group_array(c.name)
+				FROM sqlite_master AS t CROSS JOIN pragma_table_info(t.name) AS c
+				WHERE t.type = 'table' AND t.name = ?`, m.table,
+			).Scan(&encoded)
+			if err != nil {
+				return fmt.Errorf("checking table %s: %w", m.table, err)
+			}
+			if err := json.Unmarshal(encoded, &names); err != nil {
+				return fmt.Errorf("reading columns of %s: %w", m.table, err)
+			}
+			columns[m.table] = names
 		}
-		if tableCount == 0 {
-			continue
-		}
-
-		var count int
-		err = queryRow(fmt.Sprintf(
-			"SELECT count(*) FROM pragma_table_info('%s')"+
-				" WHERE name = '%s'",
-			m.table, m.column,
-		)).Scan(&count)
-		if err != nil {
-			return fmt.Errorf(
-				"probing %s.%s: %w",
-				m.table, m.column, err,
-			)
-		}
-		if count == 0 {
+		if len(names) > 0 && !slices.Contains(names, m.column) {
 			progress.report(fmt.Sprintf("Adding column %s.%s", m.table, m.column))
 			if _, err := exec(m.ddl); err != nil {
 				return fmt.Errorf(
@@ -3913,6 +3907,7 @@ func applyColumnMigrations(
 					m.table, m.column, err,
 				)
 			}
+			columns[m.table] = append(names, m.column)
 			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
 				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
 					return err
@@ -4866,8 +4861,12 @@ func execSchemaScriptLocked(ctx context.Context, w *writerHandle) error {
 			return fmt.Errorf("removing legacy image text schema: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
-		return err
+	// The driver copies the remaining SQL after each statement. Split only
+	// at explicit boundaries so semicolons inside triggers stay intact.
+	for batch := range strings.SplitSeq(schemaSQL, "\n-- schema batch\n") {
+		if _, err := tx.ExecContext(ctx, batch); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing schema script: %w", err)

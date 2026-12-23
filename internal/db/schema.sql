@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     sync_marker TEXT
 );
 
+-- schema batch
+
 -- First accepted push snapshots remain reserved even after permanent deletion.
 -- No session foreign key: receipts also copy before sessions during a rebuild.
 CREATE TABLE IF NOT EXISTS session_push_receipts (
@@ -248,6 +250,8 @@ INSERT OR IGNORE INTO stats (key, value) VALUES ('message_count', 0);
 CREATE TRIGGER IF NOT EXISTS sessions_insert_stats AFTER INSERT ON sessions BEGIN
     UPDATE stats SET value = value + 1 WHERE key = 'session_count';
 END;
+
+-- schema batch
 
 CREATE TRIGGER IF NOT EXISTS sessions_delete_stats AFTER DELETE ON sessions BEGIN
     UPDATE stats SET value = value - 1 WHERE key = 'session_count';
@@ -385,6 +389,8 @@ CREATE TABLE IF NOT EXISTS cursor_usage_events (
     dedup_key TEXT NOT NULL DEFAULT ''
 );
 
+-- schema batch
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cursor_usage_events_dedup
     ON cursor_usage_events(dedup_key)
     WHERE dedup_key != '';
@@ -517,6 +523,8 @@ CREATE INDEX IF NOT EXISTS idx_insights_lookup
 CREATE INDEX IF NOT EXISTS idx_insights_created
     ON insights(created_at DESC);
 
+-- schema batch
+
 -- Recall entries: reviewed, reusable facts learned from prior sessions.
 -- These are not raw transcript chunks: each row is an accepted recall entry with
 -- provenance back to the session archive.
@@ -634,6 +642,9 @@ BEGIN
     SELECT OLD.id, revision FROM recall_corpus_state WHERE singleton = 1
     ON CONFLICT(entry_id) DO UPDATE SET revision = excluded.revision;
 END;
+
+
+-- schema batch
 
 DROP TRIGGER IF EXISTS trg_recall_query_entry_insert;
 DROP TRIGGER IF EXISTS trg_recall_query_entry_update;
@@ -754,6 +765,8 @@ CREATE TABLE IF NOT EXISTS recall_query_exposures (
 CREATE INDEX IF NOT EXISTS idx_recall_query_exposures_entry
     ON recall_query_exposures(entry_id);
 
+-- schema batch
+
 -- One extraction generation per distillation configuration: the fingerprint
 -- digests everything that changes output (model, segmenter identity, prompt
 -- digests, request shape). At most one generation is active at a time;
@@ -871,6 +884,9 @@ CREATE TABLE IF NOT EXISTS excluded_sessions (
     file_path  TEXT,
     include_codex_pages INTEGER NOT NULL DEFAULT 0
 );
+
+-- schema batch
+
 -- Local Codex diagnostics can arrive before their rollout. They survive
 -- transcript replacement and source log retention, but not permanent deletion.
 CREATE TABLE IF NOT EXISTS codex_retry_events (
@@ -1011,6 +1027,8 @@ CREATE TABLE IF NOT EXISTS archive_metadata (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- schema batch
+
 CREATE TABLE IF NOT EXISTS project_identity_observations (
     session_id         TEXT NOT NULL DEFAULT '',
     source_archive_id   TEXT NOT NULL DEFAULT '',
@@ -1133,6 +1151,8 @@ DROP TRIGGER IF EXISTS trg_session_project_identity_snapshots_revision_insert;
 DROP TRIGGER IF EXISTS trg_session_project_identity_snapshots_revision_update;
 DROP TRIGGER IF EXISTS trg_session_project_identity_snapshots_revision_delete;
 
+-- schema batch
+
 CREATE TRIGGER IF NOT EXISTS trg_project_identity_observations_revision_insert
 AFTER INSERT ON project_identity_observations BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
@@ -1223,6 +1243,8 @@ AFTER UPDATE ON session_project_identity_snapshots BEGIN
     ) ON CONFLICT(session_id, project) DO UPDATE SET
         revision = excluded.revision, deleted = 0;
 END;
+
+-- schema batch
 
 CREATE TRIGGER IF NOT EXISTS trg_session_project_identity_snapshots_revision_delete
 AFTER DELETE ON session_project_identity_snapshots BEGIN
@@ -1334,6 +1356,8 @@ CREATE INDEX IF NOT EXISTS idx_worktree_project_mapping_changes_revision
 DROP TRIGGER IF EXISTS trg_worktree_project_mappings_revision_insert;
 DROP TRIGGER IF EXISTS trg_worktree_project_mappings_revision_update;
 DROP TRIGGER IF EXISTS trg_worktree_project_mappings_revision_delete;
+
+-- schema batch
 
 CREATE TRIGGER IF NOT EXISTS trg_worktree_project_mappings_revision_insert
 AFTER INSERT ON worktree_project_mappings
@@ -1457,6 +1481,8 @@ CREATE TABLE IF NOT EXISTS pricing_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- schema batch
 
 -- Git aggregation TTL cache: memoizes `git log --numstat` and
 -- `gh pr list` results per (repo, author, window) tuple so
@@ -1600,6 +1626,8 @@ CREATE TABLE IF NOT EXISTS friction_filing_state (
     updated_at      TEXT NOT NULL
 );
 
+-- schema batch
+
 -- Durable normalized-artifact import claims. Artifact kinds evolve
 -- independently, so each claim retains a separate version gate.
 CREATE TABLE IF NOT EXISTS artifact_import_queue (
@@ -1740,6 +1768,8 @@ CREATE TABLE IF NOT EXISTS parser_checkpoints (
     updated_at         TEXT NOT NULL
 );
 
+-- schema batch
+
 -- Lazy-loaded checkpoint payload: the provider cursor and the resumable
 -- hash state. Kept out of parser_checkpoints so the stat-only freshness
 -- gate reads the small metadata row without touching the blobs.
@@ -1849,6 +1879,9 @@ CREATE TABLE IF NOT EXISTS archive_attachments (
     target TEXT NOT NULL DEFAULT '', pending_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(repository_id,snapshot_id)
 );
+
+-- schema batch
+
 CREATE TABLE IF NOT EXISTS archive_source_bindings (
     archive_id TEXT NOT NULL, device_id TEXT NOT NULL, root_id TEXT NOT NULL,
     source_key TEXT NOT NULL, manifest_id TEXT NOT NULL,
