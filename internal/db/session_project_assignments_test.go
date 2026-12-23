@@ -425,7 +425,7 @@ func TestRebuildSubagentProjects(t *testing.T) {
 	require.NoError(t, err)
 	result, err = d.ApplyWorktreeProjectMappings(ctx, defaultMachine)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, result.MatchedSessions)
+	assert.Equal(t, 2, result.MatchedSessions)
 }
 
 func TestResetSubagentAutomaticProjects(t *testing.T) {

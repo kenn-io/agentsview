@@ -48,8 +48,13 @@ func capturePreflight(ctx context.Context, path, device string) (CapturePrefligh
 		var count int64
 		err := conn.QueryRowContext(ctx, query).Scan(&count)
 		// Captures read the source archive without running migrations.
-		if key == "manual_projects" && err != nil && strings.Contains(err.Error(), "no such column: inherited") {
-			err = conn.QueryRowContext(ctx, "SELECT count(*) FROM session_project_assignments").Scan(&count)
+		if key == "manual_projects" && err != nil {
+			var legacy bool
+			const schema = `SELECT max(name = 'inherited' COLLATE NOCASE) = 0
+				FROM pragma_table_info('session_project_assignments')`
+			if conn.QueryRowContext(ctx, schema).Scan(&legacy) == nil && legacy {
+				err = conn.QueryRowContext(ctx, "SELECT count(*) FROM session_project_assignments").Scan(&count)
+			}
 		}
 		if err != nil {
 			result.Counts[key] = nil
