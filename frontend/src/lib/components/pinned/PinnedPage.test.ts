@@ -248,6 +248,36 @@ it("shows an expanded prompt pin as typed, with Formatted on request", async () 
   });
 });
 
+it("offers the switch on a short prompt pin and keeps its markers in the preview", async () => {
+  const content = "[tool_use: example]";
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      content,
+      role: "user",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(content);
+    document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+    await tick();
+    expect(document.querySelector(".prompt-mode")).not.toBeNull();
+    expect(document.querySelector(".pin-prompt-text")?.textContent).toBe(content);
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});
+
 it("renders an expanded skill pin as Markdown with no switch", async () => {
   const content = `[Skill: review]\n# Steps\n\n${"x".repeat(300)}\n[/Skill]`;
   await withExpandedPin(content, () => {

@@ -124,12 +124,16 @@
     }
   }
 
-  function previewContent(content: string | null | undefined, isUser: boolean): string {
+  function previewContent(content: string | null | undefined, isUser: boolean, typed: boolean): string {
     if (!content) return "";
-    // Strip thinking tags and tool use markers for preview
-    const cleaned = (isUser ? previewMessage(content).text : content)
-      .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
-      .replace(/\[tool_use:.*?\]/g, "")
+    let cleaned = isUser ? previewMessage(content).text : content;
+    // Thinking tags and tool use markers someone typed are their own words.
+    if (!typed) {
+      cleaned = cleaned
+        .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
+        .replace(/\[tool_use:.*?\]/g, "");
+    }
+    cleaned = cleaned
       .replace(/^\s*\n/, "")
       .trimEnd();
     return truncate(cleaned, 300);
@@ -174,9 +178,11 @@
         {@const info = getSessionInfo(pin)}
         {@const isExpanded = expanded.has(pin.id)}
         {@const isUser = pin.role === "user"}
-        {@const preview = previewContent(pin.content, isUser)}
+        {@const typed = !!pin.content && isTypedPin(pin)}
+        {@const preview = previewContent(pin.content, isUser, typed)}
         {@const hasImages = isUser && splitUserImageLines(pin.content ?? "").groups.length > 0}
-        {@const hasMore = hasImages || (pin.content?.length ?? 0) > 300}
+        <!-- A typed prompt always expands, since the switch is in the expanded view. -->
+        {@const hasMore = typed || hasImages || (pin.content?.length ?? 0) > 300}
         <div class="pin-card" class:expanded={isExpanded}>
           {#if pinError && failedPinId === pin.id}<p role="alert">{pinError}</p>{/if}
           <div class="pin-card-header">
@@ -198,13 +204,12 @@
             <div class="pin-content-preview">{m.pinned_unresolved()}</div>
           {/if}
           {#if preview || hasImages}
-            {@const typed = isExpanded && !!pin.content && isTypedPin(pin)}
             <div class="pin-content-wrap">
-              {#if typed}
+              {#if isExpanded && typed}
                 <PromptModeControl value={formatted.has(pin.id) ? "formatted" : "raw"}
                   onchange={(next) => setFormatted(pin.id, next === "formatted")} />
               {/if}
-              {#if typed && !formatted.has(pin.id)}
+              {#if isExpanded && typed && !formatted.has(pin.id)}
                 <!-- The blank line after leading pictures is the archive's, not the person's. -->
                 {@const prompt = splitUserImageLines(pin.content ?? "")}
                 <div class="pin-content-full" {@attach overlayScrollbars({ axis: "y" })}>

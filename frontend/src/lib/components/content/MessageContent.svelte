@@ -309,6 +309,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <SkillBlock content={attachedSkill.content} name={attachedSkill.label} />
       </div>
     {/if}
+    <!-- Raw keeps leading pictures where they were attached; Formatted shows them after the text. -->
+    {#if showText && rawPrompt}<PromptImages groups={promptImages} />{/if}
     {#each segments as segment, segmentIndex}
       {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool" || segment.type === "xml-fold"
         || segment.type === "images" ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
@@ -393,7 +395,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {/if}
     {/each}
-    {#if showText}<PromptImages groups={promptImages} />{/if}
+    {#if showText && !rawPrompt}<PromptImages groups={promptImages} />{/if}
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
     {#if blockVisible("tool")}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}

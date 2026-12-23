@@ -707,6 +707,18 @@ describe("MessageContent typed prompts", () => {
     expect(shown()).toBe("```\nls\n");
   });
 
+  it("keeps pictures before and after the text in the order attached", async () => {
+    const first = "data:image/gif;base64,R0lGODlh";
+    const second = "data:image/png;base64,iVBORw0KGgo=";
+    const content = `![image](${first})\n\nwhich is newer?\n![image](${second})`;
+    await render(message({ role: "user", content }));
+    const images = [...document.querySelectorAll(".message-body img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([first, second]);
+    expect(images[0]!.compareDocumentPosition(document.querySelector(".text-content")!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("searches exactly the typed text around pictures", async () => {
     vi.stubGlobal(
       "fetch",
