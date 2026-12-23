@@ -486,3 +486,34 @@ func TestSubagentSharedProjectEvidence(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
 	assert.Equal(t, 1, count)
 }
+
+func TestSubagentProjectEvidenceAfterSync(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	child := Session{ID: "child", Machine: "local", Agent: "claude", Project: "shop", ParentSessionID: new("root"), RelationshipType: "subagent"}
+	require.NoError(t, d.UpsertSession(ctx, child))
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.SaveLaunchedRuns(ctx, "root", []string{"late"}, nil)
+	require.NoError(t, err)
+
+	obs := export.ProjectIdentityObservation{
+		SessionID: child.ID, Project: "shop", Machine: "local", RootPath: "/work/shop",
+		GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+	}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, child, obs, "shop"))
+	obs.SessionID, obs.RootPath = "late", "/work/late"
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session:             Session{ID: "late", Machine: "local", Agent: "claude", Project: "shop"},
+		IdentityObservation: obs,
+	}})
+	require.NoError(t, err)
+
+	var shop, billing int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE project = 'shop'), COUNT(*) FILTER (WHERE project = 'billing')
+		FROM project_identity_observations WHERE root_path IN ('/work/shop', '/work/late')`).Scan(&shop, &billing))
+	assert.Zero(t, shop)
+	assert.Equal(t, 2, billing)
+}

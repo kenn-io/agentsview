@@ -892,13 +892,8 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 			return sessionUpsertResult{}, err
 		}
 	}
-	if !result.inserted && result.previousProject != result.currentProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, s.ID,
-			[]string{result.previousProject, result.currentProject},
-		); err != nil {
-			return sessionUpsertResult{}, err
-		}
+	if err := result.reconcileProjectIdentityTx(ctx, tx, s, obs.Project); err != nil {
+		return sessionUpsertResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return sessionUpsertResult{},
@@ -1222,6 +1217,15 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 		)
 	}
 	return int(restored), nil
+}
+
+func (r sessionUpsertResult) reconcileProjectIdentityTx(ctx context.Context, tx *sql.Tx, s Session, observed string) error {
+	if (r.inserted || r.previousProject == r.currentProject) && s.Project == r.currentProject &&
+		(observed == "" || observed == r.currentProject) {
+		return nil
+	}
+	return reconcileSessionProjectIdentityAggregatesTx(ctx, tx, s.ID,
+		[]string{r.previousProject, s.Project, observed, r.currentProject})
 }
 
 // reconcileSessionProjectIdentityAggregatesTx republishes only the immutable

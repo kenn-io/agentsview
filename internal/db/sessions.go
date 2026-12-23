@@ -2323,8 +2323,9 @@ func upsertSessionExec(
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
 	}
 	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
+	var linked int
 	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
-		if _, err := applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
+		if linked, err = applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}
@@ -2332,12 +2333,14 @@ func upsertSessionExec(
 		if err := sweepSessionProjectTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
-			return result, err
-		}
 	}
 	if _, err := saveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
+	}
+	if linked > 0 || s.RelationshipType == "subagent" || s.spawnLinked {
+		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
+			return result, err
+		}
 	}
 	return result, nil
 }
