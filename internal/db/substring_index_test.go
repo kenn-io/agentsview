@@ -896,8 +896,8 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj", func(s *Session) { s.UserMessageCount = 2 })
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rare-needle in message"},
-		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "another question ſearch"},
+		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rare-needle in message zzfive"},
+		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "another question ſearch zzold zzſeed"},
 		{SessionID: "s1", Ordinal: 2, Role: "assistant", Content: "Foo then bar", ThinkingText: "rare-needle in thought", ToolCalls: []ToolCall{
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "a", InputJSON: `{"cmd":"rare-needle"}`, ResultContent: "rare-needle output"},
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "b", InputJSON: `{"cmd":"other"}`, ResultContent: "panic in tool output"},
@@ -990,7 +990,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
 	}
 	assert.Len(t, toolOnly, 5)
-	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`}
+	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`, `zzfive|zzold`, `zz(five|old)`, `(?i)zz(seed|old)`, `zz(five|o.d)`, `zz(five|(?i)old)`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
 		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern, Mode: "regex", Limit: 50})
@@ -1945,6 +1945,8 @@ func TestRequiredLiteralGroups(t *testing.T) {
 		pattern string
 		want    [][]RegexText
 	}{
+		{`zzfive|zzold`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
+		{`zz(five|old)`, [][]RegexText{{{Text: "zzfive"}}, {{Text: "zzold"}}}},
 		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "foo"}, {Text: "alpha"}, {Text: "bar"}}, {{Text: "foo"}, {Text: "zebra"}, {Text: "bar"}}}},
 		{`(?i)(alpha|beta)`, [][]RegexText{{{Text: "alpha", Fold: true}}, {{Text: "beta", Fold: true}}}},
 		{`foo|.*`, [][]RegexText{nil}},

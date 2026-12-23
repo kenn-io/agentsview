@@ -1691,6 +1691,30 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 	return regexLiteralGroups(pattern, true)
 }
 
+// Go factors zzfive|zzold into zz(?:five|old). Recover the full
+// literals when the prefix alone is too short for the trigram index.
+func prefixedAlternatives(prefix, alt *syntax.Regexp) [][]RegexText {
+	if prefix.Op != syntax.OpLiteral || len(prefix.Rune) >= 3 {
+		return nil
+	}
+	for alt.Op == syntax.OpCapture {
+		alt = alt.Sub[0]
+	}
+	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
+		return nil
+	}
+	var groups [][]RegexText
+	for _, branch := range alt.Sub {
+		if branch.Op != syntax.OpLiteral || branch.Flags&syntax.FoldCase != prefix.Flags&syntax.FoldCase {
+			return nil
+		}
+		literal := *branch
+		literal.Rune = slices.Concat(prefix.Rune, branch.Rune)
+		groups = append(groups, regexLiteralRuns(&literal))
+	}
+	return groups
+}
+
 func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
@@ -1725,8 +1749,14 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 			return result
 		case syntax.OpConcat:
 			result := empty
-			for _, sub := range re.Sub {
-				part := visit(sub)
+			for i := 0; i < len(re.Sub); i++ {
+				part := visit(re.Sub[i])
+				if alternatives && i+1 < len(re.Sub) {
+					if joined := prefixedAlternatives(re.Sub[i], re.Sub[i+1]); joined != nil && len(result)*len(joined) <= maxRegexAlternatives {
+						part = joined
+						i++
+					}
+				}
 				if len(result)*len(part) > maxRegexAlternatives {
 					continue
 				}
