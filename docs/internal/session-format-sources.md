@@ -4040,7 +4040,8 @@ schemas keep their existing ordering behavior.
   command. Its partial capture calls `getRangeAsVT`, so the text can contain
   color codes, `\r\n`, and `ESC[nC` cursor moves in place of blank cells.
   Agentsview turns those moves into spaces, strips the other escape codes,
-  and normalizes line endings. It stores one result event per call that has
+  and normalizes line endings. It marks output as truncated when VS Code sets
+  `terminalCommandOutput.truncated`. It stores one result event per call that has
   output or an exit code: `completed` for exit code 0, `errored` for any
   other code, and no status when the code is missing. Positron and Windsurf
   share this decoding. Data version 248 reparses all three in place.

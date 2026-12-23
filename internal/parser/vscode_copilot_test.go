@@ -1556,6 +1556,7 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 		{`"terminalCommandState":{"exitCode":0}`, "completed", ""},
 		{`"terminalCommandState":{"exitCode":2}`, "errored", ""},
 		{`"terminalCommandOutput":{"text":"done"}`, "", "done"},
+		{`"terminalCommandOutput":{"text":"partial","truncated":true}`, "", "partial\n[output truncated]"},
 		{`"terminalCommandState":{}`, "", ""},
 	} {
 		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)

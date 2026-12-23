@@ -106,7 +106,8 @@ type vscodeCopilotResponseItem struct {
 // vscodeCopilotToolData holds terminal-specific tool data.
 type vscodeCopilotToolData struct {
 	Output struct {
-		Text string `json:"text"`
+		Text      string `json:"text"`
+		Truncated bool   `json:"truncated"`
 	} `json:"terminalCommandOutput"`
 	State struct {
 		ExitCode *int `json:"exitCode"`
@@ -643,11 +644,7 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 // VS Code serializes blank terminal cells as cursor-forward escapes.
 var terminalColumnGap = regexp.MustCompile(`\x1b\[([0-9]*)C`)
 
-func (td vscodeCopilotToolData) resultEvents(id string) []ParsedToolResultEvent {
-	code := td.State.ExitCode
-	if td.Output.Text == "" && code == nil {
-		return nil
-	}
+func (td vscodeCopilotToolData) terminalText() string {
 	text := terminalColumnGap.ReplaceAllStringFunc(td.Output.Text, func(seq string) string {
 		n, _ := strconv.Atoi(seq[2 : len(seq)-1])
 		// Keep malformed cursor moves from allocating arbitrary amounts of memory.
@@ -656,7 +653,19 @@ func (td vscodeCopilotToolData) resultEvents(id string) []ParsedToolResultEvent 
 		}
 		return strings.Repeat(" ", max(1, n))
 	})
-	event := ParsedToolResultEvent{ToolUseID: id, Content: strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")}
+	text = strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")
+	if td.Output.Truncated {
+		return strings.TrimSuffix(text, "\n") + "\n[output truncated]"
+	}
+	return text
+}
+
+func (td vscodeCopilotToolData) resultEvents(id string) []ParsedToolResultEvent {
+	code := td.State.ExitCode
+	if td.Output.Text == "" && !td.Output.Truncated && code == nil {
+		return nil
+	}
+	event := ParsedToolResultEvent{ToolUseID: id, Content: td.terminalText()}
 	if code != nil {
 		event.Status = "completed"
 		if *code != 0 {
