@@ -11,6 +11,9 @@ export function codexThreadId(id: string): string {
   return CODEX_REVERT_PAGE_ID.exec(id)?.[1] ?? id;
 }
 
+// Claude forks are stored as <session>-<entry>; Claude Code only knows the session.
+const CLAUDE_FORK_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-.+$/i;
+
 /** Codex and its forks, whose CLIs share Codex's resume flags. */
 const CODEX_FORMAT_AGENTS = new Set(["codex", "traex", "augure-code", "open-interpreter"]);
 
@@ -19,7 +22,8 @@ const RESUME_AGENTS: Record<string, (sessionId: string) => string> = Object.crea
   string,
   (sessionId: string) => string
 >;
-RESUME_AGENTS["claude"] = (id) => `claude --resume ${shellQuote(id)}`;
+RESUME_AGENTS["claude"] = (id) =>
+  `claude --resume ${shellQuote(CLAUDE_FORK_ID.exec(id)?.[1] ?? id)}`;
 RESUME_AGENTS["codex"] = (id) => `codex resume ${shellQuote(codexThreadId(id))}`;
 // TraeX ships the traex, traecli, and trae-cli aliases; use the shortest.
 RESUME_AGENTS["traex"] = (id) => `traex resume ${shellQuote(codexThreadId(id))}`;
@@ -111,8 +115,15 @@ function isImplicitAntigravitySession(id: string): boolean {
   return rawId.startsWith("implicit-") || id.includes("antigravity-cli:implicit-");
 }
 
+export function isClaudeSubagent(session: ResumeSession): boolean {
+  return (
+    session.agent === "claude" &&
+    stripIdPrefix(stripHostPrefix(session.id), "claude").startsWith("agent-")
+  );
+}
+
 export function canResumeSession(session: ResumeSession): boolean {
-  if (!supportsResume(session.agent)) return false;
+  if (!supportsResume(session.agent) || isClaudeSubagent(session)) return false;
   if (session.agent === "gemini" && session.relationship_type === "subagent") return false;
   if (session.agent !== "antigravity-cli") return true;
   return !!session.cwd && !isImplicitAntigravitySession(session.id);
@@ -131,7 +142,7 @@ export function buildResumeCommand(
   sessionId: string,
   flags?: ClaudeResumeFlags,
 ): string | null {
-  if (SERVER_ONLY_RESUME.has(agent)) return null;
+  if (SERVER_ONLY_RESUME.has(agent) || isClaudeSubagent({ agent, id: sessionId })) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;
 

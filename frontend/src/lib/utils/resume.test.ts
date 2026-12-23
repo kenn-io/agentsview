@@ -345,3 +345,22 @@ describe("formatResumeResponseCommand", () => {
     expect(formatResumeResponseCommand("cursor", null)).toBeNull();
   });
 });
+
+describe("Claude forks and subagents", () => {
+  const sessionId = "11111111-2222-3333-4444-555555555555";
+
+  it.each([
+    [`${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
+    [`host~claude:${sessionId}-entry-7`, sessionId],
+  ])("resumes %s as %s", (id, expected) => {
+    expect(buildResumeCommand("claude", id)).toBe(`claude --resume ${expected}`);
+  });
+
+  it.each(["agent-a1b2c3", "claude:agent-a1b2c3", "host~agent-a1b2c3"])(
+    "does not offer resume for subagent %s",
+    (id) => {
+      expect(canResumeSession({ agent: "claude", id })).toBe(false);
+      expect(buildResumeCommand("claude", id)).toBeNull();
+    },
+  );
+});

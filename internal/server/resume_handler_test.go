@@ -2223,3 +2223,53 @@ func TestResumeGeminiSubagent(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "Gemini subagents")
 }
+
+func TestResumeClaudeSubagent(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	dir := t.TempDir()
+	te.seedSession(t, "root", "project", 1, func(s *db.Session) {
+		s.Agent = "claude"
+		s.Cwd = dir
+	})
+	te.seedSession(t, "codex:other", "project", 1, func(s *db.Session) {
+		s.Agent = "codex"
+	})
+	for _, row := range []struct {
+		id, parent, parserParent string
+	}{
+		{"agent-first", "root", ""},
+		{"agent-nested", "agent-first", "root"},
+		{"agent-chain", "agent-first", ""},
+		{"agent-orphan", "", ""},
+		{"agent-other", "codex:other", ""},
+		{"agent-a", "agent-b", ""},
+		{"agent-b", "agent-a", ""},
+	} {
+		te.seedSession(t, row.id, "project", 1, func(s *db.Session) {
+			s.Agent = "claude"
+			if row.parent != "" {
+				s.ParentSessionID = &row.parent
+				s.RelationshipType = "subagent"
+			}
+			if row.parserParent != "" {
+				s.ParserParentSessionID = &row.parserParent
+			}
+		})
+	}
+	for _, id := range []string{"agent-nested", "agent-chain"} {
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true,"fork_session":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Contains(t, resp.Command, "claude --resume root --fork-session", id)
+		assertSamePath(t, id, resp.Cwd, dir)
+	}
+	for _, id := range []string{"agent-orphan", "agent-other", "agent-a"} {
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", id, w.Body)
+	}
+}

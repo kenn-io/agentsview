@@ -1921,9 +1921,19 @@ func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
 ) (*jsonOutput[resumeResponse], error) {
+	return s.resumeSessionWithParents(ctx, in, make(map[string]bool))
+}
+
+func (s *Server) resumeSessionWithParents(
+	ctx context.Context, in *resumeSessionInput, visited map[string]bool,
+) (*jsonOutput[resumeResponse], error) {
+	const invalidParent = "Claude Code cannot resume a subagent; resume the session that started it"
 	session, err := s.resumeSession(ctx, in.ID)
 	if err != nil {
 		return nil, err
+	}
+	if len(visited) > 0 && session.Agent != "claude" {
+		return nil, apiError(http.StatusBadRequest, invalidParent)
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
@@ -2072,6 +2082,17 @@ func (s *Server) humaResumeSession(
 		if err != nil {
 			return nil, internalError("resume identity", err)
 		}
+	}
+	if session.Agent == "claude" && strings.HasPrefix(rawID, "agent-") {
+		parent := session.ParserParentSessionID
+		if parent == nil || *parent == "" {
+			parent = session.ParentSessionID
+		}
+		visited[in.ID] = true
+		if parent == nil || *parent == "" || visited[*parent] {
+			return nil, apiError(http.StatusBadRequest, invalidParent)
+		}
+		return s.resumeSessionWithParents(ctx, &resumeSessionInput{ID: *parent, Body: req}, visited)
 	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err
@@ -2289,7 +2310,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		proc := launchClaudeDesktop(context.WithoutCancel(ctx), rawID, launchDir)
+		proc := launchClaudeDesktop(context.WithoutCancel(ctx), resumeCLISessionID(session.Agent, rawID), launchDir)
 		if err := proc.Start(); err != nil {
 			log.Printf("resume: Claude Desktop launch failed: %v", err)
 			return &jsonOutput[resumeResponse]{
