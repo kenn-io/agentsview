@@ -30,6 +30,49 @@ func TestPruneFilterZeroValue(t *testing.T) {
 	requireErrContains(t, err, "at least one filter is required")
 }
 
+func TestFindPruneCandidatesRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+
+	insertSession(t, d, "old", "proj", func(s *Session) {
+		s.EndedAt = new("2025-01-05T12:00:00Z")
+	})
+	insertSession(t, d, "recent", "proj", func(s *Session) {
+		s.EndedAt = new("2026-12-20T12:00:00Z")
+	})
+
+	for _, tc := range []struct {
+		name   string
+		filter PruneFilter
+	}{
+		{"relative duration", PruneFilter{Before: "30d"}},
+		{"slash date", PruneFilter{Before: "6/1/2025"}},
+		{"nonsense", PruneFilter{Before: "nonsense"}},
+		{"non-leap feb 29", PruneFilter{Before: "2026-02-29"}},
+		{"unpadded date", PruneFilter{Before: "2025-6-1"}},
+		{"timestamp", PruneFilter{Before: "2025-06-01T00:00:00Z"}},
+		{"leading space", PruneFilter{Before: " 2025-06-01"}},
+		{"combined with project", PruneFilter{Before: "30d", Project: "proj"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := d.FindPruneCandidates(t.Context(), tc.filter)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.filter.Before)
+			assert.Contains(t, err.Error(), "YYYY-MM-DD")
+			assert.Empty(t, got)
+		})
+	}
+
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{Before: "2025-06-01"})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "old", got[0].ID)
+
+	got, err = d.FindPruneCandidates(t.Context(), PruneFilter{Before: "2024-02-29"})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
