@@ -4,4 +4,4 @@
 {"id":"second","type":"user","content":"withdrawn"}
 {"id":"reply","type":"gemini","content":"discard","tokens":{"input":50,"output":12}}
 {"$rewindTo":"second"}
-{"id":"second","type":"user","content":"replacement"}
+{"id":"third","type":"user","content":"replacement"}

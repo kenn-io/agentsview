@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -79,16 +80,13 @@ type codexSessionBuilder struct {
 	// sink receives every normalized operation; the collecting
 	// implementation keeps the slice-based behavior, the streaming one
 	// batches into a scratch store.
-	sink                        CodexSessionSink
-	resolveParentTurns          codexParentTurnResolver
-	parentTurnIDs               map[string]struct{}
-	firstMessage                string
-	previewOrdinal              int
-	turnStarts                  []int
-	userItemOrdinal             int
-	userItemPending             bool
-	userItemCounted             bool
-	userEventPending            bool
+	sink               CodexSessionSink
+	resolveParentTurns codexParentTurnResolver
+	parentTurnIDs      map[string]struct{}
+	firstMessage       string
+	previewOrdinal     int
+	turnStarts         []int
+
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
@@ -612,14 +610,8 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	}
 
 	textBlocks := extractCodexTextBlocks(payload)
-	// A filtered prompt still starts a turn when Codex reports it.
-	if msgRole == RoleUser {
-		b.userItemOrdinal, b.userItemPending, b.userItemCounted = b.sink.NextOrdinal(), true, false
-		if b.userEventPending {
-			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
-			b.userEventPending = false
-			b.userItemPending = false
-		}
+	if msgRole == RoleUser && !isCodexContextualUserMessage(payload) {
+		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
 	}
 	content := strings.Join(textBlocks, "\n")
 	if msgRole == RoleUser && (isCodexInjectedImage(payload) || b.handleSubagentNotification(ctx, content, ts)) {
@@ -671,7 +663,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 				// not the truncated first-message preview.
 				return
 			}
-			b.observeVisiblePrompt(content, shellRecord)
+			b.observeFirstMessage(content)
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil
@@ -823,22 +815,55 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	}
 }
 
-// observeVisiblePrompt records a prompt the transcript shows. A rollout can
-// lose the companion event, so the turn is counted here and a later event
-// confirms it without counting it twice.
-func (b *codexSessionBuilder) observeVisiblePrompt(content, shellRecord string) {
-	b.observeFirstMessage(content)
-	if b.userItemPending && shellRecord == "" && !strings.HasPrefix(content, "<hook_prompt") && !isHarnessMessage(content) {
-		b.countUserTurn()
+// Codex checks each input fragment before any transcript filtering.
+func isCodexContextualUserMessage(payload gjson.Result) bool {
+	for _, part := range payload.Get("content").Array() {
+		if part.Get("type").Str == "input_text" && isCodexContextualFragment(strings.TrimSpace(part.Get("text").Str)) {
+			return true
+		}
 	}
+	return false
 }
 
-// countUserTurn records the current user item as a turn start once.
-func (b *codexSessionBuilder) countUserTurn() {
-	if !b.userItemCounted {
-		b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
-		b.userItemCounted = true
+var codexInternalContext = regexp.MustCompile(`^<codex_internal_context source="[a-z][a-z0-9_]*">`)
+
+func isCodexContextualFragment(text string) bool {
+	if strings.HasPrefix(text, "Warning: The maximum number of unified exec processes you can keep open is") ||
+		strings.HasPrefix(text, "Warning: Your account was flagged for potentially high-risk cyber activity") ||
+		strings.HasPrefix(text, "Warning: apply_patch was requested via ") && strings.HasSuffix(text, "Use the apply_patch tool instead of exec_command.") {
+		return true
 	}
+	if strings.HasPrefix(text, "<hook_prompt") {
+		var hook struct {
+			XMLName xml.Name `xml:"hook_prompt"`
+			RunID   string   `xml:"hook_run_id,attr"`
+		}
+		return strings.HasSuffix(text, "</hook_prompt>") && xml.Unmarshal([]byte(text), &hook) == nil && strings.TrimSpace(hook.RunID) != ""
+	}
+	if rest, ok := strings.CutPrefix(text, "<external_"); ok {
+		key, body, found := strings.Cut(rest, ">")
+		return found && strings.HasSuffix(body, "</external_"+key+">")
+	}
+	if codexInternalContext.MatchString(text) && strings.HasSuffix(text, "</codex_internal_context>") ||
+		strings.HasPrefix(text, "<goal_context>") && strings.HasSuffix(text, "</goal_context>") {
+		return true
+	}
+	for _, pair := range [][2]string{
+		{"# AGENTS.md instructions", "</INSTRUCTIONS>"},
+		{"<environment_context>", "</environment_context>"},
+		{"<agent_message_board_notification>", "</agent_message_board_notification>"},
+		{"<skill>", "</skill>"},
+		{"<user_shell_command>", "</user_shell_command>"},
+		{"<turn_aborted>", "</turn_aborted>"},
+		{"<subagent_notification>", "</subagent_notification>"},
+		{"<recommended_plugins>", "</recommended_plugins>"},
+	} {
+		start, end := pair[0], pair[1]
+		if len(text) >= max(len(start), len(end)) && strings.EqualFold(text[:len(start)], start) && strings.EqualFold(text[len(text)-len(end):], end) {
+			return true
+		}
+	}
+	return false
 }
 
 // handleReasoning keeps a reasoning item's readable text as a thinking row.
@@ -893,18 +918,6 @@ func (b *codexSessionBuilder) applyThreadSettings(payload gjson.Result) {
 func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
-	case "user_message", "item_completed":
-		if eventType == "item_completed" && payload.Get("item.type").Str != "UserMessage" {
-			b.handleCompletedPatch(ctx, payload)
-			return
-		}
-		// Imported rollouts can write the event before the response item.
-		if b.userItemPending && !b.importedTurn {
-			b.userItemPending = false
-			b.countUserTurn()
-		} else {
-			b.userEventPending = true
-		}
 	case "thread_rolled_back":
 		n, err := strconv.Atoi(payload.Get("num_turns").Raw)
 		if err != nil || n <= 0 || len(b.turnStarts) == 0 {
@@ -928,7 +941,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)
-	case "patch_apply_end":
+	case "patch_apply_end", "item_completed":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)

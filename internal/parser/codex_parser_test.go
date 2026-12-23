@@ -4694,16 +4694,9 @@ func TestCodexRewindTurns(t *testing.T) {
 	}
 	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
 	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
-	for name, item := range map[string]string{
-		"missing":   user("second"),
-		"malformed": testjsonl.JoinJSONL(user("second"), "{"),
-		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
-		"paginated": testjsonl.JoinJSONL(user("second"), completed),
-		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),
-		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
-	} {
+	for name, item := range codexRewindItems(user, event, completed) {
 		t.Run(name, func(t *testing.T) {
-			content := testjsonl.JoinJSONL(user("first"), event, item, reply, user("<hook_prompt>hint</hook_prompt>"), rollback, user("replacement"))
+			content := testjsonl.JoinJSONL(user("first"), event, item, reply, user(`<hook_prompt hook_run_id="stop:abc">hint</hook_prompt>`), rollback, user("replacement"))
 			sess, msgs := runCodexParserTest(t, "", content, true)
 			require.GreaterOrEqual(t, len(msgs), 3)
 			assert.False(t, msgs[0].IsSystem)
@@ -4727,4 +4720,18 @@ func TestCodexRewindTurns(t *testing.T) {
 	assert.Equal(t, "replacement", sess.FirstMessage)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.True(t, msgs[1].IsSystem)
+}
+
+func codexRewindItems(user func(string) string, event, completed string) map[string]string {
+	return map[string]string{
+		"missing":   user("second"),
+		"warning":   testjsonl.JoinJSONL(user("second"), user("Warning: The maximum number of unified exec processes you can keep open is 60")),
+		"internal":  testjsonl.JoinJSONL(user("second"), user(`<codex_internal_context source="hook">hint</codex_internal_context>`)),
+		"ide":       testjsonl.JoinJSONL(user("second"), user("<external_ide>hint</external_ide>")),
+		"malformed": testjsonl.JoinJSONL(user("second"), "{"),
+		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
+		"paginated": testjsonl.JoinJSONL(user("second"), completed),
+		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),
+		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
+	}
 }
