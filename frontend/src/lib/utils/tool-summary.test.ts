@@ -12,6 +12,13 @@ function call(partial: Partial<ToolCall>): ToolCall {
 }
 
 describe("summarizeToolCall", () => {
+  it("shows Python without a shell prompt", () => {
+    const input_json = JSON.stringify({ command: "print(12)\nprint(34)" });
+    expect(
+      summarizeToolCall(call({ tool_name: "code_interpreter", category: "Bash", input_json })),
+    ).toBe("print(12)");
+  });
+
   it("returns null for malformed input_json", () => {
     expect(
       summarizeToolCall(call({ tool_name: "Read", category: "Read", input_json: "{not json" })),

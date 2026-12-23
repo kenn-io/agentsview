@@ -859,7 +859,7 @@ func storeOlderParse(t *testing.T, d *db.DB, text string) db.Message {
 	require.NotNil(t, session)
 	messages, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
+	require.GreaterOrEqual(t, len(messages), 2)
 	messages[1].Content, messages[1].ContentLength = text, len(text)
 	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: *session, Messages: messages, ReplaceMessages: true,
@@ -1549,7 +1549,13 @@ func TestImportChatGPTPolicyChangeBetweenImports(t *testing.T) {
 			stats, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
 			require.NoError(t, err)
 			assert.Zero(t, stats.Errors)
-			assert.Equal(t, 1, stats.Skipped, "an unchanged export must be skipped after a policy change")
+			if tt.firstArchive == config.ArchiveContentTranscripts && tt.archive == config.ArchiveContentFull {
+				require.Equal(t, 1, stats.Updated)
+				before[1].ToolCalls[0].InputJSON = `{"command":"print(41)"}`
+				stats, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, 1, stats.Skipped, "an unchanged export must be skipped after any missing programs are filled")
 
 			require.NoError(t, os.WriteFile(path, []byte(chatGPTTwoToolRunsConv(first, "42")), 0o644))
 			stats, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
@@ -2841,6 +2847,44 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
+}
+
+func TestImportChatGPTMissingProgram(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir, assets := t.TempDir(), t.TempDir()
+	load := func(body string) ImportStats {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(body), 0o600))
+		stats, err := ImportChatGPT(ctx, d, dir, assets, nil)
+		require.NoError(t, err)
+		return stats
+	}
+	body := chatGPTToolRunConv(`\"42\"`, false)
+	require.Equal(t, 1, load(strings.Replace(body, `"print(42)"`, `""`, 1)).Imported)
+	rows, err := d.GetAllMessages(ctx, "chatgpt:cg-tool")
+	require.NoError(t, err)
+	require.Len(t, rows[1].ToolCalls, 1)
+	assert.Empty(t, rows[1].ToolCalls[0].InputJSON)
+	require.Equal(t, 1, load(chatGPTToolRunConv("“42”", true)).Updated)
+	rows, err = d.GetAllMessages(ctx, "chatgpt:cg-tool")
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	assert.Contains(t, rows[1].ToolCalls[0].InputJSON, "print(42)")
+	assert.Equal(t, "```\n\"42\"\n```", rows[1].ToolCalls[0].ResultContent)
+}
+
+func TestImportChatGPTBrowserCode(t *testing.T) {
+	d := testDB(t)
+	dir := t.TempDir()
+	body := strings.Replace(chatGPTToolRunConv("", false), `"author":{"role":"tool"}`, `"author":{"role":"assistant"},"recipient":"browser.search"`, 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(body), 0o600))
+	_, err := ImportChatGPT(t.Context(), d, dir, t.TempDir(), nil)
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(t.Context(), "chatgpt:cg-tool")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Empty(t, rows[2].ToolCalls)
 }
 
 func TestImportChatGPTReimportFencedQuotes(t *testing.T) {

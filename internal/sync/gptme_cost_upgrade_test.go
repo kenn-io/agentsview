@@ -20,7 +20,7 @@ func TestGptmeCostUpgradeReparsesUnchangedSource(t *testing.T) {
 
 func TestGptmeTimestampUpgradeReparsesUnchangedSource(t *testing.T) {
 	t.Parallel()
-	testGptmeUpgrade(t, 246)
+	testGptmeUpgrade(t, 247)
 }
 
 func testGptmeUpgrade(t *testing.T, previousVersion int) {
