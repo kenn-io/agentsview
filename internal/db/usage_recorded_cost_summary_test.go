@@ -9,6 +9,7 @@ import (
 )
 
 func TestSummarizeRecordedCostCountsKnownFeesOnUnpricedRows(t *testing.T) {
+	t.Parallel()
 	zero := money.Money{}
 	recorded := money.Money{Microdollars: 7_000}
 	got, err := SummarizeRecordedCost([]SessionUsageBreakdownEntry{

@@ -217,6 +217,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 }
 
 func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct {
 		id, parent, relation, project, date string
@@ -344,6 +345,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 }
 
 func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	f := SessionFilter{Limit: 1, IncludeOrphans: true}
 	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
@@ -358,6 +360,7 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)
@@ -437,6 +440,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 }
 
 func TestSidebarRecentRootsBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct{ id, date string }{
 		{"new", "03"}, {"tie-a", "02"}, {"tie-b", "02"}, {"old", "01"},

@@ -104,6 +104,7 @@ func followHint(t *testing.T, agent parser.AgentType, root, sessionID, transcrip
 }
 
 func TestCompactionHintReachesEarlierHistory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const page1 = "11111111-1111-4111-8111-111111111111"
 	const page2 = "22222222-2222-4222-8222-222222222222"

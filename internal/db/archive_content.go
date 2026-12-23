@@ -405,6 +405,9 @@ const usageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob bool) (Message, bool) {
+	if message.SourceType == parser.SourceTypeInherited {
+		return Message{}, false
+	}
 	if (keepBoundaries || grokBlob) && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
 		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
 		if grokBlob {
@@ -897,13 +900,13 @@ func compactCopiedSessionsForUsageTx(
 		{"messages outside usage accounting", `
 			DELETE FROM messages
 			WHERE session_id` + inCopied + `
-			  AND NOT (
+			  AND (source_type = 'inherited' OR NOT (
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
 			    OR (role = 'assistant' AND model != '<synthetic>')
 			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `))
 			    OR EXISTS (SELECT 1 FROM tool_calls tc
-			               WHERE tc.message_id = messages.id))`},
+			               WHERE tc.message_id = messages.id)))`},
 		{"message payloads", `
 			UPDATE messages
 			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '',

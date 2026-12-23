@@ -17,6 +17,7 @@ import (
 // earlier root already watches natively costs nothing to share, so the shared
 // budget must fund the union of the roots rather than the sum of their walks.
 func TestRegisterRootsChargesSharedNativeWatchesOnce(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := t.TempDir()
 	nested := filepath.Join(parent, "nested")
@@ -55,6 +56,7 @@ func TestRegisterRootsChargesSharedNativeWatchesOnce(t *testing.T) {
 // every directory it needs is one the first root watches. Refusing it would
 // report an uncovered root while the kernel is already delivering its events.
 func TestRegisterRootsReusesNativeWatchesAfterTheBudgetIsSpent(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := t.TempDir()
 	nested := filepath.Join(parent, "nested")
@@ -88,6 +90,7 @@ func TestRegisterRootsReusesNativeWatchesAfterTheBudgetIsSpent(t *testing.T) {
 // installed unconditionally, so refusing the merged root once the budget is
 // spent would silently drop coverage the shallow unit guaranteed.
 func TestRegisterRootsAlwaysWatchesARecursiveRootItself(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	first := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(first, "child"), 0o755))

@@ -386,6 +386,7 @@ func TestRecallExtractDoctorProbesTheModel(t *testing.T) {
 // timeout fails slow-model configurations during diagnostics even though
 // they work during normal extraction.
 func TestExtractProbeTimeoutExceedsConfiguredRequestTimeout(t *testing.T) {
+	t.Parallel()
 	for _, timeout := range []time.Duration{time.Second, 10 * time.Minute} {
 		assert.Greater(t, extractProbeTimeout(timeout), timeout,
 			"the context deadline must leave the configured request "+
@@ -501,6 +502,7 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 }
 
 func TestResolveExtractDistillationLoadsPromptDir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dir, "intent.txt"), []byte("custom intent\n"), 0o644))

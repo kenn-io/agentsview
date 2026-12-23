@@ -323,6 +323,7 @@ func TestSessionStatsFactsWarmSkipsTranscriptReads(t *testing.T) {
 }
 
 func TestSessionStatsFactsWriteReadsOnlyChangedSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedStatsFacts(t, d)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex", statsFactMessages("codex", 50)))

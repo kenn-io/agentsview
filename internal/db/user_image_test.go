@@ -139,6 +139,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 }
 
 func TestPromptImageSearchUsesTypedText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
 	content := "![image](asset://uniqueneedle.png)\n\nhello typedword"

@@ -88,6 +88,7 @@ func TestActivityReportTokenSelectionRevalidatesResolvedQuery(t *testing.T) {
 }
 
 func TestActivitySessionCursorRejectsReportAndSchemaVersions(t *testing.T) {
+	t.Parallel()
 	cursor := activitySessionCursorPayload{
 		Version:   activityReportTokenVersion,
 		Schema:    export.ActivityReportSchemaVersion,

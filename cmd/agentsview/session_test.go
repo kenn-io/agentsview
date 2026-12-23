@@ -736,6 +736,7 @@ func TestSessionAnnotationsKeepExactIDs(t *testing.T) {
 }
 
 func TestPrintSessionParentHumanUnapplied(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printSessionParentHuman(&out, "worker", &db.SessionExternalParent{
 		ParentSessionID: "manager", RelationshipType: "subagent", SessionFound: true,
@@ -2540,6 +2541,7 @@ func TestLooksLikePath(t *testing.T) {
 }
 
 func TestPrintSessionParentHumanClearAbsent(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printSessionParentHuman(&out, "worker", &db.SessionExternalParent{}, true)
 	assert.Equal(t, "worker: no launcher parent to remove\n", out.String())

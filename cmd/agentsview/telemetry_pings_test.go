@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunDailyTelemetryPings(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cfg := config.Config{DataDir: t.TempDir(), InstallationID: "install-one"}
 		var sends []string

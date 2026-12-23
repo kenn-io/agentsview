@@ -153,6 +153,10 @@ var dataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentCline, parser.AgentGoose,
 	},
 	249: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentGemini, parser.AgentQwen, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	250: {parser.AgentWorkBuddy},
+	251: {parser.AgentReasonix},
+	252: {parser.AgentCommandCode, parser.AgentPi},
+	253: {}, // Reply analytics use existing archive rows.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

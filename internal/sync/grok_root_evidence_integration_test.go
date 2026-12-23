@@ -16,6 +16,7 @@ import (
 )
 
 func TestGrokSymlinkCheckoutUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	checkout, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -59,6 +60,7 @@ func TestGrokSymlinkCheckoutUpgrade(t *testing.T) {
 }
 
 func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sep := string(filepath.Separator)
 	recorded := filepath.VolumeName(root) + sep + "recorded" + sep
@@ -99,6 +101,7 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 // including a cwd that is the root itself, and keeps a root that was
 // relocated or backed by a remote.
 func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sep := string(filepath.Separator)
 	recorded := filepath.VolumeName(root) + sep + "recorded" + sep

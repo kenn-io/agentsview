@@ -19,6 +19,7 @@ func resolvedFor(t *testing.T, spec string) []ResolvedSort {
 // TestOrderByClause_MultiKey locks the multi-column ORDER BY rendering,
 // including the implicit id tie-breaker in the last term's direction.
 func TestOrderByClause_MultiKey(t *testing.T) {
+	t.Parallel()
 	rs := resolvedFor(t, "messages:asc,started:desc")
 
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
@@ -37,6 +38,7 @@ func TestOrderByClause_MultiKey(t *testing.T) {
 // TestOrderByClause_IDOnly keeps the single id-sort form free of a duplicate id
 // tie-breaker.
 func TestOrderByClause_IDOnly(t *testing.T) {
+	t.Parallel()
 	rs := resolvedFor(t, "id:desc")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	assert.Equal(t, "ORDER BY id DESC", b.OrderByClause(rs, SessionFilter{}))
@@ -45,6 +47,7 @@ func TestOrderByClause_IDOnly(t *testing.T) {
 // TestCursorPredicate_MultiKey locks the lexicographic OR-expansion that backs
 // keyset pagination under mixed per-key directions, plus the per-kind casts.
 func TestCursorPredicate_MultiKey(t *testing.T) {
+	t.Parallel()
 	rs := resolvedFor(t, "messages:asc,started:desc")
 	values := []any{int64(5), "2024-01-01T00:00:00Z"}
 
@@ -74,6 +77,7 @@ func TestCursorPredicate_MultiKey(t *testing.T) {
 // single-key OR-expansion is the logical equivalent of the previous row-value
 // comparison: value-compare OR (equal AND id-compare).
 func TestCursorPredicate_SingleKeyRecent(t *testing.T) {
+	t.Parallel()
 	rs := resolvedFor(t, "recent:desc")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	got := b.CursorPredicate(rs, SessionFilter{}, []any{"2024-05-01T00:00:00Z"}, "sid")

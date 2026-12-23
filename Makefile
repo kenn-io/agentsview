@@ -441,11 +441,14 @@ gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons tex
 	--jsonfile gotestsum/$(1).json --packages "$(2)" --
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
-# Only internal/server contains evalingest-gated code; every other package is
-# identical under the tag and already covered by the untagged run.
+# The tag only adds one route to internal/server, so run the tests that exist
+# under it. The untagged run covers every other test in the package.
 test-evalingest: pricing-snapshot ensure-embed-dir
+	files=$$(grep -l '^//go:build evalingest$$' internal/server/*_test.go) && \
+	tests=$$(grep -ohE '^func Test[A-Za-z0-9_]+' $$files | cut -c6- | paste -sd '|' -) && \
+	test -n "$$tests" && \
 	CGO_ENABLED=1 $(call gotestsum,evalingest,./internal/server) \
-		-tags "fts5,evalingest" -count=1
+		-tags "fts5,evalingest" -run "^($$tests)\$$" -count=1
 
 # Compare db.Store read-query performance across SQLite and PostgreSQL.
 # Requires Docker because the PostgreSQL backend is started with testcontainers.

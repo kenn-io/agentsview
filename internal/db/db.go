@@ -833,9 +833,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (247: attribute gptme tool output to the active model.)
 // (248: index notebook, patch, and legacy editor calls.)
 // (249: separate shell output, injected messages, and attachments from prompts.)
+// (250: correct WorkBuddy prompt cache reads and writes.)
+// (251: replay Reasonix event logs and import message times.)
+// (252: distinguish copied Command Code and Pi fork messages.)
+// (253: count visible replies using existing archive rows.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 249
+	dataVersion                         = 253
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4960,7 +4964,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype", "has_thinking",
+	"model", "is_system", "source_subtype", "source_type", "has_thinking",
 }
 
 var usageSessionCoveringIndexColumns = []string{

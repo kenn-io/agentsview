@@ -141,6 +141,7 @@ func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
 }
 
 func TestDBStripLeavesSourceFiles(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	path := t.TempDir() + "\\provider.jsonl"
 	sourcePath := path
@@ -161,6 +162,7 @@ func TestDBStripLeavesSourceFiles(t *testing.T) {
 }
 
 func TestStripThenCompactAccounting(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	insertSessionForStripTest(t, database, "accounting")
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{

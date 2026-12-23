@@ -13,6 +13,7 @@ import (
 // later pages; every page must still carry the full totals and each message's
 // own usage.
 func TestChangeStreamUsageCacheServesLongSessionAcrossPages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
@@ -56,6 +57,7 @@ func TestChangeStreamUsageCacheServesLongSessionAcrossPages(t *testing.T) {
 // A write between two reads changes the archive's usage revisions, so the
 // second read must recompute instead of returning the cached totals.
 func TestChangeStreamUsageCacheRecomputesAfterWrite(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
@@ -88,6 +90,7 @@ func TestChangeStreamUsageCacheRecomputesAfterWrite(t *testing.T) {
 // A change stream read waits in the bulk-read lane, so streams cannot take the
 // reader connection kept free for the session list and sidebar.
 func TestChangeStreamReadWaitsForBulkReadPermit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	releases := make([]func(), 0, bulkReadSlots)

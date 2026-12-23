@@ -20,6 +20,7 @@ func orderedSessionIDs(sessions []db.Session) []string {
 // TestListSessions_OrderBy exercises the ?order_by / ?descending query params
 // and rejection of an out-of-enum value.
 func TestListSessions_OrderBy(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s-lo", "p", 2)
 	te.seedSession(t, "s-hi", "p", 9)

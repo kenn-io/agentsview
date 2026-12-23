@@ -161,6 +161,7 @@ func (fixture *gooseTestFixture) insertUsage(
 }
 
 func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "child", "Auth review", "sub_agent", "parent")
 	fixture.insertMessage(t, "child", "user", `[
@@ -285,6 +286,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 }
 
 func TestGooseUsesAccumulatedUsageWhenLedgerIsUnavailable(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	_, err := fixture.database.ExecContext(t.Context(), `DROP TABLE usage_ledger`)
 	require.NoError(t, err)
@@ -426,6 +428,7 @@ func TestGooseTailDeletionWatcherWorkStaysBounded(t *testing.T) {
 }
 
 func TestGooseTailDeleteKeepsInsertsFromOtherTablesInSameWindow(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-keep", "keep", "user", "")
 	fixture.insertMessage(t, "session-keep", "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
@@ -456,6 +459,7 @@ func TestGooseTailDeleteKeepsInsertsFromOtherTablesInSameWindow(t *testing.T) {
 }
 
 func TestGooseColdWatcherEventCommitsCursorAfterFullEnumeration(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-a", "a", "user", "")
 	fixture.insertSession(t, "session-b", "b", "user", "")
@@ -489,6 +493,7 @@ func TestGooseColdWatcherEventCommitsCursorAfterFullEnumeration(t *testing.T) {
 }
 
 func TestGooseDiscoveryWatermarkDoesNotRetreatWatcherCursor(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Race", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
@@ -530,6 +535,7 @@ func TestGooseDiscoveryWatermarkDoesNotRetreatWatcherCursor(t *testing.T) {
 }
 
 func TestGooseDiscoveryLeavesConcurrentRowsForWatcherProcessing(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Race", "user", "")
 	fixture.insertMessage(t, "session", "user", `[
@@ -563,6 +569,7 @@ func TestGooseDiscoveryLeavesConcurrentRowsForWatcherProcessing(t *testing.T) {
 }
 
 func TestGooseFailedDiscoveryDoesNotPublishWatermark(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-a", "a", "user", "")
 	fixture.insertSession(t, "session-b", "b", "user", "")
@@ -618,6 +625,7 @@ func TestGooseChangedSchemaReenumeratesOnce(t *testing.T) {
 }
 
 func TestGooseDiscoveryRejectsUnsupportedMessagesSchema(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Old", "user", "")
 	_, err := fixture.database.ExecContext(t.Context(), `ALTER TABLE messages DROP COLUMN metadata_json`)
@@ -633,6 +641,7 @@ func TestGooseDiscoveryRejectsUnsupportedMessagesSchema(t *testing.T) {
 }
 
 func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
+	t.Parallel()
 	pathRoot := t.TempDir()
 	sessionDir := filepath.Join(pathRoot, "data", "sessions")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -689,6 +698,7 @@ func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
 }
 
 func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Pending", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"Run the tool."}]`, 1_700_000_000)
@@ -707,6 +717,7 @@ func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {
 }
 
 func TestGooseLedgerModelFallsBackToSessionModel(t *testing.T) {
+	t.Parallel()
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session", "Carried", "user", "")
 	fixture.insertMessage(t, "session", "user", `[{"type":"text","text":"hi"}]`, 1_700_000_000)
@@ -740,12 +751,14 @@ func nullableGooseTestString(value string) any {
 }
 
 func TestGooseTimestampAcceptsSecondsMillisecondsAndSQLiteText(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), gooseUnixTimestamp(1_700_000_000))
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 123_000_000, time.UTC), gooseUnixTimestamp(1_700_000_000_123))
 	assert.Equal(t, time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), gooseParseTime("2023-11-14 22:13:20"))
 }
 
 func TestGooseObservedSessionsDatabase(t *testing.T) {
+	t.Parallel()
 	sourceDB := os.Getenv("GOOSE_SOURCE_DB")
 	if sourceDB == "" {
 		t.Skip("set GOOSE_SOURCE_DB to an isolated Goose sessions.db copy")
