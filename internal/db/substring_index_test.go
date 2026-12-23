@@ -1395,6 +1395,14 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 			pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
 			require.NoError(t, err)
 			assert.False(t, pending)
+
+			require.NoError(t, d.DropToolIndex(ctx))
+			var got string
+			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&got))
+			assert.Equal(t, state, got)
+			var objects int
+			require.NoError(t, d.getReader().QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`).Scan(&objects))
+			assert.Equal(t, 12, objects)
 		})
 	}
 }

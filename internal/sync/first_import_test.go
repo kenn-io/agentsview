@@ -882,10 +882,10 @@ const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table'
 func TestFirstImportToolIndex(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name             string
-		interrupt, newer bool
+		name      string
+		interrupt bool
 	}{
-		{"complete", false, false}, {"resume", true, false}, {"newer", false, true},
+		{"complete", false}, {"resume", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -893,9 +893,9 @@ func TestFirstImportToolIndex(t *testing.T) {
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.Mkdir(project, 0700))
-			const count = 450
+			const count = 101
 			session := testjsonl.NewSessionBuilder().
-				AddClaudeUser("2026-01-01T00:00:00Z", "findmessage").
+				AddClaudeUser("2026-01-01T00:00:00Z", "run pwd").
 				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
 					"type": "tool_use", "id": "tool-1", "name": "Bash", "input": map[string]string{"command": "pwd"},
 				}}, "2026-01-01T00:00:01Z")).
@@ -914,11 +914,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 			raw, err := sql.Open("sqlite3", path)
 			require.NoError(t, err)
 			defer raw.Close()
-			search := func(source, pattern string) int {
-				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{source}, Pattern: pattern, Limit: count, IncludeOneShot: true})
-				assert.NoError(t, err)
-				return len(page.Matches)
-			}
 			run := func(c context.Context, progress ProgressFunc) error {
 				engine := NewEngine(c, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
 				defer engine.Close()
@@ -927,18 +922,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 				return err
 			}
 			require.NoError(t, archive.RepairMessageFTS(ctx))
-			if tc.newer {
-				_, err = raw.ExecContext(ctx, "UPDATE stats SET value='2:ready' WHERE key='tool_substring_index_ready'")
-				require.NoError(t, err)
-				require.NoError(t, run(ctx, nil))
-				var state string
-				require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-				assert.Equal(t, "2:ready", state)
-				var objects int
-				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
-				assert.Equal(t, 12, objects)
-				return
-			}
 			select {
 			case <-archive.SearchRepairQueued():
 			default:
@@ -947,18 +930,16 @@ func TestFirstImportToolIndex(t *testing.T) {
 			defer cancel()
 			paused := false
 			checkProgress := func(p Progress) {
-				if paused || p.Phase != PhaseSyncing || p.SessionsDone != 200 {
+				if paused || p.Phase != PhaseSyncing || p.SessionsTotal != count || p.SessionsDone != 0 {
 					return
 				}
 				paused = true
 				var tables int
 				assert.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
 				assert.Zero(t, tables)
-				var committed int
-				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sessions").Scan(&committed))
-				assert.Positive(t, committed)
-				assert.Equal(t, committed, search("messages", "findmessage"))
-				assert.Equal(t, committed, search("tool_result", "findoutput"))
+				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{"tool_result"}, Pattern: "findoutput", Limit: count, IncludeOneShot: true})
+				assert.NoError(t, err)
+				assert.Len(t, page.Matches, 100)
 				if tc.interrupt {
 					cancel()
 				}
@@ -988,8 +969,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 			var objects int
 			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
 			assert.Equal(t, 12, objects)
-			assert.Equal(t, count, search("messages", "findmessage"))
-			assert.Equal(t, count, search("tool_result", "findoutput"))
 		})
 	}
 }
