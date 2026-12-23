@@ -2673,7 +2673,7 @@ func (s *Store) GetAnalyticsSignalSessions(
 		return db.SignalSessionsResponse{}, err
 	}
 	candidates := db.SignalCandidates(rows, signal, limit)
-	messages, err := s.signalMessages(ctx, candidates, f)
+	messages, err := db.LoadSignalMessages(ctx, candidates, f, signal, s.signalMessages, s.GetAllMessages)
 	if err != nil {
 		return db.SignalSessionsResponse{}, err
 	}
