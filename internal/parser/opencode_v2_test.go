@@ -260,6 +260,24 @@ func TestOpenCodeV2MixedDatabase(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2PatchFiles(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES ('msg_a', 'ses_a', 'assistant', 1, 1700000000000, 1700000001000, ?)`,
+		`{"content":[{"type":"tool","id":"call_a","name":"patch","state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Add File: a\n+hello\n*** Delete File: b\n*** End Patch"}}}]}`)
+	require.NoError(t, err)
+	_, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 2)
+	assert.Equal(t, "Edit", msgs[0].ToolCalls[0].Category)
+	assert.Equal(t, "a", msgs[0].ToolCalls[0].FilePath)
+	assert.Equal(t, "b", msgs[0].ToolCalls[1].FilePath)
+}
+
 func TestOpenCodeV2ToolStates(t *testing.T) {
 	for _, tc := range []struct{ name, tool, state, status, text string }{
 		{"structured", "custom", `{"status":"completed","input":{},"structured":{"content":[1,2],"exit":"other"},"content":[{"type":"text","text":"Done"}]}`, "completed", "Done"},
@@ -349,7 +367,7 @@ func TestOpenCodeV2DispatchTiming(t *testing.T) {
 
 func TestOpenCodeV2MessageKinds(t *testing.T) {
 	for _, tc := range []struct {
-		kind, data, content                   string
+		kind, data, content, attachment       string
 		system, compact, tool, usage, invalid bool
 	}{
 		{kind: "system", data: `{"text":"System context"}`, content: "System context", system: true},
@@ -357,7 +375,7 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 		{kind: "skill", data: `{"skill":"skill_a","name":"review","text":"Review instructions"}`, content: "Review instructions", system: true},
 		{kind: "compaction", data: `{"status":"completed","summary":"Earlier work summary","recent":"recent context","reason":"auto"}`, content: "Earlier work summary", system: true, compact: true},
 		{kind: "compaction", data: `{"status":"running","summary":"Partial summary","recent":"","reason":"manual"}`, content: "Partial summary", system: true},
-		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","data":"YWxwaGEK","source":{"type":"inline"}}]}`, content: "[Attachment: input.txt]\nalpha\n"},
+		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","data":"YWxwaGEK","source":{"type":"inline"}}]}`, content: "[Attachment: input.txt]", attachment: "[Attachment: input.txt]\nalpha\n"},
 		{kind: "user", data: `{"text":"Inspect this","files":[{"name":"plot.png","mime":"image/png","data":"","source":{"type":"inline"}}]}`, content: "Inspect this\n[Attachment: plot.png]"},
 		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","uri":"file:///workspace/project-a/input.txt"}]}`, content: "[Attachment: input.txt]"},
 		{kind: "shell", data: `{"command":"echo hello","callID":"call_shell","output":"hello\n","time":{"created":1700000000000,"completed":1700000001000}}`, content: "echo hello", tool: true},
@@ -381,7 +399,13 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, sess)
-			require.Len(t, msgs, 1)
+			if tc.attachment != "" {
+				require.Len(t, msgs, 2)
+				assert.Equal(t, tc.attachment, msgs[1].Content)
+				assert.Equal(t, SourceSubtypeToolResult, msgs[1].SourceSubtype)
+			} else {
+				require.Len(t, msgs, 1)
+			}
 			assert.Equal(t, tc.content, msgs[0].Content)
 			assert.Equal(t, tc.system, msgs[0].IsSystem)
 			assert.Equal(t, tc.compact, msgs[0].IsCompactBoundary)
@@ -547,12 +571,14 @@ func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 	sess, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	require.Len(t, msgs, 4)
+	require.Len(t, msgs, 5)
 	assert.Equal(t, 1, sess.UserMessageCount)
-	assert.Equal(t, "[Attachment: input.txt]\nalpha\nbeta\ngamma\n", msgs[0].Content)
-	assert.True(t, msgs[3].IsSystem)
-	assert.True(t, msgs[3].IsCompactBoundary)
-	assert.Contains(t, msgs[3].Content, "The user shared a file `input.txt` containing three lines")
+	assert.Equal(t, "[Attachment: input.txt]", msgs[0].Content)
+	assert.Equal(t, SourceSubtypeToolResult, msgs[1].SourceSubtype)
+	assert.Equal(t, "[Attachment: input.txt]\nalpha\nbeta\ngamma\n", msgs[1].Content)
+	assert.True(t, msgs[4].IsSystem)
+	assert.True(t, msgs[4].IsCompactBoundary)
+	assert.Contains(t, msgs[4].Content, "The user shared a file `input.txt` containing three lines")
 }
 
 func TestOpenCodeV2ToolFiles(t *testing.T) {

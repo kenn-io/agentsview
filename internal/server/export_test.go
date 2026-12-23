@@ -674,6 +674,14 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 	}
 }
 
+func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
+	t.Parallel()
+	msg := db.Message{Role: "tool", Content: "file body"}
+	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
+	assert.Contains(t, out, `<div class="message tool`)
+	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+}
+
 func TestFocusedExportOrdinals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -692,6 +700,17 @@ func TestFocusedExportOrdinals(t *testing.T) {
 				exportUserMsg(4),
 			},
 			want: []int{0, 3, 4},
+		},
+		{
+			name: "attached output never replaces or becomes the answer",
+			msgs: []db.Message{
+				exportUserMsg(0),
+				{Ordinal: 1, Role: "tool", Content: "file body"},
+				exportUserMsg(2),
+				exportAssistantMsg(3, "answer"),
+				{Ordinal: 4, Role: "tool", Content: "file body"},
+			},
+			want: []int{0, 2, 3},
 		},
 		{
 			name: "drops terminal tool-only stretch",
@@ -1586,6 +1605,154 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 	require.NotNil(t, client.Transport)
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
 		"github API clients must not share the package default transport")
+}
+
+func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
+	session := &db.Session{ID: "filtered", Project: "demo"}
+	messages := []db.Message{
+		{Role: "user", Content: "user prose", Ordinal: 0},
+		{Role: "assistant", Content: "assistant prose\n\n[Thinking]\nprivate reasoning\n[/Thinking]\n\n```ts\ncode sample\n```\n\n[Bash]\ncommand", HasToolUse: true, Ordinal: 1, ToolCalls: []db.ToolCall{{ToolName: "Bash", ResultContent: "result"}}},
+		{Role: "user", IsSystem: true, SourceSubtype: "continuation", Content: "system row", Ordinal: 2},
+		{Role: "user", IsSystem: true, SourceType: "attachment", SourceSubtype: "hook_success", Content: "hook row", Ordinal: 3},
+		{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact row", Ordinal: 4},
+		{Role: "assistant", Content: "[Thinking]\nonly thought\n[/Thinking]", Ordinal: 5},
+		{Role: "assistant", Ordinal: 6},
+		{Role: "tool", Content: "attached output", Ordinal: 7},
+	}
+	cases := []struct {
+		name       string
+		hide       []string
+		keep, drop []string
+	}{
+		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\"", "attached output"}},
+		{"code", []string{"code"}, []string{"user prose", "assistant prose"}, []string{"code sample"}},
+		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample", "attached output"}, []string{"assistant prose", "ordinal=\"6\""}},
+		{"system", []string{"system"}, []string{"hook row", "compact row"}, []string{"system row"}},
+		{"hook", []string{"hook"}, []string{"compact row"}, []string{"hook row"}},
+		{"user", []string{"user"}, []string{"assistant prose", "hook row"}, []string{"user prose", "compact row"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hide := map[string]bool{}
+			for _, typ := range tc.hide {
+				hide[typ] = true
+			}
+			out := generateExportMarkdown(session, messages, exportMarkdownOptions{Hide: hide})
+			for _, keep := range tc.keep {
+				assert.Contains(t, out, keep)
+			}
+			for _, drop := range tc.drop {
+				assert.NotContains(t, out, drop)
+			}
+		})
+	}
+}
+
+func TestGenerateExportMarkdown_FilteredChildren(t *testing.T) {
+	child := &exportSessionTree{Session: &db.Session{ID: "child", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "child prose\n\n[Thinking]\nchild reasoning\n[/Thinking]"}}}
+	tree := &exportSessionTree{Session: &db.Session{ID: "parent", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "[Task]\ndelegate", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Task", SubagentSessionID: "child"}}}}, AnchoredChildren: map[string]*exportSessionTree{"child": child}}
+	out := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"tool": true}})
+	assert.NotContains(t, out, "child prose")
+	assert.NotContains(t, out, "<subagent_anchor")
+	out = generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"thinking": true}})
+	assert.Contains(t, out, "child prose")
+	assert.NotContains(t, out, "child reasoning")
+	tree.AppendedChildren = []*exportSessionTree{child}
+	tree.AnchoredChildren = nil
+	out = generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"thinking": true}})
+	assert.Contains(t, out, "child prose")
+	assert.NotContains(t, out, "child reasoning")
+}
+
+func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message db.Message
+		hidden  bool
+	}{
+		{"internal system", db.Message{IsSystem: true, Role: "user", Content: "internal reminder"}, true},
+		{"command", db.Message{Role: "user", Content: "<command-name>/clear</command-name>"}, true},
+		{"continuation", db.Message{Role: "user", IsSystem: true, SourceSubtype: "continuation", Content: "This session is being continued"}, false},
+		{"compact", db.Message{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := &db.Session{ID: "demo", Project: "demo"}
+			out := generateExportMarkdown(session, []db.Message{tc.message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+			assert.Equal(t, !tc.hidden, strings.Contains(out, "<message"))
+		})
+	}
+}
+
+func TestGenerateExportMarkdown_FilteredSessionCounts(t *testing.T) {
+	tree := &exportSessionTree{
+		Session:          &db.Session{ID: "parent", Project: "demo", MessageCount: 3},
+		Messages:         []db.Message{{Role: "user", Content: "visible prompt"}, {Role: "assistant", Content: "[Thinking]\nprivate thought\n[/Thinking]"}, {Role: "user", IsSystem: true, Content: "internal context"}},
+		AppendedChildren: []*exportSessionTree{{Session: &db.Session{ID: "child", Project: "demo", MessageCount: 2}, Messages: []db.Message{{Role: "user", Content: "child prompt"}, {Role: "assistant", Content: "[Thinking]\nchild thought\n[/Thinking]"}}}},
+	}
+	for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"thinking": true}}, {Hide: map[string]bool{"user": true, "assistant": true, "system": true}}} {
+		out := generateExportMarkdownTree(tree, opts)
+		assert.Contains(t, out, `<session id="parent"`)
+		assert.Contains(t, out, `<child_session id="child"`)
+		assert.NotContains(t, out, "message_count=")
+	}
+	full := generateExportMarkdownTree(tree, exportMarkdownOptions{})
+	assert.Contains(t, full, `message_count="3"`)
+	assert.Contains(t, full, `message_count="2"`)
+}
+
+func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	msg := db.Message{Role: "assistant", Content: "public prose\n\n[Thinking]\nthought\n[/Thinking]\n\n[Bash]\ncommand", HasThinking: true, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash"}}}
+	for _, tc := range []struct {
+		name           string
+		opts           exportMarkdownOptions
+		thinking, tool bool
+	}{
+		{"thinking hidden", exportMarkdownOptions{Hide: map[string]bool{"thinking": true}}, false, true},
+		{"tools hidden", exportMarkdownOptions{Hide: map[string]bool{"tool": true}}, true, false},
+		{"both hidden", exportMarkdownOptions{Hide: map[string]bool{"tool": true, "thinking": true}}, false, false},
+		{"prose hidden", exportMarkdownOptions{Hide: map[string]bool{"assistant": true}}, true, true},
+		{"all visible", exportMarkdownOptions{Visible: true}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := generateExportMarkdown(session, []db.Message{msg}, tc.opts)
+			assert.Contains(t, out, "<message")
+			assert.Equal(t, tc.thinking, strings.Contains(out, `has_thinking="true"`))
+			assert.Equal(t, tc.tool, strings.Contains(out, `has_tool_use="true"`))
+		})
+	}
+	full := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+	assert.Contains(t, full, `has_thinking="true"`)
+	assert.Contains(t, full, `has_tool_use="true"`)
+}
+
+func TestGenerateExportMarkdown_VisibleMatchesFull(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "user", Content: "Look ![image](data:image/png;base64,AAEC)"}, {Role: "assistant", Content: "Reply"}}
+	assert.Equal(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{}), generateExportMarkdown(session, msgs, exportMarkdownOptions{Visible: true}))
+}
+
+func TestGenerateExportMarkdown_HiddenCodeLanguage(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "Visible prose\n\n```c++\nint value = 1;\n```"}}
+	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+	assert.Contains(t, out, "Visible prose")
+	assert.NotContains(t, out, "int value = 1;")
+}
+
+func TestGenerateExportMarkdown_ThinkingLiteralInTool(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "[Thinking]separate thought[/Thinking]\n\n[Bash]\necho '[Thinking]literal[/Thinking]'", HasToolUse: true, HasThinking: true}}
+	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+	assert.Contains(t, out, "separate thought")
+	assert.NotContains(t, out, "echo")
+	assert.NotContains(t, out, "literal")
+}
+
+func TestGenerateExportMarkdown_ToolOnlyHidden(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "[Bash]\ncommand", HasToolUse: true}}
+	assert.NotContains(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}}), "<message")
 }
 
 func TestMarkdownToolFallbackEditLines(t *testing.T) {

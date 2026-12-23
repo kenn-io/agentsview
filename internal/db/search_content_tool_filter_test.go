@@ -54,7 +54,7 @@ func TestOperationFilterValidation(t *testing.T) {
 	}{
 		{ContentSearchFilter{Operation: "delete"}, `invalid operation "delete"`},
 		{ContentSearchFilter{Operation: "write", FailedOnly: true}, "operation searches tool input"},
-		{ContentSearchFilter{Operation: "read", Mode: "fts"}, "need substring or regex mode"},
+		{ContentSearchFilter{Operation: "read", Mode: "fts"}, "need substring, regex, or literal mode"},
 		{ContentSearchFilter{Operation: "write", Sources: []string{"messages"}}, `cannot search source "messages"`},
 	} {
 		err := ApplyToolFilters(&tc.filter)

@@ -93,3 +93,23 @@ func TestScopeTimingRestoresOrdinalOrderAfterReducer(t *testing.T) {
 		{Role: "assistant", Time: t0.Add(2 * time.Minute), Valid: true, ContentLength: 30},
 	}, got, "velocity timing restored to ordinal order")
 }
+
+func TestScopeActiveSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows [][2]string
+		want float64
+	}{
+		{"other reply", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"assistant", "alpha"}}, 0},
+		{"buffered prompt", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"user", ""}, {"tool", "alpha"}, {"assistant", "alpha"}}, 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []ScopedMessage
+			reducer := NewScopeReducer(ScopeFilter{Models: map[string]struct{}{"alpha": {}}}, func(row ScopedMessage) { rows = append(rows, row) })
+			for i, row := range tc.rows {
+				require.NoError(t, reducer.Push(MessageInput{SessionID: "s", Ordinal: i, Role: row[0], Model: row[1], HasLocalTime: true, LocalTime: time.Unix(int64(i*60), 0)}))
+			}
+			assert.InDelta(t, tc.want, ScopeActiveSeconds(rows), 1e-9)
+		})
+	}
+}

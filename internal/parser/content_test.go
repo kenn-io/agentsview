@@ -16,6 +16,7 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 		{"path key", `{"path":"src/x.go"}`, "src/x.go"},
 		{"filePath key", `{"filePath":"app.ts"}`, "app.ts"},
 		{"file key", `{"file":"new.go"}`, "new.go"},
+		{"notebook", `{"notebook_path":"notes.ipynb"}`, "notes.ipynb"},
 		{"directory", `{"dir_path":"src"}`, "src"},
 		{"file_path beats directory", `{"file_path":"a","dir_path":"src"}`, "a"},
 		{"path beats directory", `{"path":"b","dir_path":"src"}`, "b"},

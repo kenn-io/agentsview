@@ -318,10 +318,10 @@ the backfill or watch pass incomplete, continues with other sources, and keeps
 the generations already uploaded for that source.
 
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs and Hermes session IDs
-stay scoped to their physical source, so unrelated chats, profiles, or devices
-do not merge. Without a stable provider identity, sources stay separate even
-when their content matches.
+provider session identity. Piebald's numeric database IDs, Hermes session IDs,
+and Antigravity CLI conversation IDs stay scoped to their physical source, so
+unrelated chats, profiles, or devices do not merge. Without a stable provider
+identity, sources stay separate even when their content matches.
 
 Device machine filters are available in 0.47.0 and later. The **Machine** filter
 lists contributing devices by their enrollment display names. Its stable
@@ -454,9 +454,9 @@ Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
 current schema, and the hosted parse worker must run the same processing version
 as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
-optionally `--provider <agent>`. Unscoped runs treat Piebald and Hermes sessions
-and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
-`--machine` and `--device` together to pair them. To verify an adopted schema
+optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and
+Antigravity CLI sessions and host-prefixed legacy IDs (`host~id`) as unmatchable
+or legacy-only; pass `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass
 the same hosted target name to `--legacy` and as the hosted target.
 
@@ -1387,3 +1387,36 @@ older archive schema blocks hosted archive reads until you disable hosted mode
 and `AGENTSVIEW_RAW_SYNC_HOSTED`, restart local ingestion to complete recovery
 or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 `--local` does not re-enable local derivation.
+
+## Antigravity CLI and T3 Code instances
+
+Raw backfill and watch support standalone Antigravity CLI roots, configured
+`antigravity_cli_dirs`, and T3 Code provider containers. Each
+`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is a
+separate source, and capture needs no decryption key. When a conversation has
+both `conversations/*.db` and `conversations/*.pb`, only the database uploads.
+
+Each conversation uploads with whole copies of the shared `history.jsonl`,
+`cache/last_conversations.json`, `conversation_summaries.db`, and
+`conversation_summaries.db-wal` files that exist, including rows about other
+conversations. Changes to these files reach a conversation on its next write or
+when an audit pass reaches it. Large roots take several audit passes. One change
+to a shared file therefore makes the audit submit every conversation in that
+root again, and the server parses each one again. File contents the server
+already has are not sent again. A damaged `conversation_summaries.db` does not
+block the upload.
+
+A conversation database is not uploaded when it is damaged, including when only
+its conversation steps are corrupt. The laptop names it in a
+`raw capture rejected damaged SQLite source` warning, reports the backfill or
+watch pass incomplete, continues with other conversations, and keeps the
+generations already uploaded for it.
+
+The hosted parser never receives `ANTIGRAVITY_KEY`, even when it is set on the
+server. An older `.pb` conversation that shows a decrypted preview locally
+appears on the server without that preview, using its prompt history and
+`brain/` summaries. An `implicit/*.pb` conversation with neither does not appear
+there. Conversations with a trajectory sidecar or brain transcript do not need
+the key.
+
+Upgrade the hosted worker before uploading these archives.

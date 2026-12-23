@@ -419,7 +419,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 
 	if len(f.Sources) == 0 {
 		f.Sources = []string{"messages", "tool_input", "tool_result"}
-		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" {
+		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" || f.Mode == "literal" {
 			f.Sources = append(f.Sources, "thinking")
 		}
 	}
@@ -430,7 +430,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 		}
 	}
 	switch f.Mode {
-	case "", "substring", "regex":
+	case "", "substring", "regex", "literal":
 	case "fts":
 		f.Sources = []string{"messages"}
 	default:
@@ -439,9 +439,12 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	}
 	var matches []db.ContentMatch
 	var err error
-	if f.Mode == "regex" || f.Operation != "" {
+	switch {
+	case f.Mode == "literal":
+		matches, err = s.collectContentMatches(ctx, f, boundRegexRequiredText(db.LiteralRequiredText(f.Pattern)), db.LiteralMatcher(f.Pattern))
+	case f.Mode == "regex" || f.Operation != "":
 		matches, err = s.collectContentRegexMatches(ctx, f)
-	} else {
+	default:
 		matches, err = s.collectContentSubstringMatches(ctx, f)
 	}
 	if err != nil {
@@ -682,7 +685,16 @@ func (s *Store) collectContentRegexMatches(
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	literals := boundRegexRequiredText(db.OperationLiterals(f, db.RegexRequiredText(re)))
+	return s.collectContentMatches(ctx, f,
+		boundRegexRequiredText(db.OperationLiterals(f, db.RegexRequiredText(re))), db.RegexMatcher(re))
+}
+
+// collectContentMatches loads in-scope candidates for the requested sources
+// that hold the required text, keeps the ones match accepts, and pages the
+// sorted result.
+func (s *Store) collectContentMatches(
+	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match db.ContentMatcher,
+) ([]db.ContentMatch, error) {
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
@@ -694,14 +706,8 @@ func (s *Store) collectContentRegexMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
-		var loc []int
-		if f.Operation != "" {
-			m.body, m.match.FilePath, m.match.Outcome, loc = db.OperationBody(m.body, m.match.ToolName, re)
-		} else {
-			loc = re.FindStringIndex(m.body)
-		}
-		if loc != nil {
-			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
+		if text, start, end, ok := match.Match(f, &m.match, m.sourceRank, m.body); ok {
+			m.match.Snippet = f.BuildSnippet(text, start, end)
 			filtered = append(filtered, m)
 		}
 	}
@@ -746,7 +752,6 @@ func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
-
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the

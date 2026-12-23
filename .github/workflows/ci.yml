@@ -479,6 +479,7 @@ jobs:
         shell: bash
         run: |
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
+          # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/sync ./internal/server
         env:
           CGO_ENABLED: "1"
@@ -649,7 +650,9 @@ jobs:
 
       - name: Run pooled Go tests (macOS)
         if: runner.os == 'macOS'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid
+        run: |
+          # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid
         env:
           CGO_ENABLED: "1"
 
@@ -767,6 +770,7 @@ jobs:
             timeout: 21
     steps: *go-test-steps
 
+  # Pull requests skip this job; see docs/agents/build.md#race-detector.
   test-race:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -775,7 +779,7 @@ jobs:
       # child processes, so shorten the sleep.
       GORACE: atexit_sleep_ms=50
     needs: changes
-    if: *go-lane-outside-queue
+    if: ${{ github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     name: Go Test (race detector, ${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -834,7 +838,9 @@ jobs:
 
       - name: Run ${{ matrix.name }} tests (race detector)
         if: matrix.pool != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --raw-command -- $TESTPOOL -race ${{ matrix.pool }}
+        run: |
+          # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --raw-command -- $TESTPOOL -race ${{ matrix.pool }}
         env:
           CGO_ENABLED: "1"
 

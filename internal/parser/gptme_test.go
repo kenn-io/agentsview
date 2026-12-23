@@ -58,6 +58,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 
 	tool0 := msgs[2]
 	assert.Equal(t, RoleAssistant, tool0.Role)
+	assert.Equal(t, asst0.Model, tool0.Model)
 	assert.False(t, tool0.IsSystem)
 	assert.Contains(t, tool0.Content, "Saved file")
 	assert.Equal(t, SourceSubtypeToolResult, tool0.SourceSubtype,

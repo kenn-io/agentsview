@@ -721,7 +721,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 					if len(usedIndex) == 1 {
 						require.NoError(t, archive.DropFTS(ctx))
 					}
-					return d.regexSearchRows(ctx, tx, f, re, [][]RegexText{literals}, candidates)
+					return d.matchSearchRows(ctx, tx, f, RegexMatcher(re), [][]RegexText{literals}, candidates)
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantIndex, usedIndex)
@@ -994,7 +994,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	require.NoError(t, err)
 	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
-	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, [][]RegexText{literals}, substringCandidateFilters{
+	toolOnly, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(re), [][]RegexText{literals}, substringCandidateFilters{
 		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
 	})
 	require.NoError(t, snapshot.Close())
@@ -1018,7 +1018,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		require.NoError(t, err)
 		sessions, err := newContentSessions(ctx, snapshot.tx, f)
 		require.NoError(t, err)
-		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
+		fullScan, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(regexp.MustCompile(pattern)), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
 		require.NoError(t, err)
 		scanPage := f.Page(fullScan)
@@ -1150,7 +1150,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 			require.NoError(t, err)
 			sessions, err := newContentSessions(ctx, snapshot.tx, f)
 			require.NoError(t, err)
-			matches, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
+			matches, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(regexp.MustCompile(pattern)), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
 			require.NoError(t, err)
 			require.NoError(t, snapshot.Close())
 			page := f.Page(matches)
@@ -2000,4 +2000,37 @@ func TestRequiredLiteralGroups(t *testing.T) {
 	}
 	_, ok = substringIndexGroupsQuery([][]string{{"alpha"}, {"xy"}})
 	assert.False(t, ok)
+}
+
+func TestLiteralPrefilterCandidateRows(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "literal-candidates", "proj", func(s *Session) { s.UserMessageCount = 1 })
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "literal-candidates", []Message{{SessionID: "literal-candidates", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{
+		{ToolName: "Bash", InputJSON: `{"command":"needle"}`},
+		{ToolName: "Bash", InputJSON: `{"command":"\\u006e eedle"}`},
+		{ToolName: "Bash", InputJSON: `tools.exec_command({cmd:"else"})`},
+		{ToolName: "Bash", InputJSON: `{"command":"unrelated"}`},
+	}}}))
+	f := ContentSearchFilter{Pattern: "needle", Mode: "literal", Sources: []string{"tool_input"}, SessionID: "literal-candidates", IncludeOneShot: true}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	scope, args := sessionScopeSubquery(f)
+	rows, err := regexCandidateRows(ctx, snapshot.tx, f, [][]RegexText{LiteralRequiredText(f.Pattern)}, scope, args, substringCandidateFilters{})
+	require.NoError(t, err)
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		count++
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, 3, count)
+	query, _ := substringIndexQuery("needle")
+	escapeQuery, _ := substringIndexQuery(`\u00`)
+	codeQuery, _ := substringIndexQuery("tools.")
+	var indexed int
+	err = snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM tool_input_trigram_fts WHERE tool_input_trigram_fts MATCH ?`, "("+query+") OR ("+escapeQuery+") OR ("+codeQuery+")").Scan(&indexed)
+	require.NoError(t, err)
+	assert.Equal(t, 3, indexed)
 }
