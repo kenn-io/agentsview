@@ -356,11 +356,13 @@ describe("Claude forks and subagents", () => {
     expect(buildResumeCommand("claude", id)).toBe(`claude --resume ${expected}`);
   });
 
-  it.each(["agent-a1b2c3", "claude:agent-a1b2c3", "host~agent-a1b2c3", `agent-one~${"a".repeat(64)}`])(
-    "does not offer resume for subagent %s",
-    (id) => {
-      expect(canResumeSession({ agent: "claude", id })).toBe(false);
-      expect(buildResumeCommand("claude", id)).toBeNull();
-    },
-  );
+  it.each([
+    "agent-a1b2c3",
+    "claude:agent-a1b2c3",
+    "host~agent-a1b2c3",
+    `agent-one~${"a".repeat(64)}`,
+  ])("does not offer resume for subagent %s", (id) => {
+    expect(canResumeSession({ agent: "claude", id })).toBe(false);
+    expect(buildResumeCommand("claude", id)).toBeNull();
+  });
 });
