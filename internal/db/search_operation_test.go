@@ -19,9 +19,10 @@ func TestOperationBodyFileChangeContainingPatch(t *testing.T) {
 	body, err := json.Marshal(map[string]string{"input": string(input), "path": "fixture.txt"})
 	require.NoError(t, err)
 
-	got, path, _, loc := OperationBody(string(body), "apply_patch", regexp.MustCompile("fixture content"))
-	require.NotNil(t, loc)
-	assert.Equal(t, "fixture.txt", path)
+	m := ContentMatch{ToolName: "apply_patch"}
+	got, _, _, ok := RegexMatcher(regexp.MustCompile("fixture content")).Match(ContentSearchFilter{Operation: "write"}, &m, 1, string(body))
+	require.True(t, ok)
+	assert.Equal(t, "fixture.txt", m.FilePath)
 	assert.Contains(t, got, "+*** Begin Patch\n+fixture content")
 }
 

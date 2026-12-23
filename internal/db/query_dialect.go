@@ -521,7 +521,17 @@ func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText) string 
 	var filter strings.Builder
 	for _, text := range texts {
 		filter.WriteString(" AND ")
+		if text.Decoded {
+			filter.WriteString("(")
+		}
 		filter.WriteString(b.ContainsPredicate(col, text.Text))
+		if text.Decoded {
+			for _, alt := range LiteralEscapedText {
+				filter.WriteString(" OR ")
+				filter.WriteString(b.ContainsPredicate(col, alt))
+			}
+			filter.WriteString(")")
+		}
 	}
 	return filter.String()
 }

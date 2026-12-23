@@ -3,7 +3,11 @@ package db
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
+
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // MessageScopeFilter adapts analytics model and time filters for message reduction.
@@ -22,6 +26,41 @@ func (f AnalyticsFilter) MessageScopeFilter() ScopeFilter {
 // MessageScope groups model-matched messages by session. Nil means no model filter.
 type MessageScope map[string][]ScopedMessage
 
+// UsageOutput stores request output by session and model.
+type UsageOutput map[string]map[string]int
+
+// Add filters fallback events by model and event time.
+func (s UsageOutput) Add(f ScopeFilter, source, id, model string, tokens int, at time.Time, valid bool) {
+	if _, ok := f.Models[model]; !ok || strings.HasPrefix(source, usagefacts.RequestScopedSourcePrefix) || !f.MatchesDayHour(at, valid) {
+		return
+	}
+	if s[id] == nil {
+		s[id] = make(map[string]int)
+	}
+	s[id][model] += tokens
+}
+
+func (s MessageScope) stats(id string, output UsageOutput) MessageStats {
+	stat := ScopeStats(s[id])
+	for _, tokens := range output[id] {
+		stat.OutputTokens += tokens
+		stat.HasOutputTokens = true
+	}
+	return stat
+}
+
+// UsageOutputSQL uses events only when no message measures output for
+// the session and model, even outside the selected hours or weekdays.
+func UsageOutputSQL(idSet string) string {
+	return `
+			FROM usage_events u JOIN sessions s ON s.id = u.session_id
+			WHERE u.output_tokens > 0 AND u.session_id IN ` + idSet + `
+			AND (u.session_id, u.model) NOT IN (
+				SELECT m.session_id, m.model FROM messages m
+				WHERE m.has_output_tokens AND m.session_id IN ` + idSet + `
+			)`
+}
+
 // UniqueAnalyticsIDs returns IDs in first-seen order, including a non-nil empty result.
 func UniqueAnalyticsIDs(ids []string) []string {
 	seen := make(map[string]struct{}, len(ids))
@@ -34,6 +73,25 @@ func UniqueAnalyticsIDs(ids []string) []string {
 		unique = append(unique, id)
 	}
 	return unique
+}
+
+func analyticsScopeSQL(ph string, includeContent, timingOnly bool) string {
+	contentExpr := "''"
+	if includeContent {
+		contentExpr = "content"
+	}
+
+	fields := "has_thinking, has_tool_use, COALESCE(timestamp, ''), output_tokens, has_output_tokens, content_length, " + contentExpr
+	if timingOnly {
+		// Keep the duration scan covered by idx_messages_velocity.
+		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, content_length, ''"
+	}
+	return `
+			SELECT session_id, ordinal, role, source_subtype, is_system, model,
+				` + fields + `
+			FROM messages
+			WHERE session_id IN ` + ph + `
+			ORDER BY session_id, ordinal`
 }
 
 // resolveAnalyticsMessageScope streams candidate messages for sessionIDs and
@@ -50,6 +108,10 @@ func (db *DB) resolveAnalyticsMessageScope(
 		return nil, nil
 	}
 
+	return db.readMessageScope(ctx, sessionIDs, f, includeContent, false)
+}
+
+func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f AnalyticsFilter, includeContent, timingOnly bool) (MessageScope, error) {
 	unique := UniqueAnalyticsIDs(sessionIDs)
 
 	flt := f.MessageScopeFilter()
@@ -59,21 +121,10 @@ func (db *DB) resolveAnalyticsMessageScope(
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
-	contentExpr := "''"
-	if includeContent {
-		contentExpr = "content"
-	}
-
 	if err := queryChunked(unique, func(chunk []string) error {
 		reducer := NewScopeReducer(flt, emit)
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT session_id, ordinal, role, source_subtype, is_system, model,
-				has_thinking, has_tool_use, COALESCE(timestamp, ''),
-				output_tokens, has_output_tokens, content_length, `+contentExpr+`
-			FROM messages
-			WHERE session_id IN `+ph+`
-			ORDER BY session_id, ordinal`,
+		rows, err := db.getReader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, timingOnly),
 			args...,
 		)
 		if err != nil {
@@ -127,10 +178,10 @@ func (db *DB) resolveAnalyticsMessageScope(
 }
 
 // StatsBySession aggregates matched rows per session.
-func (s MessageScope) StatsBySession() map[string]MessageStats {
+func (s MessageScope) StatsBySession(output UsageOutput) map[string]MessageStats {
 	out := make(map[string]MessageStats, len(s))
-	for id, rows := range s {
-		out[id] = ScopeStats(rows)
+	for id := range s {
+		out[id] = s.stats(id, output)
 	}
 	return out
 }
@@ -142,4 +193,64 @@ func (s MessageScope) TimingBySession() map[string][]TimingMessage {
 		out[id] = ScopeTiming(rows)
 	}
 	return out
+}
+
+// RankTopSessions ranks candidates by the selected models' activity.
+func (scope MessageScope) RankTopSessions(sessions []TopSession, metric string, output UsageOutput) []TopSession {
+	out := sessions[:0]
+	for _, session := range sessions {
+		rows := scope[session.ID]
+		stat := scope.stats(session.ID, output)
+		if len(rows) == 0 || metric == "output_tokens" && !stat.HasOutputTokens {
+			continue
+		}
+		session.MessageCount = stat.Messages
+		session.OutputTokens = stat.OutputTokens
+		session.ActiveDurationMin = ScopeActiveSeconds(rows) / 60
+		out = append(out, session)
+	}
+	if metric != "duration" {
+		sort.Slice(out, func(i, j int) bool {
+			a, b := out[i], out[j]
+			if metric == "output_tokens" {
+				if a.OutputTokens != b.OutputTokens {
+					return a.OutputTokens > b.OutputTokens
+				}
+			} else if a.MessageCount != b.MessageCount {
+				return a.MessageCount > b.MessageCount
+			}
+			return a.ID < b.ID
+		})
+	}
+	out = rankTopSessions(out, metric == "duration")
+	return out[:min(10, len(out))]
+}
+
+func (db *DB) analyticsUsageOutput(ctx context.Context, scope MessageScope, f AnalyticsFilter) (UsageOutput, error) {
+	output := make(UsageOutput)
+	flt := f.MessageScopeFilter()
+	loc := f.location()
+	if err := queryChunked(SortedKeys(scope), func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		rows, err := db.getReader().QueryContext(ctx, `
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL(ph), append(args, args...)...)
+		if err != nil {
+			return fmt.Errorf("querying analytics usage output: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, model, source string
+			var tokens int
+			var ts string
+			if err := rows.Scan(&id, &model, &source, &tokens, &ts); err != nil {
+				return fmt.Errorf("scanning analytics usage output: %w", err)
+			}
+			at, valid := LocalTime(ts, loc)
+			output.Add(flt, source, id, model, tokens, at, valid)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	return output, nil
 }

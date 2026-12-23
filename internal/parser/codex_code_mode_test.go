@@ -58,3 +58,11 @@ await tools.exec_command({cmd: c}); await tools.apply_patch(patch);`, []string{"
 		})
 	}
 }
+
+func TestCodeModeArgumentName(t *testing.T) {
+	calls := CodeModeCalls(`const api_key = "example"; tools.apply_patch(api_key); tools.apply_patch("example")`)
+	if assert.Len(t, calls, 2) {
+		assert.Equal(t, "api_key", calls[0].ArgName)
+		assert.Empty(t, calls[1].ArgName)
+	}
+}

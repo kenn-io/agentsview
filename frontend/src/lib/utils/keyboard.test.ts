@@ -105,6 +105,18 @@ describe("registerShortcuts", () => {
     expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
+  it("does not build a resume command when the transcript is gone", async () => {
+    const flash = vi.spyOn(kit, "showFlash");
+    sessions.sessions = [{ id: "gone", agent: "claude" } as (typeof sessions.sessions)[number]];
+    sessions.activeSessionId = "gone";
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
+      new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
+    );
+    fireKey("c");
+    await vi.waitFor(() => expect(flash).toHaveBeenCalledOnce());
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
   describe("remote c copy", () => {
     it.each([
       ["claude", false, "cd '/remote/project' && claude --resume abc-123"],
