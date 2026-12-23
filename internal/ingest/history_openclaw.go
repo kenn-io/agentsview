@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json/v2"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -248,7 +249,7 @@ func openClawToolCallCoversStored(cur, stored db.ToolCall) bool {
 		return false
 	}
 	if stored.ResultContent != "" {
-		return db.SanitizeUTF8(cur.ResultContent) == db.SanitizeUTF8(stored.ResultContent)
+		return openClawResultContentCoversStored(cur.ResultContent, stored.ResultContent)
 	}
 	if stored.ResultContentLength > 0 {
 		return cur.ResultContentLength == stored.ResultContentLength
@@ -273,7 +274,7 @@ func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
 				continue
 			}
 			if se.Content != "" {
-				if db.SanitizeUTF8(ce.Content) != db.SanitizeUTF8(se.Content) {
+				if !openClawResultContentCoversStored(ce.Content, se.Content) {
 					continue
 				}
 			} else if se.ContentLength > 0 && ce.ContentLength != se.ContentLength {
@@ -287,6 +288,48 @@ func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
 		}
 	}
 	return true
+}
+
+func openClawResultContentCoversStored(cur, stored string) bool {
+	cur, stored = db.SanitizeUTF8(cur), db.SanitizeUTF8(stored)
+	if cur == stored {
+		return true
+	}
+	if !strings.HasPrefix(cur, "[") {
+		return false
+	}
+
+	// Older parsers concatenated the captions and omitted native inline images.
+	var blocks []struct {
+		Type      string `json:"type"`
+		Text      string `json:"text"`
+		ImageURL  string `json:"image_url"`
+		MediaType string `json:"media_type"`
+	}
+	if err := json.Unmarshal([]byte(cur), &blocks); err != nil {
+		return false
+	}
+	var caption strings.Builder
+	hasImage := false
+	for _, block := range blocks {
+		switch block.Type {
+		case "text":
+			caption.WriteString(block.Text)
+		case "input_image":
+			if !strings.HasPrefix(block.ImageURL, "data:image/") {
+				return false
+			}
+			hasImage = true
+		case "agentsview_image":
+			if !strings.HasPrefix(block.MediaType, "image/") {
+				return false
+			}
+			hasImage = true
+		default:
+			return false
+		}
+	}
+	return hasImage && caption.String() == stored
 }
 
 // ApplyBlockedResultCategories removes result text while retaining its length.

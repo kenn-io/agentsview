@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -134,6 +136,117 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{first, preferred}, false))
 			assert.Equal(t, preferredPath, database.GetSessionFilePath(t.Context(), "openclaw:main:duplicate"))
+		})
+	}
+}
+
+func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
+	t.Parallel()
+	const (
+		id            = "image-upgrade"
+		sessionID     = "openclaw:main:" + id
+		legacyCaption = "Screenshot: workspace"
+		png           = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX8sAAAAASUVORK5CYII="
+		resultStart   = `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[`
+	)
+	imageBytes, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name         string
+		policy       config.ToolResultImages
+		previousUser bool
+		replaceText  bool
+	}{
+		{name: "keep", policy: config.ToolResultImagesKeep},
+		{name: "offload", policy: config.ToolResultImagesOffload},
+		{name: "missing archived message", policy: config.ToolResultImagesKeep, previousUser: true},
+		{name: "changed caption", policy: config.ToolResultImagesKeep, replaceText: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+			source, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, source.Close()) })
+
+			execSQL := func(query string, args ...any) {
+				t.Helper()
+				_, err := source.ExecContext(t.Context(), query, args...)
+				require.NoError(t, err)
+			}
+			execSQL(`CREATE TABLE transcript_events (
+				session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
+				created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
+				PRIMARY KEY (session_id, seq)
+			) STRICT`)
+			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
+				(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
+				id, `{"type":"session","version":3,"id":"image-upgrade","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
+				id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
+				id, resultStart+`{"type":"text","text":"Screenshot: "},{"type":"text","text":"workspace"}]}}`,
+			)
+			if tc.previousUser {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 1`,
+					`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"previously archived prompt"}}`, id)
+			}
+
+			database := dbtest.OpenTestDB(t)
+			assetsDir := t.TempDir()
+			database.SetAssetsDir(assetsDir)
+			database.SetToolResultImages(tc.policy)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:   "local", ToolResultImages: tc.policy, AssetsDir: assetsDir,
+			})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			getResult := func() string {
+				t.Helper()
+				msgs := fetchMessages(t, database, sessionID)
+				if tc.previousUser {
+					require.Len(t, msgs, 2)
+					assert.Equal(t, "previously archived prompt", msgs[0].Content)
+				} else {
+					require.Len(t, msgs, 1)
+				}
+				require.Len(t, msgs[len(msgs)-1].ToolCalls, 1)
+				return msgs[len(msgs)-1].ToolCalls[0].ResultContent
+			}
+			require.Equal(t, legacyCaption, getResult())
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 248))
+			if tc.previousUser {
+				execSQL(`UPDATE transcript_events SET event_json = NULL WHERE session_id = ? AND seq = 1`, id)
+			}
+			caption := "workspace"
+			if tc.replaceText {
+				caption = "other workspace"
+			}
+			execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
+				resultStart+`{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"`+png+
+					`"},{"type":"text","text":"`+caption+`"}]}}`, id)
+
+			stats := engine.SyncAll(t.Context(), nil)
+			require.False(t, stats.Aborted)
+			require.Zero(t, stats.Failed)
+
+			result := getResult()
+			if tc.previousUser || tc.replaceText {
+				assert.Equal(t, legacyCaption, result)
+				return
+			}
+			assert.Contains(t, result, `"text":"Screenshot: "`)
+			assert.Contains(t, result, `"text":"workspace"`)
+			require.Len(t, db.RetainedToolResultImages(result), 1)
+			got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
+			require.NoError(t, err)
+			assert.Equal(t, imageBytes, got)
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
 		})
 	}
 }
