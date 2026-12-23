@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/shlex"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -741,13 +743,26 @@ func IsContextToolCall(c ToolCallRow) bool {
 	case "Read", "Grep", "Glob":
 		return true
 	case "Bash":
-		return isContextCommand(CommandText(c.InputJSON))
+		commands, ok := parser.ShellInputCommands(c.InputJSON)
+		return ok && slices.ContainsFunc(commands, isContextCommand)
 	}
 	return false
 }
 
 func isContextCommand(command string) bool {
 	fields := strings.Fields(command)
+	if len(fields) >= 3 && (fields[1] == "-lc" || fields[1] == "-c") {
+		// ShellInputCommands quotes an argv script as one shell word.
+		switch path.Base(fields[0]) {
+		case "bash", "sh", "zsh":
+			args, err := shlex.Split(command)
+			if err != nil || len(args) < 3 {
+				return false
+			}
+			command = args[2]
+			fields = strings.Fields(command)
+		}
+	}
 	if len(fields) == 0 {
 		return false
 	}

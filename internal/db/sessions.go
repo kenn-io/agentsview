@@ -253,7 +253,7 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
 // Version 12 counts a failed agent in a mixed Codex wait reply.
-// Version 13 counts OpenCode multi-file patches once.
+// Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
 const CurrentQualitySignalVersion = 13
 
 // QualitySignals groups persisted deterministic quality-signal

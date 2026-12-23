@@ -636,3 +636,13 @@ func TestStripCodeFencesMatchesRegexp(t *testing.T) {
 		assert.Equal(t, codeFenceRe.ReplaceAllString(input, " "), stripCodeFences(input), "%q", input)
 	}
 }
+
+func TestShellReadBeforeEdit(t *testing.T) {
+	for _, input := range []string{`{"CommandLine":"cat a.go"}`, `{"command":["bash","-lc","cat a.go"]}`, `{"command":["cat","a.go"]}`} {
+		got := AnalyzeHeuristics(HeuristicInput{
+			Messages: []HeuristicMessage{{Role: "user", Content: "Fix the backend test failure in the codebase."}},
+			ToolRows: []ToolCallRow{{Category: "Bash", InputJSON: input}, {Category: "Edit", FilePath: "a.go"}},
+		})
+		assert.Zero(t, got.NoCodeContextCount, input)
+	}
+}
