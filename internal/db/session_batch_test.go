@@ -877,6 +877,14 @@ func TestCompleteSubagentReasoning(t *testing.T) {
 	assert.False(t, rows[0].IsSystem)
 	assert.True(t, rows[0].HasThinking)
 	assert.Equal(t, "Check the totals", rows[0].ThinkingText)
+
+	write.Messages[0].ThinkingText += "\nCompare the invoices"
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err = d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "Check the totals\nCompare the invoices", rows[0].ThinkingText)
 	pins, err := d.ListPinnedMessages(ctx, id, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
