@@ -1006,6 +1006,7 @@ jobs:
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
       - name: Run PostgreSQL and ClickHouse integration tests
+        id: suites
         shell: bash
         run: |
           make pricing-snapshot ensure-embed-dir
@@ -1021,7 +1022,8 @@ jobs:
           if [ "$postgres_status" -ne 0 ] || [ "$clickhouse_status" -ne 0 ]; then exit 1; fi
 
       - name: Start PostgreSQL standby
-        if: ${{ !cancelled() && matrix.name == 'PostgreSQL core' }}
+        id: standby
+        if: ${{ !cancelled() && matrix.name == 'PostgreSQL core' && steps.suites.outcome != 'skipped' }}
         run: |
           docker exec -u postgres integration-postgres sh -c \
             'printf "host replication agentsview_test 0.0.0.0/0 scram-sha-256\n" >> "$PGDATA/pg_hba.conf"; pg_ctl -D "$PGDATA" reload'
@@ -1038,7 +1040,7 @@ jobs:
           exit 1
 
       - name: Run PostgreSQL standby test
-        if: ${{ !cancelled() && matrix.name == 'PostgreSQL core' }}
+        if: ${{ !cancelled() && steps.standby.outcome == 'success' }}
         run: make test-postgres-standby-ci
         env:
           TEST_PG_URL: postgres://agentsview_test:agentsview_test_password@localhost:5433/agentsview_test?sslmode=disable
@@ -1051,7 +1053,7 @@ jobs:
           docker rm usage-test-standby || true
 
       - name: Run CockroachDB integration tests
-        if: ${{ !cancelled() && matrix.cockroach }}
+        if: ${{ !cancelled() && matrix.cockroach && steps.suites.outcome != 'skipped' }}
         run: |
           # renovate: datasource=docker
           image="cockroachdb/cockroach:v25.4.6"
