@@ -118,10 +118,10 @@
   // The footer replaces the header's close button, and each view replaces the
   // last one's buttons, so focus would otherwise fall out of the dialog.
   $effect(() => {
-    if (view !== "confirm" && view !== "error") return;
+    if (view === "loading" || view === "setup") return;
     void tick().then(() => {
       if (isClosed() || document.activeElement !== document.body) return;
-      document.querySelector<HTMLButtonElement>(".publish-focus")?.focus();
+      document.querySelector<HTMLElement>(".publish-focus")?.focus();
     });
   });
 
@@ -173,6 +173,7 @@
       onclick={() => window.open(result!.view_url, "_blank")}
     />
     <Button
+      class="publish-focus"
       label={m.publish_close_btn()}
       tone="neutral"
       surface="outline"
@@ -227,7 +228,7 @@
     </p>
 
   {:else if view === "progress"}
-    <div class="progress-view">
+    <div class="progress-view publish-focus" tabindex="-1">
       <Spinner />
       <p>
         {publishSecret ? m.publish_creating_secret() : m.publish_creating_public()}
@@ -311,6 +312,11 @@
     padding: 24px 0;
     color: var(--text-secondary);
     font-size: 12px;
+  }
+
+  /* Focus rests here only while the buttons are gone; it is not a control. */
+  .progress-view:focus {
+    outline: none;
   }
 
   .success-view {

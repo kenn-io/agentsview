@@ -219,6 +219,29 @@ describe("PublishModal", () => {
     expect(document.activeElement).toBe(findButton(m.publish_retry()));
   });
 
+  it("keeps focus in the dialog during and after an upload", async () => {
+    let finishUpload = (_response: { gist_url: string; view_url: string }) => {};
+    services.postApiV1SessionsByIdPublish.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      }),
+    );
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: true });
+    await flushAsync();
+
+    findButton(m.publish_confirm()).focus();
+    await confirmPublish();
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe(m.publish_creating_public());
+
+    finishUpload({ gist_url: "https://gist.github.com/a", view_url: "https://gist.github.com/a/view" });
+    await flushAsync();
+    await tick();
+    expect(document.activeElement).toBe(findButton(m.publish_close_btn()));
+  });
+
   it("does not publish the active session after an insight publish closes during setup", async () => {
     ui.setPublishTarget({ kind: "insight", id: 42 });
     ui.publishSecret = true;
