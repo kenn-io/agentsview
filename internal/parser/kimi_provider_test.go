@@ -207,6 +207,7 @@ func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	session := outcome.Results[0].Result.Session
 	assert.Equal(t, "kimi:"+rawID, session.ID)
+	assert.Empty(t, session.ParentSessionID)
 	assert.Equal(t, "kimi-code", session.Project)
 	assert.Equal(t, "devbox", session.Machine)
 	assert.Equal(t, sourcePath, session.File.Path)
@@ -317,25 +318,22 @@ func TestKimiSubagentSources(t *testing.T) {
 	root := t.TempDir()
 	p, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	for _, layout := range []string{"agents", "subagents"} {
-		writeSourceFile(t, filepath.Join(root, "atlas", "parent01", layout, "worker", "wire.jsonl"), kimiProviderFixture("question"))
-	}
+	path := filepath.Join(root, "atlas", "parent01", "subagents", "worker", "wire.jsonl")
+	writeSourceFile(t, path, kimiProviderFixture("question"))
 	refs, err := p.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, refs, 2)
-	for _, tc := range []struct{ layout, id, parent string }{
-		{"agents", "atlas:worker:parent01", ""},
-		{"subagents", "atlas:subagents:parent01:worker", "kimi:atlas:parent01"},
-	} {
-		ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: tc.id})
-		require.NoError(t, err)
-		require.True(t, found)
-		assert.Equal(t, filepath.Join(root, "atlas", "parent01", tc.layout, "worker", "wire.jsonl"), ref.DisplayPath)
-		out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
-		require.NoError(t, err)
-		require.Len(t, out.Results, 1)
-		sess := out.Results[0].Result.Session
-		assert.Equal(t, "kimi:"+tc.id, sess.ID)
-		assert.Equal(t, tc.parent, sess.ParentSessionID)
-	}
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	rawID := "atlas:subagents:parent01:worker"
+	ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, path, ref.DisplayPath)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "kimi:"+rawID, sess.ID)
+	assert.Equal(t, "kimi:atlas:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
 }

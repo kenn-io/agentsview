@@ -54,8 +54,6 @@ func TestSyncSubagentFolders(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, child)
 			assert.Equal(t, &tc.parentID, child.ParentSessionID)
-			assert.Equal(t, "subagent", child.RelationshipType)
-			assert.Equal(t, "atlas", child.Project)
 			assert.Equal(t, 20, child.TotalOutputTokens)
 			check := func(query string) {
 				page, err := d.Search(t.Context(), db.SearchFilter{Query: query})

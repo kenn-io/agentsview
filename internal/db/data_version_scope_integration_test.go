@@ -4238,7 +4238,7 @@ func TestQwenEmptyPartsUsageUpgrade(t *testing.T) {
 	engine.Close()
 	require.Equal(t, 1, stats.Synced)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=246, total_output_tokens=0; PRAGMA user_version=246`)
+		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal > 0; UPDATE sessions SET message_count=1, data_version=246, total_output_tokens=0; PRAGMA user_version=246`)
 		return err
 	}))
 	path := d.Path()

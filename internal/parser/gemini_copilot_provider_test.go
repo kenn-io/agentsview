@@ -695,7 +695,9 @@ func TestGeminiSubagentSources(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "tmp", "atlas", "chats", "parent01")
 	path := filepath.Join(dir, "worker01.jsonl")
-	writeSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas"}`+"\n")
+	writeSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas","startTime":"2026-12-20T13:30:00Z"}
+{"id":"u1","timestamp":"2026-12-20T13:30:01Z","type":"user","content":"Read the file"}
+`)
 	for _, name := range []string{"notes.json", "worker02/deeper.jsonl"} {
 		writeSourceFile(t, filepath.Join(dir, name), "{}\n")
 	}
@@ -711,6 +713,15 @@ func TestGeminiSubagentSources(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, path, ref.DisplayPath)
+	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	out, err := provider.Parse(t.Context(), ParseRequest{Source: ref})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "gemini:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
 	require.NoError(t, os.Remove(path))
 	changed, err := s.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path, EventKind: "remove", WatchRoot: root})
 	require.NoError(t, err)

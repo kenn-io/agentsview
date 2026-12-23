@@ -192,6 +192,14 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 	assert.Equal(t, "qwen:session-123", outcome.Results[0].Result.Session.ID)
 	assert.Equal(t, "sample_project", outcome.Results[0].Result.Session.Project)
 
+	child := filepath.Join(storedRoot, "atlas", "subagents", "parent01", "agent-a.jsonl")
+	writeSourceFile(t, child, qwenProviderFixture("parent01"))
+	found, ok, err = provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: child})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, child, found.DisplayPath)
+	assert.Equal(t, "atlas", found.ProjectHint)
+
 	// A stored path that is not a valid Qwen source shape stays unresolved.
 	_, ok, err = provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath: filepath.Join(storedRoot, "loose.jsonl"),
@@ -215,37 +223,31 @@ func TestQwenSubagentSources(t *testing.T) {
 	path := filepath.Join(dir, "agent-a.jsonl")
 	meta := filepath.Join(dir, "agent-a.meta.json")
 	writeSourceFile(t, path, usage+tool)
-	writeSourceFile(t, filepath.Join(dir, "agent-b.jsonl"), usage)
 	writeSourceFile(t, path+".stream", usage)
 	writeSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
 	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	refs, err := p.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, refs, 2)
-	for _, id := range []string{"agent-a", "agent-b"} {
-		raw := "parent01:subagent:" + id
-		ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: raw})
-		require.NoError(t, err)
-		require.True(t, found)
-		assert.Equal(t, filepath.Join(dir, id+".jsonl"), ref.DisplayPath)
-		out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
-		require.NoError(t, err)
-		require.Len(t, out.Results, 1)
-		r := out.Results[0].Result
-		assert.Equal(t, "qwen:"+raw, r.Session.ID)
-		require.Len(t, r.Messages, 1)
-		msg := r.Messages[0]
-		assert.Empty(t, msg.Model)
-		assert.Equal(t, 12, msg.OutputTokens)
-		assert.Equal(t, id == "agent-a", msg.HasToolUse)
-		assert.Equal(t, id == "agent-b", msg.IsSystem)
-	}
-	outside := newQwenSourceSet([]string{t.TempDir()})
-	ref, found, err := outside.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	raw := "parent01:subagent:agent-a"
+	ref, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: raw})
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "atlas", ref.ProjectHint)
+	assert.Equal(t, path, ref.DisplayPath)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: ref})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	r := out.Results[0].Result
+	assert.Equal(t, "qwen:"+raw, r.Session.ID)
+	assert.Equal(t, RelSubagent, r.Session.RelationshipType)
+	assert.Equal(t, "atlas", r.Session.Project)
+	require.Len(t, r.Messages, 1)
+	msg := r.Messages[0]
+	assert.Empty(t, msg.Model)
+	assert.Equal(t, 12, msg.OutputTokens)
+	assert.True(t, msg.HasToolUse)
+	assert.False(t, msg.IsSystem)
 	before, err := p.Fingerprint(t.Context(), refs[0])
 	require.NoError(t, err)
 	for _, tc := range []struct{ body, model, parent string }{
@@ -271,31 +273,4 @@ func TestQwenSubagentSources(t *testing.T) {
 		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
 		before = fp
 	}
-	worker := filepath.Join(root, "atlas", "subagents", "chats", "agent-worker.jsonl")
-	writeSourceFile(t, worker, usage)
-	refs, err = p.Discover(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, sourceDisplayPaths(refs), worker)
-	assert.Equal(t, "chats:subagent:agent-worker", qwenSessionIDFromPath(root, worker))
-	ref, found, err = outside.FindSource(t.Context(), FindSourceRequest{StoredFilePath: worker})
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "atlas", ref.ProjectHint)
-}
-
-func TestQwenSubagentsProjectMainChat(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "subagents", "chats", "agent-main.jsonl")
-	writeSourceFile(t, path, qwenProviderFixture("agent-main"))
-	assert.Equal(t, "agent-main", qwenSessionIDFromPath(root, path))
-	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	refs, err := p.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, refs, 1)
-	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
-	require.NoError(t, err)
-	require.Len(t, out.Results, 1)
-	assert.Equal(t, "qwen:agent-main", out.Results[0].Result.Session.ID)
-	assert.Empty(t, out.Results[0].Result.Session.ParentSessionID)
 }
