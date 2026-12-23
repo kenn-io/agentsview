@@ -55,6 +55,8 @@ func parseQwenSession(
 		userCount    int
 		messages     []ParsedMessage
 		pending      qwenAssistantBuffer
+		after        = make(map[string]int)
+		lastID       string
 	)
 
 	flushPending := func() {
@@ -74,6 +76,14 @@ func parseQwenSession(
 		}
 
 		root := gjson.Parse(line)
+		// Record the previous entry after processing it, including entries that emitted no row.
+		if lastID != "" {
+			after[lastID] = len(messages)
+			if pending.pending {
+				after[lastID]++
+			}
+		}
+		lastID = strings.Clone(root.Get("uuid").Str)
 		if sessionID == "" {
 			sessionID = root.Get("sessionId").Str
 		}
@@ -93,6 +103,18 @@ func parseQwenSession(
 
 		switch root.Get("type").Str {
 		case "system":
+			if root.Get("subtype").Str == "rewind" {
+				parent := root.Get("parentUuid")
+				start, known := after[parent.Str]
+				if !known && !(parent.Exists() && parent.Type == gjson.Null) {
+					continue
+				}
+				flushPending()
+				for i := start; i < len(messages); i++ {
+					messages[i].withdraw()
+				}
+				continue
+			}
 			// /rename and the title generator append custom_title
 			// records. The latest user title wins over the latest
 			// generated one; records written before titleSource
@@ -126,17 +148,13 @@ func parseQwenSession(
 				// own ToolResults without breaking message ordering.
 				if len(toolResults) > 0 {
 					pending.absorbToolResults(toolResults)
+				} else {
+					flushPending()
 				}
 				continue
 			}
 			// A new user text turn closes any pending tool-call-only run.
 			flushPending()
-			if firstMessage == "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(content, "\n", " "),
-					300,
-				)
-			}
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -146,7 +164,6 @@ func parseQwenSession(
 				ToolResults:   toolResults,
 			})
 			ordinal++
-			userCount++
 
 		case "assistant":
 			if root.Get("message.role").Str != "model" {
@@ -196,6 +213,15 @@ func parseQwenSession(
 		project = ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	}
 
+	for _, msg := range messages {
+		if msg.Role != RoleUser || msg.IsSystem {
+			continue
+		}
+		userCount++
+		if firstMessage == "" {
+			firstMessage = truncate(strings.ReplaceAll(msg.Content, "\n", " "), 300)
+		}
+	}
 	sessionName := cmp.Or(userTitle, autoTitle)
 	if firstMessage == "" {
 		firstMessage = truncate(sessionName, 300)

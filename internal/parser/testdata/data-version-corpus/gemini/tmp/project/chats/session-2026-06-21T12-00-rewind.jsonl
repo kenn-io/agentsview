@@ -1,0 +1,8 @@
+{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"kept"}
+{"id":"info","type":"info"}
+{"id":"second","type":"user","content":"withdrawn"}
+{"id":"reply","type":"gemini","content":"discard","tokens":{"input":50,"output":12}}
+{"$rewindTo":"info"}
+{"id":"second","type":"user","content":"replacement"}
+{"$rewindTo":"unknown"}

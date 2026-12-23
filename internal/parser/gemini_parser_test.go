@@ -716,3 +716,18 @@ func TestParseGeminiSession_ToolErrors(t *testing.T) {
 		assert.Equal(t, len(want.text), results[i].ContentLength)
 	}
 }
+
+func TestGeminiRewind(t *testing.T) {
+	sess, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "kept", sess.FirstMessage)
+	assert.Equal(t, "replacement", msgs[3].Content)
+	for _, msg := range msgs[1:3] {
+		assert.True(t, msg.IsSystem)
+		assert.NotEmpty(t, msg.Content)
+	}
+	assert.Equal(t, 50, msgs[2].ContextTokens)
+	assert.Equal(t, 12, msgs[2].OutputTokens)
+}

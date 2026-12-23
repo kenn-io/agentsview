@@ -3456,9 +3456,9 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 		}
 	}
 	// Rank fallback for legacy pins without a uuid, mirroring
-	// restoreLegacyPinByRankTx: the pin transfers to the visible
+	// restoreLegacyPinByRankTx: the pin transfers to the
 	// row holding its role, content, and occurrence rank within
-	// the visible (role, content) group, provided the group kept
+	// the (role, content) group including withdrawn rows, provided it kept
 	// its size on both sides. Rank follows the pinned occurrence
 	// across shifts from rows the re-parse inserted (e.g. hidden
 	// IDE-envelope rows); a changed group size means the rank no
@@ -3475,7 +3475,11 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 	}
 	oldMVisible, oldYVisible, oldY2Visible := "", "", ""
 	hasIsSystem := oldDBHasColumn(ctx, tx, "messages", "is_system")
-	if hasIsSystem {
+	if hasIsSystem && oldDBHasColumn(ctx, tx, "messages", "source_subtype") {
+		oldMVisible = " AND (old_m.is_system = 0 OR old_m.source_subtype = 'withdrawn')"
+		oldYVisible = " AND (y.is_system = 0 OR y.source_subtype = 'withdrawn')"
+		oldY2Visible = " AND (y2.is_system = 0 OR y2.source_subtype = 'withdrawn')"
+	} else if hasIsSystem {
 		oldMVisible = `
 		AND old_m.is_system = 0`
 		oldYVisible = `
@@ -3512,7 +3516,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
-			AND new_m.is_system = 0
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn')
 		WHERE 1=1`+legacyOnly+oldMVisible+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
@@ -3524,7 +3528,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			WHERE x.session_id = new_m.session_id
 			AND x.role = old_m.role
 			AND x.content = old_m.content
-			AND x.is_system = 0
+			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn')
 		)
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y2
@@ -3537,7 +3541,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			WHERE x2.session_id = new_m.session_id
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
-			AND x2.is_system = 0
+			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn')
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
 		return fmt.Errorf("copying pinned messages: %w", err)

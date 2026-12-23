@@ -489,6 +489,8 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 ### Forks and subagent sessions
 
+When you rewind in Gemini CLI, Qwen Code, or Codex, AgentsView hides the withdrawn turns from the conversation and default UI search. The preview and prompt count reflect the turns you kept. Usage and cost still include withdrawn replies. Pins and notes stay on the original messages. `agentsview session search` includes system messages by default and can still find withdrawn text.
+
 AgentsView automatically detects conversation forks in Claude Code sessions, for
 example when you use "retry from here" to branch a conversation. Large forks
 (more than 3 user turns) appear as separate session entries grouped with their

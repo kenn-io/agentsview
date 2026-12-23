@@ -3173,7 +3173,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
-					AND legacy_identity.is_system = 0
+					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn')
 			),
 			(
 				SELECT COUNT(*)
@@ -3181,7 +3181,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
-					AND legacy_rank.is_system = 0
+					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= m.ordinal
 			),
 			(
@@ -3341,9 +3341,9 @@ func restorePinBySourceUUIDTx(
 	return nil
 }
 
-// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the visible
+// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the
 // row holding the pin's role, content, and occurrence rank within the
-// visible (role, content) group, provided the group kept its size.
+// (role, content) group including withdrawn rows, provided the group kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
 // the saved ordinal instead could attach the pin to an earlier equal
 // message that shifted into its place. A changed group size — or an
@@ -3380,7 +3380,7 @@ func restoreLegacyPinByRankTx(
 		SELECT ?, m.id, m.ordinal, ?, ?
 		FROM messages m
 		WHERE m.session_id = ?
-			AND m.is_system = 0
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			AND m.role = ? AND m.content = ?
 			AND (
 				SELECT COUNT(*)
@@ -3388,7 +3388,7 @@ func restoreLegacyPinByRankTx(
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
-					AND legacy_identity.is_system = 0
+					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn')
 			) = ?
 			AND (
 				SELECT COUNT(*)
@@ -3396,7 +3396,7 @@ func restoreLegacyPinByRankTx(
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
-					AND legacy_rank.is_system = 0
+					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,

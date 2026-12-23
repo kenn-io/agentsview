@@ -157,6 +157,7 @@ func parseGeminiJSONL(
 		summary      string
 		records      = make([]gjson.Result, 0)
 		recordIDs    = make(map[string]int)
+		withdrawn    = make(map[int]bool)
 	)
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -201,11 +202,21 @@ func parseGeminiJSONL(
 			summary = value.Str
 		}
 
-		msgType := rec.Get("type").Str
-		if msgType != "user" && msgType != "gemini" {
+		if target := rec.Get("$rewindTo"); target.Exists() {
+			if start, ok := recordIDs[target.Str]; ok {
+				for i := start; i < len(records); i++ {
+					if !withdrawn[i] {
+						delete(recordIDs, records[i].Get("id").Str)
+						withdrawn[i] = true
+					}
+				}
+			}
 			continue
 		}
 		msgID := rec.Get("id").Str
+		if msgID == "" && rec.Get("type").Str != "user" && rec.Get("type").Str != "gemini" {
+			continue
+		}
 		if msgID != "" {
 			// Later record with same id replaces the earlier one in
 			// place. Assumes Gemini does not reuse ids across roles
@@ -226,12 +237,15 @@ func parseGeminiJSONL(
 	}
 
 	messages := make([]ParsedMessage, 0, len(records))
-	for _, rec := range records {
+	for i, rec := range records {
 		parsed, ok := parseGeminiMessage(rec, len(messages))
 		if !ok {
 			continue
 		}
-		if parsed.Role == RoleUser && firstMessage == "" {
+		if withdrawn[i] {
+			parsed.withdraw()
+		}
+		if !parsed.IsSystem && parsed.Role == RoleUser && firstMessage == "" {
 			firstMessage = truncate(
 				strings.ReplaceAll(parsed.Content, "\n", " "),
 				300,
@@ -354,7 +368,7 @@ func buildGeminiSession(
 	}
 	var userCount int
 	for _, m := range messages {
-		if m.Role == RoleUser && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
 			userCount++
 		}
 	}

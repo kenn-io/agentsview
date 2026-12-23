@@ -4653,3 +4653,44 @@ func TestCodexLocalShellSkillRead(t *testing.T) {
 func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
 	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
 }
+
+func TestCodexRewindTurns(t *testing.T) {
+	const ts = "2026-12-13T11:00:00Z"
+	const event = `{"type":"event_msg","payload":{"type":"user_message"}}`
+	const completed = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage"}}}`
+	const rollback = `{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`
+	assert.True(t, codexIncrementalNeedsFullParse(rollback))
+	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
+	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
+	for name, item := range map[string]string{
+		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
+		"paginated": testjsonl.JoinJSONL(user("second"), completed),
+		"import":    testjsonl.JoinJSONL(event, user("second")),
+		"agent":     `{"type":"response_item","payload":{"type":"agent_message"}}`,
+		"mixed":     testjsonl.JoinJSONL(user("<environment_context>test</environment_context>\ncheck this"), event),
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := testjsonl.JoinJSONL(user("first"), event, item, reply, user("<hook_prompt>hint</hook_prompt>"), rollback, user("replacement"))
+			sess, msgs := runCodexParserTest(t, "", content, true)
+			require.GreaterOrEqual(t, len(msgs), 3)
+			assert.False(t, msgs[0].IsSystem)
+			assert.Equal(t, "first", sess.FirstMessage)
+			assert.Equal(t, 2, sess.UserMessageCount)
+			for _, m := range msgs[1 : len(msgs)-1] {
+				assert.Equal(t, SourceSubtypeWithdrawn, m.SourceSubtype)
+			}
+		})
+	}
+	const image = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_image","detail":"auto","image_url":"data:image/png;base64,AAEC"}]}}`
+	notice := user(`<subagent_notification>{"agent_id":"child","status":{"completed":"done"}}</subagent_notification>`)
+	content := testjsonl.JoinJSONL(image, event, user("kept"), event, user("discard"), event, notice, rollback)
+	sess, msgs := runCodexParserTest(t, "", content, true)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "kept", sess.FirstMessage)
+	assert.True(t, msgs[3].IsSystem)
+	content += "\n" + testjsonl.JoinJSONL(strings.Replace(rollback, ":1", ":9", 1), user("replacement"))
+	sess, msgs = runCodexParserTest(t, "", content, true)
+	assert.Equal(t, "replacement", sess.FirstMessage)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.True(t, msgs[1].IsSystem)
+}

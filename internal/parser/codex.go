@@ -83,6 +83,11 @@ type codexSessionBuilder struct {
 	resolveParentTurns          codexParentTurnResolver
 	parentTurnIDs               map[string]struct{}
 	firstMessage                string
+	previewOrdinal              int
+	turnStarts                  []int
+	userItemOrdinal             int
+	userItemPending             bool
+	userEventPending            bool
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
@@ -584,6 +589,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		b.handleFunctionCallOutput(ctx, payload, ts)
 		return
 	case "agent_message":
+		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
 		b.handleAgentMessage(payload, ts)
 		return
 	case "image_generation_call":
@@ -605,6 +611,15 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	}
 
 	textBlocks := extractCodexTextBlocks(payload)
+	// A filtered prompt still starts a turn when Codex reports it.
+	if msgRole == RoleUser {
+		b.userItemOrdinal, b.userItemPending = b.sink.NextOrdinal(), true
+		if b.userEventPending {
+			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+			b.userEventPending = false
+			b.userItemPending = false
+		}
+	}
 	content := strings.Join(textBlocks, "\n")
 	if msgRole == RoleUser && (isCodexInjectedImage(payload) || b.handleSubagentNotification(ctx, content, ts)) {
 		return
@@ -786,6 +801,7 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	}
 	preview := codexPreviewText(content, b.importedTurn)
 	if preview != "" {
+		b.previewOrdinal = b.sink.NextOrdinal()
 		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
 	}
 }
@@ -842,12 +858,50 @@ func (b *codexSessionBuilder) applyThreadSettings(payload gjson.Result) {
 func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
+	case "user_message", "item_completed":
+		if eventType == "item_completed" && payload.Get("item.type").Str != "UserMessage" {
+			b.handleCompletedPatch(ctx, payload)
+			return
+		}
+		// Imported rollouts can write the event before the response item.
+		if b.userItemPending && !b.importedTurn {
+			b.userItemPending = false
+			b.turnStarts = append(b.turnStarts, b.userItemOrdinal)
+		} else {
+			b.userEventPending = true
+		}
+	case "thread_rolled_back":
+		n := int(payload.Get("num_turns").Int())
+		if n <= 0 || len(b.turnStarts) == 0 {
+			return
+		}
+		if err := b.flushPendingAgentResultsContext(ctx); err != nil {
+			return
+		}
+		cut := max(0, len(b.turnStarts)-n)
+		start := b.turnStarts[cut]
+		b.turnStarts = b.turnStarts[:cut]
+		b.sink.WithdrawFrom(start)
+		b.userEventPending, b.userItemPending = false, false
+		if b.previewOrdinal >= start {
+			b.firstMessage = ""
+			b.firstUserSeen = false
+			b.sawUserTurnAfterFirst = false
+			b.mayReplayFirstUserPrompt = false
+		}
+		clear(b.pendingCalls[:])
+		b.pendingCallCount = 0
+		b.pendingCallsOverflow = false
+		clear(b.overflowPendingCalls)
+		clear(b.callNames)
+		b.committedUsageTarget = nil
+		b.committedReasoningTarget = nil
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)
-	case "item_completed", "patch_apply_end":
+	case "patch_apply_end":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)
@@ -2729,7 +2783,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, nil, codexCursorState{}, false, nil, "", "", err
 		}
-		if m.Role == RoleUser && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.SourceSubtype != SourceSubtypeToolResult && m.Content != "" {
 			userCount++
 		}
 	}
@@ -3673,7 +3727,7 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 	case codexTypeEventMsg:
 		payload := gjson.Get(line, "payload")
 		switch payload.Get("type").Str {
-		case "collab_agent_spawn_end":
+		case "collab_agent_spawn_end", "thread_rolled_back":
 			return true
 		case "sub_agent_activity":
 			return payload.Get("kind").Str == "started"

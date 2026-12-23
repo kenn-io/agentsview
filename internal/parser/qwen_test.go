@@ -425,3 +425,48 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestQwenRewind(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-rewind.jsonl")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		parent  string
+		count   int
+		preview string
+	}{
+		{`"first"`, 2, "kept"}, {`null`, 1, "replacement"}, {`"missing"`, 3, "kept"},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			content := strings.Replace(string(data), `"parentUuid":"first"`, `"parentUuid":`+tc.parent, 1)
+			sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, 4)
+			assert.Equal(t, tc.count, sess.UserMessageCount)
+			assert.Equal(t, tc.preview, sess.FirstMessage)
+			assert.Equal(t, "Title", sess.SessionName)
+			assert.Equal(t, 12, sess.TotalOutputTokens)
+			if tc.count < 3 {
+				assert.Equal(t, "withdrawn", msgs[1].Content)
+				assert.True(t, msgs[2].IsSystem)
+				assert.Len(t, msgs[2].ToolCalls, 1)
+			}
+		})
+	}
+}
+
+func TestQwenRewindToPendingCall(t *testing.T) {
+	for _, part := range []string{`{"text":"question"}`, `{"inlineData":{"mimeType":"image/png","data":"AA=="}}`} {
+		content := `{"sessionId":"rewind","uuid":"first","type":"user","message":{"role":"user","parts":[{"text":"kept"}]}}
+{"uuid":"call","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]}}
+{"uuid":"prompt","type":"user","message":{"role":"user","parts":[` + part + `]}}
+{"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn"}]}}
+{"type":"system","subtype":"rewind","parentUuid":"call"}`
+		sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(msgs), 3)
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Len(t, msgs[1].ToolCalls, 1)
+		assert.False(t, msgs[1].IsSystem)
+		assert.True(t, msgs[len(msgs)-1].IsSystem)
+	}
+}

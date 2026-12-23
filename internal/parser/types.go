@@ -1578,6 +1578,15 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
+const SourceSubtypeWithdrawn = "withdrawn"
+
+func (m *ParsedMessage) withdraw() {
+	m.IsSystem = true
+	m.SourceSubtype = SourceSubtypeWithdrawn
+	m.IsCompactBoundary = false
+}
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop

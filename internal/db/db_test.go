@@ -10551,3 +10551,31 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 		})
 	}
 }
+
+func TestCopySessionMetadataFrom_RewindDuplicatePins(t *testing.T) {
+	ctx := t.Context()
+	const id = "gemini:demo"
+	src, dst := testDB(t), testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSessionWithSourcePath(t, d, id, "gemini", "/demo/session.jsonl")
+		first := userMsg(id, 0, "same")
+		if d == dst {
+			first.IsSystem, first.SourceSubtype = true, "withdrawn"
+		}
+		insertMessages(t, d, first, userMsg(id, 1, "same"))
+	}
+	msgs, err := src.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, note := range []string{"withdrawn", "visible"} {
+		_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+		require.NoError(t, err)
+	}
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
+	pins, err := dst.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	for _, pin := range pins {
+		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
+	}
+}

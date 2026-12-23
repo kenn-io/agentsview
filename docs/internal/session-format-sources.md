@@ -894,6 +894,8 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Rollbacks:** A `thread_rolled_back` event removes the last `num_turns` turns. [Codex history](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs) counts user messages except injected context, shell commands, and hook prompts. AgentsView follows `user_message` events, `item_completed` events for `UserMessage`, and `agent_message` items.
+
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
@@ -2382,6 +2384,8 @@ fixtures retain this field; missing identities remain source-local.
   engine or CLI sync.
 
 ## Gemini CLI (`gemini`)
+
+- **Rewinds:** [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) removes the record named by `$rewindTo` and all later records. The target can be an informational record.
 
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
@@ -4600,6 +4604,8 @@ schemas keep their existing ordering behavior.
   derived from the catalog.
 
 ## Qwen Code (`qwen`)
+
+- **Rewinds:** [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) writes a `system` record with subtype `rewind`. Its `parentUuid` names the last kept record, or is null to start over.
 
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.

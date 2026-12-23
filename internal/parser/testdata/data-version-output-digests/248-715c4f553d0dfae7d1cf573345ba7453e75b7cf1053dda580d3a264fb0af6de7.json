@@ -1,0 +1,15 @@
+{
+  "version": 248,
+  "digest": "715c4f553d0dfae7d1cf573345ba7453e75b7cf1053dda580d3a264fb0af6de7",
+  "providers": {
+    "codex": {
+      "2026/12/13/rollout-2026-12-13T11-00-00-0198c0de-0000-7000-8000-000000004334.jsonl": "f8fdae4a8194c9beb08e1642002acbc34edd3d3df4fe22934cab2a9103e5bd91"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl": "6150819db43751c488bdb541cac52b2d021fed535b4c48237a28c008c64bc8b4"
+    },
+    "qwen": {
+      "project/chats/session-rewind.jsonl": "775b1c78b68d40e3c34580e612fbb54c08a91c176665ae77f147d66f807b7735"
+    }
+  }
+}
