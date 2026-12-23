@@ -1,4 +1,4 @@
-//go:build race
+//go:build race || linux
 
 package db
 
@@ -11,9 +11,9 @@ import (
 )
 
 // TestOutcomeStatsWriterCloseRaceDoesNotPanic exercises the maintenance
-// writer transition under the race detector. The normal suite covers the
-// closed-writer state deterministically without paying for hundreds of git
-// scans on every platform.
+// writer transition. The race detector checks it on main, and the regular Linux
+// tests check for panics on pull requests. Other platforms skip its hundreds of
+// git scans.
 func TestOutcomeStatsWriterCloseRaceDoesNotPanic(t *testing.T) {
 	skipIfNoGit(t)
 	d := testDB(t)
