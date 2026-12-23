@@ -544,3 +544,34 @@ func TestParseWorkBuddySessionDecodesObjectToolResultText(t *testing.T) {
 	assert.Equal(t, "/tmp/proj", DecodeContent(msgs[0].ToolResults[0].ContentRaw),
 		"ContentRaw=%s", msgs[0].ToolResults[0].ContentRaw)
 }
+
+func TestWorkBuddyPromptCacheUsage(t *testing.T) {
+	path := "testdata/data-version-corpus/workbuddy/proj/22222222-2222-4222-8222-222222222222.jsonl"
+	sess, msgs, err := parseWorkBuddyTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "workbuddy:22222222-2222-4222-8222-222222222222", sess.ID)
+	require.Len(t, msgs, 3)
+	for i, want := range []string{
+		`{"input_tokens":10000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":50000}`,
+		`{"input_tokens":20000,"cache_read_input_tokens":80000}`,
+		`{"input_tokens":70000,"cache_read_input_tokens":30000}`,
+	} {
+		assert.JSONEq(t, want, string(msgs[i].TokenUsage), "message %d", i)
+		assert.Equal(t, 100000, msgs[i].ContextTokens, "message %d", i)
+	}
+}
+
+func TestWorkBuddyPromptCacheAliases(t *testing.T) {
+	for _, tc := range []struct{ name, usage, want string }{
+		{"prompt total and largest mirror first", `{"prompt_tokens":100,"input_tokens":90,"cacheReadInputTokens":60,"prompt_cache_hit_tokens":20,"cache_creation_input_tokens":10}`, `{"input_tokens":30,"cache_read_input_tokens":60,"cache_creation_input_tokens":10}`},
+		{"negative cache counts", `{"prompt_tokens":100,"cache_read_input_tokens":-5,"cache_creation_input_tokens":-10}`, `{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var msg ParsedMessage
+			applyWorkBuddyUsage(&msg, gjson.Parse(`{"providerData":{"rawUsage":`+tc.usage+`}}`))
+			assert.JSONEq(t, tc.want, string(msg.TokenUsage))
+			assert.Equal(t, 100, msg.ContextTokens)
+		})
+	}
+}
