@@ -1936,12 +1936,12 @@ func parseTrajectoryTime(ts string) time.Time {
 }
 
 // Brain transcripts can encode a path as a JSON string inside a string.
-func agyUnquotePath(path string) string {
+func agyUnquotePath(path string) (string, bool) {
 	var decoded string
 	if strings.HasPrefix(path, `"`) && json.Unmarshal([]byte(path), &decoded) == nil {
-		return decoded
+		return decoded, true
 	}
-	return path
+	return path, false
 }
 
 func agyToolDetail(name, inputJSON string) string {
@@ -1970,7 +1970,8 @@ func agyToolDetail(name, inputJSON string) string {
 	switch name {
 	case "view_file", "read_file":
 		if p := getString("AbsolutePathURI", "AbsolutePath", "path", "Path"); p != "" {
-			p = strings.TrimPrefix(agyUnquotePath(p), "file://")
+			p, _ = agyUnquotePath(p)
+			p = strings.TrimPrefix(p, "file://")
 			return filepath.Base(p)
 		}
 	case "write_to_file", "replace_file_content", "multi_replace_file_content":

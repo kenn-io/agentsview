@@ -4241,6 +4241,8 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(258))
 	ctx := t.Context()
 	root, codex := t.TempDir(), t.TempDir()
+	const plain = "c0000000-0000-4000-8000-000000000259"
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", plain+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Hello", plain).String()))
 	const id = "c0000000-0000-4000-8000-000000000258"
 	source := filepath.Join(root, "project", id+".jsonl")
 	body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Read and review", id).String()
@@ -4250,10 +4252,10 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentCodex: {codex}}}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 	var session string
-	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE agent='claude'").Scan(&session))
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path=?", source).Scan(&session))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='', category='Other'; UPDATE sessions SET data_version=257; PRAGMA user_version=257`)
 		return err
@@ -4264,6 +4266,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.Equal(t, 258, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 258, database.GetSessionDataVersion(ctx, plain))
 	assert.Equal(t, 257, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)

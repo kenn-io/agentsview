@@ -10449,7 +10449,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
 	require.NoError(t, err)
-	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
 	require.NoError(t, err)
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
@@ -10458,6 +10458,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		require.Equal(t, 1, value)
 	}
 	checkMarker(d, toolCallFieldBackfillStatsKey)
+	checkMarker(d, "tool_call_read_file_path_backfill_v1")
 	reopen := func(d *DB) *DB {
 		t.Helper()
 		require.NoError(t, d.Close())

@@ -436,6 +436,8 @@ func TestFormatToolUseVariants(t *testing.T) {
 		json     string
 		want     string
 	}{
+		{"PowerShell", `{"name":"PowerShell","input":{"command":"Get-Date"}}`, "[Bash]\n$ Get-Date"},
+		{"sys_os_shell", `{"name":"sys_os_shell","input":{"command":"pwd"}}`, "[Bash]\n$ pwd"},
 		{
 			"Read",
 			`{"type":"tool_use","name":"Read","input":{"file_path":"main.go"}}`,
@@ -1306,6 +1308,11 @@ func TestFormatGeminiToolCall(t *testing.T) {
 		json     string
 		want     string
 	}{
+		{
+			"read_file absolute path",
+			`{"name":"read_file","args":{"absolute_path":"/w/a.go"}}`,
+			"[Read: /w/a.go]",
+		},
 		{
 			"read_file",
 			`{"name":"read_file","args":{"file_path":"main.go"},"displayName":"ReadFile"}`,

@@ -855,7 +855,7 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
-const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v1"
+const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v2"
 
 const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 
