@@ -162,6 +162,7 @@ func TestOpenFolderTransportRefusesUnmarkedNonemptyTarget(t *testing.T) {
 		{"marker temp lookalike", []string{folderMarkerTempPrefix + "not-generated"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			target := t.TempDir()
 			names := tc.names
 			count := len(names)
@@ -174,12 +175,12 @@ func TestOpenFolderTransportRefusesUnmarkedNonemptyTarget(t *testing.T) {
 			assert.Nil(t, transport)
 			var targetErr *TargetNotEmptyError
 			require.ErrorAs(t, err, &targetErr)
-			assert.ErrorContains(t, err, "must be empty")
-			assert.ErrorContains(t, err, "if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder")
+			require.ErrorContains(t, err, "must be empty")
+			require.ErrorContains(t, err, "if another computer already syncs here, use the same folder it does, otherwise use a new empty subfolder")
 			assert.Len(t, targetErr.Names, min(count, 3))
 			for _, name := range targetErr.Names {
 				assert.Contains(t, names, name)
-				assert.ErrorContains(t, err, fmt.Sprintf("%q", name))
+				require.ErrorContains(t, err, fmt.Sprintf("%q", name))
 			}
 			assert.Equal(t, count > 3, strings.Contains(err.Error(), ", and more"))
 			for _, name := range names {

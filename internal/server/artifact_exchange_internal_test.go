@@ -225,6 +225,7 @@ func TestArtifactExchangeRunnerErrorIsRedacted(t *testing.T) {
 		{"nonempty", targetErr, http.StatusBadRequest, "target-not-empty", targetErr.Error() + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			srv := testArtifactExchangeServer(t, func(context.Context, ArtifactExchangeRequest) (artifact.SyncResult, error) {
 				return artifact.SyncResult{}, tc.err
 			})

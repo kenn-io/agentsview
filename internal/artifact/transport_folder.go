@@ -415,9 +415,9 @@ type TargetNotEmptyError struct {
 }
 
 func (e *TargetNotEmptyError) Error() string {
-	quoted := make([]string, len(e.Names))
-	for i, name := range e.Names {
-		quoted[i] = fmt.Sprintf("%q", name)
+	quoted := make([]string, 0, len(e.Names)+1)
+	for _, name := range e.Names {
+		quoted = append(quoted, fmt.Sprintf("%q", name))
 	}
 	if e.More {
 		quoted = append(quoted, "and more")
