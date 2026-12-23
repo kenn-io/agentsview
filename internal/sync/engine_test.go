@@ -13008,3 +13008,34 @@ func TestEngine_SyncPathsReasonixEventLog(t *testing.T) {
 		assert.Equal(t, content, msgs[1].Content)
 	}
 }
+
+func TestClaudeLocalCommandOutcome(t *testing.T) {
+	const stamp = "2024-01-01T00:00:00Z"
+	const exit = "<command-name>/exit</command-name><command-message>exit</command-message><command-args></command-args>"
+	for _, name := range []string{"exit", "append"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newEngineFixture(t)
+			t.Cleanup(fx.engine.Close)
+			b := testjsonl.NewSessionBuilder().AddClaudeUser(stamp, "Explain this").AddClaudeAssistant(stamp, "Done.")
+			path := filepath.Join(fx.claudeDir, "project", "commands.jsonl")
+			if name == "append" {
+				dbtest.WriteTestFile(t, path, []byte(b.String()))
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			b.AddClaudeUser(stamp, exit)
+			dbtest.WriteTestFile(t, path, []byte(b.String()))
+			if name == "append" {
+				require.NoError(t, fx.engine.SyncSingleSession("commands"))
+			} else {
+				require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+			}
+			s, err := fx.db.GetSessionFull(t.Context(), "commands")
+			require.NoError(t, err)
+			require.NotNil(t, s)
+			assert.Equal(t, "assistant", s.EndedWithRole)
+			assert.Equal(t, "completed", s.Outcome)
+			require.NotNil(t, s.HealthScore)
+			assert.Equal(t, 100, *s.HealthScore)
+		})
+	}
+}
