@@ -495,7 +495,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 		},
 		{
 			name:         "kind1_plain_exact_ties_and_identical_dups",
-			wantPresence: activityUsagePresence{kind1Plain: true},
+			wantPresence: activityUsagePresence{kind1: true},
 			candidates:   []string{"s1", "s2"},
 			rows: []clickSessionUsageOrderedRow{
 				// Singleton pair (pass-through branch).
@@ -561,11 +561,11 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 			},
 		},
 		{
-			name:         "kind1_colon_only_singleton_collision",
-			wantPresence: activityUsagePresence{kind1Colon: true},
+			name:         "kind1_colon_only_singletons",
+			wantPresence: activityUsagePresence{kind1: true},
 			candidates:   []string{"s1", "s2"},
 			rows: []clickSessionUsageOrderedRow{
-				// Two distinct singleton pairs whose joined colon token "msg:x:y" collides.
+				// Two distinct singleton pairs that both join to "msg:x:y" with a colon.
 				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
 					r.claudeMessageID, r.claudeRequestID = "msg:x", "y"
 					r.inputTok, r.outputTok = 4000, 400
@@ -625,7 +625,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 		},
 		{
 			name:         "typical_mix_no_colon_no_copilot",
-			wantPresence: activityUsagePresence{kind0: true, kind1Plain: true, kind2: true, kind3: true},
+			wantPresence: activityUsagePresence{kind0: true, kind1: true, kind2: true, kind3: true},
 			candidates:   []string{"s1", "s2"},
 			rows: []clickSessionUsageOrderedRow{
 				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) { r.inputTok = 1000 }),
@@ -657,7 +657,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 		},
 		{
 			name:         "copilot_without_claude_session_cost",
-			wantPresence: activityUsagePresence{kind0: true, kind1Plain: true, sessionCost: true},
+			wantPresence: activityUsagePresence{kind0: true, kind1: true, sessionCost: true},
 			candidates:   []string{"s1", "s2"},
 			rows: []clickSessionUsageOrderedRow{
 				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
@@ -699,8 +699,8 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 			},
 		},
 		{
-			name:         "kind1_plain_and_colon_with_copilot_no_kind0",
-			wantPresence: activityUsagePresence{kind1Plain: true, kind1Colon: true, sessionCost: true, claudeSessionCost: true},
+			name:         "kind1_colon_ids_with_copilot_no_kind0",
+			wantPresence: activityUsagePresence{kind1: true, sessionCost: true, claudeSessionCost: true},
 			candidates:   []string{"s1", "s2"},
 			rows: []clickSessionUsageOrderedRow{
 				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
@@ -721,7 +721,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 		},
 		{
 			name:         "copilot_on_claude_peer_row",
-			wantPresence: activityUsagePresence{kind1Plain: true, sessionCost: true, claudeSessionCost: true},
+			wantPresence: activityUsagePresence{kind1: true, sessionCost: true, claudeSessionCost: true},
 			candidates:   []string{"s1"},
 			rows: []clickSessionUsageOrderedRow{
 				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {

@@ -22,7 +22,7 @@ func writeAiderRepoSession(t *testing.T, root, repo, prompt string) (path, id st
 	repoDir := filepath.Join(root, repo)
 	require.NoError(t, os.MkdirAll(repoDir, 0o755))
 	path = filepath.Join(repoDir, parser.AiderHistoryFileName())
-	body := "# aider chat started at 2026-06-09 14:01:00\n#### " + prompt + "\nanswer\n"
+	body := "# aider chat started at 2026-06-09 14:01:00\n#### " + prompt + "  \nanswer\n"
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
 	rawID, ok := parser.AiderRawIDAt(path, 0)
 	require.True(t, ok)

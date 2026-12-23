@@ -79,8 +79,12 @@ describe("TrashPage", () => {
     expect(mocks.getApiV1Trash).toHaveBeenCalledTimes(2);
   });
 
-  it("blocks duplicate restores and removes the row at commit", async () => {
-    mocks.getApiV1Trash.mockResolvedValueOnce({ sessions: [trashed] });
+  it("blocks duplicate restores and reloads the list at commit", async () => {
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({
+        sessions: [trashed, { ...trashed, id: "s2", display_name: "Watcher subagent" }],
+      })
+      .mockResolvedValueOnce({ sessions: [] });
     let committed!: () => void;
     mocks.restoreSession.mockReturnValueOnce(
       new Promise<void>((resolve) => {

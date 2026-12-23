@@ -29,7 +29,10 @@ The command gathers several categories of data:
 - **Tool, model, and agent mix.** Top tool categories, plus token and session
   mix by model and agent.
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
-  input across every agent whose messages record token usage.
+  input across every agent that records token usage or cost. Stats counts a Claude
+  response once across selected sessions. It also counts copied replies once
+  when they share an agent and source ID. Totals include subagents, but the
+  per-session hit-ratio histogram counts only root sessions.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
@@ -51,7 +54,8 @@ The command gathers several categories of data:
 By default, `agentsview report stats` excludes one-shot sessions (one user
 message or fewer) and automated sessions. Pass `--include-one-shot` to add
 one-shot sessions back, and pass `--include-automated` to add automated
-sessions back.
+sessions back. Non-automated one-shot subagents count toward totals and mixes
+either way.
 
 Since 0.25.0, stats reporting uses each session's stored `is_automated` value
 as the authority for human versus automation scope. That classification drives
@@ -140,9 +144,9 @@ and the data in the selected window, you may see:
 Some sections are optional. `Outcome stats` appears only when you pass
 `--include-git-outcomes` or `--include-github-outcomes`, and AgentsView also
 omits it when it cannot derive any repositories from the sessions in the
-selected window. `Cache economics` disappears when no session in the window
-records per-message token usage, and `Adoption` disappears when the window has
-no Claude Code sessions.
+selected window. `Cache economics` disappears when no top-level session in the
+window records token usage or cost, whether per message or for the whole
+session, and `Adoption` disappears when the window has no Claude Code sessions.
 
 When a repository lookup fails, the outcome section lists its path, operation,
 and reason under `Incomplete:`. Multiline reasons keep their continuation lines

@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type seedStats struct {
@@ -5686,4 +5688,40 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 			assert.Less(t, strings.Index(plan, "sessions"), strings.Index(plan, "idx_tool_calls_session"), plan)
 		}
 	}
+}
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	ctx := t.Context()
+	store := testDB(t)
+	for id, chat := range testutil.ModelTimeChats() {
+		var msgs []Message
+		for i, m := range chat {
+			msg := Message{SessionID: id, Ordinal: i, Timestamp: m.Timestamp, Role: m.Role, Model: m.Model, Content: "q", ContentLength: 1}
+			msg.HasOutputTokens, msg.OutputTokens = m.Output > 0, m.Output
+			msgs = append(msgs, msg)
+		}
+		insertSession(t, store, id, "proj", func(s *Session) {
+			s.StartedAt = &msgs[0].Timestamp
+			s.EndedAt = &msgs[len(msgs)-1].Timestamp
+			s.MessageCount = len(msgs)
+			s.UserMessageCount = len(msgs) / 2
+		})
+		insertMessages(t, store, msgs...)
+	}
+	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	for i, want := range []float64{3, 1} {
+		row := top.Sessions[i]
+		assert.InDelta(t, want, row.ActiveDurationMin, 1e-9)
+		assert.Equal(t, 2, row.MessageCount)
+		assert.Equal(t, int(want), row.OutputTokens)
+	}
+	filter.Model = "alpha,beta"
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
+	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }

@@ -1,10 +1,11 @@
 {
-  "version": 247,
+  "version": 248,
   "bump": true,
-  "digest": "4702dfcb81f5a189dd480591ad34b9080fa677cb9fce6ac7b2e62f1f1f261860",
+  "digest": "82e32f296b9c945235a5fde3f20cd27716073f31e01e8b260dd4a1fe6e623735",
   "providers": {
     "aider": {
-      "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
+      "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
+      "prompts/.aider.chat.history.md": "35a8cd7374c348a2f61011319d938f9025842d51079542f73ef6eadf9c16d007"
     },
     "amp": {
       "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "492cf3f0b17e0c77be48f45903d445512a6eb1f2f278ab29cb58676122e056f1"
@@ -158,7 +159,7 @@
       "data/sessions/sessions.db#editor": "2f06a6ce78cf158bb85b0233f5ea720b7c2866b6e88dd3c890a8e08b826920ef"
     },
     "gptme": {
-      "2026-06-13-shell-output/conversation.jsonl": "07d91c1103875507aa12b3c3fd25c256fd182f5213ae16f5e8ee448202107dae"
+      "2026-06-13-shell-output/conversation.jsonl": "14ee44c42e047dd1dffe00de5a0c0c830fa944120cb30c7dcf2be4f71ed03316"
     },
     "grok": {
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"

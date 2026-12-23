@@ -10,11 +10,14 @@ import (
 	"unicode/utf8"
 )
 
-// jsonScanOptions accept JSON that agents really write: duplicate keys, which
-// tool arguments can carry, and invalid UTF-8 inside strings.
-var jsonScanOptions = []jsontext.Options{
-	jsontext.AllowDuplicateNames(true),
-	jsontext.AllowInvalidUTF8(true),
+// JSONScanOptions returns the decoder options for JSON that agents really
+// write: duplicate keys, which tool arguments can carry, and invalid UTF-8
+// inside strings.
+func JSONScanOptions() []jsontext.Options {
+	return []jsontext.Options{
+		jsontext.AllowDuplicateNames(true),
+		jsontext.AllowInvalidUTF8(true),
+	}
 }
 
 // RedactJSON masks secrets inside the decoded strings of a JSON document and
@@ -81,7 +84,7 @@ func RedactJSONPrefix(raw string, bound int) (string, bool) {
 }
 
 func redactJSONBounded(text string, secretKey bool, bound int) (string, bool) {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
 	stack := jsonSecretStack{inherited: []bool{}, keys: []bool{}}
 	var out []byte
 	copied, checked := 0, 0
@@ -136,7 +139,7 @@ func enclosingJSONSecretKeyDepth(text string, pos, depthLeft int) bool {
 			break
 		}
 		offset += next
-		dec := jsontext.NewDecoder(strings.NewReader(text[offset:]), jsonScanOptions...)
+		dec := jsontext.NewDecoder(strings.NewReader(text[offset:]), JSONScanOptions()...)
 		stack := jsonSecretStack{inherited: []bool{}, keys: []bool{}}
 		for {
 			prev := int(dec.InputOffset())
@@ -229,7 +232,7 @@ func redactJSONString(value string, secretKey bool) string {
 
 // isJSONValue reports whether text is exactly one JSON value.
 func isJSONValue(text string) bool {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
 	if _, err := dec.ReadValue(); err != nil {
 		return false
 	}
