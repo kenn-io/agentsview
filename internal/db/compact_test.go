@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -991,35 +992,40 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoFileExists(t, backup)
 }
 
+type compactReadContext struct{ context.Context }
+
+// ctxio.Reader checks Err before each read, including the final EOF read.
+// Advance virtual time and let the watcher report the previous read.
+func (ctx compactReadContext) Err() error {
+	time.Sleep(compactProgressInterval)
+	synctest.Wait()
+	return ctx.Context.Err()
+}
+
 func TestCompactReportsProgress(t *testing.T) {
-	for _, checksum := range []bool{false, true} {
-		name := "phases"
-		if checksum {
-			name = "checksum"
-		}
-		t.Run(name, func(t *testing.T) {
-			database := testDB(t)
-			if checksum {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
-					return err
-				}))
-				restore := compactProgressInterval
-				compactProgressInterval = time.Millisecond
-				defer func() { compactProgressInterval = restore }()
-			}
-			var phases []string
-			var checked bool
-			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-				phases = append(phases, p.Phase)
-				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
-			}})
+	t.Parallel()
+	t.Run("phases", func(t *testing.T) {
+		database := testDB(t)
+		var phases []string
+		_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+			phases = append(phases, p.Phase)
+		}})
+		require.NoError(t, err)
+		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
+	})
+	t.Run("checksum", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "copy.db")
+		data := []byte("compacted copy")
+		require.NoError(t, os.WriteFile(path, data, 0600))
+		const estimate = 100
+		synctest.Test(t, func(t *testing.T) {
+			var reports []CompactProgress
+			op := compactOperation{options: CompactOptions{Progress: func(p CompactProgress) {
+				reports = append(reports, p)
+			}}}
+			_, _, err := op.sha256CompactFile(compactReadContext{t.Context()}, path, "verifying", estimate)
 			require.NoError(t, err)
-			if checksum {
-				require.True(t, checked, "hashing the compacted copy reports bytes read")
-			} else {
-				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
-			}
+			require.Contains(t, reports, CompactProgress{Phase: "verifying", Bytes: int64(len(data)), TotalBytes: estimate})
 		})
-	}
+	})
 }
