@@ -1390,7 +1390,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 						// TestHermesStateEventSurfacesTranscriptAfterRowRemoved)
 						// adds one fixed extra state.db open to check
 						// transcript membership. That's a constant cost, not
-						// one that scales with archive size: 2 and 30
+						// one that scales with archive size: 2 and 8
 						// members both land on the same count, which is what
 						// this assertion must keep proving as the bound
 						// grows with future fixed overhead.
