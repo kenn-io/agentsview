@@ -516,7 +516,7 @@ func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
 		ctx, imported, peerWrite,
 	)
 	require.NoError(t, err)
-	assert.True(t, applied.Suppressed)
+	assert.Equal(t, "session ID belongs to another source", applied.SuppressionReason)
 	assert.False(t, applied.Written)
 
 	session, err := database.GetSession(ctx, gid)
@@ -549,7 +549,7 @@ func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
 	require.NoError(t, err)
 	result, err := database.ApplyArtifactImportedSession(ctx, imported, write)
 	require.NoError(t, err)
-	assert.True(t, result.Suppressed)
+	assert.Equal(t, "session ID belongs to another source", result.SuppressionReason)
 	session, err := database.GetSession(ctx, gid)
 	require.NoError(t, err)
 	assert.Nil(t, session)

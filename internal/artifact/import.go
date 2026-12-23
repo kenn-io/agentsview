@@ -188,11 +188,10 @@ func (c *StoreImportCoordinator) Finalize(
 	work, err := c.database.PendingArtifactImports(
 		ctx,
 		db.ArtifactImportVersions{
-			Checkpoint: checkpointFormatVersion,
-			// Retry session files each sync so the decoder can name each
-			// session that still needs an upgrade.
-			Manifest: math.MaxInt,
-			Segment:  math.MaxInt,
+			// Retry each sync to name files that still need an upgrade.
+			Checkpoint: math.MaxInt,
+			Manifest:   math.MaxInt,
+			Segment:    math.MaxInt,
 		},
 		c.activeAttemptGeneration,
 		c.drainLimit,
@@ -303,15 +302,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 	checkpoint, sessionsRaw, err := c.loadImportCheckpoint(ctx, work, entry)
 	if err != nil {
 		if future, ok := errors.AsType[*futureArtifactVersionError](err); ok {
-			updated := work
-			updated.RequiredCheckpointVersion = max(
-				updated.RequiredCheckpointVersion, future.Version,
-			)
-			if err := c.deferImportClaim(ctx, updated); err != nil {
-				return err
-			}
-			result.Deferred++
-			return nil
+			return c.deferFutureCheckpoint(ctx, work, future, result)
 		}
 		if isInvalidImportDependencyError(err) {
 			c.discardRetainedCheckpoint(work)
@@ -373,15 +364,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 		)
 		if decodeErr != nil {
 			if future, ok := errors.AsType[*futureArtifactVersionError](decodeErr); ok {
-				updated := work
-				updated.RequiredCheckpointVersion = max(
-					updated.RequiredCheckpointVersion, future.Version,
-				)
-				if err := c.deferImportClaim(ctx, updated); err != nil {
-					return err
-				}
-				result.Deferred++
-				return nil
+				return c.deferFutureCheckpoint(ctx, work, future, result)
 			}
 			if errors.Is(decodeErr, ErrArtifactInvalid) {
 				return c.quarantineCheckpoint(ctx, work, ref, result)
@@ -425,6 +408,18 @@ func (c *StoreImportCoordinator) processImportClaim(
 	return c.importCheckpointSessions(
 		ctx, work, landingIdentity, sessionBudget, result,
 	)
+}
+
+func (c *StoreImportCoordinator) deferFutureCheckpoint(
+	ctx context.Context, work db.ArtifactImportWork, future *futureArtifactVersionError, result *ImportResult,
+) error {
+	work.RequiredCheckpointVersion = max(work.RequiredCheckpointVersion, future.Version)
+	if err := c.deferImportClaim(ctx, work); err != nil {
+		return err
+	}
+	result.Omitted = append(result.Omitted, SessionOmission{work.Origin + "/" + work.Name, "upgrade AgentsView: " + future.Error()})
+	result.Deferred++
+	return nil
 }
 
 func (c *StoreImportCoordinator) loadImportCheckpoint(
@@ -567,8 +562,8 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		if err != nil {
 			return err
 		}
-		if applied.Suppressed {
-			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "session is excluded or belongs to another source"})
+		if applied.SuppressionReason != "" {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, applied.SuppressionReason})
 		}
 		if applied.Written {
 			result.Sessions++

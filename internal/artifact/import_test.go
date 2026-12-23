@@ -487,6 +487,12 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Deferred)
+	require.Len(t, result.Omitted, 1)
+	assert.Equal(t, contractOrigin+"/"+futureRef.Name, result.Omitted[0].SessionID)
+	assert.Contains(t, result.Omitted[0].Reason, "upgrade AgentsView")
+	retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, result.Omitted, retry.Omitted)
 	landing, _, found, err := destination.GetArtifactCheckpointLanding(
 		t.Context(), supportedOrigin,
 	)
@@ -796,6 +802,7 @@ func TestStoreImportCoordinatorSuppressesExcludedAndTrashedSessions(t *testing.T
 	require.NoError(t, err)
 	assert.Zero(t, result.Sessions)
 	assert.Zero(t, result.Deferred)
+	assert.Contains(t, result.Omitted, SessionOmission{excludedID, "session is excluded"})
 
 	excluded, err := destination.GetSessionFull(t.Context(), excludedID)
 	require.NoError(t, err)
@@ -994,6 +1001,7 @@ func TestStoreImportCoordinatorSuppressesLocalSessionIDCollision(t *testing.T) {
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, result.Sessions)
+	assert.Contains(t, result.Omitted, SessionOmission{collidingID, "session ID belongs to another source"})
 
 	session, err := destination.GetSessionFull(t.Context(), collidingID)
 	require.NoError(t, err)
