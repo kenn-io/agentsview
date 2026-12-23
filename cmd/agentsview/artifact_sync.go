@@ -23,8 +23,6 @@ import (
 
 var runArtifactSyncCLI = artifact.Sync
 
-const daemonArtifactExchangeResponseLimit = 1 << 20
-
 var daemonArtifactExchangeHTTPClient = newDaemonArtifactExchangeHTTPClient()
 
 func newDaemonArtifactExchangeHTTPClient() *http.Client {
@@ -180,7 +178,7 @@ func runDaemonArtifactExchange(
 
 	var result artifact.SyncResult
 	if err := json.UnmarshalRead(
-		io.LimitReader(response.Body, daemonArtifactExchangeResponseLimit+1),
+		response.Body,
 		&result,
 		json.RejectUnknownMembers(true),
 	); err != nil {

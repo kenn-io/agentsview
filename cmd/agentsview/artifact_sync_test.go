@@ -378,6 +378,26 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	}
 }
 
+func TestRunDaemonArtifactExchangeReadsAllOmissions(t *testing.T) {
+	t.Parallel()
+	want := artifact.SyncResult{Origin: "node-a1b2c3"}
+	for i := range 12000 {
+		want.Omitted = append(want.Omitted, artifact.SessionOmission{
+			SessionID: fmt.Sprintf("node-a1b2c3~conversation-%08d", i),
+			Reason:    "session closure has duplicate message ordinal",
+		})
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.MarshalWrite(w, want))
+	}))
+	t.Cleanup(ts.Close)
+
+	got, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", t.TempDir(), true)
+	require.NoError(t, err)
+	assert.Equal(t, want.Omitted, got.Omitted)
+}
+
 func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
 	t.Parallel()
 	var got server.ArtifactExchangeRequest
