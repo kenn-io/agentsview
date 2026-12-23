@@ -853,7 +853,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 	}
 	if usageOnly {
-		// Usage archives omit user rows, so the merged rows can't supply counts.
+		// Usage archives omit user rows, so merged rows give only a lower bound.
 		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
 		for _, m := range fresh {
 			if prior.Session.EndedAt == nil || !sessionTimeAfter(&m.Timestamp, prior.Session.EndedAt) {
@@ -864,7 +864,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 				users++
 			}
 		}
-		session.MessageCount = max(total, session.MessageCount)
+		session.MessageCount = max(total, session.MessageCount, len(merged))
 		session.UserMessageCount = max(users, session.UserMessageCount)
 		candidate.Parsed.Session.CountsAuthoritative = true
 	}

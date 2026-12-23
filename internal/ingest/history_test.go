@@ -1282,6 +1282,24 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	}
 }
 
+func TestQwenPawUsageOnlySameTimestampAfterClear(t *testing.T) {
+	t.Parallel()
+	stamp := "2026-05-04T10:00:01Z"
+	prior := &ingest.PriorSession{
+		Session:  db.Session{MessageCount: 1, EndedAt: &stamp},
+		Messages: []db.Message{{SourceUUID: "before", Role: "assistant", Timestamp: stamp}},
+	}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Session:  db.Session{MessageCount: 1, EndedAt: &stamp},
+		Messages: []db.Message{{SourceUUID: "after", Role: "assistant", Timestamp: stamp}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 2)
+	assert.Equal(t, 2, result.Candidate.Session.MessageCount)
+}
+
 func TestQwenPawReplacesMessageText(t *testing.T) {
 	t.Parallel()
 	prior := &ingest.PriorSession{Messages: []db.Message{{
