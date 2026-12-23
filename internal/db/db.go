@@ -846,10 +846,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (258: reparse Claude background forks in place to restore their shared opening.)
 // (259: count Kimi input and cache tokens from StatusUpdate.)
 // (260: count Cline session costs instead of adding message estimates.)
-// (261: link OpenCode task calls and include delegated sessions in usage.)
+// (261: retain shell exit codes, typed skills, and prompt attachments.)
+// (262: link OpenCode task calls and include delegated sessions in usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 261
+	dataVersion                         = 262
 )
 
 const archiveOnlyVersionBase = 1 << 20

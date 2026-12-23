@@ -1771,6 +1771,16 @@ func normalizeOpenCodeRole(role string) RoleType {
 	}
 }
 
+func openCodeAttachment(name, mime string) string {
+	if strings.HasPrefix(mime, "image/") {
+		if name == "" {
+			return imageMarker
+		}
+		return imageMarker + "\n[Attachment: " + name + "]"
+	}
+	return "[Attachment: " + firstNonEmptyJSONLString(name, mime) + "]"
+}
+
 func buildOpenCodeMessage(
 	ctx context.Context,
 	ordinal int,
@@ -1792,6 +1802,11 @@ func buildOpenCodeMessage(
 	for _, p := range parts {
 		partType := extractOpenCodePartType(p.data)
 		switch partType {
+		case "file":
+			if role != RoleUser {
+				continue
+			}
+			texts = append(texts, openCodeAttachment(gjson.Get(p.data, "filename").Str, gjson.Get(p.data, "mime").Str))
 		case "text":
 			d := decodeOpenCodeText(p.data)
 			text := d.Text
