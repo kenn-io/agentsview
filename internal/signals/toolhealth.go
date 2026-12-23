@@ -47,7 +47,8 @@ type ToolHealthSignals struct {
 }
 
 var (
-	codexExitRe = regexp.MustCompile(
+	codexShellExitRe = regexp.MustCompile(`\AExit code: (-?\d+)\nWall time: `)
+	codexExitRe      = regexp.MustCompile(
 		`\A(?:Chunk ID: [^\n]*\n)?(?:Wall time: [^\n]*\n)?Process exited with code (-?\d+)(?:\n|$)`,
 	)
 	goRoutineRe  = regexp.MustCompile(`goroutine \d+`)
@@ -94,7 +95,12 @@ func isContentFailure(category, toolName, content string) bool {
 }
 
 func isBashFailure(toolName, content string) bool {
-	if toolName == "exec_command" || toolName == "write_stdin" {
+	switch toolName {
+	case "shell_command", "shell":
+		if match := codexShellExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	case "exec_command", "write_stdin":
 		if match := codexExitRe.FindStringSubmatch(content); match != nil {
 			return match[1] != "0"
 		}

@@ -687,6 +687,9 @@ func TestIsFailure_CodexExit(t *testing.T) {
 		{"exec_command", "Process exited with code 0\nOutput:\ncommand not found", false},
 		{"exec_command", "Process exited with code 0\nOutput:\nProcess exited with code 1", false},
 		{"exec_command", "Output:\nProcess exited with code 1", false},
+		{"shell_command", "Exit code: 2\nWall time: 1 seconds\nOutput:\nmake", true},
+		{"shell", "Exit code: 1\nWall time: 0 seconds\nOutput:", true},
+		{"shell", "Exit code: 0\nWall time: 0 seconds\nOutput:\nPermission denied", false},
 		{"Bash", "Process exited with code 1", false},
 	} {
 		call := ToolCallRow{Category: "Bash", ToolName: tt.tool, ResultContent: tt.content}

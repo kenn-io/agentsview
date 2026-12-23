@@ -1047,7 +1047,6 @@ func (s *codexStagingSink) ResolveSummary(
 			}
 			verdict := s.contentFailures[stageKey]
 			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
-				ToolName: s.toolNameByCallKey[stageKey],
 				Category: s.categoryByCallKey[stageKey],
 			})
 			verdict.Outcome = "unknown"
