@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/mattn/go-sqlite3"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1620,13 +1622,22 @@ func (db *DB) GetAnalyticsActivity(
 	}, nil
 }
 
-const analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
-const analyticsMetadataHint = " INDEXED BY idx_messages_analytics_metadata"
+const (
+	analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
+	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
+)
 
 // Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
 	rows, err := db.getReader().QueryContext(ctx, q, args...)
-	if err != nil && strings.Contains(err.Error(), "no such index: idx_messages_analytics_metadata") {
+	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
+	if !ok || sqliteErr.Code != sqlite3.ErrError {
+		return rows, err
+	}
+	var exists bool
+	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
+	)`).Scan(&exists); checkErr == nil && !exists {
 		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
 	}
 	return rows, err
