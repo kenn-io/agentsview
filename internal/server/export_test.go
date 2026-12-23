@@ -673,6 +673,14 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 	}
 }
 
+func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
+	t.Parallel()
+	msg := db.Message{Role: "tool", Content: "file body"}
+	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
+	assert.Contains(t, out, `<div class="message tool`)
+	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
+}
+
 func TestFocusedExportOrdinals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -691,6 +699,17 @@ func TestFocusedExportOrdinals(t *testing.T) {
 				exportUserMsg(4),
 			},
 			want: []int{0, 3, 4},
+		},
+		{
+			name: "attached output never replaces or becomes the answer",
+			msgs: []db.Message{
+				exportUserMsg(0),
+				{Ordinal: 1, Role: "tool", Content: "file body"},
+				exportUserMsg(2),
+				exportAssistantMsg(3, "answer"),
+				{Ordinal: 4, Role: "tool", Content: "file body"},
+			},
+			want: []int{0, 2, 3},
 		},
 		{
 			name: "drops terminal tool-only stretch",
@@ -1596,15 +1615,16 @@ func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
 		{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact row", Ordinal: 4},
 		{Role: "assistant", Content: "[Thinking]\nonly thought\n[/Thinking]", Ordinal: 5},
 		{Role: "assistant", Ordinal: 6},
+		{Role: "tool", Content: "attached output", Ordinal: 7},
 	}
 	cases := []struct {
 		name       string
 		hide       []string
 		keep, drop []string
 	}{
-		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\""}},
+		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\"", "attached output"}},
 		{"code", []string{"code"}, []string{"user prose", "assistant prose"}, []string{"code sample"}},
-		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample"}, []string{"assistant prose", "ordinal=\"6\""}},
+		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample", "attached output"}, []string{"assistant prose", "ordinal=\"6\""}},
 		{"system", []string{"system"}, []string{"hook row", "compact row"}, []string{"system row"}},
 		{"hook", []string{"hook"}, []string{"compact row"}, []string{"hook row"}},
 		{"user", []string{"user"}, []string{"assistant prose", "hook row"}, []string{"user prose", "compact row"}},

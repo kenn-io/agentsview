@@ -88,9 +88,9 @@ func testSessionCwd(t *testing.T, agent parser.AgentType) {
 	}
 	archive, err := sql.Open("sqlite3", archivePath)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(ctx, `UPDATE sessions SET cwd = '', data_version = 248 WHERE id = ?`, id)
+	_, err = archive.ExecContext(ctx, `UPDATE sessions SET cwd = '', data_version = 249 WHERE id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(ctx, `PRAGMA user_version = 248`)
+	_, err = archive.ExecContext(ctx, `PRAGMA user_version = 249`)
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 	reopened, err := db.OpenIsolated(ctx, archivePath)

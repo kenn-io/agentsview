@@ -988,11 +988,12 @@ jobs:
           $summary | Write-Output
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+  # Pull requests skip this job; see docs/agents/build.md#race-detector.
   test-race:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
-    if: *go-lane-outside-queue
+    if: ${{ github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     name: Go Test (race detector, ${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35

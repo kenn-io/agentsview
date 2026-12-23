@@ -5690,6 +5690,16 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	}
 }
 
+func TestVelocityAcrossAttachedText(t *testing.T) {
+	start := time.Unix(100, 0)
+	v := ComputeSessionVelocity([]TimingMessage{
+		{Role: "user", Time: start, Valid: true},
+		{Role: "tool", Time: start, Valid: true},
+		{Role: "assistant", Time: start.Add(5 * time.Second), Valid: true},
+	})
+	assert.Equal(t, []float64{5}, v.TurnCycles)
+}
+
 func TestTopSessionsSelectedModelTime(t *testing.T) {
 	ctx := t.Context()
 	store := testDB(t)
