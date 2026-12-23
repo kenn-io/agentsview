@@ -247,7 +247,7 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 	d := testDB(t)
 	seedSearchSession(t, d, "both", "proj", [][2]string{{"user", "修复崩溃时出现 login page 错误"}})
 	seedSearchSession(t, d, "split", "proj", [][2]string{{"user", "修复崩溃时出现 login on page 错误"}})
-	for _, pattern := range []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`} {
+	for _, pattern := range []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`} {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
 			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
 		})

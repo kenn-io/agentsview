@@ -29,18 +29,18 @@ func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
 	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
 }
 
-var cjkQuotedPhrase = regexp.MustCompile(`"[^"]+"|[“„][^“”„]+[”“]`)
+var cjkQuotedPhrase = regexp.MustCompile(`"([^"]*)"|[“„]([^“”„]*)[”“]`)
 
 func cjkContentTerms(pattern string) []string {
 	if !strings.ContainsAny(pattern, `"“„`) {
 		return parseContentSearchTerms(pattern, true)
 	}
-	var fields []string
-	start := 0
-	for _, span := range cjkQuotedPhrase.FindAllStringIndex(pattern, -1) {
+	fields, start := []string{}, 0
+	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
 		fields = append(fields, strings.Fields(pattern[start:span[0]])...)
-		phrase, _ := unquoteContentSearch(pattern[span[0]:span[1]])
-		fields = append(fields, phrase)
+		if phrase := pattern[max(span[2], span[4]):max(span[3], span[5])]; phrase != "" {
+			fields = append(fields, phrase)
+		}
 		start = span[1]
 	}
 	return uniqueContentTerms(append(fields, strings.Fields(pattern[start:])...), true)
