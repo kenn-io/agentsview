@@ -33,8 +33,6 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 		WithStoredPathFallbackRoot(qwenStoredPathRoot),
 		WithParseFile(qwenParseFile),
 		WithLookupIDValid(isQwenLookupID),
-		WithCompanionFiles(qwenCompanions),
-		WithCompanionTranscript(qwenCompanionTranscript),
 		// Qwen persisted a full-file content hash (file_hash) in the legacy
 		// processQwen path. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
@@ -42,13 +40,20 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 	)
 }
 
-// Recover the former project root for single-session resync after the
-// configured roots change. Subagents sit one level deeper than chats.
+// qwenStoredPathRoot synthesizes the configured root for a stored Qwen source
+// path that is no longer under any configured QWEN_PROJECTS_DIR. The Qwen
+// layout is <root>/<encoded-project>/chats/<stem>.jsonl, so the root is the
+// grandparent of the chats/ directory. It validates the path is a real Qwen
+// source shape and still exists so a stale DB row does not resolve to a missing
+// file. This restores the legacy processQwen single-session resync, which
+// parsed the DB-stored file_path directly without a root-containment check; the
+// provider FindSource path otherwise fails such a resync with "provider source
+// not found". Mirrors qwenPawStoredPathRoot for the QwenPaw sibling.
 func qwenStoredPathRoot(storedPath string) (string, bool) {
 	path := filepath.Clean(storedPath)
 	chatsDir := filepath.Dir(path)
-	if isQwenChild("", path) {
-		chatsDir = filepath.Dir(chatsDir)
+	if filepath.Base(chatsDir) != "chats" {
+		return "", false
 	}
 	root := filepath.Dir(filepath.Dir(chatsDir))
 	if root == "" || root == "." {
@@ -73,11 +78,11 @@ func qwenParseFile(
 		return nil, nil, err
 	}
 	src, _ := req.Source.Opaque.(JSONLSource)
-	if files := qwenCompanions(path); len(files) > 0 && isQwenChild(src.Root, path) {
+	if isQwenChild(src.Root, path) {
 		sess.ID = "qwen:" + qwenChildID(path)
 		sess.ParentSessionID = "qwen:" + filepath.Base(filepath.Dir(path))
 		sess.RelationshipType = RelSubagent
-		data, err := os.ReadFile(files[0])
+		data, err := os.ReadFile(strings.TrimSuffix(path, ".jsonl") + ".meta.json")
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
@@ -89,12 +94,6 @@ func qwenParseFile(
 			if msgs[i].Role == RoleAssistant && msgs[i].Model == "" {
 				msgs[i].Model = model
 			}
-		}
-		if req.Fingerprint.Size > 0 {
-			sess.File.Size = req.Fingerprint.Size
-		}
-		if req.Fingerprint.MTimeNS > 0 {
-			sess.File.Mtime = req.Fingerprint.MTimeNS
 		}
 	}
 	if req.Fingerprint.Hash != "" {
@@ -162,19 +161,7 @@ func isQwenAgentID(stem string) bool {
 
 func isQwenChild(root, path string) bool {
 	dir := filepath.Dir(filepath.Dir(path))
-	return (root == "" || filepath.Dir(filepath.Dir(dir)) == filepath.Clean(root)) && filepath.Base(dir) == "subagents" && isQwenAgentFile(filepath.Base(path))
-}
-
-func qwenCompanions(path string) []string {
-	if !isQwenChild("", path) {
-		return nil
-	}
-	return []string{strings.TrimSuffix(path, ".jsonl") + ".meta.json"}
-}
-
-func qwenCompanionTranscript(path string) (string, bool) {
-	stem, ok := strings.CutSuffix(path, ".meta.json")
-	return stem + ".jsonl", ok
+	return filepath.Dir(filepath.Dir(dir)) == filepath.Clean(root) && filepath.Base(dir) == "subagents" && isQwenAgentFile(filepath.Base(path))
 }
 
 func qwenProviderCapabilities() Capabilities {

@@ -4256,37 +4256,3 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	require.Len(t, history.Calls, 1)
 	assert.Equal(t, session, history.Calls[0].SessionID)
 }
-
-func TestQwenEmptyPartsUsageUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(249))
-	ctx := t.Context()
-	root := t.TempDir()
-	source := filepath.Join(root, "atlas", "chats", "session.jsonl")
-	dbtest.WriteTestFile(t, source, []byte(testjsonl.JoinJSONL(
-		`{"sessionId":"parent01","type":"user","message":{"role":"user","parts":[{"text":"hello"}]}}`,
-		`{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}`,
-	)))
-	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}}
-	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(ctx, d, cfg)
-	stats := engine.SyncAll(ctx, nil)
-	engine.Close()
-	require.Equal(t, 1, stats.Synced)
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal > 0; UPDATE sessions SET message_count=1, data_version=248, total_output_tokens=0; PRAGMA user_version=248`)
-		return err
-	}))
-	path := d.Path()
-	require.NoError(t, d.Close())
-	d, err := db.OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	engine = sync.NewEngine(ctx, d, cfg)
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	sess, err := d.GetSessionFull(ctx, "qwen:parent01")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	require.Equal(t, &source, sess.FilePath)
-	assert.Equal(t, 20, sess.TotalOutputTokens)
-}

@@ -4635,7 +4635,7 @@ schemas keep their existing ordering behavior.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3906-L3931)
   throws before recording a reply with no text, thought, or function call,
-  so no usage-only assistant record reaches the file. Thought-only replies
+  so no usage-only assistant record reaches the main chat file. Thought-only replies
   with `usageMetadata` are recorded, and Agentsview already keeps them. No
   change was needed.
 - **Session names (2026-09-30):** `/rename` and the title generator append

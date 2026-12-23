@@ -1,2 +1,0 @@
-{"sessionId":"empty-parts","timestamp":"2026-12-20T13:20:00Z","type":"user","message":{"role":"user","parts":[{"text":"hello"}]}}
-{"sessionId":"empty-parts","timestamp":"2026-12-20T13:20:01Z","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}
