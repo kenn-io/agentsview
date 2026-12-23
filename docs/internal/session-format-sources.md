@@ -4608,8 +4608,9 @@ schemas keep their existing ordering behavior.
   ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
   `qwen:<parent>`. When an assistant message has no model, Agentsview uses
   `model` from the `agent-<id>.meta.json` beside the transcript, or
-  `persistedCliFlags.model` if that is empty. A record with token usage but no
-  text, thought, or tool call becomes a hidden usage-only row.
+  `persistedCliFlags.model` if that is empty. Token usage from a record with
+  no text, thought, or tool call counts toward the assistant turn around it. A
+  turn made only of such records becomes a hidden usage-only row.
 - **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
   writes failures and cancellations to `functionResponse.response.error`.
   Agentsview reads that text when `response.output` is absent.
