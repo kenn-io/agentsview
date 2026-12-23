@@ -112,7 +112,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 	assert.Equal(t, RoleAssistant, first.Messages[1].Role)
 	assert.Equal(t, 1, first.Messages[1].Ordinal)
 	assert.Equal(t,
-		"Use ls with the size flag:\n\nls -lS\n\n\nAdd -r to reverse the order.\n\nAdd -h for readable sizes.",
+		"Use ls with the size flag:\n\nls -lS\n\nAdd -r to reverse the order.\nAdd -h for readable sizes.",
 		first.Messages[1].Content,
 	)
 	assert.Equal(t, first.Session.StartedAt, first.Messages[1].Timestamp)
@@ -231,6 +231,10 @@ func TestParseGeminiAppsSplitsPromptAndResponse(t *testing.T) {
 			want: []string{"line one\nline two", "answer"},
 		},
 		{
+			name: "prompt table and list", prompt: "<table><tr><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>",
+			want: []string{"A\tB\none\ntwo"},
+		},
+		{
 			name: "prompt whitespace", prompt: "  prompt   with  gaps ", response: "<p> answer </p>",
 			want: []string{"prompt with gaps", "answer"},
 		},
@@ -286,8 +290,9 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 		{name: "duplicate boundary space", response: `<span>left </span> <strong>right</strong>`, want: "left right"},
 		{name: "link", response: `<p>See <a href="https://example.invalid">source</a> for details</p>`, want: "See source for details"},
 		{name: "nested inline", response: `<p>Read <span><strong>this</strong></span> now</p>`, want: "Read this now"},
-		{name: "list", response: `<ul><li>first <a href="https://example.invalid">link</a></li><li><span>second</span> item</li></ul>`, want: "first link\n\nsecond item"},
-		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\n\nquote\n\nkey\n\nvalue"},
+		{name: "list", response: `<ul><li>first <a href="https://example.invalid">link</a></li><li><span>second</span> item</li></ul>`, want: "first link\nsecond item"},
+		{name: "table rows", response: `<table><tr><th>City</th><th>Temp</th></tr><tr><td>Paris</td><td>12</td></tr></table>`, want: "City\tTemp\nParis\t12"},
+		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\nquote\nkey\tvalue"},
 		{name: "br inside paragraph", response: `<p>line one<br>line two</p><p>next</p>`, want: "line one\nline two\n\nnext"},
 		{name: "inline code", response: `<p>Use <code>go test</code> now</p>`, want: "Use go test now"},
 		{name: "nested code collapses spaces", response: `<span><code>  x  y  </code></span>`, want: "x y"},
