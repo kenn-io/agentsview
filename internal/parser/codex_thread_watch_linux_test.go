@@ -86,6 +86,7 @@ func TestCodexThreadWatchSharesAndReleasesDescriptor(t *testing.T) {
 }
 
 func TestCodexThreadWatchRecoversAfterNotificationFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	var cache codexThreadFileCache
 	t.Cleanup(func() { cache.invalidate([]string{root}) })
@@ -175,6 +176,7 @@ func TestCodexForkInventoryWithoutNotificationCapacity(t *testing.T) {
 }
 
 func TestCodexStableSnapshotsDoNotInitializeNotifications(t *testing.T) {
+	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	cfg.StableSourceSnapshots = true
 	cache := &factory.(*codexProviderFactory).threadFiles

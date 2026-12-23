@@ -11,6 +11,7 @@ import (
 )
 
 func TestLaunchResumeDarwinMissingWorkspace(t *testing.T) {
+	t.Parallel()
 	workspace := "/__agentsview_test_missing__/work"
 	proc := launchResumeDarwin(t.Context(), Opener{ID: "terminal"}, "antigravity-cli", "agy --conversation abc", workspace)
 	require.NotNil(t, proc)
@@ -18,6 +19,7 @@ func TestLaunchResumeDarwinMissingWorkspace(t *testing.T) {
 }
 
 func TestLaunchResumeDarwinCursorMissingWorkspace(t *testing.T) {
+	t.Parallel()
 	workspace := "/__agentsview_test_missing__/work"
 	proc := launchResumeDarwin(t.Context(), Opener{ID: "terminal"}, "cursor", "cursor agent --resume abc", workspace)
 	require.NotNil(t, proc)
@@ -26,6 +28,7 @@ func TestLaunchResumeDarwinCursorMissingWorkspace(t *testing.T) {
 }
 
 func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
+	t.Parallel()
 	cwd := t.TempDir()
 	proc := launchResumeDarwin(t.Context(),
 		Opener{
@@ -46,6 +49,7 @@ func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
 }
 
 func TestLaunchResumeDarwinGhosttyAppBundle(t *testing.T) {
+	t.Parallel()
 	cwd := t.TempDir()
 	proc := launchResumeDarwin(t.Context(),
 		Opener{
@@ -69,6 +73,7 @@ func TestLaunchResumeDarwinGhosttyAppBundle(t *testing.T) {
 }
 
 func TestLaunchResumeDarwinGhosttyNoCwd(t *testing.T) {
+	t.Parallel()
 	proc := launchResumeDarwin(t.Context(),
 		Opener{
 			ID:   "ghostty",
@@ -87,6 +92,7 @@ func TestLaunchResumeDarwinGhosttyNoCwd(t *testing.T) {
 }
 
 func TestLaunchTerminalInDirGhosttyDirectCliOnDarwin(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS-specific Ghostty launch path")
 	}

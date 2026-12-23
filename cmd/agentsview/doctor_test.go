@@ -205,6 +205,7 @@ func TestDoctorSyncNewerDatabaseReportsRefusedStartup(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryMode(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal:   12,
@@ -218,6 +219,7 @@ func TestWriteDoctorSummaryMode(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryModeSilentWhenNone(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal: 12, AntigravityCLISummary: 0,
@@ -226,6 +228,7 @@ func TestWriteDoctorSummaryModeSilentWhenNone(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryModeSilentOnErr(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal:   12,
@@ -236,6 +239,7 @@ func TestWriteDoctorSummaryModeSilentOnErr(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchema(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 3,
@@ -246,6 +250,7 @@ func TestWriteDoctorUnknownSchema(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchemaSilentWhenNone(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 0,
@@ -254,6 +259,7 @@ func TestWriteDoctorUnknownSchemaSilentWhenNone(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchemaSilentOnErr(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 3,
@@ -339,6 +345,7 @@ func TestInspectDoctorDBCountsUnknownSchema(t *testing.T) {
 }
 
 func TestDoctorSyncReportStatErrorDoesNotRenderAsMissingDatabase(t *testing.T) {
+	t.Parallel()
 	report := doctorSyncReport{
 		Config: config.Config{
 			DataDir: "/data",

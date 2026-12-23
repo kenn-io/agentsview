@@ -17,6 +17,7 @@ import (
 )
 
 func TestSessionBatchWriteFromParsedPreservesSessionName(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{
 		ID:          "test-session",
 		SessionName: "My Renamed Session",
@@ -31,6 +32,7 @@ func TestSessionBatchWriteFromParsedPreservesSessionName(t *testing.T) {
 }
 
 func TestUploadedPromptImageSearch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
 	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}`
@@ -68,6 +70,7 @@ func TestUploadedPromptImageSearch(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedPreservesDialogueText(t *testing.T) {
+	t.Parallel()
 	msgs := []parser.ParsedMessage{
 		{Role: parser.RoleUser, Content: "![image](asset://hash)\n\nDescribe this", DialogueText: new("Describe this")},
 		{Role: parser.RoleUser, Content: "[image unavailable]", DialogueText: new("")},
@@ -79,6 +82,7 @@ func TestSessionBatchWriteFromParsedPreservesDialogueText(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedNoSessionName(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{
 		ID: "test-session-no-name",
 	}
@@ -90,6 +94,7 @@ func TestSessionBatchWriteFromParsedNoSessionName(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedPreservesSessionIdentity(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{
 		ID:         "test-session-identity",
 		Agent:      parser.AgentClaude,
@@ -105,6 +110,7 @@ func TestSessionBatchWriteFromParsedPreservesSessionIdentity(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedPreservesClaudeProvenance(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{
 		ID:          "test-claude-provenance",
 		Agent:       parser.AgentClaude,
@@ -125,6 +131,7 @@ func TestSessionBatchWriteFromParsedPreservesClaudeProvenance(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedPreservesMessageIdentity(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{ID: "test-message-identity"}
 	msgs := []parser.ParsedMessage{{
 		Ordinal:          1,
@@ -150,6 +157,7 @@ func TestSessionBatchWriteFromParsedPreservesMessageIdentity(t *testing.T) {
 }
 
 func TestSessionBatchWriteFromParsedPreservesCompactBoundary(t *testing.T) {
+	t.Parallel()
 	sess := parser.ParsedSession{ID: "test-compact-boundary"}
 	msgs := []parser.ParsedMessage{{
 		Ordinal:           1,

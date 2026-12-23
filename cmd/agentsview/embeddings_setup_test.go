@@ -1158,6 +1158,7 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 }
 
 func TestEmbeddingsSetupStatusReportsRecallAutoSetting(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		for _, pending := range []bool{false, true} {
 			cfg := config.Config{}

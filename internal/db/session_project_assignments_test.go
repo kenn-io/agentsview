@@ -11,6 +11,7 @@ import (
 )
 
 func TestAssignSessionProjectOverridesSyncAndFolderRules(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -46,6 +47,7 @@ func TestAssignSessionProjectOverridesSyncAndFolderRules(t *testing.T) {
 }
 
 func TestClearSessionProjectAssignmentRestoresAutomaticFolderMapping(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -78,6 +80,7 @@ func TestClearSessionProjectAssignmentRestoresAutomaticFolderMapping(t *testing.
 }
 
 func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(ctx, path)
@@ -101,6 +104,7 @@ func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T
 }
 
 func TestAssignedSessionProvidesSiblingFolderEvidence(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	sharedPath := filepath.Join(t.TempDir(), "sessions.jsonl")
@@ -133,6 +137,7 @@ func TestAssignedSessionProvidesSiblingFolderEvidence(t *testing.T) {
 }
 
 func TestCopySessionMetadataFromPreservesSessionProjectAssignment(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")

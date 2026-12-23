@@ -66,6 +66,7 @@ func patternIssue(t *testing.T, te *testEnv, fingerprint string) *testFrictionIs
 }
 
 func TestFrictionIssueRoutes(t *testing.T) {
+	t.Parallel()
 	te, s, fp := frictionIssueEnv(t, kata.Config{Enabled: true, Hub: true, Project: katatest.DefaultProjectName})
 	path := "/api/v1/friction/patterns/" + fp + "/issue"
 

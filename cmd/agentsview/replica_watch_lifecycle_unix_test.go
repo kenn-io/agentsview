@@ -10,6 +10,7 @@ import (
 )
 
 func TestReplicaWatchLifecyclePublishesAndDeliversWake(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wake, cleanup, err := installReplicaWatchLifecycle(
 		dir, "pg", "team",

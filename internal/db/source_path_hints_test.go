@@ -13,6 +13,7 @@ import (
 )
 
 func TestListStoredSourcePathHintsScopesByAgentAndRoot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	watchRoot := filepath.Join(root, "db")
@@ -47,6 +48,7 @@ func TestListStoredSourcePathHintsScopesByAgentAndRoot(t *testing.T) {
 }
 
 func TestListStoredSourcePathHintsHandlesHashPathsAndVirtualSuffixes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	base := t.TempDir()
 
@@ -80,6 +82,7 @@ func TestListStoredSourcePathHintsHandlesHashPathsAndVirtualSuffixes(t *testing.
 }
 
 func TestListStoredSourcePathHintsIncludesDeclaredExtensionlessVirtualMembers(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	base := t.TempDir()
 	container := filepath.Join(base, "conversation")
@@ -112,6 +115,7 @@ func TestListStoredSourcePathHintsIncludesDeclaredExtensionlessVirtualMembers(t 
 // sources and must never surface as hints, or the changed-path force-replace
 // path (providerSourceSessionOwnershipsForForceReplace) could tombstone them.
 func TestListStoredSourcePathHintsLimitVirtualMembersToSingleSegments(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	stateDB := filepath.Join(root, "state.db")
@@ -135,6 +139,7 @@ func TestListStoredSourcePathHintsLimitVirtualMembersToSingleSegments(t *testing
 }
 
 func TestListStoredSourcePathHintsEscapesLikeWildcards(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	base := t.TempDir()
 	root := filepath.Join(base, "db%!_root")
@@ -151,6 +156,7 @@ func TestListStoredSourcePathHintsEscapesLikeWildcards(t *testing.T) {
 }
 
 func TestListStoredSourcePathHintsBatchesRootsWithoutTruncating(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	base := t.TempDir()
 	var roots []string
@@ -186,6 +192,7 @@ func TestListStoredSourcePathHintsBatchesRootsWithoutTruncating(t *testing.T) {
 }
 
 func TestStoredSourcePathHintsLookupUsesAgentFilePathRangeSeek(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	explainSQL, args := storedSourcePathHintQuery("claude", storedSourcePathHintScopes(root))
@@ -217,6 +224,7 @@ func storedSourcePathHintScopes(paths ...string) []StoredSourcePathHintScope {
 }
 
 func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := filepath.Join(t.TempDir(), "conversation")
 	explainSQL, args := storedSourcePathHintQuery("visualstudio-copilot", []StoredSourcePathHintScope{{
@@ -242,6 +250,7 @@ func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.
 }
 
 func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := filepath.Join(t.TempDir(), "antigravity-acp")
 	lower, upper := sourcePathPrefixBounds(root)
@@ -269,6 +278,7 @@ func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T
 }
 
 func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	base := t.TempDir()
 	storeRoot := filepath.Join(base, "antigravity-acp")
@@ -349,6 +359,7 @@ func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testin
 }
 
 func TestListActiveSessionSourceOwnershipScopesPageUsesStableBoundedKeyset(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	seeds := make([]storedSourcePathSeed, 0, WatchReconcileSourcePageSize+3)
@@ -388,6 +399,7 @@ func TestListActiveSessionSourceOwnershipScopesPageUsesStableBoundedKeyset(t *te
 }
 
 func TestListActiveSessionSourceOwnershipScopesPagePagesVirtualMembersOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	ownedRoot := filepath.Join(root, "z-owned")
@@ -468,6 +480,7 @@ func TestListActiveSessionSourceOwnershipScopesPagePagesVirtualMembersOnce(t *te
 }
 
 func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	stateDB := filepath.Join(root, "zz-state.db")
@@ -507,6 +520,7 @@ func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testin
 }
 
 func TestListActiveSessionSourceOwnershipScopesPageLimitsVirtualMembersToSingleSegments(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	stateDB := filepath.Join(root, "state.db")
@@ -538,6 +552,7 @@ func TestListActiveSessionSourceOwnershipScopesPageLimitsVirtualMembersToSingleS
 }
 
 func TestSourceBaselineRequiresObservedExactSameMachineOwnership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	observed := filepath.Join(root, "observed.jsonl")
@@ -582,6 +597,7 @@ func TestSourceBaselineRequiresObservedExactSameMachineOwnership(t *testing.T) {
 }
 
 func TestSourceBaselineDoesNotAuthorizeReassignedPath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
@@ -610,6 +626,7 @@ func TestSourceBaselineDoesNotAuthorizeReassignedPath(t *testing.T) {
 }
 
 func TestSourceBaselineTreatsVirtualAndLiteralHashPathsAsExact(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	literal := filepath.Join(root, "project#1", "session.jsonl")
@@ -636,6 +653,7 @@ func TestSourceBaselineTreatsVirtualAndLiteralHashPathsAsExact(t *testing.T) {
 }
 
 func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	insertSessionWithSourcePath(t, d, "session", "claude", path)
@@ -670,6 +688,7 @@ func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
 }
 
 func TestRestoreSessionClearsSourceBaseline(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	insertSessionWithSourcePath(t, d, "session", "claude", path)
@@ -691,6 +710,7 @@ func TestRestoreSessionClearsSourceBaseline(t *testing.T) {
 }
 
 func TestMarkSessionSourceMissingRequiresExactCurrentOwner(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
@@ -718,6 +738,7 @@ func TestMarkSessionSourceMissingRequiresExactCurrentOwner(t *testing.T) {
 }
 
 func TestSourceMissingOwnershipDoesNotSatisfyFreshnessLookups(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	userDeletedPath := filepath.Join(t.TempDir(), "user-deleted.jsonl")
@@ -853,6 +874,7 @@ func BenchmarkListActiveSessionSourceOwnershipScopesPage(b *testing.B) {
 }
 
 func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	likeRoot := sqliteLikeEscape(root)
@@ -893,6 +915,7 @@ func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) 
 }
 
 func TestSessionSourceOwnershipAPIsHonorCanceledContext(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
@@ -1018,6 +1041,7 @@ func TestWriteSessionBatchSourceMissingRevivalReplacesRetainedMessages(
 }
 
 func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "session"))
@@ -1039,6 +1063,7 @@ func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
 }
 
 func TestSourceMissingTombstoneIsNotUserTrash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	missingPath := filepath.Join(root, "missing.jsonl")
@@ -1272,6 +1297,7 @@ func TestReplaceActiveSessionSourceBaselinesRollsBackBroadProofWhenExceptionFail
 }
 
 func TestListActiveSessionSourceAttributionsReturnsEveryMachine(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	sharedPath := filepath.Join(root, "shared.db")
@@ -1310,6 +1336,7 @@ func TestListActiveSessionSourceAttributionsReturnsEveryMachine(t *testing.T) {
 // source moves, replacing the old and new pairs leaves exactly one baseline
 // row carrying the new ownership.
 func TestReplaceActiveSessionSourceBaselinesReplacesMovedOwnership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
@@ -1377,6 +1404,7 @@ func insertSessionsWithSourcePaths(
 }
 
 func TestListStaleForkSessionOwnerships(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "/sessions/project/transcript.jsonl"
 	otherPath := "/sessions/project/other.jsonl"

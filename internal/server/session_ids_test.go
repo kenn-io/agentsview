@@ -80,6 +80,7 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 }
 
 func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "used", "proj", 4)
 	te.seedSession(t, "other", "proj", 4)

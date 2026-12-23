@@ -16,6 +16,7 @@ import (
 )
 
 func TestWatchRecursive_ExcludesDirectoryNames(t *testing.T) {
+	t.Parallel()
 	w := newFSNotifyTestWatcher(t, []string{".git", "node_modules"})
 
 	root := t.TempDir()
@@ -33,6 +34,7 @@ func TestWatchRecursive_ExcludesDirectoryNames(t *testing.T) {
 }
 
 func TestWatchRecursiveBudget_DegradesWhenBudgetExhausted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := range 5 {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, fmt.Sprintf("dir-%d", i)), 0o755))
@@ -53,6 +55,7 @@ func TestIsWatchResourceExhaustion(t *testing.T) {
 }
 
 func TestWatchRecursive_RootUnderExcludedAncestorStillWatchesDescendants(t *testing.T) {
+	t.Parallel()
 	w := newFSNotifyTestWatcher(t, []string{"venv"})
 
 	base := t.TempDir()
@@ -67,6 +70,7 @@ func TestWatchRecursive_RootUnderExcludedAncestorStillWatchesDescendants(t *test
 }
 
 func TestWatchRecursive_ExcludesSlashPatternRelativeToRoot(t *testing.T) {
+	t.Parallel()
 	w := newFSNotifyTestWatcher(t, []string{"foo/bar"})
 
 	root := t.TempDir()
@@ -83,6 +87,7 @@ func TestWatchRecursive_ExcludesSlashPatternRelativeToRoot(t *testing.T) {
 }
 
 func TestWatchRecursive_OverlappingRoots_UsesMostSpecificRoot(t *testing.T) {
+	t.Parallel()
 	w := newFSNotifyTestWatcher(t, []string{"venv"})
 
 	base := t.TempDir()

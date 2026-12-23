@@ -10,6 +10,7 @@ import (
 )
 
 func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)

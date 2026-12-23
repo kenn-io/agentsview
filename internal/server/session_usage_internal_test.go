@@ -125,6 +125,7 @@ func TestSessionUsageRawResolverErrors(t *testing.T) {
 }
 
 func TestSessionUsageRawAmbiguousHostedAliasUsesLiveServiceMatches(t *testing.T) {
+	t.Parallel()
 	store := &rawUsageStore{t: t, lookupErr: &db.SessionIdentityError{State: "ambiguous", Variants: []string{"stale-a~native", "stale-b~native"}}, matches: []string{"a~native", "b~native"}}
 	srv := &Server{db: store, sessions: service.NewReadOnlyBackend(store)}
 	_, err := srv.humaSessionUsage(context.WithValue(t.Context(), rawUsageContextKey{}, "request"), &sessionUsageInput{ID: "native"})
@@ -189,6 +190,7 @@ func TestSessionUsageRawCanonicalRetryStops(t *testing.T) {
 }
 
 func TestSessionUsageExactAmbiguityBoundsCandidates(t *testing.T) {
+	t.Parallel()
 	candidates := []string{"a~native", "b~native", "c~native", "d~native", "e~native", "f~native"}
 	store := canonicalUsageStore{t: t, id: "host~native", exactErr: fmt.Errorf("lookup: %w", &db.SessionIdentityError{State: "ambiguous", Variants: candidates})}
 	srv := &Server{db: store, sessions: service.NewReadOnlyBackend(store)}
@@ -201,6 +203,7 @@ func TestSessionUsageExactAmbiguityBoundsCandidates(t *testing.T) {
 }
 
 func TestSessionUsageReturnsRetryable503WhileDataPreparing(t *testing.T) {
+	t.Parallel()
 	store := canonicalUsageStore{t: t, id: "codex:preparing", exactErr: fmt.Errorf("%w: usage data is preparing", db.ErrDataPreparing)}
 	srv := &Server{db: store, sessions: service.NewReadOnlyBackend(store)}
 	_, err := srv.humaSessionUsage(t.Context(), &sessionUsageInput{ID: "codex:preparing"})

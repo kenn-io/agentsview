@@ -10,6 +10,7 @@ import (
 )
 
 func TestFilesOpenerCommandQuotesFolder(t *testing.T) {
+	t.Parallel()
 	cmd := filesOpenerCommand(t.Context(), `C:\Windows\explorer.exe`, `C:\work\a,b`)
 
 	require.NotNil(t, cmd.SysProcAttr)
