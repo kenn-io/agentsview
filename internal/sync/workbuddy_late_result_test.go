@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -58,7 +59,16 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 	require.Equal(t, len("late result"), after[1].ToolCalls[0].ResultContentLength)
 }
 
-func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
+func TestWorkBuddyVersionUpgrade(t *testing.T) {
+	for _, prev := range []int{238, 249} {
+		t.Run(strconv.Itoa(prev), func(t *testing.T) {
+			testWorkBuddyVersionUpgrade(t, prev)
+		})
+	}
+}
+
+func testWorkBuddyVersionUpgrade(t *testing.T, prev int) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	project := filepath.Join(root, "demo")
@@ -67,9 +77,9 @@ func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
 	content := "{\"sessionId\":\"" + id + "\",\"id\":\"1\",\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"read\"}],\"timestamp\":1796083200000}\n" +
 		"{\"sessionId\":\"" + id + "\",\"id\":\"2\",\"type\":\"function_call\",\"callId\":\"call-1\",\"name\":\"Read\",\"arguments\":\"{}\",\"timestamp\":1796083200001}\n" +
 		"{\"sessionId\":\"" + id + "\",\"id\":\"3\",\"type\":\"function_call_result\",\"callId\":\"call-1\",\"name\":\"Read\",\"status\":\"completed\",\"output\":{\"type\":\"text\",\"text\":\"late result\"},\"timestamp\":1796083200002}\n"
+	content += `{"sessionId":"` + id + `","id":"4","type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}],"timestamp":1796083200003,"providerData":{"rawUsage":{"prompt_tokens":100,"cache_read_input_tokens":40,"cache_creation_input_tokens":50}}}` + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(content), 0o600))
-	const prev = 238
-	require.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, db.ScopedDataVersionProviders(prev, 239))
+	require.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, db.ScopedDataVersionProviders(prev, prev+1))
 	archive := filepath.Join(t.TempDir(), "archive.db")
 	database, err := db.OpenIsolated(ctx, archive)
 	require.NoError(t, err)
@@ -77,11 +87,23 @@ func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
 	engine := NewEngine(ctx, database, cfg)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
-	// Recreate the old parser's dropped results while retaining file fingerprints.
+	// Keep the file fingerprints so only the data version triggers a reparse.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM tool_result_events; UPDATE tool_calls SET result_content = '', result_content_length = 0; UPDATE sessions SET data_version = %[1]d; PRAGMA user_version = %[1]d", prev))
+		if prev == 238 {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM tool_result_events; UPDATE tool_calls SET result_content = '', result_content_length = 0"); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`
+ UPDATE messages SET token_usage = '{"input_tokens":60,"cache_read_input_tokens":40,"cache_creation_input_tokens":50}', context_tokens = 150 WHERE ordinal = 3;
+ UPDATE sessions SET data_version = %[1]d;
+ PRAGMA user_version = %[1]d`, prev))
 		return err
 	}))
+	stale, err := database.GetAllMessages(ctx, "workbuddy:"+id)
+	require.NoError(t, err)
+	require.Len(t, stale, 3)
+	require.Equal(t, 150, stale[2].ContextTokens)
 	require.NoError(t, database.Close())
 	reopened, err := db.OpenIsolated(ctx, archive)
 	require.NoError(t, err)
@@ -94,7 +116,9 @@ func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
 	sid := "workbuddy:" + id
 	messages, err := reopened.GetAllMessages(ctx, sid)
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 3)
+	require.JSONEq(t, `{"input_tokens":10,"cache_read_input_tokens":40,"cache_creation_input_tokens":50}`, string(messages[2].TokenUsage))
+	require.Equal(t, 100, messages[2].ContextTokens)
 	require.Len(t, messages[1].ToolCalls, 1)
 	require.Equal(t, "late result", messages[1].ToolCalls[0].ResultContent)
 	require.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, sid))

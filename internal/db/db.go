@@ -833,10 +833,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (247: attribute gptme tool output to the active model.)
 // (248: index notebook, patch, and legacy editor calls.)
 // (249: separate shell output, injected messages, and attachments from prompts.)
-// (250: count Cline session costs instead of adding message estimates.)
+// (250: correct WorkBuddy prompt cache reads and writes.)
+// (251: count Cline session costs instead of adding message estimates.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 250
+	dataVersion                         = 251
 )
 
 const archiveOnlyVersionBase = 1 << 20
