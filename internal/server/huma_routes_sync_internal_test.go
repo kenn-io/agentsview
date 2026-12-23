@@ -836,33 +836,57 @@ func TestRunRemoteSyncRequestHTTPPreparationFailurePreservesArchive(t *testing.T
 }
 
 func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
-	root := t.TempDir()
-	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
-	f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
-	path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
-	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
-	engine := syncpkg.NewEngine(t.Context(), f.db, syncpkg.EngineConfig{
-		AgentDirs:         f.srv.ingestionConfig().AgentDirs,
-		Machine:           "local",
-		OnRebuildDeferred: func(syncpkg.WatchBatch) bool { return true },
-	})
-	stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
-		return &fakePreparedHTTPRebuild{}, nil
-	})
+	for _, tc := range []struct {
+		name              string
+		cleanup, attached bool
+	}{
+		{name: "file only"},
+		{name: "host cleanup fails", cleanup: true},
+		{name: "attached archive fails", attached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+			f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
+			path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+			dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+			engine := syncpkg.NewEngine(t.Context(), f.db, syncpkg.EngineConfig{
+				AgentDirs:         f.srv.ingestionConfig().AgentDirs,
+				Machine:           "local",
+				OnRebuildDeferred: func(syncpkg.WatchBatch) bool { return true },
+			})
+			prepared := &fakePreparedHTTPRebuild{}
+			if tc.cleanup {
+				prepared.closeErrors = []error{&remotesync.HostError{Host: "alpha", Operation: "cleanup", Err: errors.New("unlock failed")}}
+			}
+			if tc.attached {
+				f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			}
+			stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
+				return prepared, nil
+			})
 
-	response := f.srv.runRemoteSyncRequest(
-		t.Context(), f.db, engine,
-		remoteSyncRequest{
-			Full: true, IncludeLocal: true,
-			Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
-		}, nil,
-	)
+			response := f.srv.runRemoteSyncRequest(
+				t.Context(), f.db, engine,
+				remoteSyncRequest{
+					Full: true, IncludeLocal: true,
+					Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
+				}, nil,
+			)
 
-	require.NotNil(t, response.LocalStats)
-	require.True(t, response.LocalStats.ArchiveRebuilt)
-	require.True(t, response.LocalStats.ProcessingCompleteOrRetrying())
-	assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
-	assert.Empty(t, response.Failures)
+			require.NotNil(t, response.LocalStats)
+			require.True(t, response.LocalStats.ArchiveRebuilt)
+			require.True(t, response.LocalStats.ProcessingCompleteOrRetrying())
+			assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
+			if tc.cleanup {
+				require.Len(t, response.Failures, 1)
+				assert.Equal(t, "alpha", response.Failures[0].Host.Host)
+			} else {
+				assert.Empty(t, response.Failures)
+			}
+			assert.Equal(t, tc.attached, strings.Contains(response.Error, "local sync failed"), response.Error)
+		})
+	}
 }
 
 func TestRunRemoteSyncRequestAbortedUnifiedRebuildReturnsTopLevelError(t *testing.T) {
