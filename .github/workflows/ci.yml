@@ -124,16 +124,8 @@ jobs:
     # Merge groups use Namespace so the queue does not wait for GitHub-hosted
     # runners; see docs/agents/build.md#ci-runner-policy.
     # golangci-lint runs out of memory on the 8 GB 4-CPU profile.
-    runs-on: ${{ github.event_name == 'merge_group' && (matrix.linter == 'golangci' && 'namespace-profile-linux-8cpu' || 'namespace-profile-linux-4cpu') || 'ubuntu-latest' }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - linter: golangci
-            timeout: 19
-          - linter: nilaway
-            timeout: 30
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-8cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -147,7 +139,7 @@ jobs:
       - name: Restore Go caches
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint-${{ matrix.linter }}
+          group: lint
           owner: "true"
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
@@ -160,22 +152,23 @@ jobs:
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
       - name: Install lint tools
+        id: lint_tools
         run: kit-retry 3 5 make nilaway-golangci-build
 
       - name: Fetch Go checkers
-        if: matrix.linter == 'golangci'
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-workflow-retries lint-config-check lint-sql lint-huma
 
       - name: Run Go linters
-        if: matrix.linter == 'golangci'
         run: make lint-workflow-retries lint-config-check lint-sql lint-golangci-ci
 
+      # A second run, because NilAway makes the cache less effective for all
+      # linters that share a run with it. Report its findings beside theirs.
       - name: Run NilAway
-        if: matrix.linter == 'nilaway'
+        if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
         run: make nilaway
 
       - name: Check Huma API contract
-        if: matrix.linter == 'golangci'
+        if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
         run: make lint-huma
 
       - name: Save Go caches
