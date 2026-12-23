@@ -246,6 +246,7 @@
   "session_breadcrumb_command_copied": "Command copied!",
   "session_breadcrumb_failed": "Failed",
   "session_breadcrumb_not_supported": "Not supported",
+  "session_resume_transcript_gone": "Can't resume: original transcript is gone",
   "session_breadcrumb_no_path_available": "No path available",
   "session_breadcrumb_path_copied": "Path copied!",
   "session_breadcrumb_opened_in": "Opened in {target}",

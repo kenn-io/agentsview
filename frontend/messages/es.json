@@ -248,6 +248,7 @@
   "session_breadcrumb_command_copied": "¡Comando copiado!",
   "session_breadcrumb_failed": "Error",
   "session_breadcrumb_not_supported": "No compatible",
+  "session_resume_transcript_gone": "No se puede reanudar: la transcripción original ya no existe",
   "session_breadcrumb_no_path_available": "No hay ninguna ruta disponible",
   "session_breadcrumb_path_copied": "¡Ruta copiada!",
   "session_breadcrumb_opened_in": "Abierta en {target}",

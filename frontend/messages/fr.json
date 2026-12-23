@@ -246,6 +246,7 @@
   "session_breadcrumb_command_copied": "Commande copiée !",
   "session_breadcrumb_failed": "Échec",
   "session_breadcrumb_not_supported": "Non pris en charge",
+  "session_resume_transcript_gone": "Reprise impossible : la transcription originale n'existe plus",
   "session_breadcrumb_no_path_available": "Aucun chemin disponible",
   "session_breadcrumb_path_copied": "Chemin copié !",
   "session_breadcrumb_opened_in": "Ouvert dans {target}",

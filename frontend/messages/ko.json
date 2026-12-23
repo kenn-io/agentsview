@@ -242,6 +242,7 @@
   "session_breadcrumb_command_copied": "명령어가 복사되었습니다!",
   "session_breadcrumb_failed": "실패",
   "session_breadcrumb_not_supported": "지원되지 않음",
+  "session_resume_transcript_gone": "재개할 수 없음: 원본 transcript가 더 이상 없습니다",
   "session_breadcrumb_no_path_available": "사용 가능한 경로 없음",
   "session_breadcrumb_path_copied": "경로가 복사되었습니다!",
   "session_breadcrumb_opened_in": "{target}에서 열림",

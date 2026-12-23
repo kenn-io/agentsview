@@ -11,6 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
+import * as kit from "@kenn-io/kit-ui";
 import { ApiError, setServerUrl } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
@@ -1016,6 +1017,39 @@ describe("SessionBreadcrumb", () => {
 
     unmount(component);
     messages.clear();
+  });
+
+  it("says the transcript is gone instead of building a resume command", async () => {
+    vi.mocked(copyToClipboard).mockClear();
+    const flash = vi.spyOn(kit, "showFlash");
+    onTestFinished(() => flash.mockRestore());
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "original transcript is gone", "transcript_missing"),
+    );
+
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("claude"),
+        onBack: () => {},
+      },
+    });
+
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    const copyCommand = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
+    ).find((button) => button.textContent?.includes("Copy command"));
+    copyCommand?.click();
+    await vi.waitFor(() => {
+      expect(flash).toHaveBeenCalledWith("Can't resume: original transcript is gone", {
+        tone: "danger",
+      });
+    });
+    expect(copyToClipboard).not.toHaveBeenCalled();
+
+    unmount(component);
   });
 
   it("keeps backend command-only responses authoritative when a local model exists", async () => {
