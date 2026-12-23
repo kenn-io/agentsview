@@ -916,10 +916,10 @@ func TestVelocitySameByteReplacement(t *testing.T) {
 	f := AnalyticsFilter{Timezone: "UTC"}
 	before, err := d.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	require.Equal(t, float64(3), before.Overall.CharsPerActiveMin)
+	require.InDelta(t, 3, before.Overall.CharsPerActiveMin, 0)
 	messages[1].Content = "晴"
 	require.NoError(t, d.ReplaceSessionContent(ctx, "s", messages, SessionSignalUpdate{}, nil))
 	after, err := d.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	assert.Equal(t, float64(1), after.Overall.CharsPerActiveMin)
+	assert.InDelta(t, 1, after.Overall.CharsPerActiveMin, 0)
 }
