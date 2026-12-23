@@ -1712,6 +1712,11 @@ func TestListSessionsProjectFilter(t *testing.T) {
 	requireCount(t, d, filterWith(func(f *SessionFilter) {
 		f.Project = "proj_a"
 	}), 2)
+
+	insertSession(t, d, "spaced-0", " proj_b")
+	requireSessions(t, d, filterWith(func(f *SessionFilter) {
+		f.Project = " proj_b"
+	}), []string{"spaced-0"})
 }
 
 func TestListSessionsMachineMultiSelect(t *testing.T) {

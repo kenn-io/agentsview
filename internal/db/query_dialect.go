@@ -1263,10 +1263,13 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 
 // ProjectPredicate prefers an existing project name to a comma-separated list.
 func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
-	values := CSVFilterValues(raw)
 	if !strings.Contains(raw, ",") {
-		return b.ValuesPredicate(col, values, include)
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		return b.ValuesPredicate(col, []string{raw}, include)
 	}
+	values := CSVFilterValues(raw)
 	exact := col + " = " + b.Add(raw)
 	members := inPredicate(col, values, b)
 	pred := "(" + exact + " OR (" + members + " AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = " + b.Add(raw) + " AND deleted_at IS NULL)))"
