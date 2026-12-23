@@ -308,7 +308,7 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		}
 		// The parsed session still has its title and first message, which the
 		// usage policy keeps out of the store.
-		observedSession, _ := db.ProjectSessionForStoragePolicy(c.Session, nil, s.options.Content.ArchiveContent)
+		observedSession, _ := db.ProjectSessionForStoragePolicy(c.Session, c.Messages, s.options.Content.ArchiveContent)
 		observed, err := encodeRawPayload(ingest.PreparedSession{Session: observedSession})
 		if err != nil {
 			return err
