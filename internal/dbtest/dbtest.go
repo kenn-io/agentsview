@@ -46,13 +46,16 @@ func WriteTestFile(
 // MkdirTempWithCleanup creates a temporary directory and registers
 // a cleanup that retries os.RemoveAll on Windows where SQLite WAL
 // and mmap'd database files can remain briefly locked after the
-// owning *sql.DB has been closed. A runtime.GC() runs first so
-// any finalizer-driven stmt cleanup in mattn/go-sqlite3 releases
-// its file handles before the directory removal is attempted.
+// owning *sql.DB has been closed. When the first removal fails, a
+// runtime.GC() runs so any finalizer-driven stmt cleanup in
+// mattn/go-sqlite3 releases its file handles before the retries.
 func MkdirTempWithCleanup(tb testing.TB) string {
 	tb.Helper()
 	dir := tb.TempDir()
 	tb.Cleanup(func() {
+		if os.RemoveAll(dir) == nil {
+			return
+		}
 		runtime.GC()
 		assert.EventuallyWithT(tb, func(collect *assert.CollectT) {
 			assert.NoError(collect, os.RemoveAll(dir))

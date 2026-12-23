@@ -1601,6 +1601,10 @@ func (db *DB) SetCursorSecret(secret []byte) {
 	db.cursorSecret = append([]byte(nil), secret...)
 }
 
+// sqliteSynchronous is how writable connections flush to disk. NORMAL keeps an
+// archive intact through a power loss; test binaries turn flushing off.
+var sqliteSynchronous = "NORMAL"
+
 // makeDSN builds a SQLite connection string with shared pragmas.
 //
 // Both branches emit a file: URI. mattn/go-sqlite3 forwards the `_`-prefixed
@@ -1628,7 +1632,7 @@ func makeDSN(path string, readOnly bool) string {
 		// Imports repeatedly execute the same SQL, including project attribution.
 		params.Set("_stmt_cache_size", "64")
 		params.Set("_journal_mode", "WAL")
-		params.Set("_synchronous", "NORMAL")
+		params.Set("_synchronous", sqliteSynchronous)
 	}
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	return "file:" + escaped + "?" + params.Encode()
