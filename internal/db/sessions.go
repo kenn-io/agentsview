@@ -169,10 +169,14 @@ const sessionFullColsAfterRelationship = `,
 	file_hash, local_modified_at, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id
+		WHERE spa.session_id = sessions.id AND spa.inherited = 0
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	parser_relationship_type, relationship_inferred, spawn_linked`
+
+// sessionMirrorCols also marks sessions that follow a parent's project as
+// assigned, because mirrors use the mark to exclude them from folder rules.
+var sessionMirrorCols = strings.Replace(sessionFullCols, " AND spa.inherited = 0", "", 1)
 
 const (
 	// DefaultSessionLimit is the default number of sessions returned.
@@ -1442,8 +1446,8 @@ func (db *DB) GetSessionFull(
 	}
 	// Expose the visible name (user rename, else agent session name)
 	// like the replica GetSessionFull and the sqlite base reads.
-	// The coalesce happens post-scan because sessionFullCols is shared
-	// with ListSessionsModifiedBetween, whose push consumers must see
+	// The coalesce happens post-scan because sessionMirrorCols derives from
+	// sessionFullCols, and push consumers must see
 	// display_name and session_name unmerged.
 	if s.DisplayName == nil {
 		s.DisplayName = s.SessionName
@@ -7522,7 +7526,7 @@ func (db *DB) ListSessionsModifiedBetween(
 	ctx context.Context, since, until string,
 	projects, excludeProjects []string,
 ) ([]Session, error) {
-	query := "SELECT " + sessionFullCols + " FROM sessions"
+	query := "SELECT " + sessionMirrorCols + " FROM sessions"
 	var (
 		args  []any
 		where []string
@@ -7759,7 +7763,7 @@ func (db *DB) ListSessionsForMirrorWindow(
 	ctx context.Context, since string,
 	projects, excludeProjects []string,
 ) ([]Session, error) {
-	query := "SELECT " + sessionFullCols + " FROM sessions"
+	query := "SELECT " + sessionMirrorCols + " FROM sessions"
 	var (
 		args  []any
 		where []string
@@ -8117,7 +8121,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	}
 	defer func() { _ = tx.Rollback() }()
 	session, err := scanSessionFullRow(tx.QueryRowContext(ctx,
-		"SELECT "+sessionFullCols+" FROM sessions WHERE id = ?", id), id)
+		"SELECT "+sessionMirrorCols+" FROM sessions WHERE id = ?", id), id)
 	if err != nil || session == nil {
 		return nil, err
 	}

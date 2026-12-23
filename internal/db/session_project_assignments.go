@@ -251,8 +251,10 @@ const projectSnapshotKeys = `
 	SELECT DISTINCT snap.machine, snap.root_path, snap.git_remote, s.project
 	FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id`
 
-var changedProjects = ` WHERE s.project != ?2 AND s.` + assignmentTree
-var changedProjectKeys = projectSnapshotKeys + changedProjects
+var (
+	changedProjects    = ` WHERE s.project != ?2 AND s.` + assignmentTree
+	changedProjectKeys = projectSnapshotKeys + changedProjects
+)
 
 // A new session's snapshot can still hold the insert trigger's provisional folder.
 var observedProjectKeys = projectSnapshotKeys + `
@@ -275,6 +277,15 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 		return nil
 	}
 	project := assigned.String
+	// Mirrors store whether a session is assigned, so push new followers even
+	// when their project stays the same.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE project = ?2 AND NOT EXISTS (
+			SELECT 1 FROM session_project_assignments a WHERE a.session_id = sessions.id
+		) AND `+assignmentTree, id, project); err != nil {
+		return fmt.Errorf("marking inherited projects for mirrors: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 			INSERT INTO session_project_assignments (session_id, project, original_project, inherited)
 			SELECT id, ?2, project, 1 FROM sessions WHERE `+assignmentTree+`

@@ -434,6 +434,39 @@ func TestRebuildSubagentProjects(t *testing.T) {
 	assert.Equal(t, 2, result.MatchedSessions)
 }
 
+func TestInheritedProjectReachesMirrors(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	seedSubagentSession(t, d, "child", "root", "billing", nil)
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET created_at = '2024-01-01T00:00:00.000Z', local_modified_at = NULL")
+	require.NoError(t, err)
+	changed := func(since string) []string {
+		t.Helper()
+		sessions, err := d.ListSessionsForMirrorWindow(ctx, since, nil, nil)
+		require.NoError(t, err)
+		var ids []string
+		for _, s := range sessions {
+			assert.True(t, s.ProjectAssigned, s.ID)
+			ids = append(ids, s.ID)
+		}
+		return ids
+	}
+	const pushed = "2025-01-01T00:00:00.000Z"
+	require.Empty(t, changed(pushed))
+	_, err = d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"root", "child"}, changed(pushed))
+	snapshot, err := d.LoadSessionMirrorSnapshot(ctx, "child")
+	require.NoError(t, err)
+	assert.True(t, snapshot.Session.ProjectAssigned)
+
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET local_modified_at = NULL")
+	require.NoError(t, err)
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	assert.Empty(t, changed(pushed), "an unchanged assignment must not be pushed again")
+}
+
 func TestResetSubagentAutomaticProjects(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
