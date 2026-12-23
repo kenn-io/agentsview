@@ -299,3 +299,39 @@ func TestSearchContentCJKExactFirst(t *testing.T) {
 		assert.Equal(t, "old", page.Matches[0].SessionID)
 	}
 }
+
+func TestSearchContentCJKStopsAfterPage(t *testing.T) {
+	old := substringWalkFirstBatch
+	substringWalkFirstBatch = 1
+	t.Cleanup(func() { substringWalkFirstBatch = old })
+	d := testDB(t)
+	for _, id := range []string{"a", "b"} {
+		seedSearchSession(t, d, id, "proj", [][2]string{{"user", "修复登录页面"}})
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET ended_at = '2026-01-01' WHERE project = 'proj'")
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Pattern: "页面 修复", Sources: []string{"messages"}}
+	filter := lexicalMessageFilter(f)
+	// Fail if the search evaluates a message in the second batch.
+	filter.where += " AND CASE WHEN m.session_id = 'b' THEN json('invalid') ELSE 1 END"
+	sessions, err := newContentSessions(t.Context(), snapshot.tx, f)
+	require.NoError(t, err)
+	rows, err := d.literalWordRows(t.Context(), snapshot.tx, f, contentWords{literal: true, terms: []string{"页面", "修复"}}, filter, sessions, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "a", rows[0].SessionID)
+}
+
+func TestSearchContentCJKDoubledQuotes(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedSearchSession(t, d, "phrase", "proj", [][2]string{{"user", `修复 login "try again" page`}})
+	seedSearchSession(t, d, "split", "proj", [][2]string{{"user", "修复 login page please try again"}})
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: `修复 "login ""try again"" page"`, Sources: []string{"messages"}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "phrase", page.Matches[0].SessionID)
+}

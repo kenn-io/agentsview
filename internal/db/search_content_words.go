@@ -2064,12 +2064,12 @@ func (db *DB) searchContentWords(
 		if len(matches) > f.Limit {
 			return matches, nil
 		}
-		selectPage := selectContentWordPage
+		offset, need := max(0, f.Cursor-total), f.Limit+1-len(matches)
 		if q.literal {
-			selectPage = db.literalWordRows
+			words, err := db.literalWordRows(ctx, tx, f, q, filter, candidates.sessions, offset, need)
+			return append(matches, words...), err
 		}
-		words, err := selectPage(ctx, tx, f, q, filter,
-			max(0, f.Cursor-total), f.Limit+1-len(matches))
+		words, err := selectContentWordPage(ctx, tx, f, q, filter, offset, need)
 		return append(matches, words...), err
 	}
 	var matches []ContentMatch
@@ -2092,27 +2092,37 @@ func (db *DB) searchContentWords(
 
 // literalWordRows checks the message itself because tokenization can drop
 // punctuation or split a word in unspaced text.
-func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, offset, need int) ([]ContentMatch, error) {
+func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, sessions *contentSessions, offset, need int) ([]ContentMatch, error) {
+	var out []ContentMatch
+	predicate, args := db.literalWordPredicate(ctx, tx, f, q)
+	const query = `SELECT m.session_id, s.project, s.agent, s.transcript_revision,
+		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
+		COALESCE(m.dialogue_text, m.content), '', ?
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE %s AND %s AND m.%s
+		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
+		LIMIT ?`
+	args = append([]any{q.wordCount()}, args...)
+	args = append(args, filter.args...)
+	err := walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
+		batchArgs := append(args, scopeArgs...)
+		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
+			return f.ftsSnippet(body, q.terms[0])
+		})
+		out = append(out, rows...)
+		return len(out) >= offset+need, err
+	})
+	return out[min(offset, len(out)):], err
+}
+
+func (db *DB) literalWordPredicate(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords) (string, []any) {
 	fts := messageFTSQuery{literals: q.terms}
 	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
 	if match := fts.trigramQuery(); f.SessionID == "" && match != "" && db.hasSubstringIndex(ctx, tx) {
 		predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
 		args = append(args, match)
 	}
-	query := fmt.Sprintf(`SELECT m.session_id, s.project, s.agent, s.transcript_revision,
-		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
-		COALESCE(m.dialogue_text, m.content), '', ?
-		FROM messages m JOIN sessions s ON s.id = m.session_id
-		WHERE %s AND %s AND m.session_id IN (SELECT id FROM sessions WHERE %s)
-		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
-		LIMIT ? OFFSET ?`, predicate, filter.where, filter.sessionsWhere)
-	args = append([]any{q.wordCount()}, args...)
-	args = append(args, filter.args...)
-	args = append(args, filter.sessionsArgs...)
-	args = append(args, need, offset)
-	return scanContentRows(ctx, tx, query, args, func(body, _ string) string {
-		return f.ftsSnippet(body, q.terms[0])
-	})
+	return predicate, args
 }
 
 // substringMaterializeLimit bounds the candidate IDs cached per branch.
