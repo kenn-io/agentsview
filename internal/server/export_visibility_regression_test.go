@@ -68,6 +68,20 @@ func TestExportHiddenFenceWithEmbeddedBackticks(t *testing.T) {
 	assert.NotContains(t, out, "private code")
 }
 
+func TestExportHiddenBashWithoutToolDetails(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo"}
+	for _, prefix := range []string{"$ cat <<'EOF'\n", ""} {
+		message := db.Message{
+			Role: "assistant", HasToolUse: true,
+			Content: "[Bash]\n" + prefix + "```go\nprivate code\n```\nprivate tail\nEOF\n\nvisible prose",
+		}
+		out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+		assert.Contains(t, out, "visible prose")
+		assert.NotContains(t, out, "private code")
+		assert.NotContains(t, out, "private tail")
+	}
+}
+
 func TestExportHiddenBashWithCodeFence(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo"}
 	message := db.Message{

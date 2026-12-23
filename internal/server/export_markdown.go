@@ -725,15 +725,15 @@ func markdownAgentDisplay(agent string) string {
 	return agent
 }
 
-func parseMarkdownSegments(msg db.Message, fold bool) []markdownSegment {
+func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
 	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
 	}
-	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, fold && msg.Role == "user"), msg.ToolCalls)
+	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, filtering, filtering && msg.Role == "user"), msg.ToolCalls)
 }
 
-func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
+func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownMatch {
 	codeBlockSpans := scanCodeBlockSpans(text)
 	spans := scanInlineCodeSpans(text, codeBlockSpans)
 	matches := []markdownMatch{}
@@ -754,7 +754,7 @@ func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentSkill, Label: text[m[2]:m[3]], Content: strings.TrimSpace(text[m[4]:m[5]])}})
 	}
 	if parseTools {
-		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches)...)
+		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches, filtering)...)
 	}
 	for _, m := range markdownCodeBlockIndexes(text) {
 		start, end := m[0], m[1]
@@ -792,7 +792,7 @@ func extractLegacyThinkingMatches(
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
-		end := findLegacyBlockEnd(text, contentStart)
+		end := findLegacyBlockEnd(text, contentStart, false)
 		if overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches) {
 			search = start + len("[Thinking]")
 			continue
@@ -812,9 +812,9 @@ func extractLegacyThinkingMatches(
 
 func extractLegacyToolMatches(
 	text string,
-	inlineSpans [][2]int,
-	codeBlockSpans [][2]int,
+	inlineSpans, codeBlockSpans [][2]int,
 	existing []markdownMatch,
+	filtering bool,
 ) []markdownMatch {
 	matches := []markdownMatch{}
 	for search := 0; search < len(text); {
@@ -838,7 +838,7 @@ func extractLegacyToolMatches(
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
-		end := findLegacyBlockEnd(text, contentStart)
+		end := findLegacyBlockEnd(text, contentStart, filtering)
 		if overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches) {
 			search = start + 1
 			continue
@@ -863,21 +863,19 @@ func extractLegacyToolMatches(
 	return matches
 }
 
-func findLegacyBlockEnd(text string, contentStart int) int {
-	if contentStart >= len(text) {
+func findLegacyBlockEnd(text string, contentStart int, ignoreFences bool) int {
+	body := text[contentStart:]
+	if strings.HasPrefix(body, "[") || (!ignoreFences && strings.HasPrefix(body, "```")) {
 		return contentStart
 	}
-	if strings.HasPrefix(text[contentStart:], "```") ||
-		strings.HasPrefix(text[contentStart:], "[") {
-		return contentStart
+	markers := []string{"\n[", "\n\n"}
+	if !ignoreFences {
+		markers = append(markers, "\n```")
 	}
 	end := len(text)
-	for _, marker := range []string{"\n```", "\n[", "\n\n"} {
-		if idx := strings.Index(text[contentStart:], marker); idx >= 0 {
-			cand := contentStart + idx
-			if cand < end {
-				end = cand
-			}
+	for _, marker := range markers {
+		if idx := strings.Index(body, marker); idx >= 0 {
+			end = min(end, contentStart+idx)
 		}
 	}
 	return end
