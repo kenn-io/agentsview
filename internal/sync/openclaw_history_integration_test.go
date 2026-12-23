@@ -219,7 +219,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				return msgs[len(msgs)-1].ToolCalls[0].ResultContent
 			}
 			require.Equal(t, legacyCaption, getResult())
-			require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 248))
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
 			if tc.previousUser {
 				execSQL(`UPDATE transcript_events SET event_json = NULL WHERE session_id = ? AND seq = 1`, id)
 			}
