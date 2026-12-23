@@ -819,9 +819,7 @@ func (p *exportFence) Continue(node ast.Node, reader goldtext.Reader, ctx goldpa
 	return state
 }
 
-func exportCodeBlocks(input string) (string, []string) {
-	input = strings.ReplaceAll(input, "\x00", "")
-	source := []byte(input)
+func exportFences(source []byte) []exportBlock {
 	fence := &exportFence{BlockParser: goldparser.NewFencedCodeBlockParser()}
 	md := goldparser.New(goldparser.WithDefaultParsers(false), goldparser.WithBlockParsers(
 		util.Prioritized(goldparser.NewSetextHeadingParser(), 100),
@@ -835,10 +833,16 @@ func exportCodeBlocks(input string) (string, []string) {
 		util.Prioritized(goldparser.NewParagraphParser(), 1000),
 	))
 	md.Parse(source)
+	return fence.blocks
+}
+
+func exportCodeBlocks(input string) (string, []string) {
+	input = strings.ReplaceAll(input, "\x00", "")
+	source := []byte(input)
 	var text strings.Builder
 	var blocks []string
 	last := 0
-	for _, block := range fence.blocks {
+	for _, block := range exportFences(source) {
 		text.WriteString(input[last:block.start])
 		fmt.Fprintf(&text, "\x00%d\x00", len(blocks))
 		blocks = append(blocks, "<pre><code>"+html.EscapeString(string(block.node.Value.Bytes(source)))+"</code></pre>")
@@ -866,6 +870,24 @@ func formatContentForExport(text string) string {
 // produces from the call's own stored input, outside code fences and thinking;
 // any other text stays where it is.
 func hideExportToolLabels(content, agent string, calls []db.ToolCall) string {
+	content = strings.ReplaceAll(content, "\x00", "")
+	for _, label := range exportToolLabels(content, agent, calls) {
+		start := lastExportLabel(content, label)
+		if start < 0 {
+			continue
+		}
+		before, after := content[:start], content[start+len(label):]
+		if rest, ok := strings.CutPrefix(after, "\n"); ok {
+			after = rest
+		} else {
+			before = strings.TrimSuffix(before, "\n")
+		}
+		content = before + after
+	}
+	return content
+}
+
+func exportToolLabels(content, agent string, calls []db.ToolCall) []string {
 	var labels []string
 	for _, tc := range calls {
 		if tc.InputJSON == "" {
@@ -888,28 +910,23 @@ func hideExportToolLabels(content, agent string, calls []db.ToolCall) string {
 	slices.SortStableFunc(labels, func(a, b string) int {
 		return cmp.Compare(len(b), len(a))
 	})
-	for _, label := range labels {
-		start := lastExportLabel(content, label)
-		if start < 0 {
-			continue
-		}
-		before, after := content[:start], content[start+len(label):]
-		if rest, ok := strings.CutPrefix(after, "\n"); ok {
-			after = rest
-		} else {
-			before = strings.TrimSuffix(before, "\n")
-		}
-		content = before + after
+	return labels
+}
+
+func exportLabelExclusions(content string) [][2]int {
+	var excluded [][2]int
+	for _, block := range exportFences([]byte(content)) {
+		excluded = append(excluded, [2]int{block.start, block.end})
 	}
-	return content
+	for _, m := range thinkingMarkedRe.FindAllStringIndex(content, -1) {
+		excluded = append(excluded, [2]int{m[0], m[1]})
+	}
+	return excluded
 }
 
 // lastExportLabel returns where label last stands on its own lines, or -1.
 func lastExportLabel(content, label string) int {
-	excluded := scanCodeBlockSpans(content)
-	for _, m := range thinkingMarkedRe.FindAllStringIndex(content, -1) {
-		excluded = append(excluded, [2]int{m[0], m[1]})
-	}
+	excluded := exportLabelExclusions(content)
 	for end := len(content); ; {
 		start := strings.LastIndex(content[:end], label)
 		if start < 0 {

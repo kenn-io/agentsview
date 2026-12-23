@@ -1950,6 +1950,15 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 	}
 }
 
+func TestExportKeepsFencedToolLabels(t *testing.T) {
+	t.Parallel()
+	calls := []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: "await run()"}}
+	const label = "[Bash]\nawait run()"
+	for _, example := range []string{"~~~\n" + label + "\n~~~", "```\n" + label, "~\x00~~\n" + label} {
+		assert.Equal(t, strings.ReplaceAll(example, "\x00", ""), hideExportToolLabels(label+"\n"+example, "codex", calls))
+	}
+}
+
 func TestExportCodexCalls(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, label, input string }{
