@@ -851,6 +851,7 @@ func (s *Server) runRemoteSyncRequest(
 	var localStats *syncpkg.SyncStats
 	failures := make([]remoteSyncFailure, 0)
 	var blocked error
+	var rebuildFailure error
 	fullLocal, skipUnavailable := req.IncludeLocal, false
 	var flushErr error
 	if req.IncludeLocal && req.LocalChangesOnly && !req.Full {
@@ -920,8 +921,10 @@ func (s *Server) runRemoteSyncRequest(
 				},
 			)
 			localStats = &stats
-			if err == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
-				err = requireProcessingComplete(stats)
+			// A scheduled retry doesn't make the rebuild complete.
+			rebuildFailure = stats.RebuildFileError()
+			if err == nil && rebuildFailure == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
+				err = stats.ProcessingError()
 			}
 			return remotesync.SyncStats{}, err
 		}
@@ -943,7 +946,7 @@ func (s *Server) runRemoteSyncRequest(
 			} else {
 				blocked = syncpkg.ErrUnifiedRebuildAborted
 			}
-		} else if localStats != nil {
+		} else if localStats != nil && localStats.ProcessingCompleteOrRetrying() {
 			// The manager takes the engine lock per source, after coordination releases it.
 			*localStats, blocked = s.finishLocalSync(ctx, engine, *localStats, progress, false)
 		}
@@ -987,8 +990,12 @@ func (s *Server) runRemoteSyncRequest(
 		LocalStats: localStats,
 		Failures:   failures,
 		Error:      remoteSyncTopLevelError(blocked),
-		cause:      blocked,
 	}
+	if rebuildFailure != nil {
+		response.Error = strings.TrimSuffix(rebuildFailure.Error()+"\n"+response.Error, "\n")
+		blocked = errors.Join(rebuildFailure, blocked)
+	}
+	response.cause = blocked
 	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
 		s.notifyOnDemandSyncDone()
 	}
