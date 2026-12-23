@@ -723,7 +723,7 @@ func (s *Store) collectContentMatches(
 	atLeast := len(literals)
 	for _, literal := range literals {
 		required = append(required, literal.Text)
-		if literal.Decoded { // the only literal; escaped text can hold it too
+		if literal.Decoded { // Escaped text can hold it, and then stands for every literal.
 			required = append(required, db.LiteralEscapedText...)
 		}
 	}
