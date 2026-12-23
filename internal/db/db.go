@@ -835,10 +835,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (249: separate shell output, injected messages, and attachments from prompts.)
 // (250: correct WorkBuddy prompt cache reads and writes.)
 // (251: replay Reasonix event logs and import message times.)
-// (252: protect inherited project assignments from older writers.)
+// (252: distinguish copied Command Code and Pi fork messages.)
+// (253: protect inherited project assignments from older writers.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 252
+	dataVersion                         = 253
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4968,7 +4969,7 @@ var messageSessionRoleIndexColumns = []string{
 
 var messageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
-	"model", "is_system", "source_subtype",
+	"model", "is_system", "source_subtype", "source_type",
 }
 
 var usageSessionCoveringIndexColumns = []string{

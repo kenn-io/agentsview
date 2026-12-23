@@ -1972,6 +1972,54 @@ func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
 	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
 }
 
+func TestPiInheritedMessages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, field, parent string
+		truncated           bool
+	}{
+		{"parent header", "parentSession", "pi:parent-id", false},
+		{"legacy filename", "branchedFrom", "pi:parent", false},
+		{"truncated parent", "parentSession", "pi:parent-id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
+{"type":"message","id":"a","timestamp":"2026-10-13T10:00:00Z","message":{"role":"assistant","content":"answer","model":"custom","usage":{"input":10,"output":5}}}
+{"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
+{"type":"message","id":"e","timestamp":"2026-10-15T10:00:05Z","message":{"role":"user","content":"continue"}}
+`, tc.field))
+			if tc.truncated {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id"`), 0o600))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id","parentSession":"grandparent.jsonl","timestamp":"2026-10-14T10:00:00Z"}`+"\n"), 0o600))
+			}
+			sess, rows, err := parsePiTestSession(t, path, "project", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.parent, sess.ParentSessionID)
+			require.Len(t, rows, 3)
+			if tc.truncated {
+				assert.NotEmpty(t, rows[0].TokenUsage)
+				assert.NotEmpty(t, rows[1].TokenUsage)
+				for _, row := range rows {
+					assert.NotEqual(t, SourceTypeInherited, row.SourceType)
+				}
+				return
+			}
+			for _, row := range rows[:2] {
+				assert.Equal(t, SourceTypeInherited, row.SourceType)
+				assert.Empty(t, row.TokenUsage)
+				assert.False(t, row.HasOutputTokens)
+				assert.False(t, row.HasContextTokens)
+			}
+			assert.NotEqual(t, SourceTypeInherited, rows[2].SourceType)
+			assert.Equal(t, rows[2].Timestamp, sess.StartedAt)
+			assert.Equal(t, sess.StartedAt, sess.EndedAt)
+		})
+	}
+}
+
 func TestParsePiSession_BashExecution(t *testing.T) {
 	data, err := os.ReadFile("testdata/data-version-corpus/pi/encoded-cwd/session-bash.jsonl")
 	require.NoError(t, err)

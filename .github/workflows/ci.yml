@@ -732,10 +732,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            name: ubuntu-latest, x86-64-v2 startup
-            testSet: startup
-            timeout: 20
           - os: windows-latest
             name: windows-latest, CLI, Database, and raw archive
             testSet: windows-pool
@@ -770,7 +766,24 @@ jobs:
             timeout: 21
     steps: *go-test-steps
 
-  # Pull requests skip this job; see docs/agents/build.md#race-detector.
+  # Pull requests skip this job; see docs/agents/build.md#checks-that-wait-for-main.
+  test-startup:
+    needs: changes
+    if: &go-lane-on-main ${{ github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    name: *go-test-name
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    env: *go-test-env
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: ubuntu-latest, x86-64-v2 startup
+            testSet: startup
+            timeout: 20
+    steps: *go-test-steps
+
+  # Pull requests skip this job; see docs/agents/build.md#checks-that-wait-for-main.
   test-race:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
@@ -779,7 +792,7 @@ jobs:
       # child processes, so shorten the sleep.
       GORACE: atexit_sleep_ms=50
     needs: changes
-    if: ${{ github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: *go-lane-on-main
     name: Go Test (race detector, ${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1157,9 +1170,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Merge groups run Chromium only. `include` cannot drop an entry, so
-        # the browser list is an expression and the timeout follows it.
-        browser: ${{ fromJSON(github.event_name == 'merge_group' && '["chromium"]' || '["chromium", "webkit"]') }}
+        # Pull requests and merge groups run Chromium only. `include` cannot
+        # drop an entry, so the browser list is an expression and the timeout
+        # follows it.
+        browser: ${{ fromJSON((github.event_name == 'merge_group' || github.event_name == 'pull_request') && '["chromium"]' || '["chromium", "webkit"]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
