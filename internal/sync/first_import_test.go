@@ -261,19 +261,6 @@ func (f firstImportFailingFactory) NewProvider(parser.ProviderConfig) parser.Pro
 	return f.provider
 }
 
-func firstImportEngineWithListingFailure(t *testing.T, archive *db.DB, root string) *Engine {
-	t.Helper()
-	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
-	require.True(t, ok)
-	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	return NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{claude, firstImportFailingFactory{provider}},
-	})
-}
-
 func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -285,7 +272,15 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	}
 	require.NoError(t, os.Chtimes(path, time.Unix(101, 0), time.Unix(101, 0)))
 	archive := openTestDB(t)
-	engine := firstImportEngineWithListingFailure(t, archive, root)
+	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
+	require.True(t, ok)
+	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
+	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories: []parser.ProviderFactory{claude, firstImportFailingFactory{provider}},
+	})
 	t.Cleanup(engine.Close)
 
 	engine.syncNewest(t.Context(), nil, nil)
@@ -299,7 +294,7 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	require.NoError(t, err)
 	marker, err := archive.GetSyncState(t.Context(), "first_import_pending")
 	require.NoError(t, err)
-	require.Equal(t, firstImportSynced, marker)
+	require.Equal(t, "1", marker)
 }
 
 func TestFirstImportPublishesBatchesBeforeReconciliation(t *testing.T) {
@@ -470,6 +465,7 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -617,6 +613,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 }
 
 func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeProcessProviderForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
@@ -741,6 +738,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 }
 
 func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeProcessProviderForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
@@ -829,6 +827,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 }
 
 func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderZCodeDB(t, root)
 	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
@@ -851,6 +850,7 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 }
 
 func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer engine.Close()
@@ -885,7 +885,7 @@ func TestFirstImportToolIndex(t *testing.T) {
 		name             string
 		interrupt, newer bool
 	}{
-		{"complete", false, false}, {"resume", true, false}, {"newer", true, true},
+		{"complete", false, false}, {"resume", true, false}, {"newer", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -927,6 +927,18 @@ func TestFirstImportToolIndex(t *testing.T) {
 				return err
 			}
 			require.NoError(t, archive.RepairMessageFTS(ctx))
+			if tc.newer {
+				_, err = raw.ExecContext(ctx, "UPDATE stats SET value='2:ready' WHERE key='tool_substring_index_ready'")
+				require.NoError(t, err)
+				require.NoError(t, run(ctx, nil))
+				var state string
+				require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+				assert.Equal(t, "2:ready", state)
+				var objects int
+				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
+				assert.Equal(t, 12, objects)
+				return
+			}
 			select {
 			case <-archive.SearchRepairQueued():
 			default:
@@ -961,71 +973,23 @@ func TestFirstImportToolIndex(t *testing.T) {
 			if tc.interrupt {
 				require.ErrorIs(t, err, context.Canceled)
 				require.NoError(t, archive.Close())
-				if tc.newer {
-					_, err = raw.ExecContext(ctx, "UPDATE stats SET value='2:ready' WHERE key='tool_substring_index_ready'")
-					require.NoError(t, err)
-				}
 				archive = open()
-				if tc.newer {
-					err = run(ctx, nil)
-				} else {
-					paused = false
-					err = run(ctx, checkProgress)
-					require.True(t, paused)
-				}
+				require.NoError(t, archive.RepairMessageFTS(ctx))
+				marker, err := archive.GetSyncState(ctx, FirstImportPendingKey)
+				require.NoError(t, err)
+				require.Equal(t, "1", marker)
+				require.NoError(t, run(ctx, nil))
+				assert.False(t, archive.SearchRepairPending())
 			} else {
+				require.NoError(t, err)
 				assert.True(t, archive.SearchRepairPending())
+				require.NoError(t, archive.RepairMessageFTS(ctx))
 			}
-			require.NoError(t, err)
-			require.NoError(t, archive.RepairMessageFTS(ctx))
-			assert.False(t, archive.SearchRepairPending())
-			var state string
-			require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-			if tc.newer {
-				assert.Equal(t, "2:ready", state)
-				var objects int
-				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
-				assert.Equal(t, 12, objects)
-			} else {
-				assert.Equal(t, "1:ready", state)
-				assert.Equal(t, count, search("messages", "findmessage"))
-				assert.Equal(t, count, search("tool_result", "findoutput"))
-			}
+			var objects int
+			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
+			assert.Equal(t, 12, objects)
+			assert.Equal(t, count, search("messages", "findmessage"))
+			assert.Equal(t, count, search("tool_result", "findoutput"))
 		})
 	}
-}
-
-func TestFirstImportKeepsPartialToolIndexOnDiscoveryRetry(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.Mkdir(project, 0700))
-	writeFirstImportClaudeSession(t, project, 1, time.Time{})
-	path := filepath.Join(t.TempDir(), "archive.db")
-	archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	defer archive.Close()
-	require.NoError(t, archive.RepairMessageFTS(ctx))
-	engine := firstImportEngineWithListingFailure(t, archive, root)
-	defer engine.Close()
-	_, _, err = engine.RunFirstImport(ctx, nil)
-	require.NoError(t, err)
-	marker, err := archive.GetSyncState(ctx, FirstImportPendingKey)
-	require.NoError(t, err)
-	require.Equal(t, firstImportSynced, marker)
-
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer raw.Close()
-	_, err = raw.ExecContext(ctx, "UPDATE stats SET value='1:0:1' WHERE key='tool_substring_index_ready'")
-	require.NoError(t, err)
-	_, _, err = engine.RunFirstImport(ctx, nil)
-	require.NoError(t, err)
-	var state string
-	require.NoError(t, raw.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-	assert.Equal(t, "1:0:1", state)
-	var objects int
-	require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
-	assert.Equal(t, 12, objects)
 }

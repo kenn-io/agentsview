@@ -177,12 +177,10 @@ func TestFirstImportProbe(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, first)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))
-	for _, marker := range []string{"1", "2"} {
-		require.NoError(t, database.SetSyncState(t.Context(), "first_import_pending", marker))
-		first, err = isFirstImport(t.Context(), cfg)
-		require.NoError(t, err)
-		require.True(t, first, "pending import %s resumes without blocking startup", marker)
-	}
+	require.NoError(t, database.SetSyncState(t.Context(), "first_import_pending", "1"))
+	first, err = isFirstImport(t.Context(), cfg)
+	require.NoError(t, err)
+	require.True(t, first, "an interrupted first import resumes without blocking startup")
 	require.NoError(t, database.DeleteSyncState(t.Context(), "first_import_pending"))
 	first, err = isFirstImport(t.Context(), cfg)
 	require.NoError(t, err)

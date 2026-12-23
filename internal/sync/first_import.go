@@ -12,11 +12,8 @@ import (
 
 const firstImportWaveSize = 100
 
-// FirstImportPendingKey records whether initial reconciliation still needs to run.
+// FirstImportPendingKey records an interrupted or ongoing initial import.
 const FirstImportPendingKey = "first_import_pending"
-
-// firstImportSynced keeps partial index builds across discovery retries.
-const firstImportSynced = "2"
 
 type firstImportWave struct {
 	limit    int
@@ -49,7 +46,7 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 		return SyncStats{}, false, err
 	}
 	// Incomplete discovery can keep the marker set after repair finishes.
-	if pending != firstImportSynced {
+	if pending == "" {
 		if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
 			return SyncStats{}, false, err
 		}
@@ -78,17 +75,7 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 		return stats, true, ctx.Err()
 	}
 	ctx = context.WithValue(ctx, firstImportContextKey{}, &firstImportWave{onWrite: onWrite})
-	stats, ran, err := e.RunStartupSyncFallback(ctx, onProgress)
-	if err == nil && ctx.Err() == nil && !stats.Aborted && pending != firstImportSynced {
-		marker, markerErr := e.db.GetSyncState(ctx, FirstImportPendingKey)
-		if markerErr == nil && marker == "1" {
-			markerErr = e.db.SetSyncState(ctx, FirstImportPendingKey, firstImportSynced)
-		}
-		if markerErr != nil {
-			log.Printf("first import: record completed sync: %v", markerErr)
-		}
-	}
-	return stats, ran, err
+	return e.RunStartupSyncFallback(ctx, onProgress)
 }
 
 func (e *Engine) emitFirstImportRefreshes(ctx context.Context, refresh <-chan struct{}, done chan<- struct{}) {

@@ -1164,8 +1164,8 @@ func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
 	}
 	defer database.Close()
 	pending, err := database.GetSyncState(ctx, sync.FirstImportPendingKey)
-	if err != nil || pending != "" {
-		return pending != "", err
+	if err != nil || pending == "1" {
+		return pending == "1", err
 	}
 	var exists bool
 	err = database.Reader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions)").Scan(&exists)

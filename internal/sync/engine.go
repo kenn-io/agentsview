@@ -3906,7 +3906,7 @@ func (e *Engine) recordStartupReconciled(
 		return
 	}
 	pending, markerErr := e.db.GetSyncState(ctx, FirstImportPendingKey)
-	if markerErr == nil && pending != "" {
+	if markerErr == nil && pending == "1" {
 		markerErr = e.db.DeleteSyncState(ctx, FirstImportPendingKey)
 	}
 	if markerErr != nil {
