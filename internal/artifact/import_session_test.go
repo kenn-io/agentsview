@@ -791,3 +791,14 @@ func (s *failingImportOpenStore) Open(
 	}
 	return s.ArtifactStore.Open(ctx, ref)
 }
+
+func TestManifestValidationReason(t *testing.T) {
+	t.Parallel()
+	store := newTestArtifactStore(t)
+	m := importTestManifest("session")
+	m.ExternalParentSessionID = new("session")
+	hash := createImportTestClosure(t, store, &m, []db.Message{{SessionID: "session", Role: "user", Content: "hello"}})
+	_, outcome, err := loadImportedSession(t.Context(), testDB(t), store, contractOrigin, contractOrigin+"~session", hash, productionArtifactLimits())
+	require.NoError(t, err)
+	assert.Contains(t, outcome.reason, "invalid parent session ID")
+}

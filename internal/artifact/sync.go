@@ -229,14 +229,13 @@ func drainArtifactSyncExports(
 	origin string,
 	full bool,
 ) (ExportResult, bool, error) {
-	return drainArtifactSyncExportsWithRounds(
-		ctx,
-		database,
-		store,
-		origin,
-		full,
-		maxArtifactSyncDrainRounds,
-	)
+	result, more, err := drainArtifactSyncExportsWithRounds(ctx, database, store, origin, full, maxArtifactSyncDrainRounds)
+	if err != nil {
+		return result, more, err
+	}
+	result.Omitted = nil
+	err = database.StreamArtifactExportRejections(ctx, result.addOmission)
+	return result, more, err
 }
 
 func drainArtifactSyncExportsWithRounds(

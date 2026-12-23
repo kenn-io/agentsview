@@ -67,42 +67,33 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 	}
 }
 
-func TestArtifactImportReplacesLauncherParent(t *testing.T) {
+func TestArtifactImportKeepsReceiverParent(t *testing.T) {
 	t.Parallel()
 	source, destination := testExportDB(t), testDB(t)
 	seedSession(t, source, "worker", "project")
 	seedSession(t, source, "manager", "project")
-	seedSession(t, source, importLocalOrigin+"~local-manager", "project", func(s *db.Session) {
-		s.Machine = importLocalOrigin
-	})
 	seedSession(t, destination, "local-manager", "project")
 	store := newTestArtifactStore(t)
-	for _, step := range []struct {
-		parent string
-		want   *string
-	}{
-		{"manager", new(contractOrigin + "~manager")},
-		{importLocalOrigin + "~local-manager", new("local-manager")},
-		{"", nil},
-	} {
-		if step.parent == "" {
-			_, err := source.ClearSessionExternalParent(t.Context(), "worker")
-			require.NoError(t, err)
-		} else {
-			_, err := source.SetSessionExternalParent(t.Context(), "worker", step.parent)
-			require.NoError(t, err)
-		}
+	sync := func() {
+		t.Helper()
 		_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
 		require.NoError(t, err)
 		coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
 		recordAllImportEntries(t, coordinator, store, contractOrigin)
 		_, err = coordinator.Finalize(t.Context())
 		require.NoError(t, err)
-		worker, err := destination.GetSessionFull(t.Context(), contractOrigin+"~worker")
-		require.NoError(t, err)
-		require.NotNil(t, worker)
-		require.Equal(t, step.want, worker.ParentSessionID)
 	}
+	sync()
+	id := contractOrigin + "~worker"
+	_, err := destination.SetSessionExternalParent(t.Context(), id, "local-manager")
+	require.NoError(t, err)
+	_, err = source.SetSessionExternalParent(t.Context(), "worker", "manager")
+	require.NoError(t, err)
+	sync()
+	worker, err := destination.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	assert.Equal(t, new("local-manager"), worker.ParentSessionID)
 }
 
 func TestArtifactImportReappliesAutomationToHeadlessRuns(t *testing.T) {

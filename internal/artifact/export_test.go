@@ -2329,3 +2329,15 @@ func TestExportMessageSegmentVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestExportInvalidLauncherMetadata(t *testing.T) {
+	t.Parallel()
+	for _, graph := range []db.ArtifactExportData{
+		{ExternalParentSessionID: new("worker")},
+		{SessionTotal: &db.SessionUsageTotal{}},
+	} {
+		graph.Messages = []db.Message{{SessionID: "worker", Role: "user", Content: "hello"}}
+		_, _, err := exportLoadedSessionToStore(t.Context(), newTestArtifactStore(t), contractOrigin, &db.Session{ID: "worker"}, graph, productionArtifactLimits(), false)
+		assert.ErrorIs(t, err, ErrArtifactExportRejected)
+	}
+}

@@ -113,11 +113,6 @@ func (db *DB) applyArtifactImportedSession(
 		return result, fmt.Errorf("checking artifact imported session ownership: %w", err)
 	}
 
-	// The manifest replaces the previous launcher annotation, including a cleared parent.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM session_external_parents WHERE session_id = ?", write.Session.ID); err != nil {
-		return result, fmt.Errorf("clearing imported session parent: %w", err)
-	}
-
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	ctxTx := contextTransaction{ctx: ctx, tx: tx}
 	messagesWritten, err := db.writeOneSessionBatchTx(

@@ -957,3 +957,23 @@ func enqueueArtifactExportIfGenerationUnchangedTx(
 	}
 	return nil
 }
+
+// StreamArtifactExportRejections reports sessions still omitted after a sync.
+func (db *DB) StreamArtifactExportRejections(ctx context.Context, visit func(id, reason string)) error {
+	rows, err := db.getReader().QueryContext(ctx, `
+		SELECT session_id, last_error FROM artifact_export_queue
+		WHERE rejected_generation IS NOT NULL AND last_error <> '' AND rejected_at IS NOT NULL
+		ORDER BY session_id`)
+	if err != nil {
+		return fmt.Errorf("reading artifact export rejections: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			return err
+		}
+		visit(id, reason)
+	}
+	return rows.Err()
+}

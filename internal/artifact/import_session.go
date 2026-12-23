@@ -78,7 +78,7 @@ func loadImportedSession(
 	}
 	if err := validateImportedManifest(m, origin, gid, limits, false); err != nil {
 		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import manifest",
+			ctx, store, manifestRef, err.Error(),
 		)
 	}
 
@@ -200,13 +200,17 @@ func downgradeImportedAssetContent(content string) string {
 	return projected
 }
 
-func validateImportedManifest(
-	m manifest, origin, gid string, limits artifactLimits, allowQualifiedID bool,
-) error {
+func (m manifest) validateLauncherMetadata() error {
 	if !validExternalParent(m.NativeSessionID, m.ExternalParentSessionID) {
 		return errors.New("invalid parent session ID")
 	}
-	if err := validateSessionPushTotal(m.SessionTotal); err != nil {
+	return validateSessionPushTotal(m.SessionTotal)
+}
+
+func validateImportedManifest(
+	m manifest, origin, gid string, limits artifactLimits, allowQualifiedID bool,
+) error {
+	if err := m.validateLauncherMetadata(); err != nil {
 		return err
 	}
 	if m.Origin != origin {

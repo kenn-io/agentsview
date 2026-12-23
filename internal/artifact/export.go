@@ -75,6 +75,10 @@ type ExportResult struct {
 	CheckpointSequence int
 }
 
+func (r *ExportResult) addOmission(id, reason string) {
+	r.Omitted = append(r.Omitted, SessionOmission{id, reason})
+}
+
 // ExportToStore publishes generation-guarded work into the canonical artifact
 // store. Immutable dependencies are created before their manifest, and each
 // bounded page's checkpoint is created last. Full mode may publish several
@@ -184,7 +188,7 @@ func exportToStoreWithLimits(
 				Item: claim, Rejection: err.Error(),
 			})
 			result.RejectedSessions++
-			result.Omitted = append(result.Omitted, SessionOmission{sessionID, err.Error()})
+			result.addOmission(sessionID, err.Error())
 			continue
 		}
 		if created && claimed {
@@ -522,6 +526,13 @@ func selectArtifactExportSessionIDs(
 	return ids, nil
 }
 
+func (m manifest) encodeForExport() ([]byte, error) {
+	if err := m.validateLauncherMetadata(); err != nil {
+		return nil, err
+	}
+	return canonicalJSON(m)
+}
+
 func exportLoadedSessionToStore(
 	ctx context.Context,
 	store artifactCreator,
@@ -606,7 +617,7 @@ func exportLoadedSessionToStore(
 		CaptureCoverage:       wireCoverage,
 		CodexCloudAccount:     codexCloudAccount,
 	}
-	data, err := canonicalJSON(m)
+	data, err := m.encodeForExport()
 	if err != nil {
 		return "", false, fmt.Errorf(
 			"%w: encoding manifest for %s: %w",
