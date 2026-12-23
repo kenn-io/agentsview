@@ -218,6 +218,37 @@ func TestParseCopilotSession_ToolCalls(t *testing.T) {
 	assertEqual(t, wantTS, trMsg.Timestamp, "tool result timestamp")
 }
 
+func TestParseCopilotSession_ToolCompletions(t *testing.T) {
+	path := "testdata/data-version-corpus/copilot/session-state/tools.jsonl"
+	session, msgs := parseAndValidateHelper(t, path, "m", 4)
+	assert.Equal(t, "copilot:tools", session.ID)
+	assert.Equal(t, path, session.File.Path)
+	require.Len(t, msgs[1].ToolCalls, 2)
+	assert.Equal(t, "Write", msgs[1].ToolCalls[0].Category)
+	for i, want := range []string{"created\ntest.py", "Execution denied"} {
+		call := msgs[1].ToolCalls[i]
+		require.Len(t, call.ResultEvents, 1)
+		assert.Equal(t, want, call.ResultEvents[0].Content)
+		require.Len(t, msgs[i+2].ToolResults, 1)
+		assert.Equal(t, want, msgs[i+2].ToolResults[0].DecodedContent())
+		assert.Equal(t, len(want), msgs[i+2].ContentLength)
+	}
+	assert.Equal(t, "errored", msgs[1].ToolCalls[1].ResultEvents[0].Status)
+}
+
+func TestParseCopilotSession_ApplyPatch(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"patch"}}`,
+		`{"type":"user.message","data":{"content":"Update files"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"one","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch"},{"toolCallId":"two","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: b.go\n+package b\n*** Delete File: c.go\n*** End Patch"}]}}`,
+	)
+	_, msgs := parseAndValidateHelper(t, path, "m", 2)
+	calls := msgs[1].ToolCalls
+	require.Len(t, calls, 2, "one request stays one call, so failures and retries count once")
+	assert.Equal(t, "a.go", calls[0].FilePath)
+	assert.Empty(t, calls[1].FilePath)
+}
+
 func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -227,6 +258,9 @@ func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 		{"Object", `{"files":["a.go","b.go"]}`, 25},
 		{"Array", `["one","two","three"]`, 21},
 		{"EmptyString", `""`, 0},
+		{"Content", `{"content":"hello"}`, 5},
+		{"EmptyDetail", `{"detailedContent":"","content":"hello"}`, 5},
+		{"ShorterDetail", `{"detailedContent":"hi","content":"hello"}`, 5},
 	}
 
 	for _, tt := range tests {

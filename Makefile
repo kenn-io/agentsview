@@ -39,7 +39,10 @@ LDFLAGS = -X main.version=$(VERSION) \
 
 LDFLAGS_RELEASE = $(LDFLAGS) -s -w
 DESKTOP_DIST_DIR := dist/desktop
-GOLANGCI_LINT_VERSION ?= v2.14.0
+# fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins and
+# a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
+# fastgcl release supports exactly one, so update both together.
+FASTGCL_VERSION := v0.0.3
 # Isolate each checkout from stale sibling-worktree fixes and issue positions.
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
@@ -91,7 +94,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -437,8 +440,9 @@ test-short: pricing-snapshot ensure-embed-dir
 # gotestsum/<suite>.json for the CI flake monitor. Failed tests are not rerun:
 # one that depends on test order would pass when run alone.
 # Usage: $(call gotestsum,<suite>,<packages>) <go test flags>
-gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-	--jsonfile gotestsum/$(1).json --packages "$(2)" --
+gotestsum = $(call gotestsum-json,$(1)) --packages "$(2)" --
+gotestsum-json = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+	--jsonfile gotestsum/$(1).json
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
 # The tag only adds one route to internal/server, so run the tests that exist
@@ -597,7 +601,13 @@ endif
 
 # ClickHouse integration tests for CI (clickhouse already running as service)
 test-clickhouse-ci: pricing-snapshot ensure-embed-dir
-	CGO_ENABLED=1 $(call gotestsum,clickhouse,./internal/clickhouse/... ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m
+	@: "$${TEST_CLICKHOUSE_URL:?set TEST_CLICKHOUSE_URL or run make test-clickhouse}" "$${TEST_CLICKHOUSE_NO_EXCHANGE_URL:?set TEST_CLICKHOUSE_NO_EXCHANGE_URL or run make test-clickhouse}"
+	status=0; \
+	CGO_ENABLED=1 $(call gotestsum-json,clickhouse) --raw-command -- go run ./internal/testutil/cmd/testpool $(if $(GITHUB_RUN_ID),-shuffle=$(GITHUB_RUN_ID)) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) ./internal/clickhouse || status=$$?; \
+	if [ "$(CLICKHOUSE_LANE)" != usage ]; then \
+		CGO_ENABLED=1 $(call gotestsum,clickhouse-activity,./internal/clickhouse/chtest ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m || status=$$?; \
+	fi; \
+	exit $$status
 ifneq ($(CLICKHOUSE_LANE),usage)
 	CGO_ENABLED=1 $(call gotestsum,clickhouse-service,./internal/service) -tags "fts5,chtest" -run '^TestPlanUsageCountsParity$$' -count=1
 endif
@@ -635,10 +645,6 @@ lint: lint-config-check lint-sql lint-golangci nilaway
 
 # Run golangci-lint with auto-fixes for local development.
 lint-golangci: pricing-snapshot ensure-embed-dir nilaway-golangci-build
-	@if ! command -v golangci-lint >/dev/null 2>&1; then \
-		echo "golangci-lint not found. Install with: make lint-tools" >&2; \
-		exit 1; \
-	fi
 	$(CUSTOM_GCL) run --fix ./...
 
 # Lint Go code without fixing (for CI)
@@ -646,10 +652,6 @@ lint-ci: lint-config-check lint-sql lint-golangci-ci nilaway
 
 # Run golangci-lint without auto-fixes for CI.
 lint-golangci-ci: pricing-snapshot ensure-embed-dir nilaway-golangci-build
-	@if ! command -v golangci-lint >/dev/null 2>&1; then \
-		echo "golangci-lint not found. Install with: make lint-tools" >&2; \
-		exit 1; \
-	fi
 	$(CUSTOM_GCL) run ./...
 
 .PHONY: lint-config-check lint-sql lint-huma
@@ -671,17 +673,13 @@ lint-huma: pricing-snapshot ensure-embed-dir
 # vars pointing at the parent repo, which makes the clone and the
 # VCS-stamped build fail with exit 128. The list comes from
 # `git rev-parse --local-env-vars` so it tracks whatever Git considers
-# repo-local at runtime. An existing binary is reused while it is newer than
-# .custom-gcl.yml, which pins its plugins, and reports GOLANGCI_LINT_VERSION.
+# repo-local at runtime. An existing binary is reused while it comes from
+# fastgcl and is newer than .custom-gcl.yml and this file, which pin all versions.
 nilaway-golangci-build:
-	@if [ -x "$(CUSTOM_GCL)$(GOEXE)" ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt .custom-gcl.yml ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in "$(GOLANGCI_LINT_VERSION)"-custom-gcl-*) exit 0;; esac; fi; \
-	if ! command -v golangci-lint >/dev/null 2>&1; then \
-		echo "golangci-lint not found. Install with: make lint-tools" >&2; \
-		exit 1; \
-	fi; \
+	@if [ -x "$(CUSTOM_GCL)$(GOEXE)" ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt Makefile ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
 	unset_args=$$(git rev-parse --local-env-vars 2>/dev/null | sed 's/^/-u /' | tr '\n' ' '); \
 	env $$unset_args GOFLAGS=-buildvcs=false \
-		golangci-lint custom --version "$(GOLANGCI_LINT_VERSION)" --name custom-gcl
+		go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination . -name custom-gcl
 
 # Run NilAway through the custom golangci-lint module plugin, once over the
 # whole module. golangci-lint caches each package's NilAway facts and results
@@ -689,10 +687,6 @@ nilaway-golangci-build:
 # the packages that import them. CI saves that directory between runs.
 nilaway: pricing-snapshot ensure-embed-dir nilaway-golangci-build
 	$(CUSTOM_GCL) run --config .golangci.nilaway.yml ./...
-
-# Install pinned local lint tools.
-lint-tools:
-	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 # Tidy dependencies
 tidy: pricing-snapshot
@@ -821,7 +815,6 @@ help:
 	@echo "  lint-ci        - Run golangci-lint and NilAway (no fix, for CI)"
 	@echo "  lint-golangci  - Run golangci-lint with auto-fix"
 	@echo "  nilaway        - Run NilAway through custom golangci-lint"
-	@echo "  lint-tools     - Install pinned lint tools"
 	@echo "  tidy           - Tidy go.mod"
 	@echo ""
 	@echo "  release        - Release build for current platform"

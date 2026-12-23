@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -9,10 +10,14 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yuin/goldmark/v2/text"
 )
 
 // vscodeCopilotSession is the top-level JSON structure of a
@@ -89,6 +94,7 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
+	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Value             string         `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
@@ -117,9 +123,13 @@ type vscodeCopilotInvocationMsg struct {
 }
 
 type vscodeCopilotInlineReference struct {
-	FSPath   string `json:"fsPath"`
-	Path     string `json:"path"`
-	External string `json:"external"`
+	FSPath   string         `json:"fsPath"`
+	Path     string         `json:"path"`
+	External string         `json:"external"`
+	Name     jsontext.Value `json:"name"`
+	URI      struct {
+		Path string `json:"path"`
+	} `json:"uri"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -408,7 +418,8 @@ func vscodeCopilotModel(
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
 ) (string, []ParsedToolCall) {
-	var textParts []string
+	var response strings.Builder
+	var refs []text.Index
 	var toolCalls []ParsedToolCall
 
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
@@ -461,47 +472,66 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
-			if ref := extractVSCodeInlineReference(
-				item.InlineReference,
-			); ref != "" {
-				textParts = append(textParts, ref)
+			start := response.Len()
+			response.WriteString(extractVSCodeInlineReference(item))
+			if response.Len() > start {
+				refs = append(refs, text.NewIndex(start, response.Len()))
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
-		case "":
-			// Items without a kind are markdown text
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
 		default:
-			// Unknown kind, try to extract value
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
+			// Markdown and unknown items both carry text in value.
+			response.WriteString(item.Value)
 		}
 	}
 
-	text := strings.TrimSpace(strings.Join(textParts, ""))
-	return text, toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), toolCalls
 }
 
-func extractVSCodeInlineReference(raw jsontext.Value) string {
-	var ref vscodeCopilotInlineReference
-	if err := json.Unmarshal(raw, &ref); err != nil {
-		return ""
+// formatVSCodeReferences puts backticks around linked names, except those
+// already inside Markdown code.
+func formatVSCodeReferences(s string, refs []text.Index) string {
+	if len(refs) == 0 {
+		return s
 	}
+	var code []text.Index
+	for _, idx := range markdownCodeRanges([]byte(s)) {
+		code = append(code, idx)
+	}
+	var out strings.Builder
+	pos := 0
+	for _, ref := range refs {
+		if slices.ContainsFunc(code, func(c text.Index) bool {
+			return c.Start <= ref.Start && ref.Start < c.Stop
+		}) {
+			continue
+		}
+		out.WriteString(s[pos:ref.Start])
+		out.WriteString("`" + s[ref.Start:ref.Stop] + "`")
+		pos = ref.Stop
+	}
+	out.WriteString(s[pos:])
+	return out.String()
+}
 
-	path := ref.FSPath
-	if path == "" {
-		path = ref.Path
+func vscodeReferenceName(raw jsontext.Value) string {
+	var name string
+	if raw.Kind() == '"' {
+		_ = json.Unmarshal(raw, &name)
 	}
-	if path == "" {
-		path = strings.TrimPrefix(ref.External, "file://")
-	}
-	if path == "" {
+	return name
+}
+
+func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
+	var ref vscodeCopilotInlineReference
+	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	return "`" + path + "`"
+	label := cmp.Or(vscodeReferenceName(item.Name), vscodeReferenceName(ref.Name))
+	if label == "" && ref.URI.Path != "" {
+		label = path.Base(ref.URI.Path)
+	}
+	return cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to

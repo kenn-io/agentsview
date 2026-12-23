@@ -1224,7 +1224,7 @@
   "data_reclassify_session_preview_next_project": "更正後",
   "data_reclassify_session_preview_folder": "工作階段資料夾",
   "data_session_assignment_heading": "工作階段專案",
-  "data_session_assignment_intro": "只變更此工作階段，其資料夾和資料夾規則維持不變。",
+  "data_session_assignment_intro": "同時移動現有和日後的 Subagent，單獨指派的除外。資料夾和資料夾規則不變。",
   "data_session_assignment_target": "將此工作階段移至",
   "data_session_assignment_save": "指派工作階段",
   "data_session_assignment_saving": "正在指派…",

@@ -113,7 +113,7 @@ func TestTypedPrompt(t *testing.T) {
 	t.Run("Claude literal closing tag", func(t *testing.T) {
 		for _, suffix := range []string{"", "<bash-stderr>warning</bash-stderr>"} {
 			m := ParsedMessage{Role: RoleUser, Content: "<bash-stdout></bash-stdout></bash-stdout>" + suffix}
-			classifyClaudeUserText(&m)
+			classifyClaudeUserText(&m, m.Content)
 			assert.Equal(t, RoleTool, m.Role)
 		}
 	})
@@ -125,7 +125,7 @@ func TestTypedPrompt(t *testing.T) {
 		}
 		for _, tag := range []string{"bash-stdout", "bash-stderr"} {
 			m := ParsedMessage{Role: RoleUser, Content: "<" + tag + "> means what?"}
-			classifyClaudeUserText(&m)
+			classifyClaudeUserText(&m, m.Content)
 			assert.True(t, isRealClaudeUserMessage(m))
 		}
 		path := t.TempDir() + "/rollout.jsonl"

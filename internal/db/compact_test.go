@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -991,35 +993,51 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoFileExists(t, backup)
 }
 
+type compactReadContext struct {
+	context.Context
+	advance func()
+}
+
+// ctxio.Reader checks Err before each read, including the final EOF read.
+// Advance virtual time and let the watcher report the previous read.
+func (ctx *compactReadContext) Err() error {
+	ctx.advance()
+	return ctx.Context.Err()
+}
+
 func TestCompactReportsProgress(t *testing.T) {
-	for _, checksum := range []bool{false, true} {
-		name := "phases"
-		if checksum {
-			name = "checksum"
-		}
-		t.Run(name, func(t *testing.T) {
+	t.Parallel()
+	t.Run("phases", func(t *testing.T) {
+		t.Parallel()
+		database := testDB(t)
+		var phases []string
+		_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+			phases = append(phases, p.Phase)
+		}})
+		require.NoError(t, err)
+		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, slices.Compact(phases))
+	})
+	t.Run("checksum", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
 			database := testDB(t)
-			if checksum {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
-					return err
-				}))
-				restore := compactProgressInterval
-				compactProgressInterval = time.Millisecond
-				defer func() { compactProgressInterval = restore }()
-			}
-			var phases []string
-			var checked bool
-			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-				phases = append(phases, p.Phase)
-				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+			var reported bool
+			// SQL also checks Err concurrently. Only one goroutine can call synctest.Wait.
+			waiting := make(chan struct{}, 1)
+			// Keep SQL from calling Err during test cancellation after the bubble finishes.
+			ctx := &compactReadContext{Context: context.WithoutCancel(t.Context()), advance: func() {
+				waiting <- struct{}{}
+				time.Sleep(compactProgressInterval)
+				synctest.Wait()
+				<-waiting
+			}}
+			_, err := database.Compact(ctx, CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+				if p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0 {
+					reported = true
+				}
 			}})
 			require.NoError(t, err)
-			if checksum {
-				require.True(t, checked, "hashing the compacted copy reports bytes read")
-			} else {
-				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
-			}
+			require.True(t, reported, "hashing the compacted copy reports bytes read")
 		})
-	}
+	})
 }

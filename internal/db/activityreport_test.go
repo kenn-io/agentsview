@@ -176,6 +176,7 @@ func TestActivityReportMessageCounts(t *testing.T) {
 		{Role: "user", Timestamp: "2026-06-14T10:03:00Z", IsSystem: true},
 		{Role: "tool", Timestamp: "2026-06-14T10:04:00Z"},
 		{Role: "user", Timestamp: "2026-06-14T10:invalid"},
+		{Role: "user", Timestamp: "2026-06-14T10:02:00Z", SourceType: "inherited"},
 	}
 	for i := range messages {
 		messages[i].SessionID = "conversation"

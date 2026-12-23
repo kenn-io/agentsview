@@ -1691,6 +1691,34 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 	return regexLiteralGroups(pattern, true)
 }
 
+// Go factors zzfive|zzold into zz(?:five|old). Recover the full
+// literals so the index can also use trigrams spanning the split.
+func prefixedAlternatives(prefix, alt *syntax.Regexp) *syntax.Regexp {
+	if prefix.Op != syntax.OpLiteral {
+		return nil
+	}
+	for alt.Op == syntax.OpCapture {
+		alt = alt.Sub[0]
+	}
+	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
+		return nil
+	}
+	joined := &syntax.Regexp{Op: syntax.OpAlternate}
+	for _, branch := range alt.Sub {
+		var rest []*syntax.Regexp
+		if branch.Op == syntax.OpConcat {
+			branch, rest = branch.Sub[0], branch.Sub[1:]
+		}
+		if branch.Op != syntax.OpLiteral || branch.Flags&syntax.FoldCase != prefix.Flags&syntax.FoldCase {
+			return nil
+		}
+		literal := *branch
+		literal.Rune = slices.Concat(prefix.Rune, branch.Rune)
+		joined.Sub = append(joined.Sub, &syntax.Regexp{Op: syntax.OpConcat, Sub: append([]*syntax.Regexp{&literal}, rest...)})
+	}
+	return joined
+}
+
 func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
@@ -1725,8 +1753,18 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 			return result
 		case syntax.OpConcat:
 			result := empty
-			for _, sub := range re.Sub {
+			for i := 0; i < len(re.Sub); i++ {
+				sub := re.Sub[i]
+				var prefix *syntax.Regexp
+				if alternatives && i+1 < len(re.Sub) {
+					if joined := prefixedAlternatives(sub, re.Sub[i+1]); joined != nil {
+						sub, i, prefix = joined, i+1, sub
+					}
+				}
 				part := visit(sub)
+				if prefix != nil && (len(part[0]) == 0 || len(result)*len(part) > maxRegexAlternatives) {
+					part = visit(prefix)
+				}
 				if len(result)*len(part) > maxRegexAlternatives {
 					continue
 				}
@@ -1748,9 +1786,10 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	return visit(re)
 }
 
-// OperationLiterals keeps the literals that stored input holds as written.
-// Operation text is decoded before it is matched, so a literal JSON would
-// escape can be absent from the stored text of a row that matches.
+// OperationLiterals keeps the literals that stored input holds as written or
+// behind LiteralEscapedText. Operation text is decoded before it is matched, so
+// a literal JSON would escape can be absent from the stored text of a row that
+// matches.
 func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
 	if f.Operation == "" {
 		return literals
@@ -1759,7 +1798,7 @@ func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText 
 	for _, literal := range literals {
 		for _, run := range strings.FieldsFunc(literal.Text, jsonEscapes) {
 			if len(run) >= 3 {
-				out = append(out, RegexText{Text: run, Fold: literal.Fold})
+				out = append(out, RegexText{Text: run, Fold: literal.Fold, Decoded: true})
 			}
 		}
 	}

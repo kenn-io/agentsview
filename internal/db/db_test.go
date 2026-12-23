@@ -300,6 +300,17 @@ func testDB(tb testing.TB) *DB {
 	return d
 }
 
+func TestPreparedDBSignalsSearchRepair(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	d.queueToolIndexRepair()
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "queued repair did not signal the worker")
+	}
+}
+
 // routeBenchmarkLogs sends the package's global log output through the
 // benchmark's own output for its duration. go test prints a benchmark's
 // name before the timed loop and its numbers after, so a log line

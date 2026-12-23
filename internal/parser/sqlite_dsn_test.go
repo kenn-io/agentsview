@@ -86,3 +86,62 @@ func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
 	_, err = reader.ExecContext(t.Context(), "DELETE FROM messages")
 	require.Error(t, err)
 }
+
+// blockSQLiteSharedMemory makes the directory of dbPath read-only, so SQLite
+// cannot create the -wal and -shm files it needs to read a WAL database. The
+// broken link in place of -shm keeps that true for a test run as root.
+func blockSQLiteSharedMemory(t *testing.T, dbPath string) {
+	t.Helper()
+	dir := filepath.Dir(dbPath)
+	require.NoError(t, os.Symlink(filepath.Join(dir, "missing", "shm"), dbPath+"-shm"))
+	require.NoError(t, os.Chmod(dir, 0o555))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o755)) })
+}
+
+func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "live.db")
+	writer, err := sql.Open("sqlite3", live)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	writer.SetMaxOpenConns(1)
+	mustExec(t, writer, `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+		CREATE TABLE messages (content TEXT); INSERT INTO messages VALUES ('checkpointed');
+		PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO messages VALUES ('only in the WAL')`)
+	require.NoError(t, os.WriteFile(live+"-journal", []byte("journal"), 0o600))
+
+	for _, tc := range []struct {
+		name, left string
+		besideLink bool
+		want       int
+	}{
+		{name: "checkpointed database", want: 1},
+		{name: "commit left in the WAL is an error", left: "-wal"},
+		{name: "unfinished transaction is an error", left: "-journal"},
+		{name: "commit left in the WAL beside the link is an error", left: "-wal", besideLink: true},
+		{name: "unfinished transaction beside the link is an error", left: "-journal", besideLink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copied, link := filepath.Join(t.TempDir(), "copy.db"), filepath.Join(t.TempDir(), "link.db")
+			leftTo := copied + tc.left
+			if tc.besideLink {
+				leftTo = link + tc.left
+			}
+			for from, to := range map[string]string{live: copied, live + tc.left: leftTo} {
+				data, err := os.ReadFile(from)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(to, data, 0o600))
+			}
+			blockSQLiteSharedMemory(t, copied)
+			require.NoError(t, os.Symlink(copied, link))
+			// Windows looks for the shared memory file beside the link.
+			blockSQLiteSharedMemory(t, link)
+			db, err := openSQLiteReadOnly(link, sqliteReadOptions{})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			var count int
+			err = db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count)
+			assert.Equal(t, tc.want == 0, err != nil, "%v", err)
+			assert.Equal(t, tc.want, count)
+		})
+	}
+}
