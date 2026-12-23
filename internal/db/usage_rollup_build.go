@@ -38,6 +38,10 @@ type usagePriceResult struct {
 	lookup           export.PricingLookup
 }
 
+func (p usagePriceResult) missingRate(fact usagefacts.Fact) bool {
+	return !p.RateOK && p.Reported == 0 && fact.HasBillableUsage()
+}
+
 // rateHash fingerprints the rates behind Cost. Rollup grouping and
 // persistence compute it on demand; provenance-only callers skip it.
 func (p usagePriceResult) rateHash() string {
