@@ -1481,6 +1481,9 @@ func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
 	if !strings.HasPrefix(gjson.Get(e.line, "message.content.0.text").Str, "Base directory for this skill:") {
 		return false
 	}
+	if messages == nil {
+		return true
+	}
 	i := len(messages) - 1
 	for i >= 0 && messages[i].SourceUUID != e.parentUuid {
 		i--
