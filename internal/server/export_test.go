@@ -1107,6 +1107,7 @@ func TestExportToolHeaders(t *testing.T) {
 				},
 			}
 			if tt.input == "" {
+				msg.ToolCalls[0].FilePath = "lib"
 				msg.ToolCalls[1].InputJSON = ""
 			}
 			if tt.name == "list_directory" {
@@ -1132,6 +1133,16 @@ func TestExportToolHeaders(t *testing.T) {
 		segments := parseMarkdownText(line, true, nil, false, false)
 		require.Len(t, segments, 1, line)
 		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
+	}
+}
+
+func TestExportToolHeadersWithoutArguments(t *testing.T) {
+	t.Parallel()
+	call := db.ToolCall{ToolName: "list_directory", FilePath: "src"}
+	assert.Equal(t, "src", markdownToolFallback(&call))
+	for _, prefix := range []string{"[Thinking]\n[List: src]\n[/Thinking]\n", "[List: docs][guide]\n"} {
+		headers := exportToolHeaders(prefix+"[List: src]", "gemini", []db.ToolCall{call})
+		assert.Equal(t, map[int]string{len(prefix): "[List: src]"}, headers, prefix)
 	}
 }
 

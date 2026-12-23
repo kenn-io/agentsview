@@ -161,6 +161,7 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 	}
 	blocks := scanCodeBlockSpans(text)
 	inline := scanInlineCodeSpans(text, blocks)
+	regions := extractMarkdownMatches(text, false, nil, false)
 	headers := make(map[int]string)
 	lines := "\n" + text + "\n"
 	pos := 0
@@ -194,13 +195,13 @@ func exportToolHeaders(text, agent string, calls []db.ToolCall) map[int]string {
 					start += i
 					if call.InputJSON == "" {
 						suffix, _, _ := strings.Cut(lines[start+len(needle):], "\n")
-						if suffix != "]" && !(strings.HasPrefix(suffix, ": ") && strings.HasSuffix(suffix, "]")) {
+						if suffix != "]" && (call.FilePath == "" || suffix != ": "+call.FilePath+"]") {
 							start++
 							continue
 						}
 						header = needle[1:] + suffix
 					}
-					if !insideCodeBlockSpan(start, blocks) && !insideInlineCodeSpan(start, inline) {
+					if !insideCodeBlockSpan(start, blocks) && !insideInlineCodeSpan(start, inline) && !overlapsMarkdownMatch(start, start+1, regions) {
 						best, matched = start, header
 						break
 					}
@@ -565,8 +566,11 @@ func markdownToolPrompt(tc *db.ToolCall) string {
 }
 
 func markdownToolFallback(tc *db.ToolCall) string {
-	if tc == nil || tc.InputJSON == "" {
+	if tc == nil {
 		return ""
+	}
+	if tc.InputJSON == "" {
+		return tc.FilePath
 	}
 	var params map[string]any
 	if json.Unmarshal([]byte(tc.InputJSON), &params) != nil {
