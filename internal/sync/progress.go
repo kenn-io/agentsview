@@ -520,7 +520,7 @@ func (e RebuildFileError) Error() string { return string(e) }
 // ProcessingError describes a pass whose processing check failed.
 func (s *SyncStats) ProcessingError() error {
 	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
-		return RebuildFileError("rebuilt archive installed, but local sync processing incomplete: " + s.FileFailure)
+		return RebuildFileError("the archive was rebuilt, but at least one session file could not be read: " + s.FileFailure)
 	}
 	return errors.New("local sync processing incomplete")
 }

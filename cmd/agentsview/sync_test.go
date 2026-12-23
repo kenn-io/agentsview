@@ -2775,7 +2775,7 @@ func TestFullResyncNamesUnreadableFile(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
 	_, stats, err := runLocalSyncResult(t.Context(), cfg, database, true)
-	require.ErrorContains(t, err, "rebuilt archive installed")
+	require.ErrorContains(t, err, "the archive was rebuilt")
 	assert.ErrorContains(t, err, path)
 	assert.ErrorContains(t, err, "invalid Gemini session")
 	require.True(t, stats.ArchiveRebuilt)
@@ -2797,14 +2797,14 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	var received workerResult
 	require.NoError(t, json.Unmarshal(data, &received))
 	stats := statsFromWorkerResult(received)
-	assert.NotContains(t, stats.ProcessingError().Error(), "installed")
+	assert.NotContains(t, stats.ProcessingError().Error(), "rebuilt")
 	stats.ArchiveRebuilt = true
 	ts := serveIngestionArchive(t, cfg, database, engine, nil, server.WithLocalResyncRunner(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
 		return stats, nil
 	}))
 	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
 	require.ErrorContains(t, err, detail)
-	assert.ErrorContains(t, err, "rebuilt archive installed")
+	assert.ErrorContains(t, err, "the archive was rebuilt")
 	var diagnostic cliDiagnosticError
 	applyCLIRecovery(nil, err, &diagnostic)
 	assert.Contains(t, diagnostic.hint, "session file")

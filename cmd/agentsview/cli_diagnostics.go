@@ -303,7 +303,7 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		return
 	}
 	if _, ok := errors.AsType[agentsync.RebuildFileError](err); ok {
-		d.hint = "check the session file and retry `agentsview source sync --full`"
+		d.hint = "fix the session file or move it elsewhere, then run `agentsview source sync --full` again"
 		return
 	}
 	if errors.Is(err, db.ErrWALCheckpointBusy) {
