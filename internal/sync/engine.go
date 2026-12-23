@@ -14153,6 +14153,8 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentVSCopilot ||
 		pw.sess.Agent == parser.AgentAntigravity ||
 		pw.sess.Agent == parser.AgentAntigravityCLI ||
+		// Qwen can append usage for an already stored assistant tool call.
+		pw.sess.Agent == parser.AgentQwen ||
 		pw.sess.Agent == parser.AgentQwenPaw ||
 		pw.sess.Agent == parser.AgentCortex ||
 		// Vibe pairs later tool-result carrier records back to an

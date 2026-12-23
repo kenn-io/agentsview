@@ -564,11 +564,6 @@ func (s geminiSourceSet) resolvedProjectForFingerprint(
 	return ResolveGeminiProject(dirHash, buildGeminiProjectMap(root))
 }
 
-func (s geminiSourceSet) pathFromSource(source SourceRef) (string, bool) {
-	_, path, ok := s.rootPathFromSource(source)
-	return path, ok
-}
-
 func (s geminiSourceSet) rootPathFromSource(source SourceRef) (string, string, bool) {
 	switch src := source.Opaque.(type) {
 	case geminiSource:

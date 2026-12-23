@@ -444,10 +444,10 @@ func TestResolveSessionID(t *testing.T) {
 			}))
 		}
 		got, err := resolveSessionID(ctx, database, "parent01")
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, "qwen:parent01", got)
 		got, err = resolveHealthSessionID(ctx, service.NewDirectBackend(database, nil), "parent01")
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, "qwen:parent01", got)
 	})
 
