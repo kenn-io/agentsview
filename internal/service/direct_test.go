@@ -1039,7 +1039,10 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			input := service.SyncInput{Path: paths[0]}
 			if tc.mode == "trashed" {
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "codex:"+id))
-				_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+				svc := service.NewDirectBackend(d, engine)
+				_, err := svc.Sync(t.Context(), service.SyncInput{ID: id})
+				assert.ErrorIs(t, err, db.ErrSessionTrashed)
+				_, err = svc.Sync(t.Context(), input)
 				require.ErrorIs(t, err, db.ErrSessionTrashed)
 				return
 			}

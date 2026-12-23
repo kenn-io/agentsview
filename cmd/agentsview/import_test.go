@@ -85,3 +85,12 @@ func TestDirectImportMissingExport(t *testing.T) {
 	err := importSessions(t.Context(), ImportConfig{Type: "chatgpt", Path: filepath.Join(dir, "missing")})
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestImportViaDaemonTrailingSlash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export.zip")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	_, err := importViaDaemon(t.Context(), "://", "", ImportConfig{Path: path + "/"}, nil)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Equal(t, path+"/", pathErr.Path)
+}

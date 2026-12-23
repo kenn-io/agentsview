@@ -33,3 +33,21 @@ func TestExpandHome(t *testing.T) {
 		})
 	}
 }
+
+func TestAbsoluteInputPathSymlinkCWD(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("Unix parent traversal")
+	}
+	root := t.TempDir()
+	parent := filepath.Join(root, "real")
+	child := filepath.Join(parent, "child")
+	require.NoError(t, os.MkdirAll(child, 0700))
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(child, link))
+	t.Chdir(link)
+	want, err := filepath.EvalSymlinks(parent)
+	require.NoError(t, err)
+	got, err := AbsoluteInputPath("../export.zip")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(want, "export.zip"), got)
+}

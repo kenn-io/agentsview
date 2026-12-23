@@ -854,7 +854,7 @@ func (b *directBackend) syncUnindexed(
 				}
 			}
 		}
-		return nil, syncSessionNotFoundError(candidate)
+		return nil, b.syncMissingError(ctx, candidate)
 	}
 	return nil, noFilePathError(id)
 }
@@ -869,6 +869,14 @@ func syncTrashedError(id string) error {
 
 func syncSessionNotFoundError(id string) error {
 	return fmt.Errorf("sync: session %q was not found after sync: %w", id, ErrSessionNotFound)
+}
+
+// syncMissingError explains why a session is absent after its sync.
+func (b *directBackend) syncMissingError(ctx context.Context, id string) error {
+	if b.local.IsSessionTrashed(ctx, id) {
+		return syncTrashedError(id)
+	}
+	return syncSessionNotFoundError(id)
 }
 
 func isVibeSessionID(id string) bool {
