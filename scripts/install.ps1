@@ -196,7 +196,6 @@ function Add-ToPath($dir) {
 }
 
 function Install-AgentsviewBinary($source, $installDir) {
-    $ErrorActionPreference = 'Stop'
     $destPath = Join-Path $installDir $binaryName
     $previous = $null
     if ([IO.File]::Exists($destPath)) {
@@ -212,13 +211,15 @@ function Install-AgentsviewBinary($source, $installDir) {
 
     # Retry backups left by earlier upgrades.
     $guidPattern = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
-    Get-ChildItem -LiteralPath $installDir -Filter '.agentsview-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match "^\.agentsview-install-$guidPattern\.exe\.old$" } |
-        Remove-Item -Force -ErrorAction SilentlyContinue
-
-    # Windows won't delete an executable that is still running.
-    return [bool](Get-ChildItem -LiteralPath $installDir -Filter '.agentsview-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match "^\.agentsview-install-$guidPattern\.exe\.old$" })
+    $backups = Get-ChildItem -LiteralPath $installDir -Filter '.agentsview-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match "^\.agentsview-install-$guidPattern\.exe\.old$" }
+    $restart = $false
+    foreach ($backup in $backups) {
+        Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
+        # Windows won't delete an executable that is still running.
+        if ([IO.File]::Exists($backup.FullName)) { $restart = $true }
+    }
+    return $restart
 }
 
 function Install-Agentsview {
@@ -330,7 +331,7 @@ function Install-Agentsview {
             exit 1
         }
         try {
-            Expand-Archive -Path $archivePath -DestinationPath $tmpDir -Force
+            Expand-Archive -Path $archivePath -DestinationPath $tmpDir -Force -ErrorAction Stop
         } catch {
             Write-Err "Error: Failed to extract archive: $_"
             exit 1
