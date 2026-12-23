@@ -195,8 +195,8 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 		categoryClause = "tc.category = " + b.Add(p.Category)
 	}
 	projectClause := ""
-	if p.Project != "" {
-		projectClause = "AND " + b.ProjectPredicate("s.project", p.Project, true)
+	if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
+		projectClause = "AND " + pred
 	}
 	searchClause := filePathSearchClause(p.Search, b)
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)

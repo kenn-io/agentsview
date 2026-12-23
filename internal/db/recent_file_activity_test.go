@@ -125,6 +125,10 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, ",", res.Files[0].Project)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: " "})
+	require.NoError(t, err)
+	assert.Len(t, res.Files, 3)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {
