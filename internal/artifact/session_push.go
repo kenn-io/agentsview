@@ -311,7 +311,10 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 	}
 	// Provider-authoritative counters can include removed carriers or exclude
 	// retained ones; validate graph coordinates independently of those counts.
-	if err := validateImportedClosureCounts(m, messages, false); err != nil {
+	if m.Session.UserMessageCount < 0 || m.Session.UserMessageCount > m.Session.MessageCount {
+		return zero, noWrite, errors.New("manifest user message count is invalid")
+	}
+	if err := validateImportedClosure(m, messages); err != nil {
 		return zero, noWrite, err
 	}
 	for _, event := range m.UsageEvents {

@@ -10,10 +10,15 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type importClosureOutcome uint8
+type importClosureState uint8
+
+type importClosureOutcome struct {
+	state  importClosureState
+	reason string
+}
 
 const (
-	importClosureComplete importClosureOutcome = iota
+	importClosureComplete importClosureState = iota
 	importClosureDeferred
 	importClosureInvalid
 )
@@ -28,16 +33,16 @@ func loadImportedSession(
 	limits artifactLimits,
 ) (db.SessionBatchWrite, importClosureOutcome, error) {
 	if !strings.HasPrefix(gid, origin+"~") || len(gid) == len(origin)+1 {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil
 	}
 	if err := validateHashHex(manifestHash); err != nil {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
 	}
 	manifestRef, err := NewRef(
 		origin, KindManifests, manifestHash+".json",
 	)
 	if err != nil {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
 	}
 	manifestEntry, found, err := statImportDependency(ctx, store, manifestRef)
 	if err != nil {
@@ -46,10 +51,10 @@ func loadImportedSession(
 				ctx, store, manifestRef, "invalid import manifest",
 			)
 		}
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
 	if !found {
-		return db.SessionBatchWrite{}, importClosureDeferred, nil
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred, reason: "missing manifest"}, nil
 	}
 	manifestData, err := readVerifiedImportArtifact(
 		ctx, store, manifestEntry, manifestDecodedLimit,
@@ -60,12 +65,12 @@ func loadImportedSession(
 				ctx, store, manifestRef, "invalid import manifest",
 			)
 		}
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
 	m, err := decodeManifestWithLimits(manifestData, limits)
 	if err != nil {
 		if errors.Is(err, errFutureArtifactVersion) {
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
 		return quarantineImportDependency(
 			ctx, store, manifestRef, "invalid import manifest",
@@ -96,10 +101,10 @@ func loadImportedSession(
 					ctx, store, segmentRef, "invalid import segment",
 				)
 			}
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
 		if !found {
-			return db.SessionBatchWrite{}, importClosureDeferred, nil
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred, reason: "missing message segment"}, nil
 		}
 		segmentData, err := readVerifiedImportArtifact(
 			ctx, store, segmentEntry, segmentDecodedLimit,
@@ -110,12 +115,12 @@ func loadImportedSession(
 					ctx, store, segmentRef, "invalid import segment",
 				)
 			}
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
 		preflight, err := preflightSegmentData(segmentData, limits)
 		if err != nil {
 			if errors.Is(err, errFutureArtifactVersion) {
-				return db.SessionBatchWrite{}, importClosureDeferred, err
+				return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 			}
 			return quarantineImportDependency(
 				ctx, store, segmentRef, "invalid import segment",
@@ -153,10 +158,14 @@ func loadImportedSession(
 	}
 	if err := validateImportedClosure(m, messages); err != nil {
 		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import session closure",
+			ctx, store, manifestRef, err.Error(),
 		)
 	}
-	return rewriteManifestForImport(m, messages), importClosureComplete, nil
+	write := rewriteManifestForImport(m, messages)
+	if err := ingest.ApplySessionMessageDerivedFieldsContext(ctx, &write.Session, messages, false); err != nil {
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
+	}
+	return write, importClosureOutcome{state: importClosureComplete}, nil
 }
 
 // Artifact transport carries transcript rows but no local asset files, so
@@ -231,32 +240,14 @@ func validateImportedManifest(
 }
 
 func validateImportedClosure(m manifest, messages []db.Message) error {
-	return validateImportedClosureCounts(m, messages, true)
-}
-
-func validateImportedClosureCounts(m manifest, messages []db.Message, checkCounts bool) error {
-	if checkCounts && m.Session.MessageCount != len(messages) {
-		return errors.New("manifest message count does not match segment messages")
-	}
-	if m.Session.UserMessageCount < 0 ||
-		m.Session.UserMessageCount > m.Session.MessageCount {
-		return errors.New("manifest user message count is invalid")
-	}
 	ordinals := make(map[int]struct{}, len(messages))
-	userMessageCount := 0
+
 	for _, message := range messages {
 		if _, exists := ordinals[message.Ordinal]; exists {
 			return errors.New("session closure has duplicate message ordinal")
 		}
 		ordinals[message.Ordinal] = struct{}{}
-		if message.Role == "user" && !message.IsSystem {
-			userMessageCount++
-		}
-	}
-	if checkCounts && m.Session.UserMessageCount != userMessageCount {
-		return errors.New(
-			"manifest user message count does not match segment messages",
-		)
+
 	}
 	usageKeys := make(map[string]struct{}, len(m.UsageEvents))
 	for _, event := range m.UsageEvents {
@@ -294,9 +285,9 @@ func quarantineImportDependency(
 	ctx context.Context, store ArtifactStore, ref Ref, reason string,
 ) (db.SessionBatchWrite, importClosureOutcome, error) {
 	if err := store.Quarantine(ctx, ref, reason); err != nil {
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
-	return db.SessionBatchWrite{}, importClosureInvalid, nil
+	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason}, nil
 }
 
 func rewriteManifestForImport(

@@ -12,6 +12,7 @@ import (
 const artifactImportDrainLimit = 128
 
 type ImportResult struct {
+	Omitted     []SessionOmission
 	Sessions    int
 	Messages    int
 	Deferred    int
@@ -522,6 +523,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 				if err := c.rememberFutureRequirement(work, future); err != nil {
 					return err
 				}
+				result.Omitted = append(result.Omitted, SessionOmission{staged.GID, future.Error()})
 				deferred = true
 				if err := c.markCheckpointSessionAttempted(
 					ctx, landing, staged,
@@ -532,7 +534,10 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			}
 			return err
 		}
-		switch outcome {
+		if outcome.reason != "" {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, outcome.reason})
+		}
+		switch outcome.state {
 		case importClosureDeferred:
 			deferred = true
 			if err := c.markCheckpointSessionAttempted(
@@ -564,6 +569,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			write,
 		)
 		if errors.Is(err, db.ErrSessionTrashed) {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "session is in the trash"})
 			deferred = true
 			if err := c.markCheckpointSessionAttempted(
 				ctx, landing, staged,
@@ -574,6 +580,9 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		}
 		if err != nil {
 			return err
+		}
+		if applied.Suppressed {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "session is excluded or belongs to another source"})
 		}
 		if applied.Written {
 			result.Sessions++

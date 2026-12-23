@@ -316,6 +316,9 @@ func printArtifactSyncSummary(w io.Writer, result artifact.SyncResult) {
 		)
 	}
 	fmt.Fprintln(w)
+	for _, omission := range result.Omitted {
+		fmt.Fprintf(w, "  Skipped %s: %s\n", sanitizeTerminal(omission.SessionID), sanitizeTerminal(omission.Reason))
+	}
 	if result.More {
 		fmt.Fprintln(
 			w,

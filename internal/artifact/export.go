@@ -68,6 +68,7 @@ type ExportOptions struct {
 
 // ExportResult summarizes one canonical store export.
 type ExportResult struct {
+	Omitted            []SessionOmission
 	ExportedSessions   int
 	RejectedSessions   int
 	CheckpointCreated  bool
@@ -183,6 +184,7 @@ func exportToStoreWithLimits(
 				Item: claim, Rejection: err.Error(),
 			})
 			result.RejectedSessions++
+			result.Omitted = append(result.Omitted, SessionOmission{sessionID, err.Error()})
 			continue
 		}
 		if created && claimed {
@@ -472,6 +474,7 @@ const maxArtifactExportBatchSize = 1024
 func mergeArtifactExportResult(total *ExportResult, page ExportResult) {
 	total.ExportedSessions += page.ExportedSessions
 	total.RejectedSessions += page.RejectedSessions
+	total.Omitted = append(total.Omitted, page.Omitted...)
 	if page.CheckpointCreated {
 		total.CheckpointCreated = true
 	}

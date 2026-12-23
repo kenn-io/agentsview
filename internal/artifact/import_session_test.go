@@ -168,6 +168,25 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 	assert.NotContains(t, call.ResultEvents[0].Content, "image_ref")
 }
 
+func TestLoadImportedSessionDerivesCountsFromStoredMessages(t *testing.T) {
+	t.Parallel()
+	store := newTestArtifactStore(t)
+	m := importTestManifest("session")
+	createImportTestClosure(t, store, &m, []db.Message{
+		{Ordinal: 0, Role: "user", Content: "hello"},
+		{Ordinal: 1, Role: "user", SourceSubtype: "tool_result", Content: "tool output"},
+		{Ordinal: 2, Role: "user", IsSystem: true, Content: "system"},
+	})
+	m.Session.MessageCount = 4
+	m.Session.UserMessageCount = 2
+	hash := createImportTestManifest(t, store, m, false)
+	write, outcome, err := loadImportedSession(t.Context(), testExportDB(t), store, contractOrigin, contractOrigin+"~session", hash, productionArtifactLimits())
+	require.NoError(t, err)
+	require.Equal(t, importClosureComplete, outcome.state)
+	assert.Equal(t, 3, write.Session.MessageCount)
+	assert.Equal(t, 1, write.Session.UserMessageCount)
+}
+
 func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	t.Parallel()
 
@@ -185,7 +204,7 @@ func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 		productionArtifactLimits(),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, importClosureComplete, outcome)
+	assert.Equal(t, importClosureComplete, outcome.state)
 	assert.Equal(t, contractOrigin+"~session", write.Session.ID)
 	require.Len(t, write.Messages, 1)
 	assert.Equal(t, "hello", write.Messages[0].Content)
@@ -217,7 +236,7 @@ func TestLoadImportedSessionDefersOversizedFutureSegment(t *testing.T) {
 		contractOrigin+"~session", manifestHash,
 		productionArtifactLimits(),
 	)
-	assert.Equal(t, importClosureDeferred, outcome)
+	assert.Equal(t, importClosureDeferred, outcome.state)
 	require.ErrorIs(t, err, errFutureArtifactVersion)
 	var future *futureArtifactVersionError
 	require.ErrorAs(t, err, &future)
@@ -293,7 +312,7 @@ func TestLoadImportedSessionDefersMissingAndFutureDependencies(t *testing.T) {
 				contractOrigin+"~session", manifestHash,
 				productionArtifactLimits(),
 			)
-			assert.Equal(t, importClosureDeferred, outcome)
+			assert.Equal(t, importClosureDeferred, outcome.state)
 			if tc.futureKind == "" {
 				require.NoError(t, err)
 				return
@@ -345,7 +364,7 @@ func TestLoadImportedSessionQuarantinesInvalidStatDependency(t *testing.T) {
 				productionArtifactLimits(),
 			)
 			require.NoError(t, err)
-			assert.Equal(t, importClosureInvalid, outcome)
+			assert.Equal(t, importClosureInvalid, outcome.state)
 			_, err = base.Stat(t.Context(), ref)
 			assert.ErrorIs(t, err, ErrArtifactNotFound)
 		})
@@ -371,40 +390,6 @@ func TestLoadImportedSessionQuarantinesPersistenceInvariantViolations(
 					{Ordinal: 0, Role: "user", Content: "one"},
 					{Ordinal: 0, Role: "assistant", Content: "two"},
 				})
-				return m, hash
-			},
-		},
-		{
-			name: "manifest message count mismatch",
-			prepare: func(t *testing.T, store ArtifactStore) (manifest, string) {
-				t.Helper()
-
-				m := importTestManifest("session")
-				segment, err := encodeSegment([]db.Message{{
-					Ordinal: 0, Role: "user", Content: "one",
-				}})
-				require.NoError(t, err)
-				segmentHash := createHashedImportArtifact(
-					t, store, KindSegments, ".ndjson", segment,
-				)
-				m.Segments = []string{segmentHash}
-				m.Session.MessageCount = 2
-				m.Session.UserMessageCount = 1
-				hash := createImportTestManifest(t, store, m, false)
-				return m, hash
-			},
-		},
-		{
-			name: "manifest user message count mismatch",
-			prepare: func(t *testing.T, store ArtifactStore) (manifest, string) {
-				t.Helper()
-
-				m := importTestManifest("session")
-				createImportTestClosure(t, store, &m, []db.Message{{
-					Ordinal: 0, Role: "user", Content: "one",
-				}})
-				m.Session.UserMessageCount = 0
-				hash := createImportTestManifest(t, store, m, false)
 				return m, hash
 			},
 		},
@@ -441,7 +426,7 @@ func TestLoadImportedSessionQuarantinesPersistenceInvariantViolations(
 				productionArtifactLimits(),
 			)
 			require.NoError(t, err)
-			assert.Equal(t, importClosureInvalid, outcome)
+			assert.Equal(t, importClosureInvalid, outcome.state)
 			_, err = store.Stat(t.Context(), manifestRef)
 			assert.ErrorIs(t, err, ErrArtifactNotFound)
 		})
@@ -520,7 +505,7 @@ func TestLoadImportedSessionQuarantinesInvalidCompleteDependency(t *testing.T) {
 				productionArtifactLimits(),
 			)
 			require.NoError(t, err)
-			assert.Equal(t, importClosureInvalid, outcome)
+			assert.Equal(t, importClosureInvalid, outcome.state)
 			_, err = store.Stat(t.Context(), invalidRef)
 			assert.ErrorIs(t, err, ErrArtifactNotFound)
 		})
@@ -557,7 +542,7 @@ func TestLoadImportedSessionAcceptsNoncanonicalManifestAndSegment(t *testing.T) 
 		productionArtifactLimits(),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, importClosureComplete, outcome)
+	assert.Equal(t, importClosureComplete, outcome.state)
 	require.Len(t, write.Messages, 1)
 	assert.Equal(t, "hello", write.Messages[0].Content)
 }
@@ -579,7 +564,7 @@ func TestLoadImportedSessionEnforcesAggregateLimits(t *testing.T) {
 		contractOrigin+"~session", manifestHash, limits,
 	)
 	require.NoError(t, err)
-	assert.Equal(t, importClosureInvalid, outcome)
+	assert.Equal(t, importClosureInvalid, outcome.state)
 }
 
 func TestLoadImportedSessionAggregateBoundaries(t *testing.T) {
@@ -651,9 +636,9 @@ func TestLoadImportedSessionAggregateBoundaries(t *testing.T) {
 				)
 				require.NoError(t, err)
 				if count == 2 {
-					assert.Equal(t, importClosureComplete, outcome)
+					assert.Equal(t, importClosureComplete, outcome.state)
 				} else {
-					assert.Equal(t, importClosureInvalid, outcome)
+					assert.Equal(t, importClosureInvalid, outcome.state)
 				}
 			}
 		})
@@ -681,9 +666,9 @@ func TestLoadImportedSessionAggregateBoundaries(t *testing.T) {
 			)
 			require.NoError(t, err)
 			if delta == 0 {
-				assert.Equal(t, importClosureComplete, outcome)
+				assert.Equal(t, importClosureComplete, outcome.state)
 			} else {
-				assert.Equal(t, importClosureInvalid, outcome)
+				assert.Equal(t, importClosureInvalid, outcome.state)
 			}
 		}
 	})
@@ -711,7 +696,7 @@ func TestLoadImportedSessionPropagatesOperationalStoreError(t *testing.T) {
 		contractOrigin+"~session", manifestHash,
 		productionArtifactLimits(),
 	)
-	assert.Equal(t, importClosureDeferred, outcome)
+	assert.Equal(t, importClosureDeferred, outcome.state)
 	assert.ErrorIs(t, err, operational)
 }
 

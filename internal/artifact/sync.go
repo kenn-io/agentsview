@@ -20,17 +20,24 @@ type SyncOptions struct {
 	Full           bool
 }
 
+// SessionOmission identifies a session that could not be exchanged.
+type SessionOmission struct {
+	SessionID string `json:"session_id"`
+	Reason    string `json:"reason"`
+}
+
 // SyncResult summarizes one bounded export, exchange, and import pass.
 type SyncResult struct {
-	Origin             string `json:"origin"`
-	ExportedSessions   int    `json:"exported_sessions"`
-	RejectedSessions   int    `json:"rejected_sessions"`
-	ImportedSessions   int    `json:"imported_sessions"`
-	ImportedMessages   int    `json:"imported_messages"`
-	Quarantined        int    `json:"quarantined"`
-	ReceivedArtifacts  int    `json:"received_artifacts"`
-	PublishedArtifacts int    `json:"published_artifacts"`
-	More               bool   `json:"more"`
+	Omitted            []SessionOmission `json:"omitted,omitempty"`
+	Origin             string            `json:"origin"`
+	ExportedSessions   int               `json:"exported_sessions"`
+	RejectedSessions   int               `json:"rejected_sessions"`
+	ImportedSessions   int               `json:"imported_sessions"`
+	ImportedMessages   int               `json:"imported_messages"`
+	Quarantined        int               `json:"quarantined"`
+	ReceivedArtifacts  int               `json:"received_artifacts"`
+	PublishedArtifacts int               `json:"published_artifacts"`
+	More               bool              `json:"more"`
 }
 
 // Sync opens the local artifact repository on demand and performs one bounded
@@ -129,6 +136,7 @@ func SyncWithRepository(
 	}
 	result.ExportedSessions = exported.ExportedSessions
 	result.RejectedSessions = exported.RejectedSessions
+	result.Omitted = exported.Omitted
 
 	coordinated := &coordinatedTransportStore{
 		ArtifactStore: repository.Content(),
@@ -278,6 +286,7 @@ func drainArtifactSyncExportsWithRounds(
 func mergeSyncExportResult(target *ExportResult, page ExportResult) {
 	target.ExportedSessions += page.ExportedSessions
 	target.RejectedSessions += page.RejectedSessions
+	target.Omitted = append(target.Omitted, page.Omitted...)
 	target.CheckpointCreated = target.CheckpointCreated ||
 		page.CheckpointCreated
 	if page.CheckpointSequence > target.CheckpointSequence {
@@ -313,6 +322,7 @@ func drainArtifactSyncImportsWithRounds(
 		result.ImportedSessions += imported.Sessions
 		result.ImportedMessages += imported.Messages
 		result.Quarantined += imported.Quarantined
+		result.Omitted = append(result.Omitted, imported.Omitted...)
 		if err != nil {
 			return false, err
 		}
