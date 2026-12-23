@@ -440,8 +440,9 @@ test-short: pricing-snapshot ensure-embed-dir
 # gotestsum/<suite>.json for the CI flake monitor. Failed tests are not rerun:
 # one that depends on test order would pass when run alone.
 # Usage: $(call gotestsum,<suite>,<packages>) <go test flags>
-gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-	--jsonfile gotestsum/$(1).json --packages "$(2)" --
+gotestsum = $(call gotestsum-json,$(1)) --packages "$(2)" --
+gotestsum-json = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+	--jsonfile gotestsum/$(1).json
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
 # The tag only adds one route to internal/server, so run the tests that exist
@@ -600,7 +601,13 @@ endif
 
 # ClickHouse integration tests for CI (clickhouse already running as service)
 test-clickhouse-ci: pricing-snapshot ensure-embed-dir
-	CGO_ENABLED=1 $(call gotestsum,clickhouse,./internal/clickhouse/... ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m
+	@: "$${TEST_CLICKHOUSE_URL:?set TEST_CLICKHOUSE_URL or run make test-clickhouse}" "$${TEST_CLICKHOUSE_NO_EXCHANGE_URL:?set TEST_CLICKHOUSE_NO_EXCHANGE_URL or run make test-clickhouse}"
+	status=0; \
+	CGO_ENABLED=1 $(call gotestsum-json,clickhouse) --raw-command -- go run ./internal/testutil/cmd/testpool $(if $(GITHUB_RUN_ID),-shuffle=$(GITHUB_RUN_ID)) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) ./internal/clickhouse || status=$$?; \
+	if [ "$(CLICKHOUSE_LANE)" != usage ]; then \
+		CGO_ENABLED=1 $(call gotestsum,clickhouse-activity,./internal/clickhouse/chtest ./internal/activity/...) -tags "fts5,chtest" $(CLICKHOUSE_TEST_FILTER) -count=1 -timeout=20m || status=$$?; \
+	fi; \
+	exit $$status
 ifneq ($(CLICKHOUSE_LANE),usage)
 	CGO_ENABLED=1 $(call gotestsum,clickhouse-service,./internal/service) -tags "fts5,chtest" -run '^TestPlanUsageCountsParity$$' -count=1
 endif

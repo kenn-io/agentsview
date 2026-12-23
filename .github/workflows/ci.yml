@@ -919,6 +919,7 @@ jobs:
 
   integration:
     env:
+      TEST_CLICKHOUSE_NO_EXCHANGE_URL: clickhouse://localhost:19001/default
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
     if: *go-lane-outside-queue
@@ -978,7 +979,13 @@ jobs:
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
             --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
-          for container in integration-postgres integration-clickhouse; do
+          # Share the server that simulates NFS across testpool workers.
+          docker run -d --name integration-clickhouse-no-exchange \
+            -p 19001:9000 --tmpfs /var/lib/clickhouse \
+            --security-opt seccomp=internal/clickhouse/chtest/no-rename-flags.json \
+            -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
+            --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
+          for container in integration-postgres integration-clickhouse integration-clickhouse-no-exchange; do
             ready=false
             # workflowretry: allow Poll the local container for readiness.
             for attempt in {1..120}; do
@@ -1077,7 +1084,7 @@ jobs:
       - name: Print integration container logs
         if: failure()
         run: |
-          for container in integration-postgres integration-clickhouse; do
+          for container in integration-postgres integration-clickhouse integration-clickhouse-no-exchange; do
             echo "::group::$container logs"
             docker logs "$container" || true
             echo '::endgroup::'
@@ -1086,8 +1093,8 @@ jobs:
       - name: Stop integration containers
         if: always()
         run: |
-          docker stop integration-postgres integration-clickhouse cockroach-schema 2>/dev/null || true
-          docker rm integration-postgres integration-clickhouse cockroach-schema 2>/dev/null || true
+          docker stop integration-postgres integration-clickhouse integration-clickhouse-no-exchange cockroach-schema 2>/dev/null || true
+          docker rm integration-postgres integration-clickhouse integration-clickhouse-no-exchange cockroach-schema 2>/dev/null || true
 
       # Suite names are fixed by the Makefile CI targets. Each leg uploads
       # only the suites it ran.
@@ -1136,7 +1143,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-clickhouse-${{ matrix.name }}-attempt-${{ github.run_attempt }}
-          path: gotestsum/clickhouse.json
+          path: |
+            gotestsum/clickhouse.json
+            gotestsum/clickhouse-activity.json
           retention-days: 14
           if-no-files-found: ignore
 
