@@ -1,7 +1,7 @@
 {
   "version": 253,
   "bump": true,
-  "digest": "ef149619952f9a0e3b473b7af3adcb9864c1760ccfdda1a0d0697363c2cd3103",
+  "digest": "a0d51d0878fd439d6b5674427dd2f4e51f74061a401de966a93974e2dde83307",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -47,6 +47,7 @@
       "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",
       "project/lineage_child.jsonl": "3b66c28cc0405c6393a848ae2c1f725642dabbbef52f5334a62f2a389d51daf9",
       "project/lineage_fork.jsonl": "ee27c2de2cf7a86c3c8092ddac8fdfc70365507881cb908e8ec1934f253933b5",
+      "project/local_commands.jsonl": "ba841e3b2bc5aabb5f08dfdf371d4dc64a21b0bbffeedf8985be8c24303b28c5",
       "project/peer_nonmeta_rewind.jsonl": "7ff470fefdb08288ae3733dcb72398f972e06e1192a2c3deb0d72793c430eb43",
       "project/queued_peer_messages.jsonl": "98e4d3e38117bdfc808017e8e548ac1f5a35a42c06e3f90e0b04d6f39d33c49a",
       "project/queued_system_messages.jsonl": "0ee09b8e46e61d18a8a594b163e7c4179b976528dd4c842a8d481621656e16ca",
