@@ -859,7 +859,7 @@ func extractLegacyToolMatches(
 		normalized := normalizeMarkdownToolName(name)
 		content := strings.TrimSpace(text[contentStart:end])
 		if headerOnly {
-			content = strings.TrimSpace(strings.TrimPrefix(args, ":"))
+			content = strings.TrimPrefix(match[2], ": ")
 		}
 		label := normalized
 		if args != "" {

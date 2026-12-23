@@ -1088,7 +1088,7 @@ func TestGenerateExportMarkdown_OmitsEmptyOptionalAttributes(t *testing.T) {
 func TestExportToolHeadersWithoutSavedInput(t *testing.T) {
 	t.Parallel()
 	msg := db.Message{
-		Role: "assistant", HasToolUse: true, Content: "[List: src]\n[Bash]\n$ npm test",
+		Role: "assistant", HasToolUse: true, Content: "[List:  src ]\n[Bash]\n$ npm test",
 		ToolCalls: []db.ToolCall{
 			{ToolName: "list_directory"},
 			{ToolName: "run_shell_command", Category: "Bash"},
@@ -1098,7 +1098,7 @@ func TestExportToolHeadersWithoutSavedInput(t *testing.T) {
 	listing, shell, found := strings.Cut(out, `name="run_shell_command"`)
 	require.True(t, found)
 	assert.Contains(t, listing, `name="list_directory"`)
-	assert.Contains(t, listing, "<tool_body><![CDATA[\nsrc\n]]></tool_body>")
+	assert.Contains(t, listing, "<tool_body><![CDATA[\n src \n]]></tool_body>")
 	assert.NotContains(t, listing, "$ npm test")
 	assert.Contains(t, shell, "$ npm test")
 }
