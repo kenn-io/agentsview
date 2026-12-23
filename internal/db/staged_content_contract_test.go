@@ -11,6 +11,7 @@ import (
 )
 
 func TestStagedPublishWithinSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	conn, err := d.getWriter().Conn(t.Context())
@@ -106,6 +107,7 @@ func TestStagedPublishCancellationPreservesTranscript(t *testing.T) {
 }
 
 func TestDetachStagedConnAfterCancellationKeepsWriter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	scratch := newScratchStagedResults(t)
 	conn, err := d.getWriter().Conn(t.Context())
@@ -130,6 +132,7 @@ func TestDetachStagedConnAfterCancellationKeepsWriter(t *testing.T) {
 }
 
 func TestStagedPublishWithoutSignalsInvalidatesChangedTranscript(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	staged := newScratchStagedResults(t)

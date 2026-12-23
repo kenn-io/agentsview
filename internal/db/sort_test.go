@@ -244,6 +244,7 @@ func reversed(in []string) []string {
 // uses the sort key's canonical default: recent is descending (most recent
 // first, the historical behavior), every other key is ascending.
 func TestListSessions_SortDefaultDirection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "a", "p", func(s *Session) {
 		s.EndedAt = Ptr("2024-01-01T00:00:00Z")
@@ -317,6 +318,7 @@ func TestListSessions_SortPaginationWalk(t *testing.T) {
 // rows last in both directions and that keyset pagination crosses the NULL
 // boundary without dropping or duplicating rows.
 func TestListSessions_SortNullsLast(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "h10", "p")
 	updateSignals(t, d, "h10", SessionSignalUpdate{HealthScore: Ptr(10)})
@@ -361,6 +363,7 @@ func TestListSessions_SortNullsLast(t *testing.T) {
 // TestListSessions_CursorSortMismatch rejects a cursor reused under a different
 // sort or direction, while accepting it under the same ordering.
 func TestListSessions_CursorSortMismatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := 1; i <= 4; i++ {
 		insertSession(t, d, fmt.Sprintf("x%d", i), "p", func(s *Session) {
@@ -399,6 +402,7 @@ func TestListSessions_CursorSortMismatch(t *testing.T) {
 // This exercises the cur.Sort == "" backward-compatibility path directly, rather
 // than a cursor produced by the current implementation.
 func TestListSessions_LegacyCursorRecent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := 1; i <= 4; i++ {
 		insertSession(t, d, fmt.Sprintf("rc%d", i), "p", func(s *Session) {
@@ -439,6 +443,7 @@ func idsOf(sessions []Session) []string {
 // the displayed (version-gated) count, and that gating flows through the keyset
 // cursor on a paginated request.
 func TestListSessions_SecretsSortVersionGated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sec-cur", "p")
 	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "sec-cur", nil, 5, "v1"))
@@ -492,6 +497,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 }
 
 func TestValidSortKeyAndDefaultDirection(t *testing.T) {
+	t.Parallel()
 	assert.True(t, ValidSortKey(""), "empty key is valid (default)")
 	assert.True(t, ValidSortKey("failures"))
 	assert.False(t, ValidSortKey("bogus"))

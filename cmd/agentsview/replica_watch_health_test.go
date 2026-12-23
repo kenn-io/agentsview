@@ -19,6 +19,7 @@ import (
 )
 
 func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := replicaWatchHealthPath(dir, "clickhouse")
 	clock := time.Date(2026, 10, 26, 15, 59, 0, 0, time.UTC)
@@ -439,6 +440,7 @@ url = "postgres://archive"
 }
 
 func TestReplicaWatchProgressAvoidsStaleFailureAndFalseStall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := replicaWatchHealthPath(dir, "pg")
 	clock := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)

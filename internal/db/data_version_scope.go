@@ -154,7 +154,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	},
 	249: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentGemini, parser.AgentQwen, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 	250: {parser.AgentWorkBuddy},
-	251: {parser.AgentGemini, parser.AgentQwen, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	251: {parser.AgentReasonix},
+	252: {parser.AgentGemini, parser.AgentQwen, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -171,7 +172,7 @@ var dataVersionSessionScopes = map[int]string{
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
-	251: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
+	252: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

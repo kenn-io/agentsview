@@ -47,6 +47,23 @@ Read this file before adding or changing tests.
   Windows runs unless `CI=true`. `AGENTSVIEW_TEST_WILDCARD_LISTEN=1` enables
   these tests; `0` skips them on every platform.
 
+### Parallel tests
+
+Call `t.Parallel()` in every test that does not change something the whole
+process shares. CI runners have three or four CPUs, and a serial test leaves the
+others idle. These changes keep a test serial:
+
+- `t.Setenv`, `t.Chdir`, or a helper that calls them, such as
+  `testutil.IsolateGit`
+- replacing a package variable, `http.DefaultTransport`, `os.Args`, or
+  `time.Local`, or calling a setter such as `db.SetUserAutomationPrefixes`
+- reading the state of the whole process, such as its goroutines, memory, or a
+  trace
+
+Pass configuration in instead of changing the environment.
+`config.From(environ.Of(vars))` loads configuration from a fixed set of
+variables, so tests that use it can run in parallel.
+
 ### testpool
 
 Most `cmd/agentsview` tests still change the environment or package variables,

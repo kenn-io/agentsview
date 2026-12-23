@@ -11784,24 +11784,16 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
+	path, ok := parser.ReasonixCheckpoint(path)
+	if !ok {
+		return parser.DiscoveredFile{}, false
+	}
 	sep := string(filepath.Separator)
 	for _, reasonixDir := range e.sources().agentDirs[parser.AgentReasonix] {
 		if reasonixDir == "" {
 			continue
 		}
 		if rel, ok := isUnder(reasonixDir, path); ok {
-			// Map .jsonl.meta sidecar events to sibling .jsonl
-			if strings.HasSuffix(path, ".jsonl.meta") {
-				jsonlPath := strings.TrimSuffix(path, ".meta")
-				if _, err := os.Stat(jsonlPath); err != nil {
-					continue
-				}
-				path = jsonlPath
-				rel = strings.TrimSuffix(rel, ".meta")
-			}
-			if !strings.HasSuffix(path, ".jsonl") {
-				continue
-			}
 			parts := strings.Split(rel, sep)
 
 			// Project sessions: projects/{project}/sessions/{id}.jsonl

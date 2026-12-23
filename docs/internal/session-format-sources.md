@@ -7267,20 +7267,65 @@ schemas keep their existing ordering behavior.
 
 ## Reasonix (`reasonix`)
 
-- **Format:** Session JSONL plus `.jsonl.meta` sidecars across live, archive,
-  project, and subagent roots.
+- **Format:** Each session is a `<id>.jsonl` checkpoint with a `.jsonl.meta`
+  sidecar and, since `v1.17.0`, a `<id>.events.jsonl` event log, across live,
+  archive, project, and subagent roots. Upstream treats the event log as
+  authoritative, since the checkpoint can lag behind it. Each log record
+  carries `schema_version`, `type`, `message_index`, `messages`, and
+  `created_at`. `replace` restates the whole transcript, and `append` adds
+  messages at `message_index`. The log's schema versions are:
+  - 1: the original `replace` and `append` records.
+  - 2: an append-only graph of messages, written only by the 1.x line from
+    `v1.38.2`, which also refreshes the checkpoint.
+  - 3: schema 1 with images stored outside the log, from `v2.28.0`.
+  - 4: schema 1 with messages bound to an agent composition, from `v2.46.0`.
+  - 5: schema 4 with a live composition, from `v2.47.0`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/esengine/DeepSeek-Reasonix.git` at
-  `2301e24827bf62c7584f34c4f541c432dd4f6e0b`; see
-  [session.go](https://github.com/esengine/DeepSeek-Reasonix/blob/2301e24827bf62c7584f34c4f541c432dd4f6e0b/internal/agent/session.go)
+  `cd20bb50be3b1eac5fad0648373a158c35767ae4` (`v2.61.0`), checked 2026-12-22;
+  see
+  [event records and replay](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_events.go),
+  [schemas 4 and 5](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/composition_events.go),
+  [log ownership](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_event_probe.go),
+  [message times](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/session_content.go),
+  and the
+  [message type](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/contract/provider/provider.go).
+  Schema 2 was checked in the 1.x writer at
+  `e81658de81ab957d8f9f6277f6a7b48b8400261f` (`v1.39.11`); see
+  [session_dag.go](https://github.com/esengine/DeepSeek-Reasonix/blob/e81658de81ab957d8f9f6277f6a7b48b8400261f/internal/agent/session_dag.go)
   and
-  [session content](https://github.com/esengine/DeepSeek-Reasonix/blob/2301e24827bf62c7584f34c4f541c432dd4f6e0b/internal/agent/session_content.go).
+  [save_dag.go](https://github.com/esengine/DeepSeek-Reasonix/blob/e81658de81ab957d8f9f6277f6a7b48b8400261f/internal/agent/save_dag.go).
+  The event log arrived in
+  [`564afe198`](https://github.com/esengine/DeepSeek-Reasonix/commit/564afe1981239b52ca63a635f2883e3f84dcf98a),
+  schema 3 in
+  [`2c619312b`](https://github.com/esengine/DeepSeek-Reasonix/commit/2c619312b30e2fc473bc14392b511efe1feb4506),
+  schema 4 in
+  [`4fe345ec4`](https://github.com/esengine/DeepSeek-Reasonix/commit/4fe345ec44e8d1f659c6d5a6d44e73323de2bc9b),
+  and schema 5 in
+  [`073079d67`](https://github.com/esengine/DeepSeek-Reasonix/commit/073079d675506700efc79304cd7964929dfc460e).
+- **Timestamps:** Messages carry an optional `createdAt` in Unix milliseconds
+  since `v1.17.15`
+  ([`0afcea408`](https://github.com/esengine/DeepSeek-Reasonix/commit/0afcea408d7952600eec3a9b68f87655658f5eb3)).
+  The pinned source stamps it on user messages when a turn starts. As upstream
+  does for user messages, Agentsview prefers `createdAt`, then the `created_at`
+  of the `append` record. A `replace` record's `created_at` is when the
+  transcript was rewritten, so its messages keep only their own `createdAt`.
+  Without metadata times, session bounds come from the message times, then the
+  checkpoint's modification time.
 - **Usage and cost:** The consumed session records do not currently yield
   authoritative per-message token, cache, reasoning, credit, or monetary-cost
   events to Agentsview.
 - **Agentsview:** `internal/parser/reasonix.go` and
   `internal/parser/reasonix_provider.go`; discovery spans multiple roots and
-  uses metadata sidecars for identity.
+  uses metadata sidecars for identity. The parser replays schemas 1, 3, 4, and
+  5 in place of the checkpoint, without loading schema 3's external images. A
+  torn or corrupt record, or a mismatched `message_index`, stops the replay
+  and keeps the messages before it. It reads the checkpoint when the log is
+  missing, has no decodable record, or starts with an unknown record type or a
+  record without `schema_version`, which covers schema 2 and the v0.x event
+  streams that legacy imports leave at the same path. A schema above 5, or an
+  unknown type or missing `schema_version` after a replayed record, is an error,
+  so newer turns aren't silently dropped.
 
 ## Omnigent (`omnigent`)
 

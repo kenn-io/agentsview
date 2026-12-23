@@ -197,6 +197,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 }
 
 func TestCommitLinkUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
@@ -213,6 +214,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 }
 
 func TestImageTextCompatibilityVersion(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, 173, ImageTextDataVersion)
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(170, 171))
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentCursorIDE}, ScopedDataVersionProviders(171, 172))
@@ -284,6 +286,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
+	t.Parallel()
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -483,6 +486,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 }
 
 func TestScopedUpgradePending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -513,6 +517,7 @@ func TestScopedUpgradePending(t *testing.T) {
 }
 
 func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -589,6 +594,7 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
@@ -614,6 +620,7 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -707,7 +714,7 @@ func TestRewindVersionScope(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "example.jsonl")
 			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 			var matched bool
-			query := "SELECT " + dataVersionSessionScopes[251] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			query := "SELECT " + dataVersionSessionScopes[252] + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
 			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
 		}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestCodexCompressedParentScanRejectsCorruptTail(t *testing.T) {
+	t.Parallel()
 	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(true))
 	require.NoError(t, err)
 	content := "{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"parent\"}}\n" + strings.Repeat("x", 300001)

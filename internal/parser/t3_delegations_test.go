@@ -63,6 +63,7 @@ func (f *t3Fixture) delegate(id, origin, child string) {
 }
 
 func TestReadT3Delegations(t *testing.T) {
+	t.Parallel()
 	path, f := newT3Fixture(t)
 	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
 	require.NoError(t, err)
@@ -148,6 +149,7 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 }
 
 func TestReadT3DelegationsAbsent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
 	require.NoError(t, err)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestSortSessionsNewestFirst(t *testing.T) {
+	t.Parallel()
 	ptr := func(s string) *string { return &s }
 	sessions := []Session{
 		{ID: "created-only", CreatedAt: "2026-03-01T00:00:00Z"},
@@ -27,6 +28,7 @@ func TestSortSessionsNewestFirst(t *testing.T) {
 // page is newer than the thread, because mirrors read the thread's row to
 // decide whether the page is trashed.
 func TestSortSessionsNewestFirstPutsCodexThreadBeforeItsPages(t *testing.T) {
+	t.Parallel()
 	ptr := func(s string) *string { return &s }
 	const (
 		thread = "codex:11111111-1111-1111-1111-111111111111"

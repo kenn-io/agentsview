@@ -85,6 +85,7 @@ func TestWriteSessionBatchKeepsRowsThatGainSourceUUIDs(t *testing.T) {
 // identity, not a new one. Reconciliation must give the row its original
 // export ID back.
 func TestConversationExportGainedSourceIDRestoresTombstone(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const sessionID = "gain-export"
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: sessionID, Project: "project", Machine: "local", Agent: "deepseek-harness"}))

@@ -690,6 +690,7 @@ func TestSkillsInstallRefusalMessage(t *testing.T) {
 }
 
 func TestAgentSetupWithoutMCPRejectsPrint(t *testing.T) {
+	t.Parallel()
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--print")
 	require.EqualError(t, err, "--print requires MCP setup; remove --mcp=false")
 	require.Empty(t, out)
@@ -829,6 +830,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 }
 
 func TestAgentsviewCommandNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	self := filepath.Join(dir, "apps", "agentsview")
 	other := filepath.Join(dir, "elsewhere", "agentsview")
@@ -850,6 +852,7 @@ func TestAgentsviewCommandNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
 }
 
 func TestHookCommandReturnsPathLinkNotBareName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	self := filepath.Join(dir, "apps", "agentsview")
 	link := filepath.Join(dir, "bin", "agentsview")

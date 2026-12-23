@@ -41,6 +41,7 @@ func (c *readinessConn) QueryContext(ctx context.Context, query string, args []d
 }
 
 func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureConversationExportInitialized(ctx)

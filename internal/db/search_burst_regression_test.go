@@ -140,6 +140,7 @@ func TestContentScanLaneIsolation(t *testing.T) {
 }
 
 func TestSearchEmptyFTSQueryDoesNotWaitForCapacity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	synctest.Test(t, func(t *testing.T) {

@@ -82,6 +82,7 @@ func geminiAppsMessageContents(result ParseResult) []string {
 }
 
 func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentGeminiApps, ProviderConfig{})
 	require.True(t, ok)
 	exporter, ok := provider.(GeminiAppsExportParser)
@@ -137,6 +138,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 }
 
 func TestParseGeminiAppsFixtureTimestampsUseExportedZone(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("testdata", "gemini-apps", "MyActivity.html")
 	got := parseGeminiAppsRoot(t, path, time.UTC)
 	require.NoError(t, got.err)
@@ -147,6 +149,7 @@ func TestParseGeminiAppsFixtureTimestampsUseExportedZone(t *testing.T) {
 }
 
 func TestParseGeminiAppsTakeoutDirectoryLayout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	fixture, err := os.ReadFile(filepath.Join("testdata", "gemini-apps", "MyActivity.html"))
 	require.NoError(t, err)
@@ -166,6 +169,7 @@ func TestParseGeminiAppsTakeoutDirectoryLayout(t *testing.T) {
 }
 
 func TestParseGeminiAppsIDsIgnoreUnrelatedRecordOrder(t *testing.T) {
+	t.Parallel()
 	a := geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM EDT", "first", "")
 	b := geminiAppsPromptedCellHTML("Jan 3, 2025, 3:04:05 PM EDT", "second", "")
 	c := geminiAppsPromptedCellHTML("Jan 4, 2025, 3:04:05 PM EDT", "prepended", "")
@@ -186,6 +190,7 @@ func TestParseGeminiAppsIDsIgnoreUnrelatedRecordOrder(t *testing.T) {
 }
 
 func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
+	t.Parallel()
 	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
 	fixture := geminiAppsPromptedDocument(
 		geminiAppsPromptedCellHTML(timestamp, "first", ""),
@@ -200,6 +205,7 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 }
 
 func TestParseGeminiAppsEquivalentNumericZonesKeepStableIdentity(t *testing.T) {
+	t.Parallel()
 	cell := func(zone string) string {
 		return geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM "+zone, "prompt", "")
 	}
@@ -316,6 +322,7 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 }
 
 func TestParseGeminiAppsSkipsActivityThatIsNotAPrompt(t *testing.T) {
+	t.Parallel()
 	valid := geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM EDT", "prompt", "<p>answer</p>")
 	fixture := geminiAppsPromptedDocument(
 		valid,
@@ -594,6 +601,7 @@ func TestParseGeminiAppsTimestampResolvesHostZoneAbbreviations(t *testing.T) {
 }
 
 func TestParseGeminiAppsExportResolvesHostZoneEndToEnd(t *testing.T) {
+	t.Parallel()
 	kolkata, err := time.LoadLocation("Asia/Kolkata")
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "MyActivity.html")

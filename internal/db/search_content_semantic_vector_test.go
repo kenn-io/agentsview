@@ -67,6 +67,7 @@ func (s vectorIndexSearcher) ResolveMessageUnits(
 // fell back to centering on the query pattern (absent here), i.e. the start
 // of the message — losing the matched region entirely.
 func TestSearchContentSemanticCrossMemberChunkCentersOnAnchorMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := dbtest.OpenTestDB(t)
 
