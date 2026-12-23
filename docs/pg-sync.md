@@ -440,7 +440,9 @@ only for sessions this archive owns there. They are stored in two tables:
 Adding stars and pins never edits or removes ones already on the dashboard:
 
 - A star or pin you remove on the dashboard stays removed, and a note you edit
-  there stays edited, even after `--full`.
+  there stays edited, even after `--full`. If the session is deleted from
+  PostgreSQL, including when a filtered push no longer covers it, publishing it
+  again restores your local stars, pins, and notes.
 - Removing a star or pin locally, or changing its note, after it was pushed isn't
   sent. Make the same change on the dashboard.
 
