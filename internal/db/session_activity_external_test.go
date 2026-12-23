@@ -1,8 +1,9 @@
 package db_test
 
 import (
-	"go.kenn.io/agentsview/internal/dbtest"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func TestSessionActivityFilter(t *testing.T) {
