@@ -3014,9 +3014,12 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 		return fmt.Errorf("reading config: %w", err)
 	}
 	var buf bytes.Buffer
-	if rest, ok := bytes.CutPrefix(data, []byte("\uFEFF")); ok {
-		buf.WriteString("\uFEFF")
-		data = rest
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
 	}
 
 	// Insert before any table, keeping the original TOML and its comments intact.
