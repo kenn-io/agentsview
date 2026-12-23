@@ -169,6 +169,29 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 	return pending, tx.Commit()
 }
 
+func toolIndexState(ctx context.Context, tx *sql.Tx) (int, sql.NullString, error) {
+	var count int
+	var state sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
+		return 0, state, err
+	}
+	return count, state, nil
+}
+
+func newerToolIndex(state sql.NullString) bool {
+	return state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":")
+}
+
+func dropToolIndexTx(ctx context.Context, tx *sql.Tx) error {
+	for _, stmt := range dropToolSubstringSQL() {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
+	return err
+}
+
 func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	// Lock before reading state so concurrent builders cannot stale the snapshot.
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
@@ -194,30 +217,24 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	var count int
-	var state sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
+	count, state, err := toolIndexState(ctx, tx)
+	if err != nil {
 		return false, err
 	}
-	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+	if newerToolIndex(state) {
 		return namesPending, nil
 	}
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
 		return namesPending, nil
 	}
 	if count != len(toolSubstringFields) {
-		for _, stmt := range dropToolSubstringSQL() {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return false, err
-			}
+		if err := dropToolIndexTx(ctx, tx); err != nil {
+			return false, err
 		}
 		for _, f := range toolSubstringFields {
 			if _, err := tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
 				return false, err
 			}
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
-			return false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key,value) VALUES(?, ?)", toolSubstringStateKey, toolSubstringVersion+":0:0"); err != nil {
@@ -277,7 +294,7 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
 		return false, err
 	}
-	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+	if newerToolIndex(state) {
 		// A newer build's tool index leaves nothing here to build.
 		return true, tx.Commit()
 	}
@@ -1081,19 +1098,11 @@ func (db *DB) DropToolIndex(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
 		return err
 	}
-	var state sql.NullString
-	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
+	_, state, err := toolIndexState(ctx, tx)
+	if err != nil || newerToolIndex(state) {
 		return err
 	}
-	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
-		return nil
-	}
-	for _, stmt := range dropToolSubstringSQL() {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+	if err := dropToolIndexTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

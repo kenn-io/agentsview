@@ -887,10 +887,12 @@ func TestFirstImportToolIndex(t *testing.T) {
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.Mkdir(project, 0700))
 			const count = 250
-			const session = `{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"findmessage"}}
-{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"pwd"}}]}}
-{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"findoutput"}]}}
-`
+			session := testjsonl.NewSessionBuilder().
+				AddClaudeUser("2026-01-01T00:00:00Z", "findmessage").
+				AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+					"type": "tool_use", "id": "tool-1", "name": "Bash", "input": map[string]string{"command": "pwd"},
+				}}, "2026-01-01T00:00:01Z")).
+				AddRaw(testjsonl.ClaudeToolResultUserJSON("tool-1", "findoutput", "2026-01-01T00:00:03Z")).String()
 			for i := range count {
 				require.NoError(t, os.WriteFile(filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i)), []byte(session), 0600))
 			}
@@ -917,6 +919,11 @@ func TestFirstImportToolIndex(t *testing.T) {
 				_, _, err := engine.RunFirstImport(c, progress)
 				return err
 			}
+			require.NoError(t, archive.RepairMessageFTS(ctx))
+			select {
+			case <-archive.SearchRepairQueued():
+			default:
+			}
 			c, cancel := context.WithCancel(ctx)
 			defer cancel()
 			paused := false
@@ -928,13 +935,21 @@ func TestFirstImportToolIndex(t *testing.T) {
 				var tables int
 				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name='tool_result_trigram_fts'").Scan(&tables))
 				assert.Zero(t, tables)
-				assert.Positive(t, search("messages", "findmessage"))
-				assert.Positive(t, search("tool_result", "findoutput"))
+				var committed int
+				assert.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM sessions").Scan(&committed))
+				assert.Positive(t, committed)
+				assert.Equal(t, committed, search("messages", "findmessage"))
+				assert.Equal(t, committed, search("tool_result", "findoutput"))
 				if tc.interrupt {
 					cancel()
 				}
 			})
 			require.True(t, paused)
+			select {
+			case <-archive.SearchRepairQueued():
+			default:
+				t.Fatal("first import didn't signal the search repair loop")
+			}
 			if tc.interrupt {
 				require.ErrorIs(t, err, context.Canceled)
 				require.NoError(t, archive.Close())
@@ -966,4 +981,24 @@ func TestFirstImportToolIndex(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFirstImportKeepsRepairedToolIndexOnLaterStart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0700))
+	writeFirstImportClaudeSession(t, project, 1, time.Time{})
+	path := filepath.Join(t.TempDir(), "archive.db")
+	archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	defer archive.Close()
+	require.NoError(t, archive.RepairMessageFTS(ctx))
+	require.NoError(t, archive.SetSyncState(ctx, FirstImportPendingKey, "1"))
+	engine := NewEngine(ctx, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
+	defer engine.Close()
+	_, _, err = engine.RunFirstImport(ctx, nil)
+	require.NoError(t, err)
+	assert.False(t, archive.SearchRepairPending())
 }
