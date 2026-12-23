@@ -390,6 +390,56 @@ func TestReconcileFilesOnlyPatternsSeenInEnoughSessions(t *testing.T) {
 	assert.Nil(t, patternRow(t, d, once.Fingerprint()).Issue, "a one-session pattern waits for a person")
 }
 
+type rebuildDuringCreate struct {
+	filing.Kata
+	rebuild func()
+}
+
+func (k *rebuildDuringCreate) CreateIssue(ctx context.Context, key string, req kata.CreateIssue) (kata.CreateResult, error) {
+	if k.rebuild != nil {
+		k.rebuild()
+		k.rebuild = nil
+	}
+	return k.Kata.CreateIssue(ctx, key, req)
+}
+
+func TestReconcileUsesRebuiltDigest(t *testing.T) {
+	const yesterday = "2026-09-13"
+	for _, tc := range []struct {
+		name      string
+		firstDate string
+	}{
+		{"waiting pattern moves onto the cached day", yesterday},
+		{"waiting pattern recurs on the cached day", digestDate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			early := toolError("build failed", "claude:early")
+			late := toolError("build failed", "claude:late")
+			signals := []friction.Signal{correction}
+			if tc.firstDate == digestDate {
+				signals = append(signals, early)
+			}
+			s := katatest.New(t)
+			f, d := newFiler(t, s, katatest.DefaultProjectName, signals...)
+			if tc.firstDate == yesterday {
+				seedDigestRevision(t, d, yesterday, 1, early)
+			}
+			f.Kata = &rebuildDuringCreate{Kata: f.Kata, rebuild: func() {
+				seedDigestRevision(t, d, digestDate, 2, append(signals, late)...)
+			}}
+
+			rep, err := f.Reconcile(t.Context(), filing.Policy{
+				Kinds: []friction.Kind{friction.KindCorrection, friction.KindError}, Since: yesterday,
+			})
+			require.NoError(t, err)
+			require.Equal(t, filing.ReconcileReport{Created: 2}, rep)
+			link := patternIssue(t, d, early.Fingerprint())
+			require.NotNil(t, link)
+			assert.Contains(t, mustIssue(t, s, link.IssueUID).Body, "/sessions/claude/late?msg=4")
+		})
+	}
+}
+
 func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	// Three recurring errors seen in 3, 2 and 2 sessions, and a correction
 	// already waiting to retry.
