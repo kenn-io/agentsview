@@ -2,7 +2,6 @@ package signals
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -217,16 +216,29 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // without being model tool calls and must not break failure streaks, retry
 // runs, or tool sequences. Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	provider := slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
-		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
-	})
-	// Codex emits adjacent rows for each path in one patch. Reused IDs
-	// in later messages still represent separate attempts.
-	return slices.CompactFunc(provider, func(a, b ToolCallRow) bool {
-		return a.ToolName == "apply_patch" && b.ToolName == a.ToolName &&
-			a.MessageOrdinal == b.MessageOrdinal && a.ToolUseID != "" && a.ToolUseID == b.ToolUseID
-	})
+	provider := make([]ToolCallRow, 0, len(calls))
+	var previousPatch string
+	for _, call := range calls {
+		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			continue
+		}
+		// Cloud numbers each path. Local ingestion attaches the result
+		// to the last path, so keep that row for the whole invocation.
+		id := ""
+		if call.ToolName == "apply_patch" {
+			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
+		}
+		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
+			provider[len(provider)-1] = call
+			continue
+		}
+		provider = append(provider, call)
+		previousPatch = id
+	}
+	return provider
 }
+
+var patchPathSuffix = regexp.MustCompile(`#[0-9]+$`)
 
 // sameRetryInput reports whether b repeats a. A call without retained
 // input, such as one stored under archive_content = "transcripts", cannot

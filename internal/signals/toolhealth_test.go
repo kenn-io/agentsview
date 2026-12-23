@@ -8,6 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProviderCallsKeepsPatchResult(t *testing.T) {
+	calls := []ToolCallRow{
+		{ToolName: "apply_patch", ToolUseID: "local"},
+		{ToolName: "apply_patch", ToolUseID: "local", ResultContent: "failed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#12"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", MessageOrdinal: 1},
+	}
+	assert.Equal(t, []ToolCallRow{calls[1], calls[3], calls[4]}, ProviderCalls(calls))
+}
+
 func TestComputeToolHealth_NoCalls(t *testing.T) {
 	got := ComputeToolHealth(nil)
 	assert.Equal(t, ToolHealthSignals{}, got)
