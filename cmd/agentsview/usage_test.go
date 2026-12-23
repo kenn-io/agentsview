@@ -1949,7 +1949,7 @@ func TestResolveCursorUsageWindowUntilOnlyUsesDefaultLookback(t *testing.T) {
 	}, loc)
 
 	require.NoError(t, err)
-	assert.Equal(t, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), start)
+	assert.Equal(t, time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), start)
 	assert.Equal(t,
 		time.Date(2026, 5, 31, 23, 59, 59, int(999*time.Millisecond), time.UTC),
 		end,

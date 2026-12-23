@@ -519,6 +519,19 @@ func TestSidebarActivityInstants(t *testing.T) {
 	}
 }
 
+func TestLiteralCommaProjects(t *testing.T) {
+	d := testDB(t)
+	for _, name := range []string{",", "alpha", "unknown", "alpha,unknown"} {
+		insertSession(t, d, name, name)
+	}
+	page, err := d.ListSessions(t.Context(), SessionFilter{Project: ",", Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Sessions, 1)
+	page, err = d.ListSessions(t.Context(), SessionFilter{ExcludeProject: "alpha,unknown", Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Sessions, 3)
+}
+
 func TestProjectListFilters(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
@@ -533,7 +546,7 @@ func TestProjectListFilters(t *testing.T) {
 		{"alpha,beta", "", []string{"alpha", "beta"}},
 		{"", "alpha,beta", []string{"team,core", "team", "core", "unknown"}},
 		{"", "team,core", []string{"alpha", "beta", "team", "core", "unknown"}},
-		{"", "team,core,unknown", []string{"alpha", "beta", "team", "core"}},
+		{"", "team,core,unknown", []string{"alpha", "beta", "team,core"}},
 		{"team,core", "", []string{"team,core"}},
 	} {
 		filter := SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -16,7 +17,7 @@ const rawEffectivePinCandidatesSQL = `WITH eligible AS (
  SELECT b.branch_id,b.group_id,b.session_id,
  COALESCE((SELECT value='true' FROM raw_curation c WHERE c.group_id=b.group_id AND c.branch_id=b.branch_id AND c.field='trashed'),(SELECT value='true' FROM raw_curation c WHERE c.group_id=b.group_id AND c.branch_id='' AND c.field='trashed'),false) trashed
  FROM raw_session_branches b JOIN sessions s ON s.id=b.session_id
- WHERE b.active AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND ($2='' OR s.project=$2)
+ WHERE b.active AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND %[1]s
  AND NOT COALESCE((SELECT value='true' FROM raw_curation c WHERE c.group_id=b.group_id AND c.branch_id=b.branch_id AND c.field='excluded'),(SELECT value='true' FROM raw_curation c WHERE c.group_id=b.group_id AND c.branch_id='' AND c.field='excluded'),false)
 ), members AS (
  SELECT b.* FROM eligible b WHERE NOT trashed OR NOT EXISTS(SELECT 1 FROM eligible v WHERE v.session_id=b.session_id AND NOT v.trashed)
@@ -26,6 +27,27 @@ const rawEffectivePinCandidatesSQL = `WITH eligible AS (
  WHERE p.pinned AND (p.branch_id<>'' OR NOT EXISTS(SELECT 1 FROM raw_pins x WHERE x.group_id=b.group_id AND x.branch_id=b.branch_id AND x.message_key=p.message_key))
  ORDER BY b.session_id,p.message_key,(p.branch_id<>'') DESC,b.branch_id
 )`
+
+func pinReferenceSQL(id, project string) (string, []any) {
+	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 1)
+	pred := b.ProjectPredicate("s.project", project, true)
+	if pred == "" {
+		pred = "TRUE"
+	}
+	return fmt.Sprintf(rawEffectivePinCandidatesSQL+`, candidates AS (
+ SELECT session_id,message_key,ordinal,note,created_at,0 legacy_id FROM effective
+ UNION ALL
+ SELECT p.session_id,'',p.ordinal,p.note,p.created_at,p.id FROM pinned_messages p JOIN sessions s ON s.id=p.session_id
+ WHERE s.provenance_kind='legacy' AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND %[1]s
+ ), page AS MATERIALIZED (
+ SELECT * FROM candidates ORDER BY created_at DESC,session_id,message_key,legacy_id DESC LIMIT CASE WHEN $1='' THEN 500 ELSE NULL END
+ )
+ SELECT p.session_id,p.message_key,p.ordinal,p.note,p.created_at,COALESCE(pm.id,0),s.project,s.agent,COALESCE(s.display_name,s.session_name),s.first_message,m.content,m.role
+ FROM page p JOIN sessions s ON s.id=p.session_id
+ LEFT JOIN pinned_messages pm ON pm.session_id=p.session_id AND pm.ordinal=p.ordinal
+ LEFT JOIN messages m ON m.session_id=p.session_id AND m.ordinal=p.ordinal
+ ORDER BY p.created_at DESC,p.session_id,p.message_key,p.legacy_id DESC`, pred), append([]any{id}, b.Args()...)
+}
 
 // pinReferencePage limits effective references before fetching any transcript.
 // Legacy and raw references share the same deterministic page, so unresolved
@@ -38,19 +60,8 @@ func (s *RawProjectionStore) pinReferencePage(ctx context.Context, id, project s
 	if owned {
 		defer func() { _ = tx.Rollback() }()
 	}
-	rows, err := tx.QueryContext(ctx, rawEffectivePinCandidatesSQL+`, candidates AS (
- SELECT session_id,message_key,ordinal,note,created_at,0 legacy_id FROM effective
- UNION ALL
- SELECT p.session_id,'',p.ordinal,p.note,p.created_at,p.id FROM pinned_messages p JOIN sessions s ON s.id=p.session_id
- WHERE s.provenance_kind='legacy' AND ($1='' OR s.id=$1) AND ($1<>'' OR s.deleted_at IS NULL) AND ($2='' OR s.project=$2)
- ), page AS MATERIALIZED (
- SELECT * FROM candidates ORDER BY created_at DESC,session_id,message_key,legacy_id DESC LIMIT CASE WHEN $1='' THEN 500 ELSE NULL END
- )
- SELECT p.session_id,p.message_key,p.ordinal,p.note,p.created_at,COALESCE(pm.id,0),s.project,s.agent,COALESCE(s.display_name,s.session_name),s.first_message,m.content,m.role
- FROM page p JOIN sessions s ON s.id=p.session_id
- LEFT JOIN pinned_messages pm ON pm.session_id=p.session_id AND pm.ordinal=p.ordinal
- LEFT JOIN messages m ON m.session_id=p.session_id AND m.ordinal=p.ordinal
- ORDER BY p.created_at DESC,p.session_id,p.message_key,p.legacy_id DESC`, id, project)
+	query, args := pinReferenceSQL(id, project)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -238,9 +238,7 @@ func SQLiteQueryDialect() QueryDialect {
 		dateEndExpr: func(q func(string) string) string {
 			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
-		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
-			return sqliteActivityGTE(sqliteLastActivity(q), b, ts)
-		},
+		dateEndGTE:         sqliteDateEndGTE,
 		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
 		activityParam:      func(ph string) string { return ph },
 		cursorActivityExpr: activityCoalesceSQLite,
@@ -796,11 +794,11 @@ func (d QueryDialect) nonEmptyPredicateSQL(col string) string {
 	return col + " > 0"
 }
 
-func sqliteActivityGTE(expr string, b *QueryBuilder, ts string) string {
+func sqliteDateEndGTE(q func(string) string, b *QueryBuilder, ts string) string {
 	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
 		ts = t.UTC().Format(time.RFC3339Nano)
 	}
-	return sqliteInstant(expr) + " >= " + sqliteInstant(b.Add(ts))
+	return sqliteInstant(sqliteLastActivity(q)) + " >= " + sqliteInstant(b.Add(ts))
 }
 
 func (b *QueryBuilder) dateEndGTEPredicate(q func(string) string, ts string) string {
@@ -997,10 +995,10 @@ func sessionFilterPredicates(
 	if f.ProjectLabels != nil {
 		preds = append(preds,
 			inPredicate(q("project"), f.ProjectLabels, b))
-	} else if pred := b.projectPredicate(q("project"), f.Project, true); pred != "" {
+	} else if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
 		preds = append(preds, pred)
 	}
-	if pred := b.projectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
+	if pred := b.ProjectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
 		preds = append(preds, pred)
 	}
 	if f.Machine != "" {
@@ -1265,22 +1263,13 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 	return b.ValuesPredicate(col, values, true)
 }
 
-// Prefer a stored project name to a comma-separated list. The session
-// picker appends unknown independently of the named exclusions.
-func (b *QueryBuilder) projectPredicate(col, raw string, include bool) string {
-	if !include && strings.HasSuffix(raw, ",unknown") {
-		raw = strings.TrimSuffix(raw, ",unknown")
-		if strings.TrimSpace(raw) != "" {
-			return "(" + b.namedProjectPredicate(col, raw, false) + " AND " + col + " != " + b.Add("unknown") + ")"
-		}
-		raw = "unknown"
-	}
-	return b.namedProjectPredicate(col, raw, include)
-}
-
-func (b *QueryBuilder) namedProjectPredicate(col, raw string, include bool) string {
+// ProjectPredicate prefers an existing project name to a comma-separated list.
+func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
 	values := CSVFilterValues(raw)
-	if !strings.Contains(raw, ",") || len(values) == 0 {
+	if raw != "" && len(values) == 0 {
+		return b.ValuesPredicate(col, []string{raw}, include)
+	}
+	if !strings.Contains(raw, ",") {
 		return b.ValuesPredicate(col, values, include)
 	}
 	exact := col + " = " + b.Add(raw)

@@ -398,7 +398,7 @@ type SearchFilter struct {
 // SearchSessionPredicates scopes message, image, and session name matches.
 func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []string {
 	var preds []string
-	if pred := b.projectPredicate(prefix+"project", f.Project, true); pred != "" {
+	if pred := b.ProjectPredicate(prefix+"project", f.Project, true); pred != "" {
 		preds = append(preds, pred)
 	}
 	return append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return prefix + col })...)
