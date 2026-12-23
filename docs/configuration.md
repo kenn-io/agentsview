@@ -2454,6 +2454,8 @@ removing the sidecar makes AgentsView drop that optional index, and reinstalling
 it backfills the index on the next writable open.
 
 Without the index, CJK searches still find words inside unspaced sentences.
+SQLite session search does the same for Thai, Lao, Khmer, and Burmese, with or
+without the index.
 AgentsView looks for each word you type anywhere in the same message, without
 Chinese word segmentation. For example, `검색 기능` finds messages containing both
 `검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
