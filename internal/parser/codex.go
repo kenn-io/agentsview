@@ -2328,8 +2328,8 @@ func codexAgentPathLeaf(agentPath string) string {
 
 // A tail parse can't update or inspect a prompt already in the archive.
 func (b *codexSessionBuilder) skillPrompt() *ParsedMessage {
-	if b.promptIndex != 0 {
-		return &b.sink.Messages()[b.promptIndex-1]
+	if msgs := b.sink.Messages(); b.promptIndex != 0 && msgs != nil {
+		return &msgs[b.promptIndex-1]
 	}
 	b.skillNeedsPrompt = b.incremental && b.firstUserSeen
 	return nil
@@ -2350,7 +2350,7 @@ func (s SkillInvocation) sameSkill(other SkillInvocation) bool {
 // A steering prompt can separate the expansion from its read in the same turn.
 func (b *codexSessionBuilder) turnInvokedSkill(skill SkillInvocation) bool {
 	msgs := b.sink.Messages()
-	for i := b.promptIndex - 1; i >= 0; i-- {
+	for i := b.promptIndex - 1; i >= 0 && msgs != nil; i-- {
 		if b.sourceTurnID != "" && msgs[i].CodexOrigin.TurnID != b.sourceTurnID {
 			return false
 		}
