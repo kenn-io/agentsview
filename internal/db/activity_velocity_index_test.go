@@ -26,7 +26,7 @@ func TestMessageVelocityIndexWidensOnPopulatedArchive(t *testing.T) {
 	_, err := d.getWriter().Exec(t.Context(), `
 		DROP INDEX idx_messages_velocity;
 		CREATE INDEX idx_messages_velocity
-			ON messages(session_id, ordinal, role, timestamp, content_length);
+			ON messages(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype);
 		ANALYZE`)
 	require.NoError(t, err)
 	q := dayQuery(t, "2026-06-16", "UTC")

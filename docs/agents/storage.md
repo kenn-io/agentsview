@@ -1269,7 +1269,7 @@ results and can delay that first startup; it does not require a session resync.
 
 SQLite pairs activity and counts messages in one read of every timestamped
 message in selected sessions through `idx_messages_velocity` on
-`(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype)`.
+`(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype, source_type)`.
 The index covers that read, so it never loads message rows, which carry
 kilobytes of content, thinking, and dialogue text. On a 1.7 million message test
 archive the index takes 99 MiB, 10 MiB more than its older five-column form, and
