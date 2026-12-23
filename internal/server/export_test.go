@@ -1488,14 +1488,14 @@ func TestResolveGitHubToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_GITHUB_TOKEN", tt.env)
-			ghAuthTokenOutput = func(context.Context) ([]byte, error) {
+			ghAuthTokenOutput = func(context.Context, string) ([]byte, error) {
 				if tt.ghErr != nil {
 					return nil, tt.ghErr
 				}
 				return []byte(tt.ghOutput), nil
 			}
 
-			got := resolveGitHubToken(tt.ctx, tt.configured)
+			got := resolveGitHubToken(tt.ctx, tt.configured, "github.com")
 
 			assert.Equal(t, tt.want, got)
 		})

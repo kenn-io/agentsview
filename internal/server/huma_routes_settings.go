@@ -179,7 +179,7 @@ func (s *Server) humaGetSettings(
 		provider := &resp.SessionProviders[i]
 		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
-	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken) != ""
+	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken, "github.com") != ""
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 

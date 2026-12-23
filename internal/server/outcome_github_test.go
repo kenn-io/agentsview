@@ -18,6 +18,7 @@ import (
 // outcomeGHStub answers `gh auth token` with failure (no ambient credential)
 // and logs every `gh pr list` call as "<GH_TOKEN>", returning one open PR.
 const outcomeGHStub = `#!/bin/sh
+if [ "$*" = "auth token" ]; then echo enterprise-token; exit 0; fi
 if [ "$1" = "auth" ]; then exit 1; fi
 printf '%s\n' "$GH_TOKEN" >> "$OUTCOME_GH_LOG"
 echo '[{"state":"OPEN"}]'
@@ -107,4 +108,11 @@ func TestSessionStatsOutcomeTotalsUseSavedToken(t *testing.T) {
 	raw, err := os.ReadFile(logPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "synthetic-token")
+
+	te.srv.SetGithubToken("")
+	out = getOutcome("&include_github_outcomes=true")
+	require.NotNil(t, out.PRsOpened, "a login on any host is enough for the counts")
+	raw, err = os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "enterprise-token")
 }

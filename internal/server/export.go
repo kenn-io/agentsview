@@ -34,8 +34,12 @@ type gistResponse struct {
 	} `json:"owner"`
 }
 
-var ghAuthTokenOutput = func(ctx context.Context) ([]byte, error) {
-	cmd := consolewindow.CommandContext(ctx, "gh", "auth", "token")
+var ghAuthTokenOutput = func(ctx context.Context, host string) ([]byte, error) {
+	args := []string{"auth", "token"}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	cmd := consolewindow.CommandContext(ctx, "gh", args...)
 	cmd.Stderr = io.Discard
 	return cmd.Output()
 }
@@ -113,7 +117,10 @@ func createGistWithURL(
 	return &result, nil
 }
 
-func resolveGitHubToken(ctx context.Context, configured string) string {
+// resolveGitHubToken returns the saved token, or one from the environment or the
+// GitHub CLI. Name the host for a token that goes to its API. Without a host, the
+// CLI picks one, which can be a GitHub Enterprise server.
+func resolveGitHubToken(ctx context.Context, configured, host string) string {
 	if token := strings.TrimSpace(configured); token != "" {
 		return token
 	}
@@ -126,7 +133,7 @@ func resolveGitHubToken(ctx context.Context, configured string) string {
 
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := ghAuthTokenOutput(cctx)
+	out, err := ghAuthTokenOutput(cctx, host)
 	if err != nil {
 		return ""
 	}

@@ -4713,7 +4713,7 @@ func useGitHubCLIAuthTokenStub(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		ghPath := filepath.Join(binDir, "gh.cmd")
 		require.NoError(t, os.WriteFile(ghPath, []byte(`@echo off
-if "%1"=="auth" if "%2"=="token" (
+if "%1"=="auth" if "%2"=="token" if "%4"=="github.com" (
   echo gh-token-from-cli
   exit /b 0
 )
@@ -4724,7 +4724,7 @@ exit /b 1
 	}
 	ghPath := filepath.Join(binDir, "gh")
 	require.NoError(t, os.WriteFile(ghPath, []byte(`#!/bin/sh
-if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+if [ "$*" = "auth token --hostname github.com" ]; then
   printf 'gh-token-from-cli\n'
   exit 0
 fi

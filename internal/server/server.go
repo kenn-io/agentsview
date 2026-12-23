@@ -1031,10 +1031,10 @@ func (s *Server) SetGithubToken(token string) {
 
 // githubToken returns the configured GitHub token or a fallback token
 // from the process environment / GitHub CLI (thread-safe).
-func (s *Server) githubToken(ctx context.Context) string {
+func (s *Server) githubToken(ctx context.Context, host string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return resolveGitHubToken(ctx, s.cfg.GithubToken)
+	return resolveGitHubToken(ctx, s.cfg.GithubToken, host)
 }
 
 // Handler returns the http.Handler with middleware applied.
