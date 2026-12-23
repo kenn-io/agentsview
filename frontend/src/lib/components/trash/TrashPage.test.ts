@@ -34,7 +34,8 @@ const trashed = {
   agent: "claude",
   display_name: "Fix the sync watcher",
   first_message: null,
-  user_message_count: 4,
+  user_message_count: 3,
+  message_count: 9,
   deleted_at: "2026-06-24T12:00:00Z",
 };
 
@@ -59,6 +60,12 @@ describe("TrashPage", () => {
     component = undefined;
     dismissFlash();
     document.body.innerHTML = "";
+  });
+
+  it("counts all messages in the trashed session", async () => {
+    mocks.getApiV1Trash.mockResolvedValueOnce({ sessions: [trashed] });
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("9 msgs"));
   });
 
   it("shows a failed load with Retry instead of an empty trash", async () => {
