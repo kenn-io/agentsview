@@ -923,7 +923,7 @@ func (s *Server) runRemoteSyncRequest(
 			localStats = &stats
 			// A scheduled retry doesn't make the rebuild complete.
 			rebuildFailure = stats.RebuildFileError()
-			if err == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
+			if err == nil && rebuildFailure == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
 				err = stats.ProcessingError()
 			}
 			return remotesync.SyncStats{}, err
@@ -946,7 +946,7 @@ func (s *Server) runRemoteSyncRequest(
 			} else {
 				blocked = syncpkg.ErrUnifiedRebuildAborted
 			}
-		} else if localStats != nil {
+		} else if localStats != nil && localStats.ProcessingCompleteOrRetrying() {
 			// The manager takes the engine lock per source, after coordination releases it.
 			*localStats, blocked = s.finishLocalSync(ctx, engine, *localStats, progress, false)
 		}

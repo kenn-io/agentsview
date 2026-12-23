@@ -837,10 +837,11 @@ func TestRunRemoteSyncRequestHTTPPreparationFailurePreservesArchive(t *testing.T
 
 func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		cleanup, attached bool
+		name                       string
+		cleanup, attached, noRetry bool
 	}{
 		{name: "file only"},
+		{name: "no retry callback", noRetry: true},
 		{name: "host cleanup fails", cleanup: true},
 		{name: "attached archive fails", attached: true},
 	} {
@@ -850,11 +851,14 @@ func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 			f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
 			path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
 			dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
-			engine := syncpkg.NewEngine(t.Context(), f.db, syncpkg.EngineConfig{
-				AgentDirs:         f.srv.ingestionConfig().AgentDirs,
-				Machine:           "local",
-				OnRebuildDeferred: func(syncpkg.WatchBatch) bool { return true },
-			})
+			cfg := syncpkg.EngineConfig{
+				AgentDirs: f.srv.ingestionConfig().AgentDirs,
+				Machine:   "local",
+			}
+			if !tc.noRetry {
+				cfg.OnRebuildDeferred = func(syncpkg.WatchBatch) bool { return true }
+			}
+			engine := syncpkg.NewEngine(t.Context(), f.db, cfg)
 			prepared := &fakePreparedHTTPRebuild{}
 			if tc.cleanup {
 				prepared.closeErrors = []error{&remotesync.HostError{Host: "alpha", Operation: "cleanup", Err: errors.New("unlock failed")}}
@@ -876,7 +880,7 @@ func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 
 			require.NotNil(t, response.LocalStats)
 			require.True(t, response.LocalStats.ArchiveRebuilt)
-			require.True(t, response.LocalStats.ProcessingCompleteOrRetrying())
+			require.Equal(t, !tc.noRetry, response.LocalStats.ProcessingCompleteOrRetrying())
 			assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
 			if tc.cleanup {
 				require.Len(t, response.Failures, 1)
