@@ -2081,12 +2081,6 @@ func (s *Server) resumeSessionWithParents(
 	}
 	prefix := session.Agent + ":"
 	rawID = strings.TrimPrefix(rawID, prefix)
-	if provider, ok := s.db.(db.ProviderResumeIdentityStore); ok {
-		rawID, err = provider.GetProviderResumeID(ctx, in.ID)
-		if err != nil {
-			return nil, internalError("resume identity", err)
-		}
-	}
 	if session.Agent == "claude" && strings.HasPrefix(rawID, "agent-") {
 		parent := session.ParserParentSessionID
 		if parent == nil || *parent == "" {
@@ -2097,6 +2091,12 @@ func (s *Server) resumeSessionWithParents(
 			return nil, apiError(http.StatusBadRequest, invalidParent)
 		}
 		return s.resumeSessionWithParents(ctx, &resumeSessionInput{ID: *parent, Body: req}, visited)
+	}
+	if provider, ok := s.db.(db.ProviderResumeIdentityStore); ok {
+		rawID, err = provider.GetProviderResumeID(ctx, in.ID)
+		if err != nil {
+			return nil, internalError("resume identity", err)
+		}
 	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err

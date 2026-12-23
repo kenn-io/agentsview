@@ -2273,3 +2273,15 @@ func TestResumeClaudeSubagent(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", id, w.Body)
 	}
 }
+
+func TestResumeClaudeSubagentHosted(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.seedSession(t, "agent-one", "project", 1, func(s *db.Session) { s.Agent = "claude" })
+	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
+	srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
+	te.handler = wrapTestHandler(cfg, srv.Handler())
+	w := te.post(t, "/api/v1/sessions/agent-one/resume", `{"command_only":true}`)
+	assertStatus(t, w, http.StatusBadRequest)
+	assert.Contains(t, w.Body.String(), "Claude Code cannot resume a subagent")
+}

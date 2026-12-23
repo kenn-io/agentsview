@@ -118,7 +118,7 @@ function isImplicitAntigravitySession(id: string): boolean {
 export function isClaudeSubagent(session: ResumeSession): boolean {
   return (
     session.agent === "claude" &&
-    stripIdPrefix(stripHostPrefix(session.id), "claude").startsWith("agent-")
+    /(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$/.test(session.id)
   );
 }
 
