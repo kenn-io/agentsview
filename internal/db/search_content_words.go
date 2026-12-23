@@ -2105,7 +2105,8 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	args = append([]any{q.wordCount()}, args...)
 	args = append(args, filter.args...)
 	err := walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
-		batchArgs := append(args, scopeArgs...)
+		batchArgs := args
+		batchArgs = append(batchArgs, scopeArgs...)
 		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
 			return f.ftsSnippet(body, q.terms[0])
 		})
