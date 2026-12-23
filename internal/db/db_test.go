@@ -7862,7 +7862,7 @@ func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
 	for _, agent := range []string{"vscode-copilot", "positron"} {
 		t.Run(agent+"/upgrade", func(t *testing.T) {
 			t.Parallel()
-			checkLostPinInTrash(t, agent, 259, "Intro")
+			checkLostPinInTrash(t, agent, 260, "Intro")
 		})
 		t.Run(agent+"/resync", func(t *testing.T) {
 			t.Parallel()

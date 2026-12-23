@@ -129,7 +129,7 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 					require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
 				} else {
 					// The previous parser kept removed messages even with an up-to-date file fingerprint.
-					database = reopenCopilotUpgrade(t, engine, path, id, 259)
+					database = reopenCopilotUpgrade(t, engine, path, id, 260)
 					engine = NewEngine(ctx, database, cfg)
 					t.Cleanup(engine.Close)
 					require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{root}, false))

@@ -1,7 +1,7 @@
 {
   "version": 260,
   "bump": true,
-  "digest": "c70987b5521db5f646f5f5a6c48bc750abd9b6246efed81d02e29739df359761",
+  "digest": "caa92d2afd17c4c972c8be22c3e5a68a27a94c386b3930c2bc80fdad00fda580",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -67,7 +67,7 @@
     },
     "cline": {
       "data/sessions/edit_paths/edit_paths.json": "1177bb8237eb03871b27d5bf1e7ce937e52debfe83718d58e56e00ac11c04ea9",
-      "data/sessions/sample_session/sample_session.json": "f58023d55b90f0e392c03d6a2d191d2b0809c5fb01610b68db49525a15cabf22"
+      "data/sessions/sample_session/sample_session.json": "eb3abd193f4a79cc5c9b0f0ae75ab7cff2f9bd94946470fbbf54054fdb815b54"
     },
     "codebuddy": {
       "history/ws_test/conv_001/index.json": "8df2c720323a42061cd1953c6ce729abb6b156035f381cd91a1ce20caf62353f"
@@ -345,7 +345,6 @@
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
-      "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
