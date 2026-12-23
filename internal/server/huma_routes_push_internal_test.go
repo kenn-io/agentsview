@@ -1057,8 +1057,8 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 	}
 }
 
+// Serial: subtests push through one shared server.
 func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
-	t.Parallel()
 	f := newSyncRouteFixture(t)
 	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
 	f.srv.cfg.PG = config.PGConfig{
