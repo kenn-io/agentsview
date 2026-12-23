@@ -217,8 +217,14 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // without being model tool calls and must not break failure streaks, retry
 // runs, or tool sequences. Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
+	provider := slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
 		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
+	})
+	// Codex emits adjacent rows for each path in one patch. Reused IDs
+	// in later messages still represent separate attempts.
+	return slices.CompactFunc(provider, func(a, b ToolCallRow) bool {
+		return a.ToolName == "apply_patch" && b.ToolName == a.ToolName &&
+			a.MessageOrdinal == b.MessageOrdinal && a.ToolUseID != "" && a.ToolUseID == b.ToolUseID
 	})
 }
 
