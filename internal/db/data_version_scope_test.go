@@ -295,7 +295,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
-	// Isolate the dialogue upgrade. Version 259 reparses Vibe for shell exit codes.
+	// Isolate the dialogue upgrade. Version 261 reparses Vibe for shell exit codes.
 	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")

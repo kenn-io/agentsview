@@ -781,8 +781,11 @@ fixtures retain this field; missing identities remain source-local.
   background flag leave lineage unresolved when their complete UUID sets
   differ. Identical sets elect the smallest stem, retaining one copy across
   three background transcripts. An interactive original still wins a tie with
-  a background sibling. Reverified 2026-09-11 against the local lineage
-  fixtures: replacing the background marker or root UUID in a same-size
+  a background sibling. A background sibling holding any UUID outside the
+  fork's replayed leading run, such as another fork of the same original whose
+  original transcript is gone, elects by stem like an equal twin: the larger
+  stem trims against the smaller, so the shared opening is stored once. Reverified 2026-09-11 against the local
+  lineage fixtures: replacing the background marker or root UUID in a same-size
   transcript updates the parsed lineage after its file-change timestamp
   advances, even when its modification time is restored. Also reverified
   2026-09-11 with same-size sibling rewrites that restore mtime: filesystem

@@ -843,10 +843,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
-// (259: retain shell exit codes, typed skills, and prompt attachments.)
+// (258: reparse Claude background forks in place to restore their shared opening.)
+// (261: retain shell exit codes, typed skills, and prompt attachments.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 259
+	dataVersion                         = 261
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1156,7 +1157,7 @@ type DB struct {
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
-	importedSignals       func(Session, []Message) SessionSignalUpdate
+	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32

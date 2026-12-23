@@ -1617,6 +1617,38 @@ describe("MessagesStore", () => {
       },
     );
 
+    it("keeps a complete sparse history across an append and a second refresh", async () => {
+      const rows = range(1, 3004).filter((ordinal) => ordinal !== 3000);
+      let revision = "r1";
+      vi.mocked(api.getSession).mockImplementation(async () => makeSession("s1", rows.length));
+      const reads = vi.mocked(api.getMessages);
+      reads.mockImplementation(async (_id, { from, limit, direction }) => {
+        const ordinals =
+          direction === "desc"
+            ? rows.filter((n) => from === undefined || n <= from).reverse()
+            : rows.filter((n) => n >= (from ?? 0));
+        return page(ordinals.slice(0, limit), revision);
+      });
+      await messages.loadSession("s1");
+      await messages.ensureOrdinalLoaded(1);
+      await messages.loadOlder();
+      expect(messages.messages).toHaveLength(3002);
+      expect(messages.hasOlder).toBe(false);
+
+      reads.mockClear();
+      rows.unshift(0);
+      rows.push(3004);
+      revision = "r2";
+      for (let i = 0; i < 2; i++) {
+        await messages.reload();
+        expect(messages.messages.map((m) => m.ordinal)).toEqual(rows);
+        expect(messages.messageCount).toBe(3005);
+        expect(messages.historyComplete).toBe(true);
+        expect(messages.hasOlder).toBe(false);
+      }
+      for (const [, params] of reads.mock.calls) expect(params.direction).toBe("asc");
+    });
+
     it("replaces the window rather than merging rows from a new revision", async () => {
       vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 3));
       vi.mocked(api.getMessages).mockResolvedValueOnce(page([0, 1, 2], "r1", "old"));
@@ -1626,6 +1658,7 @@ describe("MessagesStore", () => {
       vi.mocked(api.getMessages).mockResolvedValueOnce(page([0, 1], "r2", "new"));
       await messages.reload();
 
+      expect(api.getMessages).toHaveBeenCalledTimes(2);
       expect(messages.loadedRevision).toBe("r2");
       expect(messages.messages.map((message) => message.content)).toEqual(["new 0", "new 1"]);
     });
@@ -1783,6 +1816,40 @@ describe("MessagesStore", () => {
       await messages.reload();
       expect(messages.messages).toHaveLength(3);
       expect(messages.loadedRevision).toBe("r3");
+    });
+
+    it("recovers the latest page after a failed refill", async () => {
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 5_000));
+      vi.mocked(api.getMessages).mockResolvedValueOnce(page(range(4000, 5000).reverse(), "r1"));
+      await messages.loadSession("s1");
+
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 4_001));
+      vi.mocked(api.getMessages)
+        .mockResolvedValueOnce(page([4000], "r2"))
+        .mockRejectedValueOnce(new Error("refill failed"))
+        .mockResolvedValueOnce(page([4000], "r2"))
+        .mockResolvedValueOnce(page(range(3001, 4001).reverse(), "r2"));
+      await messages.reload();
+      await messages.reload();
+
+      expect(messages.messages).toHaveLength(1000);
+      expect(messages.messages[0]!.ordinal).toBe(3001);
+    });
+
+    it("refills the latest page when a rewrite leaves one visible row", async () => {
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 5_000));
+      vi.mocked(api.getMessages).mockResolvedValueOnce(page(range(4000, 5000).reverse(), "r1"));
+      await messages.loadSession("s1");
+
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 4_001));
+      vi.mocked(api.getMessages)
+        .mockResolvedValueOnce(page([4000], "r2"))
+        .mockResolvedValueOnce(page(range(3001, 4001).reverse(), "r2"));
+      await messages.reload();
+
+      expect(messages.messages).toHaveLength(1000);
+      expect(messages.messages[0]!.ordinal).toBe(3001);
+      expect(messages.messages.at(-1)!.ordinal).toBe(4000);
     });
 
     it("clears rows when a full reload finds the session emptied", async () => {

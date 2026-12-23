@@ -451,6 +451,10 @@ tooltip explaining the current state.
 | Unclean | Red               | Same flagged state as Stale, but idle for more than an hour                                                             |
 | Quiet   | Hidden            | Cleanly-ended sessions older than 10 minutes; no dot is rendered                                                        |
 
+When you filter the session list by **Status**, recent activity in a subagent
+counts as activity in the session that started it. The same filter on the
+dashboard looks only at each session's own activity.
+
 The flagged tier (**Stale** and **Unclean**) highlights sessions where an agent
 looks like it crashed mid-tool-call or had its session file truncated, so you
 can tell them apart from sessions that have not been touched in a while.
