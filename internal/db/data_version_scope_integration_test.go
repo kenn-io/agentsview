@@ -4237,6 +4237,45 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 	}
 }
 
+func TestToolCallFactsUpgrade(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(258))
+	ctx := t.Context()
+	root, codex := t.TempDir(), t.TempDir()
+	const id = "c0000000-0000-4000-8000-000000000258"
+	source := filepath.Join(root, "project", id+".jsonl")
+	body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Read and review", id).String()
+	dbtest.WriteTestFile(t, source, []byte(body+"\n"+`{"type":"assistant","timestamp":"2026-10-08T12:00:01Z","message":{"content":[{"type":"tool_use","name":"Read","id":"read","input":{"absolute_path":"/work/a.go"}},{"type":"tool_use","name":"PowerShell","id":"shell","input":{"command":"gh pr view 42 -R example/repo"}}]}}`+"\n"))
+	meta := testjsonl.CodexSessionMetaWithFieldsJSON(id, codex, "codex_cli_rs", "2026-10-08T12:00:00Z", nil)
+	dbtest.WriteTestFile(t, filepath.Join(codex, "rollout-"+id+".jsonl"), []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", "unaffected", "2026-10-08T12:00:01Z")+"\n"))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentCodex: {codex}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	var session string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE agent='claude'").Scan(&session))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='', category='Other'; UPDATE sessions SET data_version=257; PRAGMA user_version=257`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.Equal(t, 258, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 257, database.GetSessionDataVersion(ctx, session))
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, source, database.GetSessionFilePath(ctx, session))
+	var pathRead, group string
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT file_path FROM tool_calls WHERE session_id=? AND tool_name='Read'`, session).Scan(&pathRead))
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT category FROM tool_calls WHERE session_id=? AND tool_name='PowerShell'`, session).Scan(&group))
+	assert.Equal(t, "/work/a.go", pathRead)
+	assert.Equal(t, "Bash", group)
+}
+
 func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(248))
 	ctx := t.Context()

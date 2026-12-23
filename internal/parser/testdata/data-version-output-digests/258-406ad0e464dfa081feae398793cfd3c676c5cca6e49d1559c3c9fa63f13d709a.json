@@ -1,7 +1,7 @@
 {
   "version": 258,
   "bump": true,
-  "digest": "58cf9192b81c41c08d5843474e7753153c63673dddb61640adb0e8b9c7bdd3f1",
+  "digest": "406ad0e464dfa081feae398793cfd3c676c5cca6e49d1559c3c9fa63f13d709a",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -227,7 +227,7 @@
       "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/sessions/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl": "dd48e14f8be45cb4a4148524f3386b54c119422953ee4bb4f85a4040152365cf"
     },
     "omnigent": {
-      "chat.db": "0aefd83443a881af0b7804f55f73a3892ffeaba3c6de39bbfb0ba1550a010970"
+      "chat.db": "2d463e16ef766302d98c1eb725dbf191651e2fe0939bd920c345d2048ff61aea"
     },
     "omo": {
       "encoded-cwd/session-123.jsonl": "251c03990ec05c57153cb497ad22f7744db1ce72b54a2c13e389e1cf437bb81c"

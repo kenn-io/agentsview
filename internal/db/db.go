@@ -843,7 +843,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
-// (258: resolve iFlow and Antigravity read paths.)
+// (258: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 258
