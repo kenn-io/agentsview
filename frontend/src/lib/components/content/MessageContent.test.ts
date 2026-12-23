@@ -667,6 +667,16 @@ describe("MessageContent typed prompts", () => {
   const shown = () => document.querySelector(".text-content")!.textContent;
   const control = () => document.querySelector(".prompt-mode");
 
+  it.each([false, true])("shows mermaid source in Raw (code hidden: %s)", async (hidden) => {
+    if (hidden) uiState.hideBlock("code");
+    const content = "Explain this:\n\n```mermaid\ngraph TD\nA-->B\n```";
+    await render(message({ role: "user", content }));
+    if (hidden) await click(".code-fence-toggle");
+    expect(text(".code-content")).toContain("A-->B");
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".mermaid-block pre.mermaid")).toContain("A-->B");
+  });
+
   it("opens a prompt raw, switches to Formatted, and shows raw during find", async () => {
     const source = message({ role: "user", content: typed });
     await render(source, { searchOrdinal: 0 });

@@ -335,7 +335,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {@const codeLabel = segment.label?.trim().toLowerCase()}
         {@const language = segment.label?.trim() ?? ""}
         {#if blockVisible("code")}
-          {#if codeLabel === "mermaid" && !hasSearchQuery}
+          {#if codeLabel === "mermaid" && !hasSearchQuery && !rawPrompt}
             <MermaidBlock content={segment.content} />
           {:else}
             <CodeBlock content={segment.content} language={segment.label} {searchKey} />
@@ -362,7 +362,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
               {/snippet}
             </Button>
             {#if expanded}
-              {#if codeLabel === "mermaid"}
+              {#if codeLabel === "mermaid" && !rawPrompt}
                 <MermaidBlock content={segment.content} />
               {:else}
                 <CodeBlock

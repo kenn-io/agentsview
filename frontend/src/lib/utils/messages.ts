@@ -245,8 +245,8 @@ export function previewMessage(text: string | null | undefined): MessagePreview 
 }
 
 // Claude Code stores a shell shortcut's output as its own user row that
-// opens with its stdout or stderr block.
-const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
+// wraps the entire output in a stdout or stderr block.
+const SHELL_OUTPUT_RE = /^<bash-(stdout|stderr)>[\s\S]*<\/bash-\1>$/;
 
 /**
  * Reports whether a message is a prompt someone typed: not injected
@@ -256,7 +256,7 @@ const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
 export function isPromptMessage(m: Message): boolean {
   if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
   if (m.source_subtype === "tool_result") return false;
-  if (SHELL_OUTPUT_START_RE.test(stripLeadingReminderEnvelopes(m.content))) return false;
+  if (SHELL_OUTPUT_RE.test(stripLeadingReminderEnvelopes(m.content).trim())) return false;
   return !isSystemMessage(m);
 }
 
