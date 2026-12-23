@@ -469,7 +469,8 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
-	const count = 250
+	// Each provider alone has more sessions than one wave.
+	const count, forgeCount = firstImportWaveSize + 20, firstImportWaveSize + 20
 	for i := range count {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
@@ -479,7 +480,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NoError(t, err)
 	forgeTx, err := forge.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	for i := 2; i <= 502; i++ {
+	for i := 2; i <= forgeCount; i++ {
 		id := fmt.Sprintf("conv-%03d", i)
 		_, err = forgeTx.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
 		require.NoError(t, err)
@@ -499,7 +500,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, count+502, initial.Synced)
+	require.Equal(t, count+forgeCount, initial.Synced)
 	forge, err = sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
 	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id IN ('conv-001', 'conv-002')`)
@@ -513,7 +514,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-100') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -525,7 +526,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	firstCollected := make(chan struct{})
 	engine = NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-249.jsonl"}, forgeFactory},
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-119.jsonl"}, forgeFactory},
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {
@@ -578,12 +579,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	err = archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content IN ('Refreshed database.', 'refreshed')`).Scan(&refreshed)
 	require.NoError(t, err)
 	assert.Equal(t, 10, refreshed)
-	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-249"} {
+	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-119"} {
 		session, err := archive.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		require.NotNil(t, session.FirstMessage)
-		if id == "session-249" {
+		if id == "session-119" {
 			assert.Equal(t, "refreshed", *session.FirstMessage)
 		} else {
 			assert.Equal(t, "Refreshed database.", *session.FirstMessage)
@@ -601,7 +602,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 			finalProgress = p
 		}
 	})
-	assert.Equal(t, count+502, finalProgress.SessionsTotal)
+	assert.Equal(t, count+forgeCount, finalProgress.SessionsTotal)
 	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)

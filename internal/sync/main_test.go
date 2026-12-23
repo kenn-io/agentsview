@@ -3,6 +3,8 @@ package sync
 import (
 	"os"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // PageSizeForTest is the reconciliation page size while this package's tests
@@ -12,5 +14,6 @@ const PageSizeForTest = 16
 func TestMain(m *testing.M) {
 	reconciliationPageSize = PageSizeForTest
 	pollScanPageSize = PageSizeForTest
+	parser.SetOmnigentChangePageSizeForTest(PageSizeForTest / 2)
 	os.Exit(m.Run())
 }
