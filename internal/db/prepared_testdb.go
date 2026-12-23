@@ -21,10 +21,12 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 
 	db := &DB{
 		path: path, usageCache: newUsageCacheManager(path),
-		usageKept:         newDailyUsageMemo(),
-		activityKept:      newActivityKeptMemo(),
-		sessionStatsFacts: newSessionStatsFactsMemo(),
+		usageKept:          newDailyUsageMemo(),
+		activityKept:       newActivityKeptMemo(),
+		sessionStatsFacts:  newSessionStatsFactsMemo(),
+		searchRepairQueued: make(chan struct{}, 1),
 	}
+	db.analyticsKept.Hold = db.holdFill
 	reader := db.openReader(path)
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
