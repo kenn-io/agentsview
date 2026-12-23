@@ -794,3 +794,30 @@ func TestCompleteStoredRowsRejectsEditedReply(t *testing.T) {
 	assert.False(t, rows[0].HasToolUse)
 	assert.Empty(t, rows[0].ToolCalls)
 }
+
+func TestCompleteUsageOnlyMessage(t *testing.T) {
+	d := testDB(t)
+	const id = "usage-only"
+	m := asstMsg(id, 0, "")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 1), Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	m.IsSystem = true
+	m.TokenUsage = []byte(`{"input_tokens":50}`)
+	write()
+	m.IsSystem = false
+	m.HasToolUse = true
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
+	m.TokenUsage = []byte(`{"input_tokens":100}`)
+	write()
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Len(t, rows[0].ToolCalls, 1)
+	assert.False(t, rows[0].IsSystem)
+	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
+}

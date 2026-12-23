@@ -1015,7 +1015,7 @@ func completeStoredMessagesTx(
 		usageChanged := false
 		if matches && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
 			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
-			if len(m.TokenUsage) > 0 && (usage == "" || grows && m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
+			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
 				usage = string(m.TokenUsage)
 				usageChanged = true
 			}
@@ -1036,10 +1036,10 @@ func completeStoredMessagesTx(
 			}
 			continue
 		}
+		if matches && stored == "" {
+			isSystem = m.IsSystem
+		}
 		if replaceText {
-			if stored == "" {
-				isSystem = m.IsSystem
-			}
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
