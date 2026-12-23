@@ -2392,7 +2392,8 @@ fixtures retain this field; missing identities remain source-local.
   and
   [session management](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/docs/cli/session-management.md).
 - **Working directory:** The path in `projects.json` whose name or SHA-256 hash
-  matches the recording's `tmp/<project>/` folder; empty when no mapping exists.
+  matches the recording's `tmp/<project>/` folder. When no mapping exists, the
+  last stored path is kept, or the field is empty if none was stored.
 - **Usage and cost:** Message usage stores input, output, cached, thoughts,
   tool, and total tokens derived from Gemini API usage metadata. Some records
   are cumulative or streamed, so Agentsview normalizes deltas. Model IDs are
