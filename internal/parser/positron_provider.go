@@ -208,6 +208,22 @@ func (s positronSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	return sources, nil
 }
 
+// PositronSessionEntry reports whether an entry below a Positron User folder is a
+// chat session, or the workspace.json that names the project of one.
+func PositronSessionEntry(parts []string, dir bool) bool {
+	if parts[0] != "workspaceStorage" {
+		return false
+	}
+	switch {
+	case len(parts) < 3:
+		return dir
+	case parts[2] == "chatSessions":
+		return dir || len(parts) > 3
+	default:
+		return len(parts) == 3 && !dir && parts[2] == "workspace.json"
+	}
+}
+
 func (s positronSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) error) error {
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {

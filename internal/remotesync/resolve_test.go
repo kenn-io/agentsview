@@ -34,11 +34,11 @@ func TestResolveTargetsExcludesNonLocalStructuredSessionSources(t *testing.T) {
 	dataDir := filepath.Join(home, "data")
 	localRoot := filepath.Join(home, "local-copilot")
 	localStructuredRoot := filepath.Join(home, "local-structured-copilot")
-	foreignRoot := filepath.Join(localRoot, "foreign-copilot")
+	foreignRoot := filepath.Join(localRoot, "session-state", "foreign-copilot")
 	for _, dir := range []string{dataDir, localRoot, localStructuredRoot, foreignRoot} {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
-	localSession := filepath.Join(localRoot, "local.jsonl")
+	localSession := filepath.Join(localRoot, "session-state", "local.jsonl")
 	foreignSession := filepath.Join(foreignRoot, "foreign.jsonl")
 	require.NoError(t, os.WriteFile(localSession, []byte("local\n"), 0o600))
 	require.NoError(t, os.WriteFile(foreignSession, []byte("foreign\n"), 0o600))
@@ -469,10 +469,10 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 		require.NoError(t, err)
 		selected.AgentDirs = map[parser.AgentType][]string{
 			parser.AgentAntigravity: selected.ResolveDirs(parser.AgentAntigravity),
-			parser.AgentCopilot:     {filepath.Dir(chats)},
+			parser.AgentKimi:        {filepath.Dir(chats)},
 		}
 		got := resolveTargetsForTest(t, selected)
-		require.Contains(t, got.Dirs[parser.AgentCopilot], filepath.Dir(chats))
+		require.Contains(t, got.Dirs[parser.AgentKimi], filepath.Dir(chats))
 		assert.Equal(t, []string{one}, got.Dirs[parser.AgentAntigravity])
 		_, allowed := remotesync.SelectAllowedFiles(got, []string{filepath.Join(two, "login.json")})
 		assert.False(t, allowed)
@@ -1701,6 +1701,15 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		{parser.AgentAntigravity, "mcp_oauth_tokens.json", []string{"conversations/a.pb", "brain/a/log", "annotations/a.pb"}},
 		{parser.AgentAntigravityCLI, "antigravity-oauth-token", []string{"conversations/a.pb", "implicit/b.pb", "history.jsonl", "cache/last_conversations.json"}},
 		{parser.AgentOpenCode, "auth.json", []string{"storage/session/a.json", "opencode-dev.db", "opencode-dev.db-wal"}},
+		{parser.AgentKilo, "auth.json", []string{"storage/session/a.json", "kilo.db", "kilo.db-wal"}},
+		{parser.AgentMiMoCode, "auth.json", []string{"storage/session_diff/a.json", "mimocode.db", "mimocode.db-wal"}},
+		{parser.AgentIcodemate, "auth.json", []string{"storage/session_diff/a.json", "icodemate.db", "icodemate.db-wal"}},
+		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/sessions/sessions.json", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal"}},
+		{parser.AgentQClaw, "main/agent/models.json", []string{"main/sessions/a.jsonl"}},
+		{parser.AgentShelley, "shelley.json", []string{"shelley.db", "shelley.db-wal"}},
+		{parser.AgentCopilot, "config.json", []string{"session-state/a/events.jsonl", "session-state/b.jsonl", "session-store.db", "session-store.db-wal"}},
+		{parser.AgentReasonix, "config.toml", []string{"sessions/a.jsonl", "archive/b.jsonl", "projects/p/sessions/c.jsonl"}},
+		{parser.AgentPositron, "globalStorage/state.vscdb", []string{"workspaceStorage/h/workspace.json", "workspaceStorage/h/chatSessions/a.jsonl"}},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -1712,6 +1721,7 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 				want = append(want, path)
 			}
 			login := filepath.Join(root, tc.login)
+			require.NoError(t, os.MkdirAll(filepath.Dir(login), 0o700))
 			require.NoError(t, os.WriteFile(login, []byte("private login"), 0o600))
 			targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
 			manifest, err := remotesync.BuildManifest(t.Context(), targets)
@@ -1730,6 +1740,21 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 			assert.NotContains(t, buf.String(), "private login")
 		})
 	}
+}
+
+func TestResolveTargetsKeepsIcodemateCLIRootWhole(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	want := filepath.Join(root, "project", "session", "tool-results", "a.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(want), 0o700))
+	require.NoError(t, os.WriteFile(want, []byte("session"), 0o600))
+
+	targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentIcodemate: {root}}})
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, 1)
+	assert.Equal(t, want, manifest.Files[0].Path)
 }
 
 func TestRemoteSyncOverlappingHomes(t *testing.T) {

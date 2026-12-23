@@ -552,8 +552,17 @@ sessions never enter the manifest, the archive, or the mirror:
   exporting workspace's `workspace.json` for project attribution.
 - **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
   `projects.json` and `trustedFolders.json` for project attribution.
-- **OpenCode** exports only its session databases, their write-ahead logs, and
-  the `storage/` directory.
+- **OpenCode**, **Kilo**, **MiMoCode**, and **IcodeMate** export only their
+  session databases, the write-ahead logs, and the `storage/` directory. A
+  folder of the IcodeMate terminal client holds only sessions and is exported
+  whole.
+- **Copilot** exports only `session-state/` and `session-store.db`.
+- **OpenClaw** and **QClaw** export only each agent's `sessions/` folder and
+  `agent/openclaw-agent.sqlite`.
+- **Reasonix** exports only `sessions/`, `archive/`, and `projects/`, and
+  **Shelley** only `shelley.db`.
+- **Positron Assistant** exports only `workspaceStorage/<hash>/chatSessions/` and
+  the `workspace.json` beside it.
 - **Antigravity** and **Antigravity CLI** export only `annotations/`,
   `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
   adds `implicit/`, `cache/`, and `history.jsonl`.
