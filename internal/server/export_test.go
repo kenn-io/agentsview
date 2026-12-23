@@ -13,8 +13,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // testSession returns a *db.Session with sensible defaults.
@@ -1747,4 +1749,58 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
+}
+
+func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []string{"echo Here\npwd", "echo Here\n\npwd"} {
+		encoded, err := json.Marshal(cmd)
+		require.NoError(t, err)
+		blocks := gjson.Parse(`[
+ {"type":"tool_use","id":"demo","name":"Bash","input":{"command":` + string(encoded) + `}},
+ {"type":"text","text":"The second line shows the current directory."}
+ ]`)
+		content, _, _, _, tools, calls, _ := parser.ExtractTextContent(t.Context(), blocks)
+		require.Len(t, calls, 1)
+		for _, key := range []string{"command", "cmd"} {
+			call := calls[0]
+			msgs := []db.Message{{Role: "assistant", Content: content, HasToolUse: tools, ToolCalls: []db.ToolCall{{
+				ToolName: call.ToolName, Category: call.Category, InputJSON: strings.Replace(call.InputJSON, "command", key, 1),
+			}}}}
+			out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+cmd+"\n]]></tool_body>")
+			assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
+			const sentence = "The second line shows the current directory."
+			assert.Equal(t, 1, strings.Count(out, sentence))
+			assert.Contains(t, out, "\n"+sentence+"\n</message>")
+		}
+	}
+}
+
+func TestGenerateExportMarkdown_SkillClosingMarkerExample(t *testing.T) {
+	t.Parallel()
+	const body = "Check `[/Skill]` handling.\nList the results."
+	msgs := []db.Message{
+		{Role: "user", IsSystem: true, SourceSubtype: "skill_invocation", Content: "[Skill: review]\n" + body + "\n[/Skill]"},
+		{Role: "user", Ordinal: 1, Content: "Start now."},
+	}
+	out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+	assert.Contains(t, out, `<skill name="review"><![CDATA[`+"\n"+body+"\n]]></skill>")
+	assert.Contains(t, out, "\nStart now.\n</message>")
+}
+
+func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
+	t.Parallel()
+	msgs := []db.Message{{
+		Role: "user", IsSystem: true,
+		Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]",
+	}}
+	out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+	assert.Contains(t, out, `<skill name="review"><![CDATA[
+Review changes.
+]]></skill>
+Remember the deadline.
+<skill name="check"><![CDATA[
+Check results.
+]]></skill>`)
 }
