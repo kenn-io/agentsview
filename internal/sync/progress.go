@@ -514,13 +514,21 @@ func (s *SyncStats) RecordFailed() {
 
 // ProcessingError describes a pass whose processing check failed.
 func (s *SyncStats) ProcessingError() error {
+	if err := s.RebuildFileError(); err != nil {
+		return err
+	}
+	return errors.New("local sync processing incomplete")
+}
+
+// RebuildFileError reports unreadable files in an installed rebuild, even when queued for retry.
+func (s *SyncStats) RebuildFileError() error {
 	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
 		if s.Failed > 1 {
 			return fmt.Errorf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure)
 		}
 		return errors.New("the archive was rebuilt with 1 failure: " + s.FileFailure)
 	}
-	return errors.New("local sync processing incomplete")
+	return nil
 }
 
 // OnlyFileFailures reports whether every failure can be retried as a file.

@@ -840,14 +840,18 @@ func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
 	f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
 	path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"cut",`), 0o600))
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+	engine := syncpkg.NewEngine(t.Context(), f.db, syncpkg.EngineConfig{
+		AgentDirs:         f.srv.ingestionConfig().AgentDirs,
+		Machine:           "local",
+		OnRebuildDeferred: func(syncpkg.WatchBatch) bool { return true },
+	})
 	stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
 		return &fakePreparedHTTPRebuild{}, nil
 	})
 
 	response := f.srv.runRemoteSyncRequest(
-		t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db),
+		t.Context(), f.db, engine,
 		remoteSyncRequest{
 			Full: true, IncludeLocal: true,
 			Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
@@ -856,6 +860,7 @@ func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 
 	require.NotNil(t, response.LocalStats)
 	require.True(t, response.LocalStats.ArchiveRebuilt)
+	require.True(t, response.LocalStats.ProcessingCompleteOrRetrying())
 	assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
 	assert.Empty(t, response.Failures)
 }

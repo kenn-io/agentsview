@@ -921,12 +921,12 @@ func (s *Server) runRemoteSyncRequest(
 				},
 			)
 			localStats = &stats
-			if err == nil && !stats.Aborted && req.Full && stats.ArchiveRebuilt && stats.Failed > 0 && stats.FileFailure != "" {
-				// A scheduled retry doesn't make the requested rebuild complete.
-				rebuildFailure = stats.ProcessingError()
-				err = rebuildFailure
-			} else if err == nil && !stats.Aborted && !stats.ProcessingCompleteOrRetrying() {
-				err = requireProcessingComplete(stats)
+			if err == nil && !stats.Aborted {
+				// A scheduled retry doesn't make the rebuild complete.
+				rebuildFailure = stats.RebuildFileError()
+				if !stats.ProcessingCompleteOrRetrying() {
+					err = stats.ProcessingError()
+				}
 			}
 			return remotesync.SyncStats{}, err
 		}
@@ -951,6 +951,7 @@ func (s *Server) runRemoteSyncRequest(
 		} else if localStats != nil {
 			// The manager takes the engine lock per source, after coordination releases it.
 			*localStats, blocked = s.finishLocalSync(ctx, engine, *localStats, progress, false)
+			blocked = errors.Join(rebuildFailure, blocked)
 		}
 	} else {
 		exclusiveRun := func() (remotesync.SyncStats, error) {
@@ -994,7 +995,7 @@ func (s *Server) runRemoteSyncRequest(
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
 	}
-	if rebuildFailure != nil && errors.Is(blocked, rebuildFailure) {
+	if rebuildFailure != nil {
 		response.Error = rebuildFailure.Error()
 	}
 	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
