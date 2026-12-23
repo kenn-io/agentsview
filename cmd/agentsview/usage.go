@@ -42,14 +42,11 @@ const quickSyncMargin = 10 * time.Second
 // full history when users usually want recent spend.
 const defaultUsageDays = 30
 
-// defaultUsageDateRange mirrors the HTTP usage route's default range:
-// fill a missing upper bound with today, then fill a missing lower
-// bound relative to that upper bound. Callers that intentionally want
-// an open-ended range must set NoDefaultRange instead of calling this.
+// defaultUsageDateRange defaults the end date to today in now's location
+// and the start date to defaultUsageDays before the end date.
 func defaultUsageDateRange(
 	from, to string, now time.Time,
 ) (string, string) {
-	now = now.UTC()
 	if to == "" {
 		to = now.Format("2006-01-02")
 	}

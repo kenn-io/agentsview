@@ -253,7 +253,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
 // Version 12 counts a failed agent in a mixed Codex wait reply.
-const CurrentQualitySignalVersion = 12
+// Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
+const CurrentQualitySignalVersion = 13
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -349,8 +350,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
-	activityAt      string
-	RecordedProject bool `json:"-"`
+	BumpLocalModifiedAt bool `json:"-"`
+	activityAt          string
+	RecordedProject     bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
 	ID      string `json:"id"`
@@ -2197,10 +2199,10 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 		return sessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(ctx, tx,
-		s,
-		reviveSourceMissing,
-	)
+	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	if err == nil && s.BumpLocalModifiedAt {
+		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -3328,17 +3330,16 @@ func (db *DB) GetSessionFilePath(ctx context.Context, id string) string {
 	return fp.String
 }
 
+const bumpLocalModifiedAtSQL = `UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+	WHERE id = ? AND deleted_at IS NULL`
+
 // BumpLocalModifiedAt stamps the current time as local_modified_at so
 // incremental PG push picks up metadata changes (e.g. session_name updates
 // on the importer skip path) that don't go through the file-based sync path.
 func (db *DB) BumpLocalModifiedAt(ctx context.Context, id string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NULL`,
-		id,
-	)
+	_, err := db.getWriter().Exec(ctx, bumpLocalModifiedAtSQL, id)
 	return err
 }
 
@@ -7422,7 +7423,7 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 }
 
 // TrashedWithParentSQL marks subagents trashed along with their parent. Trash
-// lists them last, so its row limit never hides the session that restores them.
+// lists them after the session that restores them.
 const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
 	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
 	  AND sessions.relationship_type = 'subagent')`
@@ -7433,7 +7434,7 @@ func (db *DB) ListTrashedSessions(
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

@@ -35,7 +35,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 		return messageFTSQuery{}, ErrSearchRebuilding
 	}
 	quotedWord := strings.Count(trimmed, `"`) == 2 && strings.HasSuffix(trimmed, `"`) && !strings.ContainsFunc(trimmed, unicode.IsSpace)
-	if !cjk && containsCJK(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
+	if !cjk && lexical.ContainsUnspaced(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
 		// unicode61 indexes an unspaced sentence as one token. Match each
 		// literal within the same message when the character index is absent.
 		query.literals = parseContentSearchTerms(query.plain, true)
@@ -107,7 +107,7 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	predicates := make([]string, 0, len(q.literals))
 	for _, term := range q.literals {
-		if uncasedCJKTerm(term) {
+		if uncasedUnspacedTerm(term) {
 			// These scripts have no case variants. Keep the scan inside SQLite.
 			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
 		} else {
@@ -133,8 +133,8 @@ func (q messageFTSQuery) trigramQuery() string {
 	return ""
 }
 
-func uncasedCJKTerm(term string) bool {
+func uncasedUnspacedTerm(term string) bool {
 	return strings.IndexFunc(term, func(r rune) bool {
-		return r != 'ー' && !unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana)
+		return r != 'ー' && !lexical.ContainsUnspaced(string(r))
 	}) < 0
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -41,6 +42,23 @@ func TestDoctorSyncTraeEncryptedLayout(t *testing.T) {
 		TraeEncryptedRoots: collectDoctorTraeEncryptedRoots(t.Context(), []doctorAgentRoot{{Agent: parser.AgentTrae, Path: root, Exists: true}}),
 	})
 	assert.Contains(t, out.String(), "unsupported encrypted transcript layout")
+}
+
+func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
+	logPath := filepath.Join(testDataDir(t), "debug.log")
+	lines := []string{
+		"startup sync: database is locked",
+		"startup sync worker ran but did not complete: timeout",
+		"sync phase totals: prep=1s scan=2s write=3s",
+		"resync phase totals: prep=2s scan=3s write=4s",
+	}
+	require.NoError(t, os.WriteFile(logPath, []byte(strings.Join(lines, "\n")), 0o600))
+
+	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	require.NoError(t, err)
+	for _, line := range lines {
+		assert.Contains(t, out, line)
+	}
 }
 
 func TestDoctorSyncCurrentDatabaseReportsNormalStartupSync(t *testing.T) {
