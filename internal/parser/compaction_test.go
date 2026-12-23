@@ -23,7 +23,7 @@ func TestProviderCompactions(t *testing.T) {
 	}
 	t.Run("qwen", func(t *testing.T) {
 		sess, msgs, err := parseQwenTestSession(t, root+"qwen/project/chats/session-compact.jsonl", "project", "local")
-		check(t, sess, msgs, err, "qwen:compact", "")
+		check(t, sess, msgs, err, "qwen:compact", "Reviewed the route planner.")
 	})
 	t.Run("kimi", func(t *testing.T) {
 		sess, msgs, err := parseKimiSessionForTest(t, root+"kimi/abc123/compact/wire.jsonl", "project", "local")

@@ -100,7 +100,7 @@ func parseQwenSession(
 			}
 			if root.Get("subtype").Str == "chat_compression" {
 				flushPending()
-				boundary := compactBoundary("", ts)
+				boundary := compactBoundary(root.Get("systemPayload.compressedHistory.0.parts.0.text").Str, ts)
 				boundary.Ordinal = ordinal
 				messages = append(messages, boundary)
 				ordinal++
