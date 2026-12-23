@@ -130,6 +130,10 @@ database from backup, keep only one active writer for that restored origin.
   `agentsview source sync --full --target <folder>` on the computer that
   fetched it. Computers that run an older AgentsView version skip these chats
   until AgentsView on those computers is upgraded.
+- Sessions that an older version published get their parent session and recorded
+  usage total the next time they change, or after
+  `agentsview source sync --full --target <folder>` on the computer that owns
+  them.
 - Repository attribution evidence travels with tool calls as an ordered list of
   remote identities or opaque local identities. The evidence omits local root
   paths and names of repositories without remotes, and the receiving computer
