@@ -4707,6 +4707,8 @@ components:
           items:
             type: string
           type: array
+        file_path:
+          type: string
         input_json:
           type: string
         result_content:
