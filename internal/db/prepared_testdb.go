@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -12,7 +13,7 @@ import (
 // test-only so production code cannot bypass the normal open/migration path.
 func OpenPreparedTestDB(path string) (*DB, error) {
 	if !testing.Testing() {
-		return nil, fmt.Errorf("prepared databases require a test binary")
+		return nil, errors.New("prepared databases require a test binary")
 	}
 	writer := openArchiveWriter(path)
 	if err := installCJKFTSTriggers(writer, false); err != nil {
