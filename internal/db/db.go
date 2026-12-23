@@ -7,7 +7,7 @@ import (
 	"database/sql/driver"
 	_ "embed"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
