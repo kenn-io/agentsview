@@ -6513,6 +6513,17 @@ func (db *DB) checkFTSModuleLoads(
 	)
 }
 
+// CanSuspendFTSForImport reports whether a first import can build search in bulk.
+// A pending scoped upgrade prevents RebuildFTS from recreating tool indexes.
+func (db *DB) CanSuspendFTSForImport(ctx context.Context) bool {
+	var empty bool
+	if err := db.getReader().QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM sessions)").Scan(&empty); err != nil || !empty {
+		return false
+	}
+	pending, err := db.ScopedUpgradePending(ctx)
+	return err == nil && !pending && db.HasFTS(ctx)
+}
+
 // HasFTS checks if Full Text Search is available.
 func (db *DB) HasFTS(ctx context.Context) bool {
 	if db.messageFTSRepairPending.Load() {
