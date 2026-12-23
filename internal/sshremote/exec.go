@@ -26,8 +26,6 @@ type Runner struct {
 	Destination string
 	// SSHPath is the ssh executable. Empty means "ssh" on PATH.
 	SSHPath string
-	// idle overrides remoteIdleTimeout.
-	idle time.Duration
 }
 
 // validateScript enforces the shape every remote script must have. The
@@ -94,17 +92,13 @@ func (r Runner) Stream(ctx context.Context, script string, stdin io.Reader) (io.
 	// which a remote serve process needs before it can finish. A write error
 	// there (EPIPE when ssh exits early) is reported by Wait only after ssh's
 	// own status, which Close prefers.
-	idle := r.idle
-	if idle == 0 {
-		idle = remoteIdleTimeout
-	}
 	stderr := &boundedBuffer{limit: maxCapturedStderr}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open ssh stdout: %w", err)
 	}
-	watch := newIdleWatch(idle, func() {
+	watch := newIdleWatch(remoteIdleTimeout, func() {
 		_ = cmd.Process.Kill()
 		// A helper process that ssh started may still hold the other end.
 		_ = stdout.Close()

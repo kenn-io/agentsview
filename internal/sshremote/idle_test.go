@@ -17,113 +17,110 @@ import (
 
 func TestIdleWatchCountsOnlySilentWaits(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name string
-		run  func(w *idleWatch)
-		want bool
-	}{
-		{"silent wait", func(w *idleWatch) { w.begin(); time.Sleep(2 * time.Minute) }, true},
-		{"many short waits", func(w *idleWatch) {
-			for range 10 {
-				w.begin()
-				time.Sleep(50 * time.Second)
-				w.end()
-			}
-		}, false},
-		{"long pause between waits", func(w *idleWatch) { w.begin(); w.end(); time.Sleep(time.Hour) }, false},
-		{"upload in progress", func(w *idleWatch) {
-			upload := progressReader{iotest.OneByteReader(strings.NewReader("0123456789")), w}
+	synctest.Test(t, func(t *testing.T) {
+		stops := 0
+		w := newIdleWatch(time.Minute, func() { stops++ })
+		upload := progressReader{iotest.OneByteReader(strings.NewReader("0123456789")), w}
+
+		_, _ = upload.Read(make([]byte, 1))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Zero(t, stops, "upload before the first wait")
+
+		for range 10 {
 			w.begin()
-			for range 10 {
-				time.Sleep(50 * time.Second)
-				_, _ = upload.Read(make([]byte, 1))
-			}
+			time.Sleep(50 * time.Second)
 			w.end()
-		}, false},
-		{"upload before the first wait", func(w *idleWatch) {
-			_, _ = progressReader{strings.NewReader("x"), w}.Read(make([]byte, 1))
-			time.Sleep(time.Hour)
-		}, false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				stops := 0
-				w := newIdleWatch(time.Minute, func() { stops++ })
-				tt.run(w)
-				synctest.Wait()
-				if tt.want {
-					assert.Equal(t, 1, stops)
-					assert.EqualError(t, w.err(), "the remote command sent no output for 1m0s")
-				} else {
-					assert.Zero(t, stops)
-					assert.NoError(t, w.err())
-				}
-			})
-		})
-	}
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Zero(t, stops, "many short waits, then a long pause")
+
+		w.begin()
+		for range 5 {
+			time.Sleep(50 * time.Second)
+			_, _ = upload.Read(make([]byte, 1))
+		}
+		w.end()
+		synctest.Wait()
+		assert.Zero(t, stops, "upload in progress")
+		require.NoError(t, w.err())
+
+		w.begin()
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, 1, stops, "silent wait")
+		assert.EqualError(t, w.err(), "the remote command sent no output for 1m0s")
+	})
 }
 
-// newSilentSSH runs body as ssh itself, so stopping it leaves nothing behind.
-func newSilentSSH(t *testing.T, body string) string {
+// startSSH runs body as ssh itself, so stopping it leaves nothing behind.
+func startSSH(t *testing.T, body string, stdin io.Reader) *commandStream {
 	t.Helper()
-	return writeExecutable(t, t.TempDir(), "ssh", "#!/bin/sh\n"+body+"\n")
-}
-
-func TestRunnerStopsSilentRemoteCommand(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct{ name, body string }{
-		{"no output", "exec sleep 600"},
-		{"silent after some output", "echo started; exec sleep 600"},
-		// ssh closes its output but does not exit.
-		{"never exits", "exec sleep 600 >&-"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, tt.body), idle: time.Second}
-
-			_, err := runner.Output(t.Context(), "true", nil)
-
-			require.EqualError(t, err, "the remote command sent no output for 1s")
-			assert.Equal(t, "SSH remote sync failed: the remote command sent no output for 1s", remotesync.FailureSummary(err))
-			assert.False(t, remotesync.IsHostUnavailable(err))
-		})
-	}
-}
-
-// slowReader is a long upload: each read takes less than the idle limit, and all
-// of them together take more.
-type slowReader struct{ left int }
-
-func (r *slowReader) Read(p []byte) (int, error) {
-	if r.left == 0 {
-		return 0, io.EOF
-	}
-	r.left--
-	time.Sleep(400 * time.Millisecond)
-	p[0] = 'x'
-	return 1, nil
-}
-
-func TestRunnerCountsUploadAsActivity(t *testing.T) {
-	t.Parallel()
-	runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, "exec wc -c"), idle: time.Second}
-
-	out, err := runner.Output(t.Context(), "true", &slowReader{left: 5})
-
+	path := writeExecutable(t, t.TempDir(), "ssh", "#!/bin/sh\n"+body+"\n")
+	stream, err := Runner{Destination: "devbox", SSHPath: path}.Stream(t.Context(), "true", stdin)
 	require.NoError(t, err)
-	assert.Equal(t, "5", strings.TrimSpace(string(out)))
+	t.Cleanup(func() { _ = stream.Close() })
+	return stream.(*commandStream)
 }
 
-func TestRunnerStreamReportsSilenceToReader(t *testing.T) {
+// expireNextWait makes the next silent wait run out at once.
+func expireNextWait(s *commandStream) {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.idle = time.Nanosecond
+}
+
+func TestStreamStopsSilentRemoteCommand(t *testing.T) {
 	t.Parallel()
-	runner := Runner{Destination: "devbox", SSHPath: newSilentSSH(t, "echo started; exec sleep 600"), idle: time.Second}
-	stream, err := runner.Stream(t.Context(), "true", nil)
+	stream := startSSH(t, "echo started; exec sleep 600", nil)
+	line := make([]byte, len("started\n"))
+	_, err := io.ReadFull(stream, line)
+	require.NoError(t, err)
+	assert.Equal(t, "started\n", string(line))
+
+	expireNextWait(stream)
+	_, err = stream.Read(line)
+
+	require.EqualError(t, err, "the remote command sent no output for 1ns")
+	assert.Equal(t, "SSH remote sync failed: the remote command sent no output for 1ns", remotesync.FailureSummary(err))
+	assert.False(t, remotesync.IsHostUnavailable(err))
+	assert.Equal(t, err, stream.Close())
+}
+
+func TestStreamStopsRemoteCommandThatNeverExits(t *testing.T) {
+	t.Parallel()
+	// ssh closes its output but does not exit.
+	stream := startSSH(t, "exec sleep 600 >&-", nil)
+	_, err := io.ReadAll(stream)
 	require.NoError(t, err)
 
-	out, readErr := io.ReadAll(stream)
+	expireNextWait(stream)
 
-	assert.Equal(t, "started\n", string(out))
-	require.EqualError(t, readErr, "the remote command sent no output for 1s")
-	assert.Equal(t, readErr, stream.Close())
+	require.EqualError(t, stream.Close(), "the remote command sent no output for 1ns")
+}
+
+func TestStreamCountsUploadAsActivity(t *testing.T) {
+	t.Parallel()
+	stdin, upload := io.Pipe()
+	stream := startSSH(t, "exec wc -c", stdin)
+	deadline := func() time.Time {
+		stream.watch.mu.Lock()
+		defer stream.watch.mu.Unlock()
+		return stream.watch.deadline
+	}
+	stream.watch.begin()
+	before := deadline()
+
+	// The second write returns only after the first one was counted.
+	for range 2 {
+		_, err := upload.Write([]byte("x"))
+		require.NoError(t, err)
+	}
+
+	assert.True(t, deadline().After(before))
+	require.NoError(t, upload.Close())
+	out, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	assert.Equal(t, "2", strings.TrimSpace(string(out)))
 }
