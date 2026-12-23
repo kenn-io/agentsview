@@ -346,6 +346,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Backfill tests seed a few batches of sessions, so keep batches small.
+	usageCacheBackfillBatchSize = 16
+	// Keep the limits that tests cross with real rows and bytes small as well.
+	conversationPruneRowidBatch = 1000
+	walJournalSizeLimitBytes = 4 << 20
 	var err error
 	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
 	if err != nil {
@@ -5136,7 +5141,7 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
 	require.NoError(t, err)
-	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 403*1024*1024)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 2*walJournalSizeLimitBytes)
 	require.NoError(t, err)
 	info, err := os.Stat(path + "-wal")
 	require.NoError(t, err)

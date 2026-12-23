@@ -614,9 +614,10 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	orderUsageBackfillSnapshot(&snapshot, activity)
 	firstID := snapshot.Versions[0].SessionID
 	require.Equal(t, "session-000", firstID)
+	lastID := fmt.Sprintf("session-%03d", usageCacheBackfillBatchSize)
 	var published atomic.Bool
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
-		if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == "session-256" }) && published.CompareAndSwap(false, true) {
+		if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == lastID }) && published.CompareAndSwap(false, true) {
 			insertSession(t, database, "tombstone", "project")
 			require.NoError(t, database.DeleteSession(t.Context(), "tombstone"))
 		}
@@ -640,11 +641,15 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	assert.False(t, after.revision.Valid, "a missing first-batch install must prevent the coverage claim")
 	got, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	assert.Equal(t, 25700, got.Totals.InputTokens)
+	assert.Equal(t, 100*(usageCacheBackfillBatchSize+1), got.Totals.InputTokens)
 }
 
+// holdUsageCacheWriter keeps the cache locked for writing. The cache's own writer
+// gives up on the lock after 50 ms instead of the usual 5 seconds.
 func holdUsageCacheWriter(t *testing.T, cache *usageCache) {
 	t.Helper()
+	_, err := cache.writer.ExecContext(t.Context(), `PRAGMA busy_timeout=50`)
+	require.NoError(t, err)
 	conn, err := cache.db.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })

@@ -94,9 +94,9 @@ func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVS
 		"authoritative reconciliation must preserve a session behind a directory symlink")
 }
 
-func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *testing.T) {
+func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *testing.T) {
 	t.Parallel()
-	const members = 300
+	const members = 100
 	root := t.TempDir()
 	tracePath := filepath.Join(
 		root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl",
@@ -137,7 +137,7 @@ func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *t
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Complete)
 	assert.Equal(t, 1, result.Metrics.SharedContainerScans)
-	assert.Equal(t, 256, result.Metrics.MaxSpoolPageRows)
+	assert.Equal(t, sync.PageSizeForTest, result.Metrics.MaxSpoolPageRows)
 	assert.Positive(t, result.Metrics.MaxProviderRetainedBytes)
 	assert.GreaterOrEqual(t, probe.maxActive.Load(), int32(overlapTarget))
 	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.maxBytes.Load(),

@@ -327,7 +327,7 @@ func filterMirrorList(
 
 // mirrorBatchBytes bounds the paths in one batch of a large mirror change,
 // and so the delta file list of one archive request.
-const mirrorBatchBytes = 4 << 20
+var mirrorBatchBytes = 4 << 20
 
 // pathBatches yields a delta list in order, in batches whose paths total at
 // most maxBytes. A longer path forms a batch of its own.

@@ -83,6 +83,9 @@ func seedScopedConfigArchive(t *testing.T) {
 }
 
 func TestScopedConfigExportIgnoresUnusedSections(t *testing.T) {
+	// Neither command changes the archive, so every section can share one.
+	seedScopedConfigArchive(t)
+	path := filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "config.toml")
 	for _, tt := range []struct{ section, data string }{
 		{"insights", "[insights]\nendpoint = 'http://models.example/v1'\nmodel = 'remote'\n"},
 		{"vector", "[vector]\nenabled = true\n[vector.embeddings.servers]\n"},
@@ -97,8 +100,6 @@ func TestScopedConfigExportIgnoresUnusedSections(t *testing.T) {
 		{"clickhouse", "[clickhouse.all]\nurl = 'clickhouse://db.example/archive'\n"},
 	} {
 		t.Run(tt.section, func(t *testing.T) {
-			seedScopedConfigArchive(t)
-			path := filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "config.toml")
 			require.NoError(t, os.WriteFile(path, []byte("cursor_secret = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='\n"+tt.data), 0o600))
 			stdout, stderr, err := runScopedConfigCLI(t, nil, "export", "sessions", "--format", "json")
 			require.NoError(t, err, stderr)

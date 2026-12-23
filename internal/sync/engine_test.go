@@ -1830,7 +1830,7 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
 	const agent parser.AgentType = "unsupported-streaming"
-	const sourceCount = reconciliationPageSize*2 + 17
+	sourceCount := reconciliationPageSize*2 + 17
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("container-%03d", i), "state.vscdb")
@@ -2246,7 +2246,7 @@ func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T
 
 func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
 	t.Parallel()
-	for _, sourceCount := range []int{1, 100} {
+	for _, sourceCount := range []int{1, PageSizeForTest} {
 		t.Run(fmt.Sprintf("sources-%d", sourceCount), func(t *testing.T) {
 			t.Parallel()
 			const agent parser.AgentType = "warm-db-backed"
@@ -2401,7 +2401,7 @@ func TestSyncProviderDBBackedAgentFlushesEachSourceBeforeParsingNext(t *testing.
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	const sourceCount = reconciliationPageSize + 1
+	sourceCount := reconciliationPageSize + 1
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("session-%02d.db", i))
@@ -3707,7 +3707,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	total := db.WatchReconcileSourcePageSize*3 + 17
+	total := db.WatchReconcileSourcePageSize*2 + 1
 	sources := make([]db.SessionSourcePath, 0, total)
 	for i := range total {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
