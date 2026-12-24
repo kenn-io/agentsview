@@ -3453,9 +3453,9 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 		}
 	}
 	// Rank fallback for legacy pins without a uuid, mirroring
-	// restoreLegacyPinByRankTx: the pin transfers to the visible
+	// restoreLegacyPinByRankTx: the pin transfers to the
 	// row holding its role, content, and occurrence rank within
-	// the visible (role, content) group, provided the group kept
+	// the (role, content) group including withdrawn rows, provided it kept
 	// its size on both sides. Rank follows the pinned occurrence
 	// across shifts from rows the re-parse inserted (e.g. hidden
 	// IDE-envelope rows); a changed group size means the rank no
@@ -3472,7 +3472,11 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 	}
 	oldMVisible, oldYVisible, oldY2Visible := "", "", ""
 	hasIsSystem := oldDBHasColumn(ctx, tx, "messages", "is_system")
-	if hasIsSystem {
+	if hasIsSystem && oldDBHasColumn(ctx, tx, "messages", "source_subtype") {
+		oldMVisible = " AND (old_m.is_system = 0 OR old_m.source_subtype = 'withdrawn')"
+		oldYVisible = " AND (y.is_system = 0 OR y.source_subtype = 'withdrawn')"
+		oldY2Visible = " AND (y2.is_system = 0 OR y2.source_subtype = 'withdrawn')"
+	} else if hasIsSystem {
 		oldMVisible = `
 		AND old_m.is_system = 0`
 		oldYVisible = `
@@ -3489,7 +3493,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
                 SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
                 WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
                   AND new_s.agent = old_s.agent)`
-		if err := copyLegacyAttachmentPinsTx(ctx, tx); err != nil {
+		if err := copyLegacyAttachmentPinsTx(ctx, tx, oldMVisible); err != nil {
 			return err
 		}
 		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
@@ -3509,7 +3513,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
-			AND new_m.is_system = 0
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn')
 		WHERE 1=1`+legacyOnly+oldMVisible+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
@@ -3521,7 +3525,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			WHERE x.session_id = new_m.session_id
 			AND x.role = old_m.role
 			AND x.content = old_m.content
-			AND x.is_system = 0
+			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn')
 		)
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y2
@@ -3534,7 +3538,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			WHERE x2.session_id = new_m.session_id
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
-			AND x2.is_system = 0
+			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn')
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
 		return fmt.Errorf("copying pinned messages: %w", err)
@@ -3823,20 +3827,20 @@ func excludeLegacyCodexPagesByFileName(ctx context.Context, conn *sql.Conn) erro
 const rebuiltSessionHasAttachments = `EXISTS (
 	SELECT 1 FROM main.messages prompt
 	WHERE prompt.session_id = COALESCE(mapped.target_id, old_m.session_id)
-		AND ((prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content))
+		AND ((prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn') AND agentsview_has_prompt_images(prompt.content))
 			OR (prompt.role = 'tool' AND prompt.source_subtype = 'tool_result'
 				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = prompt.session_id AND s.agent IN ('gemini', 'qwen', 'codex'))))
 )`
 
 // Use the same exact-content and attachment-aware rank checks as a scoped
 // reparse when a rebuilt transcript contains prompt images or files.
-func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx) error {
+func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx, oldMVisible string) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT old_m.session_id, COALESCE(mapped.target_id, old_m.session_id)
 		FROM old_db.pinned_messages p
 		JOIN old_db.messages old_m ON old_m.id = p.message_id
 		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old_m.session_id
-		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user' AND old_m.is_system = 0
+		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user'`+oldMVisible+`
 			AND `+rebuiltSessionHasAttachments)
 	if err != nil {
 		return fmt.Errorf("listing legacy attachment pin sessions: %w", err)

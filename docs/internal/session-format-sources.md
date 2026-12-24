@@ -918,6 +918,8 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Rollbacks:** Codex keeps the old turns in the file and writes a `thread_rolled_back` event. AgentsView drops the last `num_turns` turns from the active conversation. It counts each `agent_message` and each user message unless any input text matches [context Codex injected](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/contextual_user_message.rs), such as a shell command, a hook prompt, or a warning. Like [Codex rollback replay](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs), it counts message items even when the corresponding events are missing.
+
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
 - **Shell commands and review results (checked 2026-12-22):** Codex writes both
   as `user` messages, as reported in
@@ -2439,6 +2441,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
+- **Rewinds:** When someone rewinds a session, [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds one with a `$rewindTo` field. That field holds the ID of the first record to drop, and every record after it is dropped too.
 - [File processing](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/utils/fileUtils.ts#L602-L610) emits image parts with `inlineData.mimeType`. The [Gen AI part format](https://github.com/googleapis/js-genai/blob/main/src/types.ts) also allows `fileData.mimeType`. A user turn with `functionResponse` carries tool output.
 
 - **Format:** Project chat recordings written as JSONL, with older JSON
@@ -4763,6 +4766,7 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
+- **Rewinds:** When someone rewinds a session, [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds a `system` record with the subtype `rewind`. Its `parentUuid` holds the ID of the last record to keep, and everything between that record and the rewind is dropped. A null `parentUuid` drops everything before the rewind. AgentsView shows one assistant turn as one message, so a rewind to a point inside a turn hides the whole turn.
 - [File processing](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/utils/fileUtils.ts#L1415-L1417) uses the Gemini part format for images. The recorder saves these parts and tool responses under `message.parts`.
 
 - **Format:** Gemini-derived project chat-record JSONL.

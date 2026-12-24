@@ -207,7 +207,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := buildSidebarPredicates(tt.filter)
-			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere + " AND " + p.canonicalRootWhere
+			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere
 			assert.Contains(t, queryPlanOf(t, d, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
 			where, args := buildSessionFilter(tt.filter)
 			query = "SELECT COUNT(*) FROM sessions WHERE " + where
@@ -273,7 +273,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		filter.IncludeChildren, filter.IncludeOrphans, filter.SidebarTree = true, true, true
 		predicates := buildSidebarPredicates(filter)
 		var total int
-		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
 		for limit := 1; limit <= 3; limit++ {
 			filter.Limit = limit

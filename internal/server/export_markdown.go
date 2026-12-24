@@ -283,7 +283,7 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
-	if opts.filtering() && markdownHiddenRow(*msg) {
+	if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || opts.filtering() && markdownHiddenRow(*msg) {
 		return
 	}
 	segments := parseMarkdownSegments(*msg, opts.filtering())

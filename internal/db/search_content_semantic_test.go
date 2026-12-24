@@ -574,3 +574,16 @@ func TestSelectSurvivingVectorHitsProjectConcept(t *testing.T) {
 		})
 	}
 }
+
+func TestSemanticHitsSkipWithdrawnAnchors(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSession(t, d, "s", "proj")
+	first := userMsg("s", 0, "old")
+	first.IsSystem, first.SourceSubtype = true, "withdrawn"
+	insertMessages(t, d, first, userMsg("s", 1, "new"))
+	meta, err := d.enrichSemanticHits(t.Context(), []VectorHit{{SessionID: "s"}, {SessionID: "s", Ordinal: 1}})
+	require.NoError(t, err)
+	assert.Contains(t, meta, semanticHitKey{"s", 1})
+	assert.NotContains(t, meta, semanticHitKey{"s", 0})
+}
