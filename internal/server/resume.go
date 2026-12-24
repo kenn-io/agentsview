@@ -347,7 +347,7 @@ func (s *Server) messagesBeforeFork(
 				parent = nil
 			}
 		}
-		startsLate := startsAtBranch(session, parent, msgs)
+		startsLate := startsAtBranch(session)
 		if first && !startsLate {
 			return nil, true, nil
 		}
@@ -373,19 +373,19 @@ func (s *Server) messagesBeforeFork(
 }
 
 // startsAtBranch reports whether a session was cut from the middle of its
-// transcript file. A branch inside a run that another session launched is
-// stored as a subagent, so the relationship alone does not tell: a branch also
-// shares its parent's file, and its ID ends with its first entry's ID.
-func startsAtBranch(session, parent *db.Session, msgs []db.Message) bool {
+// transcript file. Claude names a file after its main session, and a branch
+// adds its first entry's ID to that name. The relationship alone does not tell,
+// because a branch inside a run that another session launched is a subagent.
+func startsAtBranch(session *db.Session) bool {
 	if session.RelationshipType == string(parser.RelFork) {
 		return true
 	}
-	if parent != nil && parent.FilePath != nil && session.FilePath != nil &&
-		*parent.FilePath == *session.FilePath {
-		return true
+	if session.FilePath == nil {
+		return false
 	}
-	return len(msgs) > 0 && msgs[0].SourceUUID != "" &&
-		strings.HasSuffix(session.ID, "-"+msgs[0].SourceUUID)
+	_, rawID := parser.StripHostPrefix(session.ID)
+	fileID := strings.TrimSuffix(filepath.Base(*session.FilePath), ".jsonl")
+	return strings.HasPrefix(rawID, fileID+"-")
 }
 
 // forkPointIndex returns how many of the parent's messages come before the

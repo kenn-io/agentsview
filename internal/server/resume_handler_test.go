@@ -205,16 +205,23 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	seed("launched-fork", "fork", "launched", "launched-0")
 	launched("trimmed", "origin", "")
 	seed("trimmed-fork", "fork", "trimmed", "trimmed-0")
-	// The first entry of a branch can be hidden, so its ID names no message.
-	// The branch still has its parent's file.
-	seed("same-file-hidden", "subagent", "origin", "origin-0")
-	for _, id := range []string{"origin", "same-file-hidden"} {
+	// A branch of a launched run is a subagent as well. Its first entry can be
+	// hidden, so its ID names no stored message.
+	branch := func(id, parent string) {
+		seed(id, "subagent", parent, "origin-0")
 		row, err := te.db.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, row)
 		row.FilePath = new("/transcripts/origin.jsonl")
 		require.NoError(t, te.db.UpsertSession(t.Context(), *row))
 	}
+	branch("origin-hidden", "origin")
+	branch("origin-orphan", "agent-launcher")
+	seed("trashed-parent", "", "", "")
+	branch("origin-restored", "trashed-parent")
+	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "trashed-parent"))
+	_, err := te.db.RestoreSession(t.Context(), "origin-restored")
+	require.NoError(t, err)
 	// An ordinary subagent is a conversation of its own.
 	seed("agent-helper", "subagent", "origin", "")
 
@@ -229,7 +236,9 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 		{"unlinked-fork", []string{"text unlinked-0", "text unlinked-fork-0"}, false},
 		{"launched-fork", []string{"text origin-0", "text launched-0", "text launched-fork-0"}, true},
 		{"trimmed-fork", []string{"text trimmed-0", "text trimmed-fork-0"}, false},
-		{"same-file-hidden", []string{"text origin-0", "text same-file-hidden-0"}, true},
+		{"origin-hidden", []string{"text origin-0", "text origin-hidden-0"}, true},
+		{"origin-orphan", []string{"text origin-orphan-0"}, false},
+		{"origin-restored", []string{"text origin-restored-0"}, false},
 		{"agent-helper", []string{"text agent-helper-0"}, true},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
