@@ -72,8 +72,8 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 	if len(r.markers) == 0 {
 		return false, nil
 	}
-	withdrawn := make(map[string]bool)
-	linear := false
+	withdrawn, linear := make(map[string]bool), false
+	queued := queuedPromptIDs(attachments)
 	for _, marker := range r.markers {
 		replacement := r.replacement(marker)
 		if replacement < 0 {
@@ -96,7 +96,7 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 				continue
 			}
 			branch[row.id] = child
-			if i >= marker && row.prompt {
+			if i >= marker && (row.prompt || queued[row.id]) {
 				resumed[child] = true
 			}
 		}
@@ -116,4 +116,14 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 		attachments[i].rewound = withdrawn[a.sourceUUID]
 	}
 	return linear, nil
+}
+
+func queuedPromptIDs(attachments []claudeAttachment) map[string]bool {
+	queued := make(map[string]bool)
+	for _, a := range attachments {
+		if a.sourceUUID != "" && a.hook == nil && !queuedCommandMessage(a).IsSystem {
+			queued[a.sourceUUID] = true
+		}
+	}
+	return queued
 }

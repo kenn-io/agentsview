@@ -657,3 +657,32 @@ func TestClaudeRewindCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeRewindQueuedPrompt(t *testing.T) {
+	t.Parallel()
+	const base = `{"type":"user","uuid":"root","message":{"content":"start"}}
+{"type":"user","uuid":"old","parentUuid":"root","message":{"content":"old"}}
+{"type":"user","uuid":"new","parentUuid":"root","message":{"content":"replacement"}}
+`
+	const queued = `{"type":"attachment","uuid":"queued","parentUuid":"old","attachment":{"type":"queued_command","prompt":"back"}}
+`
+	const marker = claudeRewindMarker + "\n"
+	for _, tc := range []struct {
+		name, tail string
+		visible    []string
+	}{
+		{"resumes branch", marker + queued, []string{"start", "old", "replacement", "back"}},
+		{"never replaces prompt", queued + marker, []string{"start", "replacement", "back"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := parseTestContent(t, "queued.jsonl", base+tc.tail, 1)[0]
+			var visible []string
+			for _, m := range result.Messages {
+				if m.SourceSubtype != SourceSubtypeWithdrawn {
+					visible = append(visible, m.Content)
+				}
+			}
+			assert.ElementsMatch(t, tc.visible, visible)
+		})
+	}
+}
