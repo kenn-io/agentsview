@@ -367,18 +367,25 @@ describe("SubagentInline", () => {
     unmount(component);
   });
 
-  it("keeps the agent and model labels when a metadata refresh fails", async () => {
+  it("shows the labels and the newer count when a metadata refresh fails", async () => {
     childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
     getMessages.mockResolvedValueOnce(reply("first step", 301));
     getSession.mockResolvedValueOnce(makeSession());
     const { component, toggle } = await mountExpanded();
 
-    getMessages.mockResolvedValueOnce(reply("final answer", 302));
+    const grown = [...reply("first step", 301).messages, ...reply("final answer", 302).messages];
+    getMessages.mockResolvedValueOnce({ messages: grown, count: 2 });
     getSession.mockRejectedValueOnce(new Error("Metadata failed"));
-    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "2" }));
+    childSessions.set(
+      "subagent-session-id",
+      makeSession({ transcript_revision: "2", message_count: 2 }),
+    );
     await vi.waitFor(() => expect(document.body.textContent).toContain("final answer"));
 
-    expect(toggle.querySelector(".toggle-meta")?.textContent).toBe("claude");
+    expect([...toggle.querySelectorAll(".toggle-meta")].map((e) => e.textContent)).toEqual([
+      "claude",
+      "2 messages",
+    ]);
     expect(toggle.querySelector(".toggle-model")?.textContent).toBe("model-a");
     unmount(component);
   });

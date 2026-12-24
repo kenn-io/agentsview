@@ -98,7 +98,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       ]);
       if (!nestedRead.isCurrent(signal)) return;
       messages = resp.messages;
-      sessionMeta = meta ?? sessionMeta;
+      sessionMeta = meta;
     } catch (e) {
       if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
       error = e instanceof Error
@@ -115,7 +115,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     router.navigateToSession(sessionId);
   }
 
-  let agentLabel = $derived(sessionMeta?.agent ?? null);
+  let agentLabel = $derived(tokenSourceSession?.agent ?? null);
   let messageCountLabel = $derived(
     tokenSourceSession
       ? m.subagent_inline_message_count({
@@ -124,8 +124,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       : null,
   );
   let subagentModel = $derived(
-    messages && sessionMeta &&
-    messages.length >= sessionMeta.message_count
+    messages && tokenSourceSession &&
+    messages.length >= tokenSourceSession.message_count
       ? computeMainModel(messages, modelAliases.map)
       : "",
   );
