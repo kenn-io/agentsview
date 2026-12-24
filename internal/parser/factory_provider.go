@@ -14,7 +14,7 @@ import (
 // and an unreadable sidecar does not block the transcript. Every parse
 // replaces the stored messages: a tool_result appended after a sync folds
 // into an earlier tool call, which an append-only write would never update.
-func newFactoryProviderFactory(def AgentDef) ProviderFactory {
+func NewFactoryProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		factoryProviderCapabilities(),

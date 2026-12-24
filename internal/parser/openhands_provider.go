@@ -14,12 +14,12 @@ type openHandsProviderFactory struct {
 	def AgentDef
 }
 
-func newOpenHandsProviderFactory(def AgentDef) ProviderFactory {
-	return openHandsProviderFactory{def: cloneAgentDef(def)}
+func NewOpenHandsProviderFactory(def AgentDef) ProviderFactory {
+	return openHandsProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f openHandsProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f openHandsProviderFactory) Capabilities() Capabilities {
@@ -29,7 +29,7 @@ func (f openHandsProviderFactory) Capabilities() Capabilities {
 func (f openHandsProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &openHandsProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    openHandsProviderCapabilities(),
 		Config:  cfg,
 		sources: newOpenHandsSourceSet(cfg.Roots),

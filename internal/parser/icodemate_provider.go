@@ -32,12 +32,12 @@ type icodemateProviderFactory struct {
 	def AgentDef
 }
 
-func newIcodemateProviderFactory(def AgentDef) ProviderFactory {
-	return icodemateProviderFactory{def: cloneAgentDef(def)}
+func NewIcodemateProviderFactory(def AgentDef) ProviderFactory {
+	return icodemateProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f icodemateProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f icodemateProviderFactory) Capabilities() Capabilities {
@@ -72,12 +72,12 @@ func (f icodemateProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 		),
 	}
 	provider.ProviderBase = ProviderBase{
-		Def:    cloneAgentDef(f.def),
+		Def:    CloneAgentDef(f.def),
 		Caps:   icodemateProviderCapabilities(),
 		Config: cfg,
 	}
 	provider.opencode.ProviderBase = ProviderBase{
-		Def:    cloneAgentDef(f.def),
+		Def:    CloneAgentDef(f.def),
 		Caps:   openCodeFormatProviderCapabilities(),
 		Config: opencodeCfg,
 	}

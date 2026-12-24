@@ -26,7 +26,7 @@ func parseTauTestSource(t *testing.T, name, content string) ParseResult {
 	t.Helper()
 
 	root, path := writeTauTestSource(t, name, content)
-	provider, ok := NewProvider(AgentTau, ProviderConfig{
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{
 		Roots: []string{root}, Machine: "test-machine",
 	})
 	require.True(t, ok)
@@ -195,7 +195,7 @@ func TestTauSelectedAncestryErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _ := writeTauTestSource(t, "bad.jsonl", tauLines(tc.lines...))
-			provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -229,7 +229,7 @@ func TestTauMapsCompactionThinkingErrorsAndUsage(t *testing.T) {
 
 func TestTauReadValidationAndFinalRecord(t *testing.T) {
 	root, path := writeTauTestSource(t, "valid.jsonl", `{"id":"info","type":"session_info"}`)
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -282,7 +282,7 @@ func TestTauLineSizeLimit(t *testing.T) {
 func TestTauNonTauContentSkips(t *testing.T) {
 	t.Parallel()
 	root, path := writeTauTestSource(t, "pi.jsonl", `{"type":"session","id":"pi"}`+"\n")
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -295,7 +295,7 @@ func TestTauNonTauContentSkips(t *testing.T) {
 func TestTauDefaultIdentityAndCapabilities(t *testing.T) {
 	t.Parallel()
 	root, path := writeTauTestSource(t, "default.jsonl", `{"type":"session_info"}`+"\n")
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

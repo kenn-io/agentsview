@@ -23,7 +23,7 @@ func TestAntigravityProviderSourceMethods(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	writeAntigravityIDEProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -88,7 +88,7 @@ func TestAntigravityProviderFingerprintAndParse(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, titles.Close())
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -137,7 +137,7 @@ func TestAntigravityProviderStoredPathFreshness(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	writeAntigravityIDEProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath:     dbPath,
@@ -179,7 +179,7 @@ func TestAntigravityProviderRejectsInvalidStoredPaths(t *testing.T) {
 	writeAntigravityIDEProviderFixture(t, root, id)
 	writeAntigravityIDEProviderFixture(t, root, otherID)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, path := range []string{
 		dbPath + "#stale",
@@ -211,7 +211,7 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 	implicitPath := filepath.Join(root, "implicit", id+".pb")
 	writeAntigravityCLIProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -338,7 +338,7 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o755))
 	mustWrite(t, cachePath, []byte(`{"/tmp/cache-proj":"`+id+`"}`))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots: []string{root}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -402,7 +402,7 @@ func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
 			id := "44444444-5555-6666-7777-888888888888"
 			writeAntigravityCLIProviderFixture(t, root, id)
 
-			provider, ok := NewProvider(AgentAntigravityCLI, config(root))
+			provider, ok := newTestProvider(AgentAntigravityCLI, config(root))
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 				RawSessionID: id,
@@ -435,7 +435,7 @@ func TestAntigravityCLIProviderForeignMachineSkipsLocalProjectDiscovery(t *testi
 	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o755))
 	mustWrite(t, cachePath, []byte(fmt.Sprintf(`{%q:%q}`, workspace, id)))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "localbox",
 		SourceMachines: map[string]string{
@@ -470,7 +470,7 @@ func TestAntigravityCLIProviderParseCanSkipRecordedWorkspaceDiscovery(t *testing
 	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o755))
 	mustWrite(t, cachePath, []byte(fmt.Sprintf(`{%q:%q}`, workspace, id)))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
 	require.NoError(t, err)
@@ -489,7 +489,7 @@ func TestAntigravityCLIProviderDiscoverEachReportsHistoryReadError(t *testing.T)
 	root := t.TempDir()
 	mustMkdir(t, filepath.Join(root, "history.jsonl"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -506,7 +506,7 @@ func TestAntigravityCLIProviderHistoryRemovalInvalidatesAllSources(t *testing.T)
 	writeAntigravityCLIProviderFixture(t, root, id)
 	mustWrite(t, filepath.Join(root, "conversations", otherID+".db"), []byte("db"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -538,7 +538,7 @@ func TestAntigravityCLIProviderHistoryTruncationInvalidatesAllSources(t *testing
 	writeAntigravityCLIProviderFixture(t, root, id)
 	mustWrite(t, filepath.Join(root, "conversations", otherID+".db"), []byte("db"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -570,7 +570,7 @@ func TestAntigravityCLIProviderHistoryReadErrorInvalidatesAllSources(t *testing.
 	writeAntigravityCLIProviderFixture(t, root, id)
 	mustWrite(t, filepath.Join(root, "conversations", otherID+".db"), []byte("db"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -602,7 +602,7 @@ func TestAntigravityCLIProviderHistoryRetagInvalidatesAllSources(t *testing.T) {
 	writeAntigravityCLIProviderFixture(t, root, id)
 	mustWrite(t, filepath.Join(root, "conversations", otherID+".db"), []byte("db"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -654,7 +654,7 @@ func TestAntigravityCLIProviderUntaggedHistoryInvalidatesAllSources(t *testing.T
 		[]byte(`{"display":"untagged prompt","timestamp":1779000000000,`+
 			`"workspace":"/tmp/fallback"}`))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -685,7 +685,7 @@ func TestAntigravityCLIProviderFingerprintParseAndRetry(t *testing.T) {
 	createAntigravityUndecodableDB(t, dbPath, 3)
 	writeAntigravityTestSidecar(t, root, id, 2)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -731,7 +731,7 @@ func TestAntigravityProviderFingerprintTracksSideInputs(t *testing.T) {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	writeAntigravityIDEProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -772,7 +772,7 @@ func TestAntigravityCLIProviderFindSourceCanonicalizesStoredConversationPath(t *
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	mustWrite(t, pbPath, []byte("pb"))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -809,7 +809,7 @@ func TestAntigravityCLIProviderStoredPathFreshness(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	writeAntigravityCLIProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath:     dbPath,
@@ -852,7 +852,7 @@ func TestAntigravityCLIProviderRejectsInvalidStoredPaths(t *testing.T) {
 	writeAntigravityCLIProviderFixture(t, root, id)
 	writeAntigravityCLIProviderFixture(t, root, otherID)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, path := range []string{
 		dbPath + "#stale",
@@ -884,7 +884,7 @@ func TestAntigravityCLIProviderFingerprintTracksSideInputs(t *testing.T) {
 	implicitPath := filepath.Join(root, "implicit", id+".pb")
 	writeAntigravityCLIProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1016,7 +1016,7 @@ func TestAntigravityCLIDiscoverBuildsProjectMapOncePerRoot(t *testing.T) {
 	}
 	t.Cleanup(func() { buildAntigravityProjectMap = orig })
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -1039,7 +1039,7 @@ func TestAntigravityProviderRoutesTrajectorySidecar(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	writeAntigravityIDEProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1083,7 +1083,7 @@ func TestAntigravityProviderFingerprintTracksTrajectorySidecar(t *testing.T) {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	writeAntigravityIDEProviderFixture(t, root, id)
 
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1153,7 +1153,7 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 			writeSourceFile(t, dbPath+"-wal", "wal")
 			writeSourceFile(t, dbPath+"-shm", "shm")
 
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 
 			plan, err := provider.WatchPlan(t.Context())
@@ -1214,7 +1214,7 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, base, base))
 			}
 
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 				RawSessionID: id,
@@ -1271,7 +1271,7 @@ func TestAntigravityProvidersParseLeavesFingerprintStable(t *testing.T) {
 			tc.fixture(t, root, id)
 			leaveAntigravityWALSidecars(t, dbPath)
 
-			provider, ok := NewProvider(tc.agent, ProviderConfig{
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{
 				Roots:   []string{root},
 				Machine: "devbox",
 			})
@@ -1355,7 +1355,7 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 			require.NoError(t, err)
 			mustExec(t, app, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
 
-			provider, _ := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, _ := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
 			require.NoError(t, err)
 			require.True(t, ok)
@@ -1539,7 +1539,7 @@ func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
 						`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-10-19T10:00:05Z","content":"Healthy.","thinking":"Checking","tool_calls":[{"id":"c1","name":"list_jobs","args":{}}]}`+"\n",
 				))
 			}
-			provider, _ := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, _ := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
 			require.NoError(t, err)
 			require.True(t, ok)
@@ -1573,7 +1573,7 @@ func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
 		}
 		pbPath := f.write(t, id)
 		root := filepath.Dir(filepath.Dir(pbPath))
-		provider, _ := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+		provider, _ := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 		source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
 		require.NoError(t, err)
 		require.True(t, ok)

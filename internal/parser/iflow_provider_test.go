@@ -18,7 +18,7 @@ func TestIflowProviderSourceMethods(t *testing.T) {
 	copyFixtureFile(t, "testdata/iflow/session-"+rawID+".jsonl", sourcePath)
 	writeSourceFile(t, filepath.Join(projectDir, rawID+".jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentIflow, ProviderConfig{
+	provider, ok := newTestProvider(AgentIflow, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -75,7 +75,7 @@ func TestIflowProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	}
 	sourcePath := filepath.Join(linkProjectDir, "session-"+rawID+".jsonl")
 
-	provider, ok := NewProvider(AgentIflow, ProviderConfig{
+	provider, ok := newTestProvider(AgentIflow, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -103,7 +103,7 @@ func TestIflowProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, project, "session-"+rawID+".jsonl")
 	copyFixtureFile(t, "testdata/iflow/session-"+rawID+".jsonl", sourcePath)
 
-	provider, ok := NewProvider(AgentIflow, ProviderConfig{
+	provider, ok := newTestProvider(AgentIflow, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

@@ -26,7 +26,7 @@ import (
 // stored form during remote sync, so per-run session IDs stay stable across
 // syncs that extract the file to a different temp directory. It is threaded
 // into the option closures by the build func and is nil for local sync.
-func newAiderProviderFactory(def AgentDef) ProviderFactory {
+func NewAiderProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(
 		def,
 		aiderProviderCapabilities(),

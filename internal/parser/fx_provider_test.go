@@ -32,7 +32,7 @@ func TestFxProviderSessionIDs(t *testing.T) {
 			// Overlong IDs exercise the length rule through parent_id below.
 			if len(test.id) <= 255 {
 				writeSourceFile(t, filepath.Join(dir, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
-				provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+				provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 	for _, ignored := range []string{"events.jsonl", "session.a/other.jsonl", "session.a/subagent/events.jsonl", "session.a/tool-results/output.jsonl"} {
 		writeSourceFile(t, filepath.Join(root, filepath.FromSlash(ignored)), `{}`)
 	}
-	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 			companion := filepath.Join(filepath.Dir(file), filepath.FromSlash(test.path))
 			writeSourceFile(t, companion, test.before)
 			require.NoError(t, os.Chtimes(companion, older, older))
-			provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -157,7 +157,7 @@ func TestFxParseSourceSize(t *testing.T) {
 			writeSourceFile(t, filepath.Join(dir, "session.json"), metadata)
 			writeSourceFile(t, filepath.Join(dir, "events.jsonl"), test.refs)
 			writeSourceFile(t, filepath.Join(dir, "tool-results", "result.txt"), "Full tool output")
-			provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -175,7 +175,7 @@ func TestFxParseSourceSize(t *testing.T) {
 		dir := filepath.Join(filepath.Dir(path), "blobs")
 		writeSourceFile(t, filepath.Join(dir, hash), body)
 		writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
-		provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))}})
+		provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)

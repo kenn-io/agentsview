@@ -59,7 +59,7 @@ func TestFileStatTupleDigestDetectsSameStatReplacement(t *testing.T) {
 
 func TestClaudeProviderComputesMultiFileStatHash(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Machine: "local",
 	})
 	require.True(t, ok)

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"golang.org/x/term"
 )
@@ -279,7 +280,7 @@ func parseDiffAgentSupported(def parser.AgentDef) bool {
 	// not provider-authoritative.
 	switch parser.ProviderMigrationModes()[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
-		_, ok := parser.ProviderFactoryByType(def.Type)
+		_, ok := providers.FactoryByType(def.Type)
 		return ok
 	default:
 		return false

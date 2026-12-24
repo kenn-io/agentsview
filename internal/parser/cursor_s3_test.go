@@ -377,7 +377,9 @@ func TestCursorS3DiscoverPrefersTopLevelTextOverSubagentJSONL(t *testing.T) {
 
 func TestCursorS3ProviderRejectsNonTranscriptLayout(t *testing.T) {
 	t.Parallel()
-	p, ok := S3ProviderFor(AgentCursor)
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{})
+	require.True(t, ok)
+	p, ok := provider.(S3Provider)
 	require.True(t, ok)
 	scan := p.S3Scanner()
 	assert.True(t, scan.Keep(

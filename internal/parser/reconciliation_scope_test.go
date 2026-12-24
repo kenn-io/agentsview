@@ -199,7 +199,7 @@ func resolveHermesPlan(
 	t *testing.T, configured, requested []string,
 ) ReconciliationScopePlan {
 	t.Helper()
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: configured})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: configured})
 	require.True(t, ok)
 	plan, err := provider.ResolveReconciliationScopes(
 		t.Context(), ReconciliationScopeRequest{Roots: requested},
@@ -429,7 +429,7 @@ func TestReconciliationScopeRootsRejectTheWorkingDirectory(t *testing.T) {
 // configured root, so it degenerates identically.
 func TestHermesReconciliationPlanRejectsTheWorkingDirectory(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{"."}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{"."}})
 	require.True(t, ok)
 
 	_, err := provider.ResolveReconciliationScopes(
@@ -579,7 +579,7 @@ func resolveOpenCodePlan(
 	t *testing.T, agent AgentType, configured, requested []string,
 ) ReconciliationScopePlan {
 	t.Helper()
-	provider, ok := NewProvider(agent, ProviderConfig{Roots: configured})
+	provider, ok := newTestProvider(agent, ProviderConfig{Roots: configured})
 	require.True(t, ok)
 	plan, err := provider.ResolveReconciliationScopes(
 		t.Context(), ReconciliationScopeRequest{Roots: requested},
@@ -748,7 +748,7 @@ func TestMultiSessionPlanWidensContainerAliasesToVirtualMembership(
 ) {
 	root := t.TempDir()
 	container := filepath.Join(root, "threads", "threads.db")
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, requested := range []string{

@@ -8,13 +8,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestGptmeProviderParsesFixture(t *testing.T) {
 	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{logsDir},
 		Machine: "testmachine",
 	})
@@ -78,7 +79,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 func TestGptmeProviderDiscoversFixture(t *testing.T) {
 	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -91,7 +92,7 @@ func TestGptmeProviderDiscoversFixture(t *testing.T) {
 func TestGptmeProviderFindsFixtureSource(t *testing.T) {
 	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
 
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -158,7 +159,7 @@ func TestGptmeProviderStripsProviderRouting(t *testing.T) {
 		0o644,
 	))
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{logsDir},
 		Machine: "testmachine",
 	})
@@ -197,7 +198,7 @@ func TestGptmeExactCostEvent(t *testing.T) {
 		0o644,
 	))
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{logsDir},
 		Machine: "testmachine",
 	})
@@ -282,7 +283,7 @@ func TestGptmeSystemOutput(t *testing.T) {
 }
 
 func TestGptmeLocalTimestamps(t *testing.T) {
-	if !InPinnedZone(t, -8) {
+	if !testutil.InPinnedZone(t, -8) {
 		return
 	}
 	path := filepath.Join(t.TempDir(), "conversation.jsonl")

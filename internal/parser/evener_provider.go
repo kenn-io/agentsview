@@ -13,7 +13,7 @@ import (
 
 const evenerTranscriptSuffix = ".transcript.jsonl"
 
-func newEvenerProviderFactory(def AgentDef) ProviderFactory {
+func NewEvenerProviderFactory(def AgentDef) ProviderFactory {
 	return evenerProviderFactory{NewSourceSetFactory(def, evenerProviderCapabilities(), func(cfg ProviderConfig) SourceSet {
 		return evenerSourceSet{singleFileSourceSet: NewSingleFileSourceSet(def.Type, cfg.Roots,
 			WithStreamingFileDiscovery(evenerDiscoverEach),

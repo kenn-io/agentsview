@@ -20,7 +20,7 @@ func TestCommandCodeProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(projectDir, "sess_123.checkpoints.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(projectDir, "sess_123.prompts.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -110,7 +110,7 @@ func TestCommandCodeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	}
 	sourcePath := filepath.Join(linkProjectDir, "sess_123.jsonl")
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -136,7 +136,7 @@ func TestCommandCodeProviderParse(t *testing.T) {
 	transcript := commandCodeProviderFixture()
 	writeSourceFile(t, sourcePath, transcript)
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -173,7 +173,7 @@ func TestCommandCodeProviderParseUsesSharedFingerprintHash(t *testing.T) {
 	writeSourceFile(t, sourcePath, transcript)
 	writeSourceFile(t, commandCodeMetaCompanionPath(sourcePath), `{"title":"Renamed"}`)
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -216,7 +216,7 @@ func TestCommandCodeProviderFingerprintIncludesContentHash(t *testing.T) {
 	sourcePath := filepath.Join(root, "users-alice-code-sample-project", "sess_123.jsonl")
 	writeSourceFile(t, sourcePath, commandCodeProviderFixture())
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

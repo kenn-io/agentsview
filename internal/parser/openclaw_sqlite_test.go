@@ -25,7 +25,7 @@ func TestOpenClawSQLiteStoreDiscoverAndParse(t *testing.T) {
 	})
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "main", "sessions"), 0o755))
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "test-machine",
 	})
@@ -89,7 +89,7 @@ func TestOpenClawSQLiteDiscoveryCarriesPerSessionRecency(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestOpenClawSQLiteStoreLayouts(t *testing.T) {
 	writeSourceFile(t, legacyPath, clawProviderFixture("same-session", "legacy"))
 	writeSourceFile(t, legacyArchive, clawProviderFixture("same-session", "archived legacy"))
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
 	firstMTime := time.UnixMilli(1_700_000_000_100).UnixNano()
 	secondDuplicateMTime := time.UnixMilli(1_700_000_000_900).UnixNano()
 	laterOnlyMTime := time.UnixMilli(1_700_000_001_100).UnixNano()
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{firstRoot, secondRoot},
 	})
 	require.True(t, ok)
@@ -279,7 +279,7 @@ func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
 	assert.Equal(t, VirtualSourcePath(firstDB, "main:duplicate"), found.DisplayPath)
 	assert.Equal(t, firstMTime, found.DiscoveryMTimeNS)
 
-	reversed, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	reversed, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{secondRoot, firstRoot},
 	})
 	require.True(t, ok)
@@ -302,7 +302,7 @@ func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
 	})
 	updateOpenClawSQLiteSessionCreatedAt(t, healthyDB, "later", 1_700_000_002_100)
 	laterMTime := time.UnixMilli(1_700_000_002_100).UnixNano()
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -325,7 +325,7 @@ func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
 	assert.Equal(t, laterMTime, found.DiscoveryMTimeNS)
 
 	missingRoot := t.TempDir()
-	provider, ok = NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok = newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, missingRoot},
 	})
 	require.True(t, ok)
@@ -361,7 +361,7 @@ func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
 	updateOpenClawSQLiteSessionCreatedAt(t, secondDB, "later-only", 1_700_000_001_100)
 	firstMTime := time.UnixMilli(1_700_000_000_100).UnixNano()
 	laterOnlyMTime := time.UnixMilli(1_700_000_001_100).UnixNano()
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{firstRoot, secondRoot},
 	})
 	require.True(t, ok)
@@ -502,7 +502,7 @@ func TestOpenClawSQLiteChangedPathRootErrors(t *testing.T) {
 	healthyDB := createOpenClawSQLiteFixture(t, healthyRoot, "main", map[string][]string{
 		"later": openClawSQLiteFixtureEvents("later"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -673,7 +673,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnCancellationAfterMember(t *testing.T) {
 	})
 	writeSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
 		clawProviderFixture("legacy", "legacy"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -761,7 +761,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					roots, hint, legacyPath := tc.setup(t)
-					provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: roots})
+					provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: roots})
 					require.True(t, ok)
 
 					req := FindSourceRequest{RawSessionID: "main:wanted"}
@@ -810,7 +810,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 			root := t.TempDir()
 			legacyPath := filepath.Join(root, "main", "sessions", "preferred.jsonl")
 			writeSourceFile(t, legacyPath, clawProviderFixture("preferred", "preferred legacy"))
-			provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 
 			found, foundOK, err := provider.FindSource(tc.ctx(t), FindSourceRequest{
@@ -837,7 +837,7 @@ func TestOpenClawSQLiteStoreSupersedesLegacyJSONL(t *testing.T) {
 	writeSourceFile(t, legacyDuplicate, clawProviderFixture("duplicate", "legacy"))
 	writeSourceFile(t, legacyOnly, clawProviderFixture("legacy-only", "legacy only"))
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -910,7 +910,7 @@ func TestOpenClawSQLiteStoreDeletionSafety(t *testing.T) {
 		"keep": openClawSQLiteFixtureEvents("keep"),
 		"drop": openClawSQLiteFixtureEvents("drop"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	dropPath := VirtualSourcePath(dbPath, "main:drop")
 	deleteOpenClawSQLiteSession(t, dbPath, "drop")
@@ -944,7 +944,7 @@ func TestOpenClawSQLiteStoreDeletionSafety(t *testing.T) {
 	missingDB := createOpenClawSQLiteFixture(t, missingRoot, "main", map[string][]string{
 		"missing": openClawSQLiteFixtureEvents("missing"),
 	})
-	missingProvider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	missingProvider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{missingRoot},
 	})
 	require.True(t, ok)
@@ -973,7 +973,7 @@ func TestOpenClawSQLiteStoreDeletionKeepsSQLiteArchiveSource(t *testing.T) {
 	})
 	legacyPath := filepath.Join(root, "main", "sessions", "fallback.jsonl")
 	writeSourceFile(t, legacyPath, clawProviderFixture("fallback", "legacy fallback"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	storedPath := VirtualSourcePath(dbPath, "main:fallback")
 	require.NoError(t, os.Remove(dbPath))
@@ -1002,7 +1002,7 @@ func TestOpenClawSQLiteSourceForReconciliationMissingDatabase(t *testing.T) {
 		"archived": openClawSQLiteFixtureEvents("archived"),
 	})
 	storedPath := VirtualSourcePath(dbPath, "main:archived")
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	require.NoError(t, os.Remove(dbPath))
 
@@ -1034,7 +1034,7 @@ func TestOpenClawSQLiteFindMemberContinuesPastRootError(t *testing.T) {
 	dbPath := createOpenClawSQLiteFixture(t, healthyRoot, "main", map[string][]string{
 		"later": openClawSQLiteFixtureEvents("later"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -1054,7 +1054,7 @@ func TestOpenClawSQLiteFindMemberReturnsRememberedRootError(t *testing.T) {
 	brokenRoot := t.TempDir()
 	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
 	emptyRoot := t.TempDir()
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, emptyRoot},
 	})
 	require.True(t, ok)
@@ -1110,7 +1110,7 @@ func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
 			root := t.TempDir()
 			dbPath := filepath.Join(root, "main", "agent", openClawSQLiteDBName)
 			tc.make(t, dbPath)
-			provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+			provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -1154,7 +1154,7 @@ func TestOpenClawSQLiteDiscoveryContinuesPastUnreadableDatabase(t *testing.T) {
 	})
 	legacyPath := filepath.Join(root, "other", "sessions", "legacy.jsonl")
 	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1185,7 +1185,7 @@ func TestOpenClawSQLiteDiscoveryContinuesPastDatabaseStatError(t *testing.T) {
 	})
 	legacyPath := filepath.Join(root, "other", "sessions", "legacy.jsonl")
 	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1209,7 +1209,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnYieldError(t *testing.T) {
 	})
 	writeSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
 		clawProviderFixture("legacy", "legacy question"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer := provider.(StreamingDiscoverer)
 	wantErr := errors.New("stop")
@@ -1255,7 +1255,7 @@ func TestOpenClawSQLiteDecoderParity(t *testing.T) {
 	jsonRoot := t.TempDir()
 	jsonPath := filepath.Join(jsonRoot, "main", "sessions", "parity.jsonl")
 	writeSourceFile(t, jsonPath, strings.Join(events, "\n")+"\n")
-	jsonProvider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{jsonRoot}})
+	jsonProvider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{jsonRoot}})
 	require.True(t, ok)
 	jsonSource, ok, err := jsonProvider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "main:parity",
@@ -1274,7 +1274,7 @@ func TestOpenClawSQLiteDecoderParity(t *testing.T) {
 	dbPath := createOpenClawSQLiteFixture(t, sqliteRoot, "main", map[string][]string{
 		"parity": events,
 	})
-	sqliteProvider, ok := NewProvider(AgentOpenClaw, ProviderConfig{
+	sqliteProvider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{sqliteRoot},
 	})
 	require.True(t, ok)
@@ -1307,7 +1307,7 @@ func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"routing": openClawSQLiteFixtureEvents("routing"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, suffix := range []string{"", "-wal", "-journal"} {
@@ -1349,7 +1349,7 @@ func TestOpenClawSQLiteStoreFingerprints(t *testing.T) {
 		"one": openClawSQLiteFixtureEvents("one"),
 		"two": openClawSQLiteFixtureEvents("two"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1451,7 +1451,7 @@ func TestOpenClawSQLiteStoreMalformedMemberIsolation(t *testing.T) {
 		},
 		"bad-json": {`{"type":"session"`},
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
@@ -1477,7 +1477,7 @@ func TestOpenClawSQLiteInvalidSessionIDDoesNotBlockValidMember(t *testing.T) {
 		"valid":      openClawSQLiteFixtureEvents("valid"),
 		"invalid:id": openClawSQLiteFixtureEvents("invalid:id"),
 	})
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1492,7 +1492,7 @@ func TestQClawIgnoresOpenClawSQLiteStore(t *testing.T) {
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"qclaw-negative": openClawSQLiteFixtureEvents("qclaw-negative"),
 	})
-	provider, ok := NewProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1626,7 +1626,7 @@ func TestOpenClawSQLiteSessionTitle(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	parse := func() (map[string]string, map[string]string) {
 		sources, err := provider.Discover(t.Context())
@@ -1715,7 +1715,7 @@ func TestOpenClawSQLiteZstdCompressedEvents(t *testing.T) {
 	createOpenClawSQLiteFixture(t, plainRoot, "main", map[string][]string{"zs": events})
 
 	parse := func(root string) (SourceFingerprint, []ParsedMessage) {
-		provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -1773,7 +1773,7 @@ func TestOpenClawSQLiteCorruptZstdEventIsolatedToItsSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1937,7 +1937,7 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}, Machine: "m"})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}, Machine: "m"})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -2160,7 +2160,7 @@ func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, db.Close())
 
-			provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -2208,7 +2208,7 @@ func TestOpenClawSQLiteNavigationJSONFingerprintDetectsEdits(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2296,7 +2296,7 @@ func TestOpenClawSQLiteCorruptNavigationJSONIsolatedToItsSession(t *testing.T) {
 	}
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2381,7 +2381,7 @@ func TestOpenClawSQLiteLegacySchemaAllNullIsolated(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2482,7 +2482,7 @@ func TestOpenClawSQLiteTracksStrippedNavigationMessages(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

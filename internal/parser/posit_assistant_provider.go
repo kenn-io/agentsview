@@ -52,12 +52,12 @@ type positAssistantProviderFactory struct {
 	def AgentDef
 }
 
-func newPositAssistantProviderFactory(def AgentDef) ProviderFactory {
-	return positAssistantProviderFactory{def: cloneAgentDef(def)}
+func NewPositAssistantProviderFactory(def AgentDef) ProviderFactory {
+	return positAssistantProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f positAssistantProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f positAssistantProviderFactory) Capabilities() Capabilities {
@@ -67,7 +67,7 @@ func (f positAssistantProviderFactory) Capabilities() Capabilities {
 func (f positAssistantProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &positAssistantProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    positAssistantProviderCapabilities(),
 		Config:  cfg,
 		sources: newPositAssistantSourceSet(cfg.Roots),

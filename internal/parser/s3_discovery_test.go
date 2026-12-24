@@ -158,7 +158,7 @@ func TestS3CapableWatchPlansExcludeS3Roots(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s3Root := "s3://bucket/laptop/raw/" + string(tc.agent)
-			provider, ok := NewProvider(tc.agent, ProviderConfig{
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{
 				Roots: []string{localRoot, s3Root},
 			})
 			require.True(t, ok)

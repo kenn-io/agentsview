@@ -12,7 +12,7 @@ import (
 // the database as a single source and Parse fans it out into one session per
 // conversation, addressed by "<db>::<conversationID>" virtual paths. All
 // behavior is wired into the shared multi-session-container base via options.
-func newShelleyProviderFactory(def AgentDef) ProviderFactory {
+func NewShelleyProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(
 		def,
 		shelleyProviderCapabilities(),

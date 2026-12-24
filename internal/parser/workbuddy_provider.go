@@ -11,7 +11,7 @@ import (
 // directory-of-files provider: discovery, watching, change classification,
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
-func newWorkBuddyProviderFactory(def AgentDef) ProviderFactory {
+func NewWorkBuddyProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		workBuddyProviderCapabilities(),

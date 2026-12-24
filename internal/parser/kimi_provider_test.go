@@ -35,7 +35,7 @@ func TestKimiProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "abc123", "uuid-1", "other.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -103,7 +103,7 @@ func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -128,7 +128,7 @@ func TestKimiProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("provider question"))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -162,7 +162,7 @@ func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
 	writeSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
 		`{"type":"turn.prompt","input":[{"type":"text","text":"cwd"}]}`+"\n")
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	assert.Equal(t, CapabilitySupported, provider.Capabilities().Content.Cwd)
 
@@ -189,7 +189,7 @@ func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
 	)
 	writeSourceFile(t, sourcePath, kimiProviderFixture("new layout provider question"))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -238,7 +238,7 @@ func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("inspect logs"))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -281,7 +281,7 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 			if tt.metadata != "" {
 				writeSourceFile(t, filepath.Join(sessionDir, "metadata.json"), tt.metadata)
 			}
-			provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -301,7 +301,7 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		statePath := filepath.Join(sessionDir, "state.json")
 		writeSourceFile(t, wirePath, kimiProviderFixture("provider question"))
 		writeSourceFile(t, statePath, `{"custom_title":"Before"}`)
-		provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -322,7 +322,7 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 
 func TestKimiSubagentSources(t *testing.T) {
 	root := t.TempDir()
-	p, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	p, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	path := filepath.Join(root, "atlas", "parent01", "subagents", "worker", "wire.jsonl")
 	writeSourceFile(t, path, kimiProviderFixture("question"))

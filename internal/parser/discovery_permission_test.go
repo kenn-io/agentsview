@@ -191,7 +191,7 @@ func TestWarpDiscoverRealUnreadableFileReportsPermissionScope(t *testing.T) {
 	require.NoError(t, os.WriteFile(badDB, []byte("locked"), 0o000))
 	t.Cleanup(func() { _ = os.Chmod(badDB, 0o600) })
 
-	provider, ok := NewProvider(AgentWarp, ProviderConfig{Roots: []string{badRoot}})
+	provider, ok := newTestProvider(AgentWarp, ProviderConfig{Roots: []string{badRoot}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)

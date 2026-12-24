@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -360,7 +361,7 @@ func pushWatchScopeRoots(
 		seen[root] = struct{}{}
 		roots = append(roots, root)
 	}
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		agent := factory.Definition().Type
 		configured := cfg.ResolveDirs(agent)
 		if len(configured) == 0 {

@@ -11,7 +11,7 @@ import (
 // <session-dir>/subagent/<child-id>/session.jsonl. Discovery descends only
 // into that shape, which keeps tool output spills, approval-review logs, and
 // the derived .msp-view-v1 cache out of the scan.
-func newMuseProviderFactory(def AgentDef) ProviderFactory {
+func NewMuseProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		museProviderCapabilities(),

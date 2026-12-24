@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -290,7 +291,7 @@ func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.
 		if modes[def.Type] != parser.ProviderMigrationProviderAuthoritative {
 			continue
 		}
-		if _, ok := parser.ProviderFactoryByType(def.Type); !ok {
+		if _, ok := providers.FactoryByType(def.Type); !ok {
 			assert.False(t, parseDiffAgentSupported(def),
 				"parse-diff must exclude %s without a provider factory", def.Type)
 			assert.NotContains(t, supported, string(def.Type),

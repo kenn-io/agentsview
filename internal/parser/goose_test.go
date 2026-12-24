@@ -204,7 +204,7 @@ func TestGooseProviderParsesTranscriptToolsRelationshipsAndUsage(t *testing.T) {
 		0.004, "estimated", true,
 	)
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -329,7 +329,7 @@ func TestGooseChangedPathWorkStaysProportionalToNewRows(t *testing.T) {
 				fixture.insertSession(t, id, id, "user", "")
 				fixture.insertMessage(t, id, "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
 			}
-			factory, ok := ProviderFactoryByType(AgentGoose)
+			factory, ok := testFactoryFor(AgentGoose)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{
 				Roots: []string{fixture.pathRoot}, Machine: "devbox",
@@ -403,7 +403,7 @@ func TestGooseTailDeletionWatcherWorkStaysBounded(t *testing.T) {
 				fixture.insertMessage(t, "session-tail", "user", `[{"type":"text","text":"tail"}]`, 1_700_000_001)
 				fixture.insertUsage(t, "session-tail", "model", 1_700_000_001, 1, 1, 0, 0, 0, "", false)
 
-				provider, ok := NewProvider(AgentGoose, ProviderConfig{
+				provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 					Roots: []string{fixture.pathRoot}, Machine: "devbox",
 				})
 				require.True(t, ok)
@@ -436,7 +436,7 @@ func TestGooseTailDeleteKeepsInsertsFromOtherTablesInSameWindow(t *testing.T) {
 	fixture.insertMessage(t, "session-keep", "user", `[{"type":"text","text":"seed"}]`, 1_700_000_000)
 	fixture.insertSession(t, "session-tail", "tail", "user", "")
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -469,7 +469,7 @@ func TestGooseColdWatcherEventCommitsCursorAfterFullEnumeration(t *testing.T) {
 
 	// No Discover first: the tracker is cold, so the first watcher event must
 	// fall back to full enumeration.
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -502,7 +502,7 @@ func TestGooseDiscoveryWatermarkDoesNotRetreatWatcherCursor(t *testing.T) {
 	_, err := fixture.database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -546,7 +546,7 @@ func TestGooseDiscoveryLeavesConcurrentRowsForWatcherProcessing(t *testing.T) {
 	_, err := fixture.database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -575,7 +575,7 @@ func TestGooseFailedDiscoveryDoesNotPublishWatermark(t *testing.T) {
 	fixture := newGooseTestFixture(t)
 	fixture.insertSession(t, "session-a", "a", "user", "")
 	fixture.insertSession(t, "session-b", "b", "user", "")
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{Roots: []string{fixture.pathRoot}})
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{Roots: []string{fixture.pathRoot}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -602,7 +602,7 @@ func TestGooseChangedSchemaReenumeratesOnce(t *testing.T) {
 			fixture := newGooseTestFixture(t)
 			fixture.insertSession(t, "session-a", "a", "user", "")
 			fixture.insertSession(t, "session-b", "b", "user", "")
-			provider, ok := NewProvider(AgentGoose, ProviderConfig{Roots: []string{fixture.pathRoot}})
+			provider, ok := newTestProvider(AgentGoose, ProviderConfig{Roots: []string{fixture.pathRoot}})
 			require.True(t, ok)
 			_, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -633,7 +633,7 @@ func TestGooseDiscoveryRejectsUnsupportedMessagesSchema(t *testing.T) {
 	_, err := fixture.database.ExecContext(t.Context(), `ALTER TABLE messages DROP COLUMN metadata_json`)
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{fixture.pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -676,7 +676,7 @@ func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{pathRoot}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -769,7 +769,7 @@ func TestGooseObservedSessionsDatabase(t *testing.T) {
 	require.NoError(t, err)
 	dbPath := filepath.Join(t.TempDir(), GooseDBName)
 	require.NoError(t, os.WriteFile(dbPath, raw, 0o600))
-	provider, ok := NewProvider(AgentGoose, ProviderConfig{
+	provider, ok := newTestProvider(AgentGoose, ProviderConfig{
 		Roots: []string{filepath.Dir(dbPath)}, Machine: "observed-fixture",
 	})
 	require.True(t, ok)

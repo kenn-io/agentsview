@@ -15,12 +15,12 @@ type positronProviderFactory struct {
 	def AgentDef
 }
 
-func newPositronProviderFactory(def AgentDef) ProviderFactory {
-	return positronProviderFactory{def: cloneAgentDef(def)}
+func NewPositronProviderFactory(def AgentDef) ProviderFactory {
+	return positronProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f positronProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f positronProviderFactory) Capabilities() Capabilities {
@@ -30,7 +30,7 @@ func (f positronProviderFactory) Capabilities() Capabilities {
 func (f positronProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &positronProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    positronProviderCapabilities(),
 		Config:  cfg,
 		sources: newPositronSourceSet(cfg.Roots),

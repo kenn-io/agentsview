@@ -28,7 +28,7 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 			path := filepath.Join(root, "project", "stop.jsonl")
 			writeSourceFile(t, path, prompt+reply(tc.model))
 
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "stop"})
 			require.NoError(t, err)

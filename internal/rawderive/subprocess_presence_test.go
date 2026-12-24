@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestSandboxGeminiWirePreservesTokenCoverage(t *testing.T) {
@@ -26,7 +27,7 @@ func TestSandboxGeminiWirePreservesTokenCoverage(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			body := fmt.Sprintf(`{"sessionId":"coverage","startTime":"2026-09-01T12:00:00Z","lastUpdated":"2026-09-01T12:00:01Z","messages":[{"id":"m","type":"gemini","timestamp":"2026-09-01T12:00:01Z","content":"answer"%s}]}`, tc.usage)
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o400))
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			factory, ok := providers.FactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "hosted"})
 			outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentGemini, DisplayPath: path}})

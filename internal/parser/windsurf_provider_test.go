@@ -508,7 +508,7 @@ func TestWriteSanitizedWindsurfStateDBCopiesOnlyChatKeys(t *testing.T) {
 }
 
 func newTestWindsurfProvider(root string) Provider {
-	provider, ok := NewProvider(AgentWindsurf, ProviderConfig{
+	provider, ok := newTestProvider(AgentWindsurf, ProviderConfig{
 		Roots: []string{root},
 	})
 	if !ok {

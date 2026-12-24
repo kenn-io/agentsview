@@ -14,12 +14,12 @@ type piProviderFactory struct {
 	def AgentDef
 }
 
-func newPiProviderFactory(def AgentDef) ProviderFactory {
-	return piProviderFactory{def: cloneAgentDef(def)}
+func NewPiProviderFactory(def AgentDef) ProviderFactory {
+	return piProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f piProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f piProviderFactory) Capabilities() Capabilities {
@@ -29,7 +29,7 @@ func (f piProviderFactory) Capabilities() Capabilities {
 func (f piProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &piProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    piProviderCapabilities(f.def.Type),
 		Config:  cfg,
 		sources: newPiSourceSet(f.def.Type, cfg.Roots),

@@ -53,7 +53,7 @@ func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
 	))
 	for _, agent := range []AgentType{AgentClaude, AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
-			provider, ok := NewProvider(agent, ProviderConfig{})
+			provider, ok := newTestProvider(agent, ProviderConfig{})
 			require.True(t, ok)
 			ctx := newCancelOnErrCheckContext(t, 4)
 
@@ -223,7 +223,7 @@ func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			child := tc.write(t, root)
-			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := RawCaptureSourcesForChangedPath(
 				t.Context(), provider, ChangedPathRequest{Path: child},

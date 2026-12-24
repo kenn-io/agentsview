@@ -62,7 +62,7 @@ func TestStructuredParsersRetainDialogueProjection(t *testing.T) {
 {"type":"message","id":"a","message":{"role":"assistant","content":[{"type":"text","text":"Literal [Read: quokka.txt] [Thinking] quotation"},{"type":"thinking","thinking":"reasoningneedle"},{"type":"toolCall","id":"call-a","name":"read","arguments":{"file_path":"quokka.txt"}}]}}`
 				}
 				require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-				provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "local"})
+				provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "local"})
 				require.True(t, ok)
 				var opaque any = JSONLSource{Root: root, Path: path}
 				if tc.agent == AgentClaude {

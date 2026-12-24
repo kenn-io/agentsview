@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 )
@@ -65,7 +66,7 @@ func hermesRawSourceKeys(t *testing.T, provider parser.Provider) []string {
 // loaded configuration: its resolved roots and its provider metadata.
 func hermesLocalProvider(t *testing.T, cfg config.Config) parser.Provider {
 	t.Helper()
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		if factory.Definition().Type == parser.AgentHermes {
 			return factory.NewProvider(parser.ProviderConfig{Roots: cfg.AgentDirs[parser.AgentHermes]})
 		}

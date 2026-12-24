@@ -24,7 +24,7 @@ func writePiRawFixture(t *testing.T, path, body string) {
 
 func planPiRawCapture(t *testing.T, agent AgentType, roots []string, changed string) (RawCapturePlan, []string) {
 	t.Helper()
-	provider, ok := NewProvider(agent, ProviderConfig{Roots: roots})
+	provider, ok := newTestProvider(agent, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: changed})
 	require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestPiRawCaptureFamily(t *testing.T) {
 					writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
 					writePiRawFixture(t, child, tc.body(parent))
 
-					provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+					provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}})
 					require.True(t, ok)
 					discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
 					require.NoError(t, err)
@@ -127,7 +127,7 @@ func TestPiRawCaptureRejectsUnsupportedLayoutsAndDirectAPI(t *testing.T) {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			root := t.TempDir()
 			writePiRawFixture(t, filepath.Join(root, filepath.FromSlash(tc.rel)), `{"type":"session","id":"layout"}`+"\n")
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
 			require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestPiRawCaptureRejectsUnsupportedLayoutsAndDirectAPI(t *testing.T) {
 		root := t.TempDir()
 		file := filepath.Join(root, "session.jsonl")
 		writePiRawFixture(t, file, `{"type":"session","id":"direct"}`+"\n")
-		provider, ok := NewProvider(AgentDirectAPI, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentDirectAPI, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		_, err := StreamRawCaptureSources(t.Context(), provider, func(SourceRef) error { return nil })
 		var unsupported UnsupportedProviderFeatureError
@@ -155,7 +155,7 @@ func TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles(t *testing.T) {
 	t.Run("dedup roots, cancel, and yield error", func(t *testing.T) {
 		root := t.TempDir()
 		writePiRawFixture(t, filepath.Join(root, "session.jsonl"), `{"type":"session","id":"one"}`+"\n")
-		provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root, root}})
+		provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root, root}})
 		require.True(t, ok)
 		discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
 		require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles(t *testing.T) {
 			if err := os.Symlink(target, linkPath); err != nil {
 				t.Skipf("symlink not supported: %v", err)
 			}
-			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			var logs bytes.Buffer
 			origLog := log.Writer()
@@ -238,7 +238,7 @@ func TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles(t *testing.T) {
 		nested := filepath.Join(base, "nested")
 		transcript := filepath.Join(nested, "session.jsonl")
 		writePiRawFixture(t, transcript, `{"type":"session","id":"healthy"}`+"\n")
-		provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{filepath.Join(base, "missing"), base, nested}})
+		provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{filepath.Join(base, "missing"), base, nested}})
 		require.True(t, ok)
 
 		readErr := errors.New("injected directory read failure")
@@ -368,7 +368,7 @@ func TestPiRawCaptureParentSafetyAndValidation(t *testing.T) {
 		// Discover as a regular file first, then swap to an escaping symlink to
 		// verify PlanRawCapture still rejects a TOCTOU escape.
 		writePiRawFixture(t, unsafe, `{"type":"session","id":"initial"}`+"\n")
-		provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: unsafe})
 		require.NoError(t, err)

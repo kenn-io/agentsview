@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -124,7 +125,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 		path, []byte(codexParityTranscript(uuid)), 0o644,
 	))
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -276,7 +277,7 @@ func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
 		path, []byte(codexParityTranscript(uuid)), 0o644,
 	))
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -344,7 +345,7 @@ func FuzzCodexStagedParityWithCollecting(f *testing.F) {
 		)
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 		cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-		provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+		provider, ok := providers.New(parser.AgentCodex, cfg)
 		if !ok {
 			t.Skip()
 		}

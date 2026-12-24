@@ -8,14 +8,14 @@ import (
 	"strings"
 )
 
-// newKiloLegacyProviderFactory creates a provider factory for
+// NewKiloLegacyProviderFactory creates a provider factory for
 // Kilo (legacy). Kilo stores sessions as task directories under
 // <root>/tasks/<taskId>/ with task_metadata.json (always
 // present), ui_messages.json (transcript), and
 // api_conversation_history.json (Claude-format). The primary
 // source is task_metadata.json; the other two are folded into
 // the composite fingerprint via kiloLegacyFingerprintSource.
-func newKiloLegacyProviderFactory(def AgentDef) ProviderFactory {
+func NewKiloLegacyProviderFactory(def AgentDef) ProviderFactory {
 	return NewSingleFileProviderFactory(
 		def,
 		kiloLegacyProviderCapabilities(),

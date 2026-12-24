@@ -59,7 +59,7 @@ func TestAntigravityCLIUserRequestContent(t *testing.T) {
 // parse behavior directly through provider methods.
 func newAntigravityTestProvider(t *testing.T, roots ...string) *antigravityProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: roots})
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	ap, ok := provider.(*antigravityProvider)
 	require.True(t, ok)
@@ -70,7 +70,7 @@ func newAntigravityTestProvider(t *testing.T, roots ...string) *antigravityProvi
 // given roots.
 func newAntigravityCLITestProvider(t *testing.T, roots ...string) *antigravityCLIProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: roots})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	cp, ok := provider.(*antigravityCLIProvider)
 	require.True(t, ok)
@@ -922,7 +922,7 @@ func TestAntigravityCLIParse_RemoteParseSkipsLocalGitDiscovery(t *testing.T) {
 		antigravityCLIHistoryLine(t, id, worktree),
 	))
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:        []string{cliRoot},
 		PathRewriter: func(path string) string { return "remote-host:" + path },
 	})

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
@@ -596,7 +597,7 @@ func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
 				engine := NewEngine(t.Context(), database, EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, blockerAgent: {blockedRoot}},
 					Machine:   "local",
-					ProviderFactories: append(parser.ProviderFactories(),
+					ProviderFactories: append(providers.Factories(),
 						directStreamingFactory{provider: blocker}),
 					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 						blockerAgent: parser.ProviderMigrationProviderAuthoritative,

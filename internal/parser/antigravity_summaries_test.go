@@ -34,7 +34,7 @@ func TestAntigravityProviderAppliesSummaryStore(t *testing.T) {
 		},
 		"bbbbbbbb-cccc-dddd-eeee-ffffffffffff": {WorkspaceURIs: `["file:///tmp/other-proj"]`},
 	})
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -146,7 +146,7 @@ func TestAntigravityProviderSummaryResolutionStates(t *testing.T) {
 			root := t.TempDir()
 			writeAntigravityIDEProviderFixture(t, root, summaryTestID)
 			tc.store(t, root)
-			provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 
 			discovered, err := provider.Discover(t.Context())
@@ -197,7 +197,7 @@ func TestAntigravityProviderPreservesRemoteWorkspace(t *testing.T) {
 				summaryTestID: {WorkspaceURIs: `["` + fileURI(workspace) + `"]`},
 			})
 
-			provider, ok := NewProvider(AgentAntigravity, config(root))
+			provider, ok := newTestProvider(AgentAntigravity, config(root))
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: summaryTestID})
 			require.NoError(t, err)
@@ -271,7 +271,7 @@ func TestAntigravityCLIProviderFallsBackToRecordedWorkspace(t *testing.T) {
 			testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
 				summaryTestCLIID: {WorkspaceURIs: `["file:///tmp/store-proj"]`},
 			})
-			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 
 			discovered, err := provider.Discover(t.Context())
@@ -319,7 +319,7 @@ func TestAntigravityCLIProviderUnreadableStoreKeepsStoredWorkspace(t *testing.T)
 			}
 			mustWrite(t, filepath.Join(root, AntigravitySummariesDBName),
 				[]byte("not a sqlite database, long enough to fill a header page"))
-			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 
 			discovered, err := provider.Discover(t.Context())
@@ -344,7 +344,7 @@ func TestAntigravitySummaryFingerprint(t *testing.T) {
 			write := func(row testjsonl.AntigravitySummary) {
 				testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{tc.id: row})
 			}
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 			fingerprint := func() string {
 				t.Helper()
@@ -378,7 +378,7 @@ func TestAntigravitySummaryFingerprintChangesWhenStoreRecovers(t *testing.T) {
 			store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
 				tc.id: {WorkspaceURIs: `["file:///tmp/ws-proj"]`},
 			})
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 			fingerprint := func() string {
 				t.Helper()
@@ -521,7 +521,7 @@ func TestAntigravityStoreOutageAfterFingerprint(t *testing.T) {
 				store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
 					tc.id: {WorkspaceURIs: `["file:///tmp/ws-proj"]`, ParentID: summaryTestParent},
 				})
-				provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+				provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 				require.True(t, ok)
 				discovered, err := provider.Discover(t.Context())
 				require.NoError(t, err)

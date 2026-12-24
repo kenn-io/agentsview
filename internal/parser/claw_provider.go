@@ -27,12 +27,12 @@ type openClawProviderFactory struct {
 	def AgentDef
 }
 
-func newOpenClawProviderFactory(def AgentDef) ProviderFactory {
-	return openClawProviderFactory{def: cloneAgentDef(def)}
+func NewOpenClawProviderFactory(def AgentDef) ProviderFactory {
+	return openClawProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f openClawProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f openClawProviderFactory) Capabilities() Capabilities {
@@ -42,7 +42,7 @@ func (f openClawProviderFactory) Capabilities() Capabilities {
 func (f openClawProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &openClawProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    openClawProviderCapabilities(),
 		Config:  cfg,
 		sources: newOpenClawSourceSet(cfg.Roots),
@@ -827,12 +827,12 @@ type qClawProviderFactory struct {
 	def AgentDef
 }
 
-func newQClawProviderFactory(def AgentDef) ProviderFactory {
-	return qClawProviderFactory{def: cloneAgentDef(def)}
+func NewQClawProviderFactory(def AgentDef) ProviderFactory {
+	return qClawProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f qClawProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f qClawProviderFactory) Capabilities() Capabilities {
@@ -842,7 +842,7 @@ func (f qClawProviderFactory) Capabilities() Capabilities {
 func (f qClawProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &qClawProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    qClawProviderCapabilities(),
 		Config:  cfg,
 		sources: newClawSourceSet(cfg.Roots, qClawProviderSpec()),

@@ -91,3 +91,12 @@ func providerSourcePath(source SourceRef) string {
 	}
 	return ""
 }
+
+func absoluteHermesPath(path string) string {
+	cleaned := filepath.Clean(path)
+	abs, err := filepath.Abs(cleaned)
+	if err != nil {
+		return cleaned
+	}
+	return abs
+}

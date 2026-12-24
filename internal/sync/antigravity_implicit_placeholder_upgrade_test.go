@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -29,7 +30,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
-	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	baseFactory, ok := providers.FactoryByType(parser.AgentAntigravityCLI)
 	require.True(t, ok)
 	counting := &parseCountingProvider{
 		Provider: baseFactory.NewProvider(parser.ProviderConfig{
@@ -791,7 +792,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderRecoveredWhenKeyConfigured(t 
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
-	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	baseFactory, ok := providers.FactoryByType(parser.AgentAntigravityCLI)
 	require.True(t, ok)
 	counting := &parseCountingProvider{
 		Provider: baseFactory.NewProvider(parser.ProviderConfig{
@@ -861,7 +862,7 @@ func TestSyncAntigravityCLIConversationPBPreservedOnKeylessRestart(t *testing.T)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
-	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	baseFactory, ok := providers.FactoryByType(parser.AgentAntigravityCLI)
 	require.True(t, ok)
 	counting := &parseCountingProvider{
 		Provider: baseFactory.NewProvider(parser.ProviderConfig{

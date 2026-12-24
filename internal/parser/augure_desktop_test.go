@@ -116,7 +116,7 @@ func TestAugureDesktopProviderParsesStateDB(t *testing.T) {
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	stateDB := createAugureDesktopStateDB(t, root)
 
-	provider, ok := NewProvider(AgentAugureDesktop, ProviderConfig{
+	provider, ok := newTestProvider(AgentAugureDesktop, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -183,7 +183,7 @@ func TestAugureDesktopAcceptsConfiguredCustomRoot(t *testing.T) {
 	root := t.TempDir()
 	createAugureDesktopStateDB(t, root)
 
-	provider, ok := NewProvider(AgentAugureDesktop, ProviderConfig{
+	provider, ok := newTestProvider(AgentAugureDesktop, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -247,7 +247,7 @@ func TestAugureDesktopTranscriptProjectRelabel(t *testing.T) {
 				`{"role":"assistant","content":"reply","timestamp":"2026-05-14T10:02:00Z"}]}`, platform)
 		}
 		path := createTestFile(t, "session_20260910_075655_ca54ab.json", body)
-		provider, ok := NewProvider(AgentAugureDesktop, ProviderConfig{
+		provider, ok := newTestProvider(AgentAugureDesktop, ProviderConfig{
 			Roots: []string{t.TempDir()}, Machine: "devbox",
 		})
 		require.True(t, ok)

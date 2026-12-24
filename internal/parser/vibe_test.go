@@ -16,7 +16,7 @@ import (
 // tests can exercise discovery through the Provider interface.
 func newVibeTestProvider(t *testing.T, roots ...string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

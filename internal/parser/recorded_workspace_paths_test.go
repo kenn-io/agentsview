@@ -59,7 +59,7 @@ func TestRecordedWorkspacePathsPreserveSpaces(t *testing.T) {
 		cachePath = filepath.Join(root, "cache", "last_conversations.json")
 		require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o755))
 		require.NoError(t, os.WriteFile(cachePath, cache, 0o600))
-		provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "machine"})
+		provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "machine"})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)

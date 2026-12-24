@@ -30,11 +30,11 @@ func BenchmarkCodexIncrementalCursor(b *testing.B) {
 	root, path, prefix, tail, startOrdinal := writeCodexBenchmarkTranscript(b)
 	cfg := ProviderConfig{Roots: []string{root}, Machine: "benchmark-host"}
 
-	registeredFactory, ok := ProviderFactoryByType(AgentCodex)
+	registeredFactory, ok := testFactoryFor(AgentCodex)
 	require.True(b, ok)
 	def := registeredFactory.Definition()
 	newProvider := func() Provider {
-		return newCodexProviderFactory(def).NewProvider(cfg)
+		return NewCodexProviderFactory(def).NewProvider(cfg)
 	}
 
 	timedWarmProvider := newProvider()

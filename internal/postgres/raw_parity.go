@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const rawParityMaxDiscrepancies = 100
@@ -119,7 +120,7 @@ func resolveRawParityProviderAgents(provider string) ([]string, error) {
 		return nil, nil
 	}
 	found := false
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if string(factory.Definition().Type) == provider {
 			found = true
 			break
@@ -474,7 +475,7 @@ func loadRawParityReadiness(
 	ctx context.Context, tx *sql.Tx, opts RawParityOptions,
 ) ([]RawParityReadiness, error) {
 	var supported []string
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Capabilities().RawCapture.Support == parser.CapabilitySupported {
 			supported = append(supported, string(factory.Definition().Type))
 		}

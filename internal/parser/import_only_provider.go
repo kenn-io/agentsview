@@ -6,12 +6,12 @@ type importOnlyProviderFactory struct {
 	def AgentDef
 }
 
-func newImportOnlyProviderFactory(def AgentDef) ProviderFactory {
-	return importOnlyProviderFactory{def: cloneAgentDef(def)}
+func NewImportOnlyProviderFactory(def AgentDef) ProviderFactory {
+	return importOnlyProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f importOnlyProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f importOnlyProviderFactory) Capabilities() Capabilities {
@@ -46,7 +46,7 @@ func importOnlyContentCapabilities(agent AgentType) ContentCapabilities {
 func (f importOnlyProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	base := importOnlyProvider{
-		Def:    cloneAgentDef(f.def),
+		Def:    CloneAgentDef(f.def),
 		Caps:   f.Capabilities(),
 		Config: cfg,
 	}

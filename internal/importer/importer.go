@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // ImportStats reports the outcome of an import operation.
@@ -153,7 +154,7 @@ func ImportClaudeAIWithOptions(
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaudeAI, parser.ProviderConfig{},
 	)
 	if !ok {
@@ -411,7 +412,7 @@ func ImportChatGPTWithOptions(
 		resolver.drop = localDB.ToolResultImages() == config.ToolResultImagesDrop
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentChatGPT, parser.ProviderConfig{},
 	)
 	if !ok {

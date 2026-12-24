@@ -16,7 +16,7 @@ import (
 // DB-recorded path outside the configured roots is honored via
 // StoredPathFallbackRoot; ForceReplace mirrors the wholesale-rewrite parse
 // outcome.
-func newQwenPawProviderFactory(def AgentDef) ProviderFactory {
+func NewQwenPawProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		qwenPawProviderCapabilities(),

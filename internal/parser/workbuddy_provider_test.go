@@ -32,7 +32,7 @@ func TestWorkBuddyProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, sessionID+".jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(projectDir, sessionID, "subagents", "nested", "deep.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -115,7 +115,7 @@ func TestWorkBuddyProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -146,7 +146,7 @@ func TestWorkBuddyProviderParseMainAndSubagent(t *testing.T) {
 	writeSourceFile(t, sourcePath, mainContent)
 	writeSourceFile(t, subagentPath, subContent)
 
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

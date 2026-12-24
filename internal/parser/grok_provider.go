@@ -14,7 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func newGrokProviderFactory(def AgentDef) ProviderFactory {
+func NewGrokProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		grokProviderCapabilities(),

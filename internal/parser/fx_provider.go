@@ -22,7 +22,7 @@ func fxSessionIDValid(id string) bool {
 	return true
 }
 
-func newFxProviderFactory(def AgentDef) ProviderFactory {
+func NewFxProviderFactory(def AgentDef) ProviderFactory {
 	caps := Capabilities{
 		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{

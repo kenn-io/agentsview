@@ -164,7 +164,7 @@ func TestAugureCodeProviderParsesDeidentifiedRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(dst, fixture, 0o644))
 
-	provider, ok := NewProvider(AgentAugureCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentAugureCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -264,7 +264,7 @@ func TestAugureCodeProviderIgnoresCodexSidecars(t *testing.T) {
 			`"2026-09-07T14:02:01Z"}`+"\n",
 	), 0o644))
 
-	provider, ok := NewProvider(AgentAugureCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentAugureCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -282,11 +282,8 @@ func TestAugureCodeProviderIgnoresCodexSidecars(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, sources, "index events must not fan out for a fork")
 
-	assert.False(t, AgentSupportsS3Discovery(AgentAugureCode),
+	assert.Equal(t, CapabilityUnsupported, provider.Capabilities().Source.S3Discovery,
 		"Augure Code has no S3 archive convention and must not import one as Codex")
-	s3Provider, ok := S3ProviderFor(AgentAugureCode)
-	assert.False(t, ok)
-	assert.Nil(t, s3Provider)
 
 	// Raw capture is a Codex-owned capability: the fork path must clear it.
 	caps := provider.Capabilities()

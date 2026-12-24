@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func newQoderProviderFactory(def AgentDef) ProviderFactory {
+func NewQoderProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		qoderProviderCapabilities(),

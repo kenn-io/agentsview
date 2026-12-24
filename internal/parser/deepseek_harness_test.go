@@ -192,7 +192,7 @@ func TestDeepSeekHarnessCanonicalIDEscapesRemoteSeparator(t *testing.T) {
 	path := writeDeepSeekHarnessFixture(
 		t, root, rawID, deepSeekHarnessFixtureCwd, "plain", records,
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{root}},
 	)
@@ -246,7 +246,7 @@ func TestDeepSeekHarnessCanonicalIDEscapesRemoteSeparator(t *testing.T) {
 func TestDeepSeekHarnessAbsentRootDoesNotWalkFilesystem(t *testing.T) {
 	t.Parallel()
 	missingRoot := filepath.Join(t.TempDir(), "missing")
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{missingRoot}},
 	)
@@ -269,7 +269,7 @@ func TestDeepSeekHarnessAbsentRootDoesNotWalkFilesystem(t *testing.T) {
 
 func BenchmarkDeepSeekHarnessAbsentRootDiscovery(b *testing.B) {
 	missingRoot := filepath.Join(b.TempDir(), "missing")
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{missingRoot}},
 	)
@@ -1117,7 +1117,7 @@ func TestDeepSeekHarnessProviderDiscoversAndMapsOneChangedPath(t *testing.T) {
 	writeDeepSeekHarnessFixture(t, root, "other-id", deepSeekHarnessFixtureCwd, "plain", deepSeekHarnessCompleteFixture("other-id", nil))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "unrelated.jsonl"), []byte("{}\n"), 0o600))
 
-	provider, ok := NewProvider(AgentDeepSeekHarness, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDeepSeekHarness, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	caps := provider.Capabilities()
 	assert.Equal(t, CapabilitySupported, caps.Source.ForceReplaceOnParse)
@@ -1165,7 +1165,7 @@ func TestDeepSeekHarnessProviderRejectsMixedEncodingAndSwitchesAfterDeletion(t *
 	zstdPath := writeDeepSeekHarnessFixture(
 		t, root, "mixed-encoding", deepSeekHarnessFixtureCwd, "zstd", records,
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{root}},
 	)
@@ -1559,7 +1559,7 @@ func TestDeepSeekHarnessProviderPrefersNewestGeneration(t *testing.T) {
 		t, root, "generation-pick", deepSeekHarnessFixtureCwd, "zstd", 4,
 		deepSeekHarnessV4Fixture("generation-pick"),
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{root}},
 	)
@@ -1599,7 +1599,7 @@ func TestDeepSeekHarnessProviderIgnoresUnsupportedGeneration(t *testing.T) {
 		t, root, "future-gen", deepSeekHarnessFixtureCwd, "zstd",
 		deepSeekHarnessNewestFormatVersion+1, futureRecords,
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentDeepSeekHarness,
 		ProviderConfig{Roots: []string{root}},
 	)

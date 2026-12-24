@@ -23,7 +23,7 @@ func TestCommandCodeProviderDiscoversSessions(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "sess_a.prompts.jsonl"), []byte("{}\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "notes.txt"), []byte("ignore"), 0o644))
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -42,7 +42,7 @@ func TestCommandCodeProviderFindsSourceFile(t *testing.T) {
 	path := filepath.Join(projectDir, "sess_123.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -73,7 +73,7 @@ func TestCommandCodeProviderParsesSession(t *testing.T) {
 	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"title":"Startup investigation"}`), 0o644))
 
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -131,7 +131,7 @@ func parseCommandCodeFixture(t *testing.T, content, meta string) (ParseResult, e
 	if meta != "" {
 		writeSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".meta.json", meta)
 	}
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestCommandCodeProviderV3UIForkOfCLIFork(t *testing.T) {
 	copied := `{"type":"message","id":"m1","parentId":null,"timestamp":"2026-10-14T21:00:01Z","sessionId":"00000000-0000-0000-0000-000000000002","message":{"role":"assistant","content":[{"type":"text","text":"Parent answer"}]},"usage":{"outputTokens":10}}` + "\n"
 	cliFork := `{"type":"session","version":3,"id":"00000000-0000-0000-0000-000000000001","sessionId":"00000000-0000-0000-0000-000000000002","timestamp":"2026-10-14T21:00:00Z","cwd":"/example/project"}` + "\n" + copied
 	uiFork := `{"type":"session","version":3,"id":"00000000-0000-0000-0000-000000000003","timestamp":"2026-10-14T21:00:02Z","cwd":"/example/project","parentSession":"/example/sessions/00000000-0000-0000-0000-000000000002.jsonl"}` + "\n" + copied + `{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-10-14T21:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"Child answer"}]},"usage":{"outputTokens":20}}` + "\n"
-	provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, tt := range []struct {
 		id, content, parent string

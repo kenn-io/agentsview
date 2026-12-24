@@ -91,7 +91,7 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 	path := writeCodexProviderSessionContent(
 		t, root, uuid, prefix,
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -162,7 +162,7 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 	)
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -239,7 +239,7 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 	)
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -299,7 +299,7 @@ func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
 			content := testjsonl.JoinJSONL(lines...)
 			root := t.TempDir()
 			path := writeCodexProviderSessionContent(t, root, uuid, content)
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source := requireCodexProviderSource(t, provider, uuid)
 			ctx := WithoutFilesystemProjectDiscovery(t.Context())
@@ -353,7 +353,7 @@ func TestCodexSeedlessAppendWithUnresolvedCallOverflow(t *testing.T) {
 	prefix := testjsonl.JoinJSONL(lines...)
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	ctx := WithoutFilesystemProjectDiscovery(t.Context())

@@ -46,7 +46,7 @@ func TestKiloLegacyDiscoveryUnreadableDirsFail(t *testing.T) {
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
 	metadataPath := filepath.Join(taskDir, "task_metadata.json")
 	require.NoError(t, os.WriteFile(metadataPath, []byte(`{}`), 0o644))
-	provider, ok := NewProvider(AgentKiloLegacy, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiloLegacy, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -71,7 +72,7 @@ func resumeCLISessionID(agent, rawID string) string {
 	if agent == "copilot" {
 		rawID, _, _ = strings.Cut(rawID, ":subagent:")
 	}
-	if parser.SharesSessionIDs(parser.AgentType(agent)) {
+	if providers.SharesSessionIDs(parser.AgentType(agent)) {
 		// A second file sharing a session id is stored under a derived id; the CLI resumes the original.
 		rawID = parser.BaseSessionID(rawID)
 	}

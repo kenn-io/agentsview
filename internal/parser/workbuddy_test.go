@@ -21,7 +21,7 @@ func parseWorkBuddyTestSession(
 
 func discoverWorkBuddyTestSessions(tb testing.TB, root string) []DiscoveredFile {
 	tb.Helper()
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())
 	require.NoError(tb, err)
@@ -39,7 +39,7 @@ func discoverWorkBuddyTestSessions(tb testing.TB, root string) []DiscoveredFile 
 
 func findWorkBuddyTestSourceFile(tb testing.TB, root, rawID string) string {
 	tb.Helper()
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	source, found, err := provider.FindSource(
 		tb.Context(),
@@ -124,7 +124,7 @@ func TestParseWorkBuddySessionAITitle(t *testing.T) {
 `
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-		provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{
+		provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 			Roots:   []string{root},
 			Machine: "local",
 		})
@@ -307,7 +307,7 @@ func TestParseWorkBuddySessionAITitleReparse(t *testing.T) {
 	path := filepath.Join(root, "proj", sessionID+".jsonl")
 	writeSourceFile(t, path, workBuddyProviderFixture("hello"))
 
-	provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{
+	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -435,7 +435,7 @@ func TestWorkBuddyProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing
 		{"remote", true, "nested"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{sessions}})
+			provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{Roots: []string{sessions}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

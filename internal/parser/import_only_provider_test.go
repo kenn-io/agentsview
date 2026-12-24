@@ -12,19 +12,19 @@ import (
 
 func TestImportOnlyProviderExportCapabilitiesAreAgentSpecific(t *testing.T) {
 	t.Parallel()
-	chatGPTProvider, ok := NewProvider(AgentChatGPT, ProviderConfig{})
+	chatGPTProvider, ok := newTestProvider(AgentChatGPT, ProviderConfig{})
 	require.True(t, ok)
 	assert.Implements(t, (*ChatGPTExportParser)(nil), chatGPTProvider)
 	assert.NotImplements(t, (*ClaudeAIExportParser)(nil), chatGPTProvider)
 	assert.NotImplements(t, (*GeminiAppsExportParser)(nil), chatGPTProvider)
 
-	claudeAIProvider, ok := NewProvider(AgentClaudeAI, ProviderConfig{})
+	claudeAIProvider, ok := newTestProvider(AgentClaudeAI, ProviderConfig{})
 	require.True(t, ok)
 	assert.Implements(t, (*ClaudeAIExportParser)(nil), claudeAIProvider)
 	assert.NotImplements(t, (*ChatGPTExportParser)(nil), claudeAIProvider)
 	assert.NotImplements(t, (*GeminiAppsExportParser)(nil), claudeAIProvider)
 
-	geminiAppsProvider, ok := NewProvider(AgentGeminiApps, ProviderConfig{})
+	geminiAppsProvider, ok := newTestProvider(AgentGeminiApps, ProviderConfig{})
 	require.True(t, ok)
 	assert.Implements(t, (*GeminiAppsExportParser)(nil), geminiAppsProvider)
 	assert.NotImplements(t, (*ClaudeAIExportParser)(nil), geminiAppsProvider)
@@ -99,7 +99,7 @@ func TestImportOnlyProviderContentCapabilitiesMatchParsedExports(t *testing.T) {
 	}
 	for agent, parseExport := range parse {
 		t.Run(string(agent), func(t *testing.T) {
-			provider, ok := NewProvider(agent, ProviderConfig{})
+			provider, ok := newTestProvider(agent, ProviderConfig{})
 			require.True(t, ok)
 			var results []ParseResult
 			require.NoError(t, parseExport(provider, func(r ParseResult) error {

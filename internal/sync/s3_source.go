@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 var (
@@ -18,7 +19,7 @@ var (
 	statS3Object        = parser.StatS3Object
 	statClaudeS3Session = parser.StatClaudeS3Session
 	statCodexS3Session  = parser.StatCodexS3Session
-	lookupS3Provider    = parser.S3ProviderFor
+	lookupS3Provider    = providers.S3ProviderFor
 )
 
 func s3ProviderFor(agent parser.AgentType) (parser.S3Provider, bool) {
@@ -140,7 +141,7 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 	if !ok {
 		return true, false
 	}
-	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
+	if !providers.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
 		return true, true
 	}
 	if storedSize != size || storedMtime != mtime {
@@ -157,7 +158,7 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 
 // Shared-ID sources must compare metadata with the row owned by this object.
 func (e *Engine) s3StoredSessionID(ctx context.Context, file parser.DiscoveredFile, p parser.S3Provider) (string, error) {
-	if parser.SharesSessionIDs(file.Agent) {
+	if providers.SharesSessionIDs(file.Agent) {
 		records, err := e.db.ListSessionPathRecords(ctx, s3DiscoveredSessionIDWithProvider(file, p))
 		if err != nil {
 			return "", err
@@ -391,7 +392,7 @@ func s3MachineFromRoot(root string) string {
 }
 
 func isS3AgentRootSegment(seg string) bool {
-	return parser.AgentSupportsS3Discovery(parser.AgentType(seg))
+	return providers.AgentSupportsS3Discovery(parser.AgentType(seg))
 }
 
 func s3RelFromRoot(root, uri string) (string, bool) {

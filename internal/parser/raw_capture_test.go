@@ -379,7 +379,7 @@ func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + persistedContentJSON + `,"is_error":false}]},"toolUseResult":{"persistedOutputPath":` + resultPathJSON + `,"persistedOutputSize":19}}`,
 	}, "\n")
 	require.NoError(t, os.WriteFile(sourcePath, []byte(content), 0o600))
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -422,7 +422,7 @@ func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {
 	require.NoError(t, os.WriteFile(sourcePath, []byte("{}\n"), 0o600))
 	indexPath := filepath.Join(base, CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(indexPath, []byte("{}\n"), 0o600))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -491,7 +491,7 @@ func TestCodexProviderPlansForkWithReplayParent(t *testing.T) {
 		writeCodexProviderSessionContent(t, root, childID,
 			`{"type":"session_meta","payload":{"id":"`+childID+`","forked_from_id":"`+parentID+`"}}`+"\n",
 		))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root, filepath.Dir(pagePath)}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root, filepath.Dir(pagePath)}})
 	require.True(t, ok)
 	child := requireCodexProviderSource(t, provider, childID)
 
@@ -524,7 +524,7 @@ func TestCodexProviderPlansForkCaptureWithoutReplayParent(t *testing.T) {
 		writeCodexProviderSessionContent(t, root, childID,
 			`{"type":"session_meta","payload":{"id":"`+childID+`","forked_from_id":"`+parentID+`"}}`+"\n",
 		))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	child := requireCodexProviderSource(t, provider, childID)
 
@@ -550,7 +550,7 @@ func TestCodexProviderPlansForkWithAliasedReplayParent(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(parentPath), alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root, alias}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root, alias}})
 	require.True(t, ok)
 	child := requireCodexProviderSource(t, provider, childID)
 
@@ -579,7 +579,7 @@ func TestClaudeProviderPlansThroughSymlinkedRoot(t *testing.T) {
 	if err := os.Symlink(realRoot, linkedRoot); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{linkedRoot}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{linkedRoot}})
 	require.True(t, ok)
 	linkedSource := filepath.Join(linkedRoot, "project", "session.jsonl")
 	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -616,7 +616,7 @@ func TestCodexProviderPlansThroughSymlinkedRoot(t *testing.T) {
 	}
 	indexPath := filepath.Join(base, CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(indexPath, []byte("{}\n"), 0o600))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{linkedRoot}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{linkedRoot}})
 	require.True(t, ok)
 	linkedSource := filepath.Join(
 		linkedRoot,
@@ -652,7 +652,7 @@ func TestTraeXProviderDoesNotOptIntoRawCapture(t *testing.T) {
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
 	require.NoError(t, os.WriteFile(sourcePath, []byte("{}\n"), 0o600))
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

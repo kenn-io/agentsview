@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type reconciliationSourceStateTestProvider struct {
@@ -469,7 +470,7 @@ func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
 	require.NoError(t, err, "insert message row")
 
 	root := filepath.Dir(dbPath)
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentOpenCode,
 		parser.ProviderConfig{Roots: []string{root}, Machine: "local"},
 	)
@@ -1454,7 +1455,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 				t.Cleanup(func() { statSQLiteContainerState = originalStat })
 			}
 			archive := openTestDB(t)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+			factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 			require.True(t, ok)
 			failing := &failingDBBackedProvider{
 				Def: parser.AgentDef{Type: parser.AgentClaude, DisplayName: "Claude", FileBased: true},
@@ -1913,7 +1914,7 @@ func TestOpenCodePartialPassConsumesVerification(t *testing.T) {
 			classificationFails := mode == "classification failure" || mode == "restarted classification failure"
 			path, conn := seededCompositeContainerTestDB(t)
 			archive := openTestDB(t)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+			factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 			require.True(t, ok)
 			var calls atomic.Int32
 			blockedPath := ""
@@ -2011,7 +2012,7 @@ func TestOpenCodeFailedContainerRetriesOnlyUnresolvedMembers(t *testing.T) {
     `)
 	require.NoError(t, err)
 	archive := openTestDB(t)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok)
 	var calls atomic.Int32
 	blockedPath := ""

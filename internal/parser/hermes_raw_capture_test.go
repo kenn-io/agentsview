@@ -15,7 +15,7 @@ import (
 
 func hermesRawFixtureProvider(t *testing.T, roots ...string) Provider {
 	t.Helper()
-	p, ok := NewProvider(AgentHermes, ProviderConfig{Roots: roots})
+	p, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	return p
 }

@@ -18,12 +18,12 @@ type commandCodeProviderFactory struct {
 	def AgentDef
 }
 
-func newCommandCodeProviderFactory(def AgentDef) ProviderFactory {
-	return commandCodeProviderFactory{def: cloneAgentDef(def)}
+func NewCommandCodeProviderFactory(def AgentDef) ProviderFactory {
+	return commandCodeProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f commandCodeProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f commandCodeProviderFactory) Capabilities() Capabilities {
@@ -33,7 +33,7 @@ func (f commandCodeProviderFactory) Capabilities() Capabilities {
 func (f commandCodeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &commandCodeProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    commandCodeProviderCapabilities(),
 		Config:  cfg,
 		sources: newCommandCodeSourceSet(cfg.Roots),

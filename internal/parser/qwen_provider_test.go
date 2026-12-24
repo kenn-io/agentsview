@@ -22,7 +22,7 @@ func TestQwenProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "root-session.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(projectDir, "chats", "nested", "deep.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -82,7 +82,7 @@ func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -107,7 +107,7 @@ func TestQwenProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
 
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -137,7 +137,7 @@ func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
 
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -174,7 +174,7 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 
 	// Provider is configured with an unrelated root, so the in-root lookup
 	// cannot match the stored path.
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{t.TempDir()},
 		Machine: "devbox",
 	})
@@ -230,7 +230,7 @@ func TestQwenSubagentSources(t *testing.T) {
 	writeSourceFile(t, path, usage+tool)
 	writeSourceFile(t, path+".stream", usage)
 	writeSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
-	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	p, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	refs, err := p.Discover(t.Context())
 	require.NoError(t, err)

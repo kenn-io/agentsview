@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -288,7 +289,7 @@ func newCodebuffCountingEngine(
 ) (*sync.Engine, *codebuffFingerprintCountingProvider) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentCodebuff)
+	innerFactory, ok := providers.FactoryByType(parser.AgentCodebuff)
 	require.True(t, ok, "codebuff factory must be registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},

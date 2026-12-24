@@ -16,12 +16,12 @@ type antigravityProviderFactory struct {
 	def AgentDef
 }
 
-func newAntigravityProviderFactory(def AgentDef) ProviderFactory {
-	return antigravityProviderFactory{def: cloneAgentDef(def)}
+func NewAntigravityProviderFactory(def AgentDef) ProviderFactory {
+	return antigravityProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f antigravityProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f antigravityProviderFactory) Capabilities() Capabilities {
@@ -31,7 +31,7 @@ func (f antigravityProviderFactory) Capabilities() Capabilities {
 func (f antigravityProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &antigravityProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    antigravityProviderCapabilities(),
 		Config:  cfg,
 		sources: newAntigravitySourceSet(cfg),

@@ -329,14 +329,14 @@ func NewSourceSetFactory(
 ) ProviderFactory {
 	caps.Source.StreamingDiscovery = CapabilitySupported
 	return SourceSetFactory{
-		def:   cloneAgentDef(def),
+		def:   CloneAgentDef(def),
 		caps:  withWatchRootPlanningCapability(caps),
 		build: build,
 	}
 }
 
 func (f SourceSetFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f SourceSetFactory) Capabilities() Capabilities {
@@ -357,7 +357,7 @@ func (f SourceSetFactory) NewProvider(cfg ProviderConfig) Provider {
 		caps.Source.StoredSourceHints = CapabilityUnsupported
 	}
 	return &SourceSetProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    caps,
 		Config:  cfg,
 		sources: sources,

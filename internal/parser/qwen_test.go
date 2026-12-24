@@ -21,7 +21,7 @@ func parseQwenTestSession(
 
 func discoverQwenTestSessions(tb testing.TB, root string) []DiscoveredFile {
 	tb.Helper()
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())
 	require.NoError(tb, err)
@@ -39,7 +39,7 @@ func discoverQwenTestSessions(tb testing.TB, root string) []DiscoveredFile {
 
 func findQwenTestSourceFile(tb testing.TB, root, rawID string) string {
 	tb.Helper()
-	provider, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	source, found, err := provider.FindSource(
 		tb.Context(),

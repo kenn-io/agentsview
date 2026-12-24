@@ -22,7 +22,7 @@ func TestTauProviderDefinitionAndLifecycle(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "root.jsonl"), `{"type":"session_info"}`+"\n")
 	writeSourceFile(t, filepath.Join(project, "nested", "deep.jsonl"), `{"type":"session_info"}`+"\n")
 
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	def := provider.Definition()
 	assert.Equal(t, AgentTau, def.Type)
@@ -74,7 +74,7 @@ func TestTauProviderDefaultIDsStayProjectSpecific(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		writeSourceFile(t, filepath.Join(dir, "default.jsonl"), `{"type":"session_info"}`+"\n")
 	}
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestTauProviderDefaultIDsStayRootSpecific(t *testing.T) {
 		writeSourceFile(t, filepath.Join(project, "default.jsonl"), `{"type":"session_info"}`+"\n")
 	}
 
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: roots})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestTauProviderDefaultIDsUseCanonicalRoot(t *testing.T) {
 
 	ids := make([]string, 0, len(roots))
 	for _, root := range roots {
-		provider, ok := NewProvider(AgentTau, ProviderConfig{
+		provider, ok := newTestProvider(AgentTau, ProviderConfig{
 			Roots: []string{root}, PathRewriter: rewriter,
 		})
 		require.True(t, ok)
@@ -174,7 +174,7 @@ func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
 	path := filepath.Join(project, "pi-session.jsonl")
 	writeSourceFile(t, path, `{"type":"session","id":"pi-session","cwd":"/tmp/project"}`+"\n")
 
-	tauProvider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	tauProvider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	tauSources, err := tauProvider.Discover(t.Context())
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, SkipNoSession, tauOutcome.SkipReason)
 
-	piProvider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	piProvider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	piSources, err := piProvider.Discover(t.Context())
 	require.NoError(t, err)
@@ -200,7 +200,7 @@ func TestTauProviderRejectsForeignMessageTranscript(t *testing.T) {
 			`{"type":"message","id":"a1","role":"assistant","content":"hi"}`+"\n",
 	)
 
-	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

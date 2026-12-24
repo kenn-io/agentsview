@@ -38,7 +38,7 @@ func newTestCodeBuddyProvider(t *testing.T, roots []string, machine string) Prov
 	t.Helper()
 	def, ok := AgentByType(AgentCodeBuddy)
 	require.True(t, ok)
-	return newCodeBuddyProviderFactory(def).NewProvider(ProviderConfig{Roots: roots, Machine: machine})
+	return NewCodeBuddyProviderFactory(def).NewProvider(ProviderConfig{Roots: roots, Machine: machine})
 }
 
 func TestCodeBuddyCBCParseTranscriptAndUsage(t *testing.T) {

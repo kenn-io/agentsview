@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func newTauProviderFactory(def AgentDef) ProviderFactory {
+func NewTauProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		tauProviderCapabilities(),

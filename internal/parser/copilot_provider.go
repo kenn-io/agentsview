@@ -16,12 +16,12 @@ type copilotProviderFactory struct {
 	cache *copilotSourceCache
 }
 
-func newCopilotProviderFactory(def AgentDef) ProviderFactory {
-	return copilotProviderFactory{def: cloneAgentDef(def), cache: newCopilotSourceCache()}
+func NewCopilotProviderFactory(def AgentDef) ProviderFactory {
+	return copilotProviderFactory{def: CloneAgentDef(def), cache: newCopilotSourceCache()}
 }
 
 func (f copilotProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f copilotProviderFactory) Capabilities() Capabilities {
@@ -31,7 +31,7 @@ func (f copilotProviderFactory) Capabilities() Capabilities {
 func (f copilotProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &copilotProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    copilotProviderCapabilities(),
 		Config:  cfg,
 		sources: newCopilotSourceSet(cfg.Roots, f.cache),

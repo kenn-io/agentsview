@@ -61,7 +61,7 @@ func newOmnigentChangeTracker() *omnigentChangeTracker {
 // by "<db>#<conversationID>" virtual paths. Watcher events fan out only the
 // members changed since the tracker's last floor; scheduled and full passes
 // treat the container as one candidate gated by its composite fingerprint.
-func newOmnigentProviderFactory(def AgentDef) ProviderFactory {
+func NewOmnigentProviderFactory(def AgentDef) ProviderFactory {
 	tracker := newOmnigentChangeTracker()
 	return NewSourceSetFactory(
 		def,

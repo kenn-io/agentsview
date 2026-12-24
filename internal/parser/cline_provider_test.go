@@ -43,7 +43,7 @@ func TestClineDiscovery(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "stray.json"), []byte("{}"), 0o644))
 	writeClineDiscoverySession(t, sessionsDir, ".secret")
 
-	provider, ok := NewProvider(AgentCline, ProviderConfig{
+	provider, ok := newTestProvider(AgentCline, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -58,7 +58,7 @@ func TestClineDiscovery_DirectSessionsRoot(t *testing.T) {
 	sessionsDir := filepath.Join(t.TempDir(), "sessions")
 	meta := writeClineDiscoverySession(t, sessionsDir, "1789000000003_ccc")
 
-	provider, ok := NewProvider(AgentCline, ProviderConfig{
+	provider, ok := newTestProvider(AgentCline, ProviderConfig{
 		Roots: []string{sessionsDir},
 	})
 	require.True(t, ok)
@@ -204,7 +204,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 
 	t.Run("messages symlink", func(t *testing.T) {
 		symlinkOrSkip(t, msgTarget, msgPath)
-		provider, ok := NewProvider(AgentCline, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		paths, err := clineDiscoverPaths(t, provider)
 		require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 
 	t.Run("metadata symlink", func(t *testing.T) {
 		symlinkOrSkip(t, metaTarget, metaPath)
-		provider, ok := NewProvider(AgentCline, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		paths, err := clineDiscoverPaths(t, provider)
 		require.NoError(t, err)
@@ -263,7 +263,7 @@ func TestClineSessionDirectorySymlinkEscapingRootIsRejected(t *testing.T) {
 	symlinkOrSkip(t, outsideSession, linkedSession)
 	metaPath := filepath.Join(linkedSession, sessionID+".json")
 
-	provider, ok := NewProvider(AgentCline, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	paths, err := clineDiscoverPaths(t, provider)
 	require.NoError(t, err)
@@ -291,7 +291,7 @@ func TestClineDiscovery_MissingDataSessions(t *testing.T) {
 
 	assert.Equal(t, filepath.Join(root, "data", "sessions"), clineResolveSessionsDir(root))
 
-	provider, ok := NewProvider(AgentCline, ProviderConfig{
+	provider, ok := newTestProvider(AgentCline, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -369,7 +369,7 @@ func TestClineStoredSourceHintScope(t *testing.T) {
 	require.NoError(t, os.WriteFile(deletedMetaPath, []byte(`{}`), 0o644))
 	require.NoError(t, os.Remove(deletedMetaPath))
 
-	provider, ok := NewProvider(AgentCline, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	resolver, ok := provider.(StoredSourceHintScopeProvider)
 	require.True(t, ok, "cline provider must implement StoredSourceHintScopeProvider")

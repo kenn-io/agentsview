@@ -61,7 +61,7 @@ func TestCortexProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "has spaces.json"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "nested", cortexTestUUID+".json"), "{}\n")
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -136,7 +136,7 @@ func TestCortexProviderClassifiesAndFingerprintsHistoryCompanion(t *testing.T) {
 		`{"role":"user","id":"m1","content":[{"type":"text","text":"from history"}]}`+"\n",
 	)
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -188,7 +188,7 @@ func TestCortexProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -213,7 +213,7 @@ func TestCortexProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -250,7 +250,7 @@ func TestCortexProviderFingerprintIncludesContentHash(t *testing.T) {
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

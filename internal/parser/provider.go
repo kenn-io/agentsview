@@ -350,7 +350,7 @@ type ProviderBase struct {
 }
 
 func (b ProviderBase) Definition() AgentDef {
-	return cloneAgentDef(b.Def)
+	return CloneAgentDef(b.Def)
 }
 
 func (b ProviderBase) Capabilities() Capabilities {
@@ -1285,36 +1285,30 @@ var ErrIncrementalPrefixNotReserved = errors.New("incremental parse: prefix resc
 // ProviderSupportsGitBranch reports whether the provider's parser extracts
 // git branch metadata directly from its source format.
 func ProviderSupportsGitBranch(t AgentType) bool {
-	factory, ok := ProviderFactoryByType(t)
-	if !ok && t == AgentFreebuff {
-		factory, ok = ProviderFactoryByType(AgentCodebuff)
+	if t == AgentFreebuff {
+		t = AgentCodebuff
 	}
-	if !ok || factory == nil {
-		return false
-	}
-	return factory.Capabilities().Content.GitBranch == CapabilitySupported
+	def, ok := AgentByType(t)
+	return ok && def.GitBranch
 }
 
 // GitBranchSupportingAgents returns every agent type whose parser extracts
 // git branch metadata directly from its source format.
 func GitBranchSupportingAgents() []AgentType {
 	var agents []AgentType
-	for _, factory := range ProviderFactories() {
-		if factory == nil {
+	for _, def := range Registry {
+		if !def.GitBranch {
 			continue
 		}
-		if factory.Capabilities().Content.GitBranch == CapabilitySupported {
-			t := factory.Definition().Type
-			agents = append(agents, t)
-			if t == AgentCodebuff {
-				agents = append(agents, AgentFreebuff)
-			}
+		agents = append(agents, def.Type)
+		if def.Type == AgentCodebuff {
+			agents = append(agents, AgentFreebuff)
 		}
 	}
 	return agents
 }
 
-func cloneAgentDef(def AgentDef) AgentDef {
+func CloneAgentDef(def AgentDef) AgentDef {
 	def.DefaultDirs = append([]string(nil), def.DefaultDirs...)
 	def.WatchSubdirs = append([]string(nil), def.WatchSubdirs...)
 	return def

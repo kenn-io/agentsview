@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -456,7 +457,7 @@ func (p *claudeIndexObservingProvider) Parse(
 
 func TestClaudeSubagentIndexAttachedInChangedPathAndParseDiffPasses(t *testing.T) {
 	var baseClaudeFactory parser.ProviderFactory
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentClaude {
 			baseClaudeFactory = factory
 			break

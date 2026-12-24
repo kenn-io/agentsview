@@ -161,7 +161,7 @@ func TestClaudeSubagentContinuationPreservesForks(t *testing.T) {
 				third := writeSubagentTranscript(t, project, "third-parent", "unused", "unused", tc.start, tc.end)
 				require.NoError(t, os.WriteFile(third, []byte(content), 0o600))
 			}
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			for _, path := range []string{first, second} {
 				sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path})
@@ -187,7 +187,7 @@ func TestClaudeSubagentContinuationPreservesForks(t *testing.T) {
 // where a sub-agent session's companion transcripts are joined.
 func parseSubagentTranscript(t *testing.T, root, path string) ParseResult {
 	t.Helper()
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok, "construct claude provider")
@@ -344,7 +344,7 @@ func TestClaudeSubagentDiscoveryErrorFailsParse(t *testing.T) {
 				"review two", "done two",
 				"2026-08-05T03:47:55.807Z", "2026-08-05T03:48:07.294Z")
 			require.Len(t, parseSubagentTranscript(t, projects, path).Messages, 4)
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 				Roots: []string{projects}, Machine: "local",
 			})
 			require.True(t, ok)
@@ -397,7 +397,7 @@ func TestClaudeSubagentUnreadableCompanionFailsParse(t *testing.T) {
 		"2026-08-05T03:47:55.807Z", "2026-08-05T03:48:07.294Z")
 	require.Len(t, parseSubagentTranscript(t, projects, firstPath).Messages, 4)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots: []string{projects}, Machine: "local",
 	})
 	require.True(t, ok)

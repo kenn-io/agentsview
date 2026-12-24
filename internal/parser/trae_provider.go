@@ -23,7 +23,7 @@ const (
 	traeStorageKey  = "memento/icube-ai-agent-storage"
 )
 
-func newTraeProviderFactory(def AgentDef) ProviderFactory {
+func NewTraeProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(def, traeProviderCapabilities(), func(cfg ProviderConfig) multiSessionContainerSourceSet {
 		return NewMultiSessionContainerSourceSet(AgentTrae, cfg.Roots,
 			WithContainerDiscovery(traeDiscoverContainers),

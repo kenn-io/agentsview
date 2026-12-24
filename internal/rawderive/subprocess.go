@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -390,7 +391,7 @@ func RunParserChild(args []string) (bool, int) {
 	for _, e := range m.Manifest.Entries {
 		tree.entries[e.Path] = filepath.Join("/source", filepath.FromSlash(e.Path))
 	}
-	provider, err := NewProviderParser(parser.ProviderFactories(), "hosted")
+	provider, err := NewProviderParser(providers.Factories(), "hosted")
 	if err != nil {
 		return true, 79
 	}

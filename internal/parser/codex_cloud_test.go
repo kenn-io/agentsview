@@ -301,7 +301,7 @@ func TestCodexCloudProviderDiscoversMirrorFilesOnly(t *testing.T) {
 		[]mirror.Record{ccRecord(mirror.KindThread, ccListing)})
 	require.NoError(t, err)
 
-	factory, ok := ProviderFactoryByType(AgentCodexCloud)
+	factory, ok := testFactoryFor(AgentCodexCloud)
 	require.True(t, ok)
 	sources, err := factory.NewProvider(ProviderConfig{Roots: []string{root}}).Discover(t.Context())
 	require.NoError(t, err)
@@ -340,7 +340,7 @@ func TestCodexCloudRawCapturePlanOneEntry(t *testing.T) {
 	path := writeCodexCloudMirror(t, "thread-f", ccRecord(mirror.KindThread, ccListing))
 	root := filepath.Dir(filepath.Dir(path))
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "thread-f.state.json"), []byte("{}"), 0o600))
-	provider, ok := NewProvider(AgentCodexCloud, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodexCloud, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	assert.Equal(t, RawCaptureCapabilities{
 		Support: CapabilitySupported, Shape: RawCaptureShapeFiles, Append: RawCaptureAppendOne,

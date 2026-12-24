@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -57,7 +58,7 @@ func TestProviderParserHermesCronKeepsClientPlatformGrouping(t *testing.T) {
 				materialized, err := (Materializer{Store: &materializerStore{objects: map[rawsync.ObjectRef][]byte{object: mode.contents}}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-				dispatcher, err := NewProviderParser(parser.ProviderFactories(), "capture-device")
+				dispatcher, err := NewProviderParser(providers.Factories(), "capture-device")
 				require.NoError(t, err)
 				parsed, err := dispatcher.Parse(t.Context(), manifest, materialized)
 				require.NoError(t, err)
@@ -81,7 +82,7 @@ func TestProviderParserHermesCronKeepsClientPlatformGrouping(t *testing.T) {
 			materialized, err := (Materializer{Store: &materializerStore{objects: map[rawsync.ObjectRef][]byte{object: body}}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-			dispatcher, err := NewProviderParser(parser.ProviderFactories(), "capture-device")
+			dispatcher, err := NewProviderParser(providers.Factories(), "capture-device")
 			require.NoError(t, err)
 			parsed, err := dispatcher.Parse(t.Context(), manifest, materialized)
 			require.NoError(t, err)

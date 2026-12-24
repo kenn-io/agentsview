@@ -28,7 +28,7 @@ func TestCodexCompressedRolloutWithoutTemporaryFiles(t *testing.T) {
 	missingTemp := filepath.Join(t.TempDir(), "absent")
 	compressed := writeFileIn(t, codexDayDir(root), compressedDayPrefix+compressedThreadA+".jsonl.zst",
 		zstdCompress(t, []byte(codexRolloutContent(compressedThreadA, "stream without scratch files"))))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, compressedThreadA)
 	t.Setenv("TMPDIR", missingTemp)
@@ -59,7 +59,7 @@ func TestCodexCompressedRolloutMalformedLineBoundaries(t *testing.T) {
 			root := t.TempDir()
 			writeFileIn(t, codexDayDir(root), compressedDayPrefix+compressedThreadA+".jsonl.zst",
 				zstdCompress(t, []byte(codexRolloutContent(compressedThreadA, "message")+tc.tail)))
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			outcome, err := provider.Parse(t.Context(), ParseRequest{
 				Source: requireCodexProviderSource(t, provider, compressedThreadA),

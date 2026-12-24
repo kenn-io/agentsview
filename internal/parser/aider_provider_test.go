@@ -39,7 +39,7 @@ func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 			for i := range tc.files {
 				writeHistory(t, root, fmt.Sprintf("project-%d", i))
 			}
-			provider, ok := NewProvider(AgentAider, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentAider, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			ctx := withDiscoveryTraversalLimits(t.Context(), tc.limits)
 
@@ -75,7 +75,7 @@ func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
 		}
 		return path
 	}
-	provider, ok := NewProvider(AgentAider, ProviderConfig{
+	provider, ok := newTestProvider(AgentAider, ProviderConfig{
 		Roots:        []string{root},
 		Machine:      "remote-host",
 		PathRewriter: rewriter,

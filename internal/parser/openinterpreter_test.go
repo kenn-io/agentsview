@@ -40,7 +40,7 @@ func TestOpenInterpreterProviderParsesRollout(t *testing.T) {
 		root, "2026", "11", "05", openInterpreterRolloutName(),
 	))
 
-	provider, ok := NewProvider(AgentInterpreter, ProviderConfig{
+	provider, ok := newTestProvider(AgentInterpreter, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -118,7 +118,7 @@ func TestOpenInterpreterProviderFindsArchivedRollout(t *testing.T) {
 		archived, openInterpreterRolloutName(),
 	))
 
-	provider, ok := NewProvider(AgentInterpreter, ProviderConfig{
+	provider, ok := newTestProvider(AgentInterpreter, ProviderConfig{
 		Roots: []string{sessions, archived},
 	})
 	require.True(t, ok)
@@ -154,7 +154,7 @@ func TestOpenInterpreterProviderKeepsCodexOnlySurfaces(t *testing.T) {
 			`"updated_at":"2026-11-05T19:12:30Z"}`+"\n",
 	), 0o644))
 
-	provider, ok := NewProvider(AgentInterpreter, ProviderConfig{
+	provider, ok := newTestProvider(AgentInterpreter, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -171,9 +171,7 @@ func TestOpenInterpreterProviderKeepsCodexOnlySurfaces(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, sources, "index events must not fan out for a fork")
 
-	assert.False(t, AgentSupportsS3Discovery(AgentInterpreter))
-	_, ok = S3ProviderFor(AgentInterpreter)
-	assert.False(t, ok)
+	assert.Equal(t, CapabilityUnsupported, provider.Capabilities().Source.S3Discovery)
 	assert.Equal(t, RawCaptureCapabilities{}, provider.Capabilities().RawCapture)
 }
 

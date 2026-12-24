@@ -43,7 +43,7 @@ func TestCoworkProviderSourceMethods(t *testing.T) {
 		"{}\n",
 	)
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -189,7 +189,7 @@ func TestCoworkProviderParse(t *testing.T) {
 		transcriptLines: coworkTranscriptLines(cli),
 	})
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -245,7 +245,7 @@ func TestCoworkProviderMetadataRemovalRejectsAmbiguousMainTranscripts(t *testing
 		strings.Join(coworkTranscriptLines("c0000000-0000-4000-8000-000000000105"), "\n")+"\n",
 	)
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -284,7 +284,7 @@ func TestCoworkProviderMetadataRemovalIgnoresSymlinkEscape(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -322,7 +322,7 @@ func TestCoworkProviderMetadataRemovalIgnoresBrokenSymlinkAmbiguity(t *testing.T
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -349,7 +349,7 @@ func TestCoworkProviderFullSessionIDPrefixLookup(t *testing.T) {
 		transcriptLines: coworkTranscriptLines(cli),
 	})
 
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

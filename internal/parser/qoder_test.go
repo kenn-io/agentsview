@@ -110,7 +110,7 @@ func TestQoderProviderParseStampsCompositeFingerprint(t *testing.T) {
 		0o644,
 	))
 
-	provider, ok := NewProvider(AgentQoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentQoder, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -167,7 +167,7 @@ func TestParseQoderSubagentExclusionIDs(t *testing.T) {
 		"qoder:11111111-1111-4111-8111-111111111111:subagent:agent-123",
 	}, excluded)
 
-	provider, ok := NewProvider(AgentQoder, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQoder, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "11111111-1111-4111-8111-111111111111:subagent:agent-123",

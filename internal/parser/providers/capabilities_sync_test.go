@@ -1,9 +1,10 @@
-package parser
+package providers
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // TestProviderSyncSemanticsDeclarations verifies that every registered
@@ -11,57 +12,57 @@ import (
 // per-agent sync behavior. Providers not listed in wantSync are expected to
 // carry the zero-value ProviderSyncSemantics.
 func TestProviderSyncSemanticsDeclarations(t *testing.T) {
-	wantSync := map[AgentType]ProviderSyncSemantics{
+	wantSync := map[parser.AgentType]parser.ProviderSyncSemantics{
 		// The summary store's workspace and parent are in the fingerprint and
 		// change without touching a conversation's own files.
-		AgentAntigravity: {
+		parser.AgentAntigravity: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentAntigravityCLI: {
-			FingerprintHashInCacheKey:           true,
-			FingerprintHashRequiredForFreshness: true,
-			SkipCacheFreshWithoutStoredRow:      true,
-		},
-		AgentClaude: {
+		parser.AgentAntigravityCLI: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,
 		},
-		AgentCodex: {
+		parser.AgentClaude: {
+			FingerprintHashInCacheKey:           true,
+			FingerprintHashRequiredForFreshness: true,
+			SkipCacheFreshWithoutStoredRow:      true,
+		},
+		parser.AgentCodex: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,
 		},
 		// Augure Code shares the Codex provider, so it must share its
 		// semantics.
-		AgentAugureCode: {
+		parser.AgentAugureCode: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,
 		},
 		// Open Interpreter shares the Codex provider, so it must share its
 		// semantics.
-		AgentInterpreter: {
+		parser.AgentInterpreter: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,
 		},
 		// TraeX shares the Codex provider, so it must share its semantics.
-		AgentTraeX: {
+		parser.AgentTraeX: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 			SkipCacheFreshWithoutStoredRow:      true,
 		},
-		AgentDevin: {
+		parser.AgentDevin: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentQoder: {
+		parser.AgentQoder: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentWindsurf: {
+		parser.AgentWindsurf: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
@@ -74,102 +75,102 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		// TestHermesPartialDiscoverySyncsReadableTranscripts) and
 		// internal/remotesync
 		// (TestImporterHermesRoutineImportSkipsUnchangedMemberDespiteFileForceFullParse).
-		AgentAugureDesktop: {
+		parser.AgentAugureDesktop: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentHermes: {
+		parser.AgentHermes: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentGemini: {
+		parser.AgentGemini: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentPositron: {
+		parser.AgentPositron: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentJunie: {
+		parser.AgentJunie: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentGoose: {
+		parser.AgentGoose: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentCrush: {
+		parser.AgentCrush: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentFreebuffDesktop: {
+		parser.AgentFreebuffDesktop: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentCodeBuddy: {
+		parser.AgentCodeBuddy: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentZed: {
-			UnchangedResults: UnchangedResultMTime,
+		parser.AgentZed: {
+			UnchangedResults: parser.UnchangedResultMTime,
 		},
-		AgentCursor: {
+		parser.AgentCursor: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentCursorIDE: {
+		parser.AgentCursorIDE: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 		},
-		AgentKiro: {
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+		parser.AgentKiro: {
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentTrae: {
-			UnchangedResults: UnchangedResultMTimeAndHash,
+		parser.AgentTrae: {
+			UnchangedResults: parser.UnchangedResultMTimeAndHash,
 		},
-		AgentAider: {
-			UnchangedResults: UnchangedResultMTimeAndHash,
+		parser.AgentAider: {
+			UnchangedResults: parser.UnchangedResultMTimeAndHash,
 		},
-		AgentShelley: {
-			UnchangedResults: UnchangedResultMTimeAndHash,
+		parser.AgentShelley: {
+			UnchangedResults: parser.UnchangedResultMTimeAndHash,
 		},
 		// The OpenCode family shares one physical container per root, so
 		// freshness consults the per-session child digest: it is the only
 		// signal that sees a deleted message or part, which a MAX over
 		// timestamps cannot. Containers without composite support emit an
 		// empty hash, which the gate treats as no constraint.
-		AgentOpenCode: {
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+		parser.AgentOpenCode: {
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentKilo: {
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+		parser.AgentKilo: {
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentMiMoCode: {
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+		parser.AgentMiMoCode: {
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentIcodemate: {
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+		parser.AgentIcodemate: {
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentOmnigent: {
+		parser.AgentOmnigent: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
-			UnchangedResults:                    UnchangedResultMTimeAndHash,
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 		},
-		AgentMusePersonal: {
+		parser.AgentMusePersonal: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentEvener: {
+		parser.AgentEvener: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentFx: {
+		parser.AgentFx: {
 			FingerprintHashRequiredForFreshness: true,
 		},
 		// A Factory settings sidecar rewrite can keep the combined size and
 		// mtime, so freshness depends on the content fingerprint. Behavior is
 		// covered by TestSyncFactorySameSizeSettingsRewriteResyncs.
-		AgentFactory: {
+		parser.AgentFactory: {
 			FingerprintHashRequiredForFreshness: true,
 		},
 		// Codebuff requires the per-component stat-hash digest (persisted in
@@ -177,25 +178,25 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		// source fresh; the side-table row is the only signal that sees
 		// companion-file rewrites, offsetting size deltas, and sibling-only
 		// directory mutations.
-		AgentCodebuff: {
+		parser.AgentCodebuff: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentCopilot: {
+		parser.AgentCopilot: {
 			FingerprintHashRequiredForFreshness: true,
 		},
-		AgentOpenClaw: {
+		parser.AgentOpenClaw: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
 		// Grok companion edits can keep the summary's size and mtime, so
 		// freshness depends on the content fingerprint.
-		AgentGrok: {
+		parser.AgentGrok: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
 	}
 
-	for _, factory := range ProviderFactories() {
+	for _, factory := range Factories() {
 		agent := factory.Definition().Type
 		t.Run(string(agent), func(t *testing.T) {
 			// The behavior-only fields are excluded from this declaration

@@ -12,7 +12,7 @@ import (
 // files sit beside them and never match.
 const codexCloudMirrorSuffix = ".jsonl.zstd"
 
-func newCodexCloudProviderFactory(def AgentDef) ProviderFactory {
+func NewCodexCloudProviderFactory(def AgentDef) ProviderFactory {
 	return codexCloudProviderFactory{NewSourceSetFactory(
 		def,
 		codexCloudProviderCapabilities(),

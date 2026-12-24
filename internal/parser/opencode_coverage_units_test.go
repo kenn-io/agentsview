@@ -11,7 +11,7 @@ import (
 
 func openCodeUnitProvider(t *testing.T, root string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

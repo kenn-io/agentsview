@@ -9,7 +9,7 @@ import (
 // a directory-of-files provider: discovery, watching, change classification,
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
-func newDeepSeekTUIProviderFactory(def AgentDef) ProviderFactory {
+func NewDeepSeekTUIProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		deepSeekTUIProviderCapabilities(),

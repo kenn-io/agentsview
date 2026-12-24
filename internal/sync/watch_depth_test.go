@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestMergeWatchDepth(t *testing.T) {
@@ -90,7 +91,7 @@ func TestWatchDepthShouldDropEventAntigravityCLIContainer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			container, instanceDir, sessionRoot := tc.setupRoot(t, t.TempDir())
-			provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{
 				Roots: []string{container},
 			})
 			require.True(t, ok)

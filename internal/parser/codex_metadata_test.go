@@ -104,7 +104,7 @@ func TestCodexAliasHomesShareHintsAndWatchIndexes(t *testing.T) {
 	primary, alias := aliasedCodexHomes(t)
 	metadata := CodexMetadata{roots: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}}}
 	root := filepath.Join(primary, "sessions")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: metadata.roots})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: metadata.roots})
 	require.True(t, ok)
 
 	// history.jsonl is one file reached through two homes: read it once.
@@ -149,7 +149,7 @@ func TestCodexRawCaptureIncludesAliasHomeIndexes(t *testing.T) {
 	writeIndex(t, primary, `{"id":"`+id+`","thread_name":"primary"}`+"\n", time.Now())
 	writeIndex(t, alias, `{"id":"`+id+`","thread_name":"alias"}`+"\n", time.Now())
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{filepath.Join(primary, "sessions")}, MetadataDirs: metadata.roots,
 	})
 	require.True(t, ok)
@@ -188,9 +188,9 @@ func TestCodexProvidersKeepIndependentMetadata(t *testing.T) {
 			`{"timestamp":"2026-09-03T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Original prompt"}]}}`+"\n"), 0o600))
 	writeIndex(t, primary, `{"id":"`+id+`","thread_name":"Primary title"}`+"\n", time.Now())
 	writeIndex(t, alternate, `{"id":"`+id+`","thread_name":"Alternate title"}`+"\n", time.Now())
-	first, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: map[string][]string{root: {primary}}})
+	first, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: map[string][]string{root: {primary}}})
 	require.True(t, ok)
-	second, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: map[string][]string{root: {alternate}}})
+	second, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}, MetadataDirs: map[string][]string{root: {alternate}}})
 	require.True(t, ok)
 	for _, tc := range []struct {
 		provider Provider

@@ -106,7 +106,7 @@ func TestCursorIDEComposerHashFormat(t *testing.T) {
 			{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "hello"},
 		},
 	}})
-	provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 		Roots: []string{filepath.Dir(dbPath)}, Machine: "test",
 	})
 	require.True(t, ok)
@@ -153,7 +153,7 @@ func TestCursorIDEChangedPathListsOnlyChangedComposers(t *testing.T) {
 	}
 	dbPath := createCursorIDEDB(t, composers)
 	root := filepath.Dir(dbPath)
-	provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 		Roots: []string{root}, Machine: "test",
 	})
 	require.True(t, ok)

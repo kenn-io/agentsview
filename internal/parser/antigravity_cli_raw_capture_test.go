@@ -24,7 +24,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
 	}
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	var sources []SourceRef
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { sources = append(sources, source); return nil })
@@ -59,7 +59,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 func TestAntigravityCLIRawCaptureReportsDisappearingDirectory(t *testing.T) {
 	root := t.TempDir()
 	writeAntigravityCLIProviderFixture(t, root, "11111111-2222-3333-4444-555555555551")
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, dir string, yield func(os.DirEntry) error) error {
 		if filepath.Base(dir) == "implicit" {
@@ -78,7 +78,7 @@ func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
 	for _, instance := range []string{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"} {
 		writeAntigravityCLIProviderFixture(t, filepath.Join(root, instance, "antigravity-acp"), id)
 	}
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	keys := map[string]bool{}
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { require.False(t, keys[source.Key]); keys[source.Key] = true; return nil })
@@ -104,7 +104,7 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 				require.NoError(t, os.WriteFile(outside, []byte("synthetic"), 0o600))
 				require.NoError(t, os.Symlink(outside, filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555552.db")))
 			}
-			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			progress := 0
 			ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { progress++; return nil })
@@ -135,7 +135,7 @@ func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte("synthetic"), 0o600))
 	}
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
 	writeAntigravityCLIProviderFixture(t, root, id)
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {
 func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
 	root := t.TempDir()
 	writeAntigravityCLIProviderFixture(t, root, "11111111-2222-3333-4444-555555555551")
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	t.Setenv("TMPDIR", filepath.Join(root, "missing"))
 	sources, err := DiscoverRawCaptureSources(t.Context(), provider)

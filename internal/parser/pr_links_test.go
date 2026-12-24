@@ -166,7 +166,7 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 			current, err := os.Stat(path)
 			require.NoError(t, err)
 
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "incremental"})
 			require.NoError(t, err)

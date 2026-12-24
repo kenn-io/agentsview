@@ -21,7 +21,7 @@ func TestOMPProviderParsesWithOMPIdentity(t *testing.T) {
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-omp.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-omp"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -65,7 +65,7 @@ func TestReasonixProviderDiscoverAndParse(t *testing.T) {
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-123",
 	)
 
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -101,7 +101,7 @@ func TestReasonixProviderFingerprintFoldsSidecar(t *testing.T) {
 		t, filepath.Join(root, "sessions"), "session-fp",
 	)
 
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	transcriptInfo, err := os.Stat(transcript)
@@ -127,7 +127,7 @@ func TestReasonixProviderFingerprintHashChangesForSidecarOnlyChange(t *testing.T
 		t, filepath.Join(root, "sessions"), "session-fp-hash",
 	)
 
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -156,7 +156,7 @@ func TestReasonixProviderChangedPathSidecar(t *testing.T) {
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-cp",
 	)
 
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -213,7 +213,7 @@ func TestReasonixProviderChangedPathLayouts(t *testing.T) {
 		},
 	}
 
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, tt := range tests {
@@ -238,7 +238,7 @@ func TestReasonixProviderChangedPathDeletedSidecarAndTranscript(t *testing.T) {
 		t, filepath.Join(root, "projects", "proj", "sessions"), "session-delete",
 	)
 	meta := transcript + ".meta"
-	provider, ok := NewProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentReasonix, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	require.NoError(t, os.Remove(meta))
@@ -298,7 +298,7 @@ func TestAiderProviderFindSourceRejectsStalePositionalPath(t *testing.T) {
 	require.True(t, ok)
 	storedPath := AiderVirtualPath(path, 1)
 
-	provider, ok := NewProvider(AgentAider, ProviderConfig{
+	provider, ok := newTestProvider(AgentAider, ProviderConfig{
 		Roots:   []string{dir},
 		Machine: "devbox",
 	})
@@ -339,7 +339,7 @@ func TestAiderProviderDiscoverAndFanOut(t *testing.T) {
 	root := t.TempDir()
 	historyPath := writeAiderProviderHistory(t, filepath.Join(root, "myrepo"))
 
-	provider, ok := NewProvider(AgentAider, ProviderConfig{
+	provider, ok := newTestProvider(AgentAider, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -377,7 +377,7 @@ func TestAiderProviderFindSourceByRawID(t *testing.T) {
 	root := t.TempDir()
 	writeAiderProviderHistory(t, filepath.Join(root, "myrepo"))
 
-	provider, ok := NewProvider(AgentAider, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAider, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -418,7 +418,7 @@ func TestAiderProviderRemoteIdentityStable(t *testing.T) {
 	rewriter := func(string) string { return canonical }
 
 	idsFor := func(root string) []string {
-		provider, ok := NewProvider(AgentAider, ProviderConfig{
+		provider, ok := newTestProvider(AgentAider, ProviderConfig{
 			Roots:        []string{root},
 			PathRewriter: rewriter,
 		})

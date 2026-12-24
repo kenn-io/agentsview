@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -91,7 +92,7 @@ func newHermesBackfillHarness(t *testing.T, roots ...string) *hermesBackfillHarn
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: roots, Machine: "capture-device", RawCaptureMaxEntries: hermesManifestMaxEntries})
+	p, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{Roots: roots, Machine: "capture-device", RawCaptureMaxEntries: hermesManifestMaxEntries})
 	require.True(t, ok)
 	h := &hermesBackfillHarness{store: store, provider: p, transport: newBackfillCustody(t)}
 	for _, path := range p.(interface{ ConfiguredRoots() []string }).ConfiguredRoots() {
@@ -121,7 +122,7 @@ func (h *hermesBackfillHarness) derive(t *testing.T) map[string]rawderive.Parsed
 			latest[m.Manifest.SourceKey] = m
 		}
 	}
-	dispatcher, err := rawderive.NewProviderParser(parser.ProviderFactories(), "capture-device")
+	dispatcher, err := rawderive.NewProviderParser(providers.Factories(), "capture-device")
 	require.NoError(t, err)
 	materializer := rawderive.Materializer{Store: h.transport.objects, BaseDir: t.TempDir(), MaxTotalBytes: 8 << 20}
 	out := make(map[string]rawderive.ParsedManifest)

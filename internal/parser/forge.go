@@ -516,9 +516,9 @@ func parseForgeTimestamp(raw string) time.Time {
 	return time.Time{}
 }
 
-func newForgeProviderFactory(def AgentDef) ProviderFactory {
+func NewForgeProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
-		def:  cloneAgentDef(def),
+		def:  CloneAgentDef(def),
 		spec: forgeProviderSpec,
 	}
 }

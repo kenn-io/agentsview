@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
@@ -1179,7 +1180,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentCrush)
+	innerFactory, ok := providers.FactoryByType(parser.AgentCrush)
 	require.True(t, ok, "Crush provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},
@@ -1243,7 +1244,7 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	require.False(t, first.Aborted, "first sync aborted: %+v", first)
 	require.Equal(t, 1, first.Synced, "first sync writes the session")
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	innerFactory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok, "OpenCode provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
@@ -2710,7 +2711,7 @@ func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 	assertMessageContent(t, database, "openclaw:main:jsonl-error", "hello", "old response")
 
 	require.NoError(t, os.WriteFile(dbPath, []byte("not sqlite"), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentOpenClaw, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -9041,7 +9042,7 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 		time.Unix(0, sessionMtime),
 	)
 	require.NoError(t, err, "restore session mtime")
-	ocProvider, ok := parser.NewProvider(parser.AgentOpenCode, parser.ProviderConfig{
+	ocProvider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
 		Machine: "local",
 	})

@@ -51,7 +51,7 @@ func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "testmachine",
 	})

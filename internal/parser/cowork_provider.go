@@ -16,7 +16,7 @@ import (
 // can yield multiple sessions (the main conversation and its subagents) and
 // drive removals via excluded session IDs. All behavior is wired into the
 // shared single-file base via options.
-func newCoworkProviderFactory(def AgentDef) ProviderFactory {
+func NewCoworkProviderFactory(def AgentDef) ProviderFactory {
 	return NewSingleFileProviderFactory(
 		def,
 		coworkProviderCapabilities(),

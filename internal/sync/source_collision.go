@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // sourceCollisionID returns the raw session id to store s under. A stored
@@ -128,7 +129,7 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 		cfg := contributor.Config
 		factories := cfg.ProviderFactories
 		if factories == nil {
-			factories = parser.ProviderFactories()
+			factories = providers.Factories()
 		}
 		for _, factory := range factories {
 			agent := factory.Definition().Type

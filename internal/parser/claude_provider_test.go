@@ -68,7 +68,7 @@ func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 			case "root yield error":
 				requested = []string{root}
 			}
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: roots})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: roots})
 			require.True(t, ok)
 			var scopes []ReconciliationScope
 			for _, path := range requested {
@@ -150,7 +150,7 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 	)
 	writeSourceFile(t, filepath.Join(root, projectDir, "agent-root.jsonl"), claudeProviderFixture("ignored"))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -278,7 +278,7 @@ func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -311,7 +311,7 @@ func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
-		provider, ok := NewProvider(AgentClaude, ProviderConfig{
+		provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 			Roots: []string{root},
 		})
 		require.True(t, ok)
@@ -401,7 +401,7 @@ func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
 			root := filepath.Join(base, "sessions")
 			project := filepath.Join(root, "project")
 			writeSourceFile(t, filepath.Join(project, "session-main.jsonl"), claudeProviderFixture("hello claude"))
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
 				return streamDirectoryEntriesDirect(ctx, path, func(entry os.DirEntry) error {
@@ -437,7 +437,7 @@ func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "ignored.txt"), nil, 0o600,
 	))
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	paused := make(chan struct{})
 	resume := make(chan struct{})
@@ -482,7 +482,7 @@ func TestClaudeProviderStreamingDiscoveryStopsAfterYieldError(t *testing.T) {
 			claudeProviderFixture("streamed"),
 		)
 	}
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -505,7 +505,7 @@ func TestClaudeProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, projectDir, sessionID+".jsonl")
 	writeSourceFile(t, sourcePath, claudeProviderFixture("parse question"))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -561,7 +561,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 				`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"Answer"}]}}`,
 			}, tt.extra...)
 			writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -602,7 +602,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 		}
 		lines = append(lines, `{"type":"ai-title","aiTitle":"Fork title"}`)
 		writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
-		provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -768,7 +768,7 @@ func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
 			require.NoError(t, f.Close())
 			current, err := os.Stat(path)
 			require.NoError(t, err)
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "incremental"})
 			require.NoError(t, err)
@@ -817,7 +817,7 @@ func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolve
 	}, "\n") + "\n"
 	writeSourceFile(t, sourcePath, content)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -866,7 +866,7 @@ func TestClaudeToolResultChangeSelectsSourcesByConsumer(t *testing.T) {
 	resultInfo, err := os.Stat(result)
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -916,7 +916,7 @@ func TestClaudePlanRawCaptureCarriesRecordedForkParent(t *testing.T) {
 	fork := compactedForkContent(lineageDerivedFromLine("fork-2222", "fork:orig-1111"))
 	require.NoError(t, os.WriteFile(forkPath, []byte(fork), 0o644))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -959,7 +959,7 @@ func TestClaudePlanRawCaptureCarriesLineageSiblingInputs(t *testing.T) {
 	subagentPath := filepath.Join(subagentDir, "agent-4444.jsonl")
 	require.NoError(t, os.WriteFile(subagentPath, []byte(lineageForkContent()), 0o644))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1042,7 +1042,7 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 	currentInfo, err := os.Stat(sourcePath)
 	require.NoError(t, err)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1093,7 +1093,7 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 			initial := `{"type":"agent-setting","entrypoint":"sdk-cli"}` + "\n"
 			prompt := `{"type":"user","uuid":"first","turnOrigin":"sdk","message":{"content":"Review the change."}}` + "\n"
 			writeSourceFile(t, path, initial+prompt)
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "first"})
 			require.NoError(t, err)
@@ -1151,7 +1151,7 @@ func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
 			path := filepath.Join(root, "project", "pending.jsonl")
 			content := tc.initial
 			writeSourceFile(t, path, content)
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "pending"})
 			require.NoError(t, err)
@@ -1211,7 +1211,7 @@ func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1284,7 +1284,7 @@ func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *test
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1328,7 +1328,7 @@ func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1369,7 +1369,7 @@ func TestClaudeProviderParseIncrementalTruncatedNeedsFullParse(t *testing.T) {
 	initial := claudeProviderFixture("hello world")
 	writeSourceFile(t, sourcePath, initial)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1401,7 +1401,7 @@ func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.
 	initial := claudeProviderFixture("hello world")
 	writeSourceFile(t, sourcePath, initial)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1516,7 +1516,7 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 				metaPath := strings.TrimSuffix(jsonlPath, ".jsonl") + ".meta.json"
 				writeSourceFile(t, metaPath, tc.metaJSON)
 			}
-			provider, ok := NewProvider(AgentClaude, ProviderConfig{
+			provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 				Roots:   []string{root},
 				Machine: "devbox",
 			})
@@ -1542,7 +1542,7 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 	writeSourceFile(t, topPath, claudeProviderFixture("root"))
 	writeSourceFile(t, subPath, claudeProviderFixture("subagent"))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1605,7 +1605,7 @@ func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testin
 	writeSourceFile(t, secondPath, secondBody)
 	writeSourceFile(t, strings.TrimSuffix(secondPath, ".jsonl")+".meta.json", `{"description":"Later continuation meta"}`)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1626,7 +1626,7 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 	writeSourceFile(t, subPath, initial)
 	writeSourceFile(t, metaPath, `{"description":"Sidecar title"}`)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1676,7 +1676,7 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		}
 
 		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
-		provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		_, err := provider.Discover(ctx)
 		require.NoError(t, err)
@@ -1715,7 +1715,7 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(p2SubagentsDir, 0o700) })
 
 		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
-		provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		discovered, err := provider.Discover(ctx)
 		require.NoError(t, err)
@@ -1806,7 +1806,7 @@ func TestClaudeParseSourceSizeIncludesToolResultsSidecars(t *testing.T) {
 	parent2Payload := strings.Repeat("z", 1024)
 	writeSourceFile(t, parent2Sidecar, parent2Payload)
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sizer := provider.(ParseSourceSizer)
 
@@ -2024,7 +2024,7 @@ func setupClaudeLargeToolResultFixture(tb testing.TB, repeats int) (Provider, So
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `}]}}`,
 	}
 	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())
 	require.NoError(tb, err)
@@ -2075,7 +2075,7 @@ func setupClaudeSavedToolResultFixture(tb testing.TB, repeats int) (Provider, So
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]}}`,
 	}
 	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())
 	require.NoError(tb, err)

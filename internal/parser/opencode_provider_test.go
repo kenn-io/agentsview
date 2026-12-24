@@ -25,7 +25,7 @@ func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("not sqlite"), 0o600,
 	))
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -60,7 +60,7 @@ func TestOpenCodeDiscoverContinuesAfterUnreadableDatabase(t *testing.T) {
 	seeder.AddSession(
 		"ses_healthy", "prj_1", "", "Healthy", 1700000000000, 1700000010000,
 	)
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -92,7 +92,7 @@ func TestOpenCodeHybridStreamingIncompleteRootContinuesLaterRoots(t *testing.T) 
 		seeder.AddSession(
 			"ses_healthy", "prj_1", "", "Healthy", 1700000000000, 1700000010000,
 		)
-		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 			Roots: []string{incompleteRoot, healthyRoot},
 		})
 		require.True(t, ok)
@@ -220,7 +220,7 @@ func TestOpenCodeStreamingStorageFailureContinuesLaterRoots(t *testing.T) {
 		}
 		return streamDirectoryEntriesDirect(ctx, dir, yield)
 	})
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots: []string{failedRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -256,7 +256,7 @@ func TestOpenCodeStreamingSQLiteOnlyFailureContinuesLaterRoots(t *testing.T) {
 		"ses_healthy", "prj_1", "", "Healthy", 1700000000000, 1700000010000,
 	)
 	healthyPath := OpenCodeSQLiteVirtualPath(dbPath, "ses_healthy")
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots: []string{failedRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -284,7 +284,7 @@ func TestOpenCodeSQLiteOnlyStreamingDiscoveryPropagatesSQLiteFailure(t *testing.
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("not sqlite"), 0o600,
 	))
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	_, err := provider.Discover(t.Context())
@@ -312,7 +312,7 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesNestedStorageFailure(t *testi
 		}
 		return streamDirectoryEntriesDirect(ctx, dir, yield)
 	})
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	err := provider.(StreamingDiscoverer).DiscoverEach(
@@ -329,7 +329,7 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesNestedStorageFailure(t *testi
 func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
-		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 			Roots: []string{root},
 		})
 		require.True(t, ok)
@@ -443,7 +443,7 @@ func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 		"id": "global", "worktree": "/home/user/code/opencode-app",
 	})
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -669,7 +669,7 @@ func TestOpenCodeProviderProjectIndexSurvivesProviderRecreation(t *testing.T) {
 		"id": "ses_legacy",
 	})
 
-	factory := newOpenCodeProviderFactory(AgentDef{
+	factory := NewOpenCodeProviderFactory(AgentDef{
 		Type: AgentOpenCode, IDPrefix: "opencode",
 	})
 	config := ProviderConfig{Roots: []string{root}}
@@ -705,7 +705,7 @@ func TestOpenCodeProviderReturnsSkipNoSessionForEmptyStorageSession(t *testing.T
 		root, "storage", "project", "global.json",
 	), map[string]any{"id": "global", "worktree": "/"})
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -735,7 +735,7 @@ func TestOpenCodeProviderProjectEventRetainsMalformedSession(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755))
 	require.NoError(t, os.WriteFile(sessionPath, []byte("{"), 0o644))
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 		Path: projectPath, EventKind: "write",
@@ -762,7 +762,7 @@ func TestOpenCodeProviderClearsResolvedMalformedSessionsIndividually(t *testing.
 		require.NoError(t, os.WriteFile(path, []byte("{"), 0o644))
 	}
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	projectSources := func() ([]SourceRef, error) {
 		return provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -840,7 +840,7 @@ func TestOpenCodeProviderProjectMetadataRefreshAndMalformedReturnsError(
 		"id": projectID, "worktree": "/home/user/code/old-app",
 	})
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -907,7 +907,7 @@ func TestOpenCodeProviderProjectMetadataChangeReportsSessionDirectoryError(
 		[]byte("not a directory"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources := newOpenCodeFormatSourceSet(
 		[]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil,
@@ -927,7 +927,7 @@ func TestOpenCodeProviderSQLiteSourceMethods(t *testing.T) {
 	dbPath := fixture.DBPath
 	virtualPath := fixture.SQLiteVirtualPath
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1016,7 +1016,7 @@ func TestOpenCodeProviderSQLiteSourceMethods(t *testing.T) {
 	assert.Equal(t, "Hello from sqlite", result.Result.Messages[0].Content)
 
 	removedRoot, removedDBPath := newRemovedOpenCodeDBPath(t)
-	removedProvider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	removedProvider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots: []string{removedRoot},
 	})
 	require.True(t, ok)
@@ -1057,7 +1057,7 @@ func TestOpenCodeProviderIgnoresNonDataSQLiteSidecars(t *testing.T) {
 				require.NoError(t, os.Remove(path))
 			}
 
-			provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+			provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 				Roots: []string{fixture.Root},
 			})
 			require.True(t, ok)
@@ -1090,7 +1090,7 @@ func TestOpenCodeFormatWatchPathRelevance(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 
 			check := func(path string) ChangedPathRelevance {
@@ -1140,7 +1140,7 @@ func TestOpenCodeFormatWatchPathRelevanceFailsOpen(t *testing.T) {
 	require.NoError(t, os.Chmod(walDir, 0o000))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(walDir, 0o700)) })
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{walDir}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{walDir}})
 	require.True(t, ok)
 	relevance, err := ResolveChangedPathRelevance(
 		t.Context(), provider, ChangedPathRequest{Path: walPath, WatchRoot: walDir},
@@ -1189,7 +1189,7 @@ func TestOpenCodeProviderReadsLiveSQLiteWAL(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, walInfo.Size(), sqliteWALHeaderSize)
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:   []string{filepath.Dir(dbPath)},
 		Machine: "devbox",
 	})
@@ -1221,7 +1221,7 @@ func TestOpenCodeProviderReadsLiveSQLiteWAL(t *testing.T) {
 // the DB must surface as a discoverable source with its dbPath#id virtual path.
 func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 	fixture := openCodeSQLiteProviderReadFixture(t)
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:   []string{fixture.Root},
 		Machine: "devbox",
 	})
@@ -1242,7 +1242,7 @@ func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	seeder.AddProject("project", "/workspace/project")
 	seeder.AddSession("session", "project", "", "Session", 1700000000000, 1700000010000)
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1275,7 +1275,7 @@ func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
 	)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1314,7 +1314,7 @@ func TestOpenCodeProviderHybridDiscoveryFiltersSQLiteDuplicate(t *testing.T) {
 	seeder.AddSession("ses_db_only", "prj_1", "", "DB Only", 1700000000000, 1700000020000)
 	virtualOnly := OpenCodeSQLiteVirtualPath(dbPath, "ses_db_only")
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1383,7 +1383,7 @@ func TestOpenCodeHybridStreamingDedupUsesStorageTraversalSnapshot(t *testing.T) 
 		lateAdds++
 		return os.WriteFile(lateStoragePath, []byte("{}"), 0o600)
 	})
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentOpenCode, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -1423,7 +1423,7 @@ func TestOpenCodeHybridStreamingDiskMembershipFailuresPropagate(t *testing.T) {
 			seeder.AddSession(
 				"ses_sqlite", "prj_1", "", "SQLite", 1700000000000, 1700000010000,
 			)
-			provider, ok := NewProvider(
+			provider, ok := newTestProvider(
 				AgentOpenCode, ProviderConfig{Roots: []string{root}},
 			)
 			require.True(t, ok)
@@ -1452,7 +1452,7 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesSQLiteCallbackError(
 		"ses_sqlite", "prj_1", "", "SQLite", 1700000000000, 1700000010000,
 	)
 	virtualPath := OpenCodeSQLiteVirtualPath(dbPath, "ses_sqlite")
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sentinel := errors.New("stop after SQLite source")
 	var yielded []string
@@ -1483,7 +1483,7 @@ func TestOpenCodeProviderDiscoveryToleratesCorruptSQLiteDB(t *testing.T) {
 		filepath.Join(root, "opencode.db"), []byte("not a sqlite database"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1507,7 +1507,7 @@ func TestOpenCodeFamilyProviderRelabelsForks(t *testing.T) {
 			sessionPath := writeOpenCodeProviderStorageSession(
 				t, root, tc.sessionSubdir, "ses_provider", tc.project, "Provider Session",
 			)
-			provider, ok := NewProvider(tc.agent, ProviderConfig{
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{
 				Roots:   []string{root},
 				Machine: "devbox",
 			})
@@ -1576,7 +1576,7 @@ func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
 				"id": projectID, "worktree": "/home/user/code/fork-app",
 			})
 
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			discovered, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -1716,7 +1716,7 @@ func TestOpenCodeReconciliationRehydratesWatermarkMetadata(t *testing.T) {
 	)
 	t.Cleanup(func() { _ = db.Close() })
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:                             []string{root},
 		SQLiteContainerListsWatermarkOnly: func(string) bool { return true },
 	})
@@ -1831,7 +1831,7 @@ func TestOpenCodeReconciliationKeepsStorageShadowSource(t *testing.T) {
 	)
 	t.Cleanup(func() { _ = db.Close() })
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots:                             []string{root},
 		SQLiteContainerListsWatermarkOnly: func(string) bool { return true },
 	})
@@ -1859,7 +1859,7 @@ func TestIcodemateReconciliationUsesSourceStateResolver(t *testing.T) {
 	)
 	t.Cleanup(func() { _ = db.Close() })
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -1939,7 +1939,7 @@ func TestOpenCodeChangedPathWatermarkMergeEmitsOnlyUncovered(t *testing.T) {
 	seeder.AddSession("ses-b", "proj", "", "b", base, base+1000)
 	seeder.AddSession("ses-c", "proj", "", "c", base, base)
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots: []string{filepath.Dir(dbPath)}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -1994,7 +1994,7 @@ func TestOpenCodeChangedPathWatermarkMergeFailsOpenOnPagerError(t *testing.T) {
 	seeder.AddSession("ses-a", "proj", "", "a", base, base)
 	seeder.AddSession("ses-b", "proj", "", "b", base, base)
 
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 		Roots: []string{filepath.Dir(dbPath)}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -2049,7 +2049,7 @@ func TestOpenCodeChangedPathWatermarkMergeMaterializesOnlyChangedBatch(
 		)
 		require.NoError(t, err, "advance changed session")
 
-		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 			Roots: []string{filepath.Dir(dbPath)}, Machine: "local",
 		})
 		require.True(t, ok)
@@ -2197,7 +2197,7 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 		`)
 		require.NoError(t, err)
 		require.NoError(t, database.Close())
-		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
+		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{
 			Roots:                             []string{root},
 			SQLiteContainerListsWatermarkOnly: func(string) bool { return true },
 		})
@@ -2218,7 +2218,7 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 			filepath.Join(project, "session.jsonl"), []byte("{}\n"), 0o600,
 		))
 		calls := 0
-		provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+		provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 			Roots: []string{root},
 			SQLiteContainerListsWatermarkOnly: func(string) bool {
 				calls++

@@ -25,7 +25,7 @@ func BenchmarkVisualStudioCopilotStreamingDiscovery(b *testing.B) {
 	}
 	path := filepath.Join(root, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl")
 	require.NoError(b, os.WriteFile(path, []byte(traces.String()), 0o600))
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(b, ok)
 	discoverer := provider.(StreamingDiscoverer)
 	b.ReportAllocs()

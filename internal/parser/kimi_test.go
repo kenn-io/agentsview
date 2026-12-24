@@ -569,7 +569,7 @@ func TestDiscoverKimiSessions(t *testing.T) {
 		[]byte(`{"type":"metadata"}`+"\n"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -583,7 +583,7 @@ func TestDiscoverKimiSessions(t *testing.T) {
 
 func TestDiscoverKimiSessions_Empty(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots: []string{"", "/nonexistent"},
 	})
 	require.True(t, ok)
@@ -604,7 +604,7 @@ func TestFindKimiSourceFile(t *testing.T) {
 		wirePath, []byte("{}"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "abc123:uuid-1",
@@ -620,7 +620,7 @@ func TestFindKimiSourceFile(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, ok)
 	}
-	emptyProvider, ok := NewProvider(AgentKimi, ProviderConfig{})
+	emptyProvider, ok := newTestProvider(AgentKimi, ProviderConfig{})
 	require.True(t, ok)
 	_, ok, err = emptyProvider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "abc123:uuid-1",
@@ -642,7 +642,7 @@ func TestDiscoverKimiSessions_NewLayout(t *testing.T) {
 		wirePath, []byte(`{"type":"metadata"}`+"\n"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -665,7 +665,7 @@ func TestDiscoverKimiSessions_NewLayout_NonMainAgent(t *testing.T) {
 		wirePath, []byte(`{"type":"metadata"}`+"\n"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -686,7 +686,7 @@ func TestFindKimiSourceFile_NewLayout(t *testing.T) {
 		wirePath, []byte("{}"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	rawID := workdirDir + ":main:" + sessionDir
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -1008,7 +1008,7 @@ func TestDiscoverKimiSessions_MixedLayouts(t *testing.T) {
 		newPath, []byte(`{"type":"metadata"}`+"\n"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1089,7 +1089,7 @@ func TestDiscoverKimiSessions_NewLayout_RejectsInvalidComponent(t *testing.T) {
 		goodPath, []byte(`{"type":"metadata"}`+"\n"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

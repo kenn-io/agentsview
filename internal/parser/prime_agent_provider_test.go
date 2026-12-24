@@ -24,7 +24,7 @@ func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentPrimeAgent, ProviderConfig{
+	provider, ok := newTestProvider(AgentPrimeAgent, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -152,7 +152,7 @@ func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
 					`{"type":"session","version":3,"id":"`+tt.fallbackID+`","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
 			}
 
-			provider, ok := NewProvider(AgentPrimeAgent, ProviderConfig{
+			provider, ok := newTestProvider(AgentPrimeAgent, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -185,7 +185,7 @@ func TestPrimeAgentFindSourceRejectsMismatchedStoredHints(t *testing.T) {
 			writeSourceFile(t, matchingPath,
 				`{"type":"session","version":3,"id":"target-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
 
-			provider, ok := NewProvider(AgentPrimeAgent, ProviderConfig{
+			provider, ok := newTestProvider(AgentPrimeAgent, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -222,7 +222,7 @@ func TestPrimeAgentParentSessionUsesSiblingHeaderID(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentPrimeAgent, ProviderConfig{
+	provider, ok := newTestProvider(AgentPrimeAgent, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

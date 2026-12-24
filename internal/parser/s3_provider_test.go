@@ -74,38 +74,3 @@ func TestDefaultS3ProviderStatSessionUsesPlainObjectStat(t *testing.T) {
 	assert.Equal(t, int64(42), got.Size)
 	assert.Equal(t, uri, got.URI)
 }
-
-func TestAgentSupportsS3Discovery(t *testing.T) {
-	t.Parallel()
-	assert.True(t, AgentSupportsS3Discovery(AgentClaude))
-	assert.True(t, AgentSupportsS3Discovery(AgentCodex))
-	assert.True(t, AgentSupportsS3Discovery(AgentCursor))
-	assert.False(t, AgentSupportsS3Discovery(AgentTraeX))
-	assert.False(t, AgentSupportsS3Discovery(AgentGrok))
-	assert.False(t, AgentSupportsS3Discovery(AgentType("not-an-agent")))
-}
-
-func TestS3ProviderForRequiresS3DiscoveryCapability(t *testing.T) {
-	t.Parallel()
-	provider, ok := S3ProviderFor(AgentTraeX)
-	assert.False(t, ok)
-	assert.Nil(t, provider)
-
-	provider, ok = S3ProviderFor(AgentCursor)
-	require.True(t, ok)
-	assert.NotNil(t, provider)
-}
-
-func BenchmarkS3ProviderForCachedLookup(b *testing.B) {
-	provider, ok := S3ProviderFor(AgentCursor)
-	require.True(b, ok)
-	require.NotNil(b, provider)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		cached, found := S3ProviderFor(AgentCursor)
-		require.True(b, found)
-		require.NotNil(b, cached)
-	}
-}

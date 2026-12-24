@@ -154,7 +154,7 @@ func TestTraeLayoutStateMatrix(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			root := test.root(t)
 			test.setup(t, root)
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())

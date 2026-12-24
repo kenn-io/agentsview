@@ -13,7 +13,7 @@ func newVSCodeCopilotTestProvider(
 	t *testing.T, roots ...string,
 ) *vscodeCopilotProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentVSCodeCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCodeCopilot, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

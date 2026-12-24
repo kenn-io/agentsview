@@ -19,7 +19,7 @@ func TestZedProviderSourceMethods(t *testing.T) {
 	threadID := fixture.FirstThreadID
 	virtualPath := ZedSQLiteVirtualPath(dbPath, threadID)
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -70,7 +70,7 @@ func TestZedProviderParsePhysicalAndVirtualSources(t *testing.T) {
 	threadOne := fixture.FirstThreadID
 	threadTwo := fixture.SecondThreadID
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -122,7 +122,7 @@ func TestZedProviderLegacySchemaPhysicalAndVirtual(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestZedProviderMalformedSchemaReturnsError(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestZedProviderFingerprintIncludesWALSiblings(t *testing.T) {
 		data:      []byte(`{"messages":[{"User":{"content":[{"Text":"Hello Zed"}]}}]}`),
 	}})
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestZedProviderClassifiesDeletedPhysicalDB(t *testing.T) {
 	}})
 	require.NoError(t, os.Remove(dbPath))
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
@@ -288,7 +288,7 @@ func TestZedProviderStoredVirtualPathFreshness(t *testing.T) {
 	}})
 	virtualPath := ZedSQLiteVirtualPath(dbPath, threadID)
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath:     virtualPath,
@@ -353,7 +353,7 @@ func TestZedProviderChangedPathTombstonesDeletedThread(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -452,7 +452,7 @@ func TestZedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 		data:      []byte(`{"messages":[{"User":{"content":[{"Text":"Hello Zed"}]}}]}`),
 	}})
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, path := range []string{
@@ -472,7 +472,7 @@ func TestZedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 func TestZedProviderIgnoresUnrelatedSidecarBasename(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -493,7 +493,7 @@ func TestShelleyProviderSourceMethods(t *testing.T) {
 	dbPath := fixture.DBPath
 	virtualPath := ShelleyVirtualPath(dbPath, "cMAIN1")
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -543,7 +543,7 @@ func TestShelleyProviderParsePhysicalAndVirtualSources(t *testing.T) {
 	root := fixture.Root
 	dbPath := fixture.DBPath
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -584,7 +584,7 @@ func TestShelleyProviderFingerprintChangesForSameSecondRewrite(t *testing.T) {
 	root, _, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "cMAIN1",
@@ -616,7 +616,7 @@ func TestShelleyProviderFingerprintIncludesWALSiblings(t *testing.T) {
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -645,7 +645,7 @@ func TestShelleyProviderClassifiesDeletedVirtualPath(t *testing.T) {
 	require.NoError(t, db.Close())
 	require.NoError(t, os.Remove(dbPath))
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
@@ -665,7 +665,7 @@ func TestShelleyProviderClassifiesDeletedPhysicalDB(t *testing.T) {
 	require.NoError(t, db.Close())
 	require.NoError(t, os.Remove(dbPath))
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
@@ -704,7 +704,7 @@ func TestShelleyProviderChangedPathTombstonesDeletedConversation(t *testing.T) {
 		`{"Role":0,"Content":[{"Type":2,"Text":"hi"}]}`, "", "",
 		"2026-06-15T11:00:00Z")
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -786,7 +786,7 @@ func TestShelleyProviderStoredVirtualPathFreshness(t *testing.T) {
 	seedShelleyMainConversation(t, db)
 	virtualPath := ShelleyVirtualPath(dbPath, "cMAIN1")
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath:     virtualPath,
@@ -827,7 +827,7 @@ func TestShelleyProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, path := range []string{
@@ -847,7 +847,7 @@ func TestShelleyProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 func TestShelleyProviderIgnoresUnrelatedSidecarBasename(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -878,7 +878,7 @@ func TestZedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 		data:      []byte(`{"messages":[{"User":{"content":[{"Text":"Hello Zed"}]}}]}`),
 	}})
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -910,7 +910,7 @@ func TestZedProviderFingerprintIgnoresShmSibling(t *testing.T) {
 		data:      []byte(`{"messages":[{"User":{"content":[{"Text":"Hello Zed"}]}}]}`),
 	}})
 
-	provider, ok := NewProvider(AgentZed, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZed, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -933,7 +933,7 @@ func TestShelleyProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -957,7 +957,7 @@ func TestShelleyProviderFingerprintIgnoresShmSibling(t *testing.T) {
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

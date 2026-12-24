@@ -15,7 +15,7 @@ import (
 // provider: one transcript parses into one session, with a composite fingerprint
 // folding in meta.json and a fallback-ID exclusion when meta.json later supplies
 // a different session_id.
-func newVibeProviderFactory(def AgentDef) ProviderFactory {
+func NewVibeProviderFactory(def AgentDef) ProviderFactory {
 	return vibeProviderFactory{NewSourceSetFactory(
 		def,
 		vibeProviderCapabilities(),

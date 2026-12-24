@@ -24,7 +24,7 @@ type openClaudeSourceSet struct {
 	roots []string
 }
 
-func newOpenClaudeProviderFactory(def AgentDef) ProviderFactory {
+func NewOpenClaudeProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		openClaudeProviderCapabilities(),

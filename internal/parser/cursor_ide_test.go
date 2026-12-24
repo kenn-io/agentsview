@@ -193,7 +193,7 @@ func TestCursorIDEProviderDiscoverAndParse(t *testing.T) {
 	})
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 		Roots: []string{root}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -272,7 +272,7 @@ func TestCursorIDEProviderObjectToolResult(t *testing.T) {
 		{id: "object-result", bubbles: []cursorIDETestBubble{{id: "tool-bubble", bubbleType: 2, raw: raw}}},
 		{id: "z-healthy", bubbles: []cursorIDETestBubble{{id: "after", bubbleType: 1, text: "after"}}},
 	})
-	provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{Roots: []string{filepath.Dir(dbPath)}, Machine: "test"})
+	provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{Roots: []string{filepath.Dir(dbPath)}, Machine: "test"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -410,7 +410,7 @@ func TestCursorIDEFindSourceAndFingerprint(t *testing.T) {
 	composerID := "142856b4-34d8-4950-ba25-b45fe1c47941"
 	virtualPath := VirtualSourcePath(dbPath, composerID)
 
-	provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 		Roots: []string{root}, Machine: "devbox",
 	})
 	require.True(t, ok)
@@ -784,7 +784,7 @@ func TestCursorIDEParseContainerKeepsSiblingsPastNullComposer(t *testing.T) {
 				"composerData:husk-0000-0000-0000-000000000000", tc.value == nil)
 
 			root := filepath.Dir(dbPath)
-			provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+			provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 				Roots: []string{root}, Machine: "devbox",
 			})
 			require.True(t, ok)
@@ -1142,7 +1142,7 @@ func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
 		dbPath := createCursorIDEDB(t, []cursorIDETestComposer{
 			composer("composer-a"), composer("composer-b"), composer("composer-c"),
 		})
-		provider, ok := NewProvider(AgentCursorIDE, ProviderConfig{
+		provider, ok := newTestProvider(AgentCursorIDE, ProviderConfig{
 			Roots: []string{filepath.Dir(dbPath)}, Machine: "test",
 		})
 		require.True(t, ok)

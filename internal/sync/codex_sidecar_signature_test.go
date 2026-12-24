@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestCodexSidecarSignatureCoversAliasHomeIndexes(t *testing.T) {
@@ -21,7 +22,7 @@ func TestCodexSidecarSignatureCoversAliasHomeIndexes(t *testing.T) {
 	require.NoError(t, os.MkdirAll(alias, 0o755))
 	require.NoError(t, os.Symlink(
 		filepath.Join(primary, "sessions"), filepath.Join(alias, "sessions")))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots:        []string{filepath.Join(primary, "sessions")},
 		MetadataDirs: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}},
 	})

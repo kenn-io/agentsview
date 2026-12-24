@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // ResolveTargets resolves the advertised target set for every
@@ -27,7 +28,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	providerExtraFiles := make(map[parser.AgentType][]string)
 	codexIndexFiles := make(map[string][]string)
 	var forbiddenRoots, unsupportedAgents []string
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)
 		if def.RemoteHostSyncBlocked() {
@@ -235,7 +236,7 @@ func resolveFileScopedTarget(ctx context.Context, agent parser.AgentType, root s
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 	if !ok {
 		return "", nil, nil
 	}
@@ -571,7 +572,7 @@ func resolveAgentHasOnDiskSource(def parser.AgentDef) bool {
 	}
 	switch parser.ProviderMigrationModes()[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
-		_, ok := parser.ProviderFactoryByType(def.Type)
+		_, ok := providers.FactoryByType(def.Type)
 		return ok
 	default:
 		return false
@@ -582,7 +583,7 @@ func resolveAiderTargets(ctx context.Context, root string) ([]string, error) {
 	if isAiderUnsafeRoot(root) {
 		return nil, nil
 	}
-	provider, ok := parser.NewProvider(parser.AgentAider, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentAider, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	if !ok {
@@ -632,7 +633,7 @@ func resolveRooCodeTarget(ctx context.Context, root string) (string, []string, e
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentRooCode, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentRooCode, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {
@@ -693,7 +694,7 @@ func resolveClineTarget(ctx context.Context, root string) (string, []string, err
 	if err != nil || !sessionsExist {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentCline, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCline, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {
@@ -766,7 +767,7 @@ func resolveKiloLegacyTarget(ctx context.Context, root string) (string, []string
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentKiloLegacy, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentKiloLegacy, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {

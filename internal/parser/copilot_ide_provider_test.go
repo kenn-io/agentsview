@@ -27,7 +27,7 @@ func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
 		`{"kind":2,"k":["requests"],"v":[{"requestId":"req1","timestamp":1770650031889,"message":{"text":"Hello VS Code","parts":[]},"response":[{"value":"Hi from VS Code"}],"modelId":"copilot/claude-opus-4.8","result":{"metadata":{"promptTokens":42,"outputTokens":7,"resolvedModel":"claude-opus-4-8"}}}]}`,
 	}, "\n")+"\n")
 
-	provider, ok := NewProvider(AgentVSCodeCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCodeCopilot, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -114,7 +114,7 @@ func TestVSCodeCopilotProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 	writeSourceFile(t, jsonPath, vscodeCopilotProviderJSON("fallback-json", "Hello fallback"))
 	writeSourceFile(t, globalPath, vscodeCopilotProviderJSON("deleted-global", "Hello global"))
 
-	provider, ok := NewProvider(AgentVSCodeCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCodeCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	metadataChanged, err := provider.SourcesForChangedPath(
@@ -182,7 +182,7 @@ func TestVisualStudioCopilotProviderSourceMethods(t *testing.T) {
 			}),
 	}, "\n")+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -275,7 +275,7 @@ func TestVisualStudioCopilotProviderClassifiesDeletedTraceAndFansOutPhysicalTrac
 			}),
 	}, "\n")+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -343,7 +343,7 @@ func TestVisualStudioCopilotProviderTombstonesDeletedVS2026SessionFile(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -395,7 +395,7 @@ func TestVisualStudioCopilotProviderCanonicalizesVS2026SessionFileIDCase(
 	require.NoError(t, os.Chtimes(legacyPath, older, older))
 	require.NoError(t, os.Chtimes(sessionPath, newer, newer))
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -435,7 +435,7 @@ func TestVisualStudioCopilotProviderTombstonesUppercaseVS2026SessionFileID(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -506,7 +506,7 @@ func TestVisualStudioCopilotProviderSupportsVS2026RootModes(
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+			provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 				Roots: []string{tc.root},
 			})
 			require.True(t, ok)
@@ -618,7 +618,7 @@ func TestVisualStudioCopilotProviderClassifiesMixedCaseVS2026Layout(
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+			provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 				Roots: []string{tc.root},
 			})
 			require.True(t, ok)
@@ -657,7 +657,7 @@ func TestVisualStudioCopilotProviderDiscoversMixedCaseVS2026Layout(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -739,7 +739,7 @@ func TestVisualStudioCopilotProviderDiscoversSymlinkedVS2026Dirs(
 	)
 	virtualPath := VisualStudioCopilotVirtualPath(sessionPath, conversationID)
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -804,7 +804,7 @@ func TestVisualStudioCopilotProviderCanonicalizesMixedLegacyAndVS2026Sources(
 	require.NoError(t, os.Chtimes(legacyPath, older, older))
 	require.NoError(t, os.Chtimes(sessionPath, newer, newer))
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -839,7 +839,7 @@ func TestVisualStudioCopilotProviderDeletesVS2026SessionTombstone(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -910,7 +910,7 @@ func TestVisualStudioCopilotProviderRecanonicalizesDeletedVS2026Session(
 	require.NoError(t, os.Chtimes(legacyPath, older, older))
 	require.NoError(t, os.Chtimes(sessionPath, newer, newer))
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -965,7 +965,7 @@ func TestVisualStudioCopilotProviderFindSourceRejectsMissingVS2026VirtualPath(
 	)
 	virtualPath := VisualStudioCopilotVirtualPath(sessionPath, conversationID)
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -1001,7 +1001,7 @@ func TestVisualStudioCopilotProviderRejectsOutsideVS2026SessionLayout(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -1039,7 +1039,7 @@ func TestVisualStudioCopilotProviderRejectsNonGUIDVS2026SessionFileNames(
 		},
 	)+"\n")
 
-	provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

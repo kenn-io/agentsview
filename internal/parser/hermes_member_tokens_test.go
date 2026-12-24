@@ -246,7 +246,7 @@ func TestHermesMemberFreshnessContainerRoots(t *testing.T) {
 	root = filepath.Join(providerRoot, "work")
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	createHermesStateDB(t, root)
-	p, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{providerRoot}})
+	p, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{providerRoot}})
 	require.True(t, ok)
 	path := filepath.Join(root, "state.db")
 	for _, event := range []string{path, path + "-wal"} {

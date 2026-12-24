@@ -14,7 +14,7 @@ func TestMuseProviderDiscoversSessionAndSubagentLogs(t *testing.T) {
 	t.Parallel()
 	root, err := filepath.Abs(museFixtureRoot())
 	require.NoError(t, err)
-	provider, ok := NewProvider(AgentMuse, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentMuse, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -71,7 +71,7 @@ func TestMuseProviderIgnoresNonSessionFiles(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o755))
 	require.NoError(t, os.WriteFile(nested, []byte("{}\n"), 0o600))
 
-	provider, ok := NewProvider(AgentMuse, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentMuse, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)

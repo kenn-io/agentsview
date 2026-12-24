@@ -424,7 +424,7 @@ func TestGrokAgentHostDiscoveryAndPrecedence(t *testing.T) {
 		{legacyRoot, agentHostRoot, secondary},
 		{agentHostRoot, legacyRoot, secondary},
 	} {
-		provider, ok := NewProvider(AgentGrok, ProviderConfig{Roots: roots})
+		provider, ok := newTestProvider(AgentGrok, ProviderConfig{Roots: roots})
 		require.True(t, ok)
 
 		sources, err := provider.Discover(t.Context())

@@ -14,7 +14,7 @@ import (
 )
 
 // The checkpoint, event log, and metadata describe one session.
-func newReasonixProviderFactory(def AgentDef) ProviderFactory {
+func NewReasonixProviderFactory(def AgentDef) ProviderFactory {
 	watchSubdirs := append([]string(nil), def.WatchSubdirs...)
 	return NewSingleFileProviderFactory(
 		def,

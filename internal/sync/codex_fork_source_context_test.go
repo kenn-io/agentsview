@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -71,7 +72,7 @@ func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
 					parent += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", forkReviewTime))
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(parent), 0o600))
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{filepath.Dir(cp)}, Machine: "local"})
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{filepath.Dir(cp)}, Machine: "local"})
 				require.True(t, ok)
 				source, ok, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + forkReviewChild})
 				require.NoError(t, err)

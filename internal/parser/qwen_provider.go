@@ -15,7 +15,7 @@ import (
 // change classification, lookup, and fingerprinting come from
 // JSONLSourceSet, and the ParseFile option makes that source set a full
 // SourceSet so it rides the generic factory.
-func newQwenProviderFactory(def AgentDef) ProviderFactory {
+func NewQwenProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		qwenProviderCapabilities(),

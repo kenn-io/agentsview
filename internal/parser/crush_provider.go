@@ -37,9 +37,9 @@ type crushProviderFactory struct {
 	tracker *sqliteChangeTracker
 }
 
-func newCrushProviderFactory(def AgentDef) ProviderFactory {
+func NewCrushProviderFactory(def AgentDef) ProviderFactory {
 	return &crushProviderFactory{
-		def: cloneAgentDef(def),
+		def: CloneAgentDef(def),
 		tracker: &sqliteChangeTracker{
 			agent: AgentCrush, open: openCrushDB, schema: crushCursorSchema,
 		},
@@ -47,7 +47,7 @@ func newCrushProviderFactory(def AgentDef) ProviderFactory {
 }
 
 func (f *crushProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f *crushProviderFactory) Capabilities() Capabilities {
@@ -72,7 +72,7 @@ func (f *crushProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg.Roots = expandedRoots
 	spec := crushProviderSpec(cfg.StableSourceSnapshots)
 	base := &dbBackedProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    withDBBackedRawCapture(spec.caps),
 		Config:  cfg,
 		spec:    spec,

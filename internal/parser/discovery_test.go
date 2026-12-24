@@ -232,7 +232,7 @@ func TestAmpProviderDiscoversSessions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			setupFileSystem(t, dir, tt.files)
-			provider, ok := NewProvider(AgentAmp, ProviderConfig{
+			provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 				Roots:   []string{dir},
 				Machine: "local",
 			})
@@ -245,7 +245,7 @@ func TestAmpProviderDiscoversSessions(t *testing.T) {
 
 	t.Run("Nonexistent", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "does-not-exist")
-		provider, ok := NewProvider(AgentAmp, ProviderConfig{
+		provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 			Roots:   []string{dir},
 			Machine: "local",
 		})
@@ -329,7 +329,7 @@ func TestAmpProviderFindsSourceFile(t *testing.T) {
 		setupFileSystem(t, dir, map[string]string{
 			rel: "{}",
 		})
-		provider, ok := NewProvider(AgentAmp, ProviderConfig{
+		provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 			Roots:   []string{dir},
 			Machine: "local",
 		})
@@ -348,7 +348,7 @@ func TestAmpProviderFindsSourceFile(t *testing.T) {
 
 	t.Run("Nonexistent", func(t *testing.T) {
 		dir := t.TempDir()
-		provider, ok := NewProvider(AgentAmp, ProviderConfig{
+		provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 			Roots:   []string{dir},
 			Machine: "local",
 		})
@@ -365,7 +365,7 @@ func TestAmpProviderFindsSourceFile(t *testing.T) {
 
 	t.Run("Validation", func(t *testing.T) {
 		dir := t.TempDir()
-		provider, ok := NewProvider(AgentAmp, ProviderConfig{
+		provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 			Roots:   []string{dir},
 			Machine: "local",
 		})

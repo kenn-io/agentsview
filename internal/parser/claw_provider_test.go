@@ -32,7 +32,7 @@ func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
 				laterRoot := t.TempDir()
 				laterDir := filepath.Join(laterRoot, "main", "sessions")
 				writeSourceFile(t, filepath.Join(laterDir, "later.jsonl"), clawProviderFixture("later", "later"))
-				provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root, laterRoot}})
+				provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root, laterRoot}})
 				require.True(t, ok)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -105,7 +105,7 @@ func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
 				}
 			}
 			for _, roots := range [][]string{{first, second}, {second, first}} {
-				provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: roots})
+				provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: roots})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
 	writeSourceFile(t, wanted, clawProviderFixture("wanted", "current question"))
 	writeSourceFile(t, other, clawProviderFixture("other", "other question"))
 	writeSourceFile(t, archive, clawProviderFixture("wanted", "archived question"))
-	provider, ok := NewProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, field := range []string{"StoredFilePath", "FingerprintKey"} {
 		for _, tc := range []struct {
@@ -198,7 +198,7 @@ func assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(
 	t.Helper()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
-		provider, ok := NewProvider(spec.agent, ProviderConfig{
+		provider, ok := newTestProvider(spec.agent, ProviderConfig{
 			Roots: []string{root},
 		})
 		require.True(t, ok)
@@ -339,7 +339,7 @@ func assertClawProviderSourceMethods(t *testing.T, spec clawProviderTestSpec) {
 	writeSourceFile(t, filepath.Join(root, "main", "sessions", "notes.jsonl.tmp"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "bad agent", "sessions", "skip.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(spec.agent, ProviderConfig{
+	provider, ok := newTestProvider(spec.agent, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -471,7 +471,7 @@ func assertClawProviderDiscoversSymlinkedAgentDirectory(
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(spec.agent, ProviderConfig{
+	provider, ok := newTestProvider(spec.agent, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -497,7 +497,7 @@ func assertClawProviderParse(t *testing.T, spec clawProviderTestSpec) {
 	sourcePath := filepath.Join(root, "main", "sessions", "abc-123.jsonl")
 	writeSourceFile(t, sourcePath, spec.fixture("abc-123", "provider question"))
 
-	provider, ok := NewProvider(spec.agent, ProviderConfig{
+	provider, ok := newTestProvider(spec.agent, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

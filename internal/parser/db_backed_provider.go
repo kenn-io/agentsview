@@ -37,7 +37,7 @@ type dbBackedProviderFactory struct {
 }
 
 func (f dbBackedProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f dbBackedProviderFactory) Capabilities() Capabilities {
@@ -54,7 +54,7 @@ func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	sources.tracker = f.tracker
 	sources.stableSnapshot = cfg.StableSourceSnapshots
 	return &dbBackedProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    withDBBackedRawCapture(spec.caps),
 		Config:  cfg,
 		spec:    spec,

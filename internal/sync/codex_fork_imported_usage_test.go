@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -31,7 +32,7 @@ func TestCodexForkImportedOrdinalUsageSurvivesResolvedShortening(t *testing.T) {
 				testjsonl.CodexFunctionCallOutputJSON("call_test", "archived result body", forkReviewTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

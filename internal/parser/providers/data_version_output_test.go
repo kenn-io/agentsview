@@ -1,4 +1,4 @@
-package parser_test
+package providers_test
 
 import (
 	"bytes"
@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // storedFields includes exported storage fields even when the API omits them.
@@ -133,7 +135,7 @@ func parsedOutputRows(t *testing.T, agent parser.AgentType) map[string]string {
 		}
 		return nil
 	}))
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{
+	provider, ok := providers.New(agent, parser.ProviderConfig{
 		Roots: []string{root}, Machine: "digest",
 		PathRewriter: func(path string) string {
 			return strings.ReplaceAll(filepath.ToSlash(path), filepath.ToSlash(normalRoot), "/digest")
@@ -197,11 +199,11 @@ func outputDigest(providers map[string]map[string]string) (string, string, error
 
 func TestParsedOutputMatchesDataVersion(t *testing.T) {
 	// Stored-output digests depend on the zone of local wall-clock timestamps.
-	if !parser.InPinnedZone(t, 0) {
+	if !testutil.InPinnedZone(t, 0) {
 		return
 	}
-	providers := make(map[string]map[string]string)
-	for _, factory := range parser.ProviderFactories() {
+	outputs := make(map[string]map[string]string)
+	for _, factory := range providers.Factories() {
 		agent := factory.Definition().Type
 		if parser.ProviderMigrationModes()[agent] == parser.ProviderMigrationImportOnly {
 			continue
@@ -210,15 +212,15 @@ func TestParsedOutputMatchesDataVersion(t *testing.T) {
 			first := parsedOutputRows(t, agent)
 			second := parsedOutputRows(t, agent)
 			require.Equal(t, first, second, "%s output varies across temporary roots", agent)
-			providers[string(agent)] = first
+			outputs[string(agent)] = first
 		})
 	}
 	if t.Failed() {
 		return
 	}
-	records, err := readOutputRecords("testdata/data-version-output-digests")
+	records, err := readOutputRecords("../testdata/data-version-output-digests")
 	require.NoError(t, err)
-	require.NoError(t, checkDataVersionDigest(db.CurrentDataVersion(), providers, records))
+	require.NoError(t, checkDataVersionDigest(db.CurrentDataVersion(), outputs, records))
 }
 
 func readOutputRecords(dir string) ([]outputRecord, error) {

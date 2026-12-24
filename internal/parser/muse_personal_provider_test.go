@@ -136,7 +136,7 @@ func TestMusePersonalPartialDiscoveryPreservesHealthySourcesAndRawNonAuthority(t
 	healthyPath := filepath.Join(sessionsDir, healthyID+".jsonl")
 	header := strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, healthyID)
 	writeSourceFile(t, healthyPath, header+musePersonalTestItem(0, `{"type":"message","role":"user","text":"healthy"}`))
-	p, ok := NewProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
+	p, ok := newTestProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := p.Discover(t.Context())
@@ -383,7 +383,7 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 				var scans atomic.Int64
 				ctx, closeCache, err := WithReconciliationCache(WithSharedContainerScanObserver(t.Context(), func() { scans.Add(1) }))
 				require.NoError(t, err)
-				p, ok := NewProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
+				p, ok := newTestProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
 				require.True(t, ok)
 				sources, err := p.Discover(ctx)
 				require.NoError(t, err)
@@ -394,7 +394,7 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 					ended := make([]string, len(sources))
 					for i, source := range sources {
 						workers.Go(func() {
-							other, ok := NewProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
+							other, ok := newTestProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
 							if !ok {
 								errs[i] = errors.New("muse personal provider unavailable")
 								return

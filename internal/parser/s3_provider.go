@@ -5,7 +5,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // S3Provider is the opt-in surface that lets a single-file provider ingest
@@ -29,10 +28,6 @@ type DefaultS3Provider struct {
 	IDPrefix   string
 	Extensions []string
 }
-
-var s3ProviderCache sync.Map // AgentType -> S3Provider (nil sentinel = not supported)
-
-type s3ProviderNone struct{}
 
 func (p DefaultS3Provider) S3Scanner() S3SessionScanner {
 	exts := append([]string(nil), p.Extensions...)

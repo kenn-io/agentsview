@@ -32,7 +32,7 @@ func TestClaudeProviderPeerUserMessages(t *testing.T) {
 				root := t.TempDir()
 				path := filepath.Join(root, "project", "peer.jsonl")
 				writeSourceFile(t, path, initial+appended)
-				provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+				provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 				require.True(t, ok)
 				source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "peer"})
 				require.NoError(t, err)

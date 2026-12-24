@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func newOpenCodeReviewProviderFactory(def AgentDef) ProviderFactory {
+func NewOpenCodeReviewProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		openCodeReviewProviderCapabilities(),

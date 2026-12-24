@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 var (
@@ -23,15 +21,15 @@ type cursorProviderFactory struct {
 	storeIndex *cursorStoreIndex
 }
 
-func newCursorProviderFactory(def AgentDef) ProviderFactory {
+func NewCursorProviderFactory(def AgentDef) ProviderFactory {
 	return &cursorProviderFactory{
-		def:        cloneAgentDef(def),
+		def:        CloneAgentDef(def),
 		storeIndex: newCursorStoreIndex(),
 	}
 }
 
 func (f *cursorProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f *cursorProviderFactory) Capabilities() Capabilities {
@@ -43,29 +41,12 @@ func (f *cursorProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	sources := newCursorSourceSetWithConfig(cfg)
 	sources.storeIndex = f.storeIndex
 	return &cursorProvider{
-		Def:               cloneAgentDef(f.def),
+		Def:               CloneAgentDef(f.def),
 		Caps:              cursorProviderCapabilities(),
 		Config:            cfg,
 		DefaultS3Provider: cursorS3Provider,
 		sources:           sources,
 	}
-}
-
-// ResolveMetadataDir returns the sibling .cursor/chats directory for a local
-// .cursor/projects root. Remote, rewritten and unrelated roots yield "".
-func (f *cursorProviderFactory) ResolveMetadataDir(path string) (string, error) {
-	root, err := pathutil.ResolveAbsolute(path)
-	if err != nil {
-		return "", err
-	}
-	key, err := pathutil.LocalComparisonKey(root)
-	if err != nil {
-		return "", err
-	}
-	if filepath.Base(key) != "projects" || filepath.Base(filepath.Dir(key)) != ".cursor" {
-		return "", nil
-	}
-	return pathutil.ResolveAbsolute(filepath.Join(filepath.Dir(root), "chats"))
 }
 
 type cursorProvider struct {

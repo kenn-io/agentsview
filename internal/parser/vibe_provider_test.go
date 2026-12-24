@@ -22,7 +22,7 @@ func TestVibeProviderSourceMethods(t *testing.T) {
 	nestedPath := filepath.Join(root, "nested", "session_20260613_123456_nested", "messages.jsonl")
 	writeSourceFile(t, nestedPath, vibeProviderMessagesFixture("nested"))
 
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -166,7 +166,7 @@ func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -192,7 +192,7 @@ func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
 func TestVibeProviderStreamingDiscoveryPropagatesSessionSymlinkErrors(t *testing.T) {
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
-		provider, ok := NewProvider(AgentVibe, ProviderConfig{
+		provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 			Roots: []string{root},
 		})
 		require.True(t, ok)
@@ -280,7 +280,7 @@ func TestVibeProviderParse(t *testing.T) {
 	writeSourceFile(t, messagesPath, vibeProviderMessagesFixture("parse question"))
 	writeSourceFile(t, metaPath, vibeProviderMetaFixture("uuid-1234", "Provider title"))
 
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -329,7 +329,7 @@ func TestVibeProviderParseEmitsUsageEvents(t *testing.T) {
 	writeSourceFile(t, messagesPath, vibeProviderMessagesFixture("provider question"))
 	writeSourceFile(t, metaPath, vibeProviderMetaWithStatsFixture(sessionID, "Provider title"))
 
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

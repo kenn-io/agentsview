@@ -38,7 +38,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 					0o600,
 				))
 			}
-			provider, ok := NewProvider(AgentAider, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentAider, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -50,7 +50,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 				seedKiroSQLiteSession(t, db, "/tmp/project", fmt.Sprintf("session-%03d", i),
 					`{"conversation_id":"ignored"}`, 1, int64(i+1))
 			}
-			provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{filepath.Dir(dbPath)}})
+			provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{filepath.Dir(dbPath)}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -72,7 +72,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, db.Close())
-			provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -90,7 +90,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 				data.WriteByte('\n')
 			}
 			require.NoError(t, os.WriteFile(path, []byte(data.String()), 0o600))
-			provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -110,7 +110,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 			payload, err := json.Marshal(chat)
 			require.NoError(t, err)
 			writeWindsurfStateDB(t, dbPath, string(payload))
-			provider, ok := NewProvider(AgentWindsurf, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentWindsurf, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -169,7 +169,7 @@ func TestSharedContainerReconciliationCacheAvoidsPerMemberRescans(t *testing.T) 
 				data.WriteByte('\n')
 			}
 			require.NoError(t, os.WriteFile(path, []byte(data.String()), 0o600))
-			provider, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},
@@ -192,7 +192,7 @@ func TestSharedContainerReconciliationCacheAvoidsPerMemberRescans(t *testing.T) 
 			payload, err := json.Marshal(chat)
 			require.NoError(t, err)
 			writeWindsurfStateDB(t, dbPath, string(payload))
-			provider, ok := NewProvider(AgentWindsurf, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentWindsurf, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			return provider
 		}},

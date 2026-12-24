@@ -32,12 +32,12 @@ type codebuddyProviderFactory struct {
 	def AgentDef
 }
 
-func newCodeBuddyProviderFactory(def AgentDef) ProviderFactory {
-	return codebuddyProviderFactory{def: cloneAgentDef(def)}
+func NewCodeBuddyProviderFactory(def AgentDef) ProviderFactory {
+	return codebuddyProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f codebuddyProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f codebuddyProviderFactory) Capabilities() Capabilities {
@@ -52,7 +52,7 @@ func (f codebuddyProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 		cbc:    newCodeBuddyCBCSourceSet(cbcRoots),
 	}
 	p.ProviderBase = ProviderBase{
-		Def:    cloneAgentDef(f.def),
+		Def:    CloneAgentDef(f.def),
 		Caps:   codeBuddyProviderCapabilities(),
 		Config: cfg,
 	}

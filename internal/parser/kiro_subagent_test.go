@@ -56,7 +56,7 @@ func writeKiroTestSubExecution(t *testing.T, transcript, subID string, lines ...
 
 func newKiroTestProvider(t *testing.T, root string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok, "the Kiro provider should be registered")
 	return provider
 }
@@ -451,7 +451,7 @@ func TestKiroProviderSubagentChangedPathPrefersConfiguredRootOrder(t *testing.T)
 		copies = append(copies, writeKiroTestSubExecution(t, transcript, kiroTestChildA,
 			testjsonl.KiroAssistantJSON("", "child")))
 	}
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{preferred, other}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{preferred, other}})
 	require.True(t, ok)
 
 	for _, changed := range copies {

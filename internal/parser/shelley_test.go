@@ -290,7 +290,7 @@ func TestDiscoverAndFindShelley(t *testing.T) {
 	// Discovery and source lookup are provider-owned after the fold; the
 	// physical DB still surfaces as a single source and a raw conversation
 	// ID resolves to its virtual path.
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -322,7 +322,7 @@ func TestDiscoverAndFindShelley(t *testing.T) {
 	assert.False(t, ShelleyConversationExists(t.Context(), dbPath, "cNOPE0"), "not exists")
 
 	// Empty root yields no discovery.
-	emptyProvider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{t.TempDir()}})
+	emptyProvider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{t.TempDir()}})
 	require.True(t, ok)
 	emptySources, err := emptyProvider.Discover(t.Context())
 	require.NoError(t, err)

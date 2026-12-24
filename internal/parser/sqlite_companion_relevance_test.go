@@ -117,7 +117,7 @@ func TestSQLiteCompanionChangedPathRelevance(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: tc.roots})
+			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: tc.roots})
 			require.True(t, ok)
 			relevance, err := ResolveChangedPathRelevance(t.Context(), provider,
 				ChangedPathRequest{Path: tc.path, EventKind: "write"})

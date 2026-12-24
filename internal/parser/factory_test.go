@@ -24,7 +24,7 @@ func factoryFixtureRoot(t *testing.T) string {
 func TestDiscoverFactorySessions(t *testing.T) {
 	t.Parallel()
 	root := factoryFixtureRoot(t)
-	provider, ok := NewProvider(AgentFactory, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentFactory, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -254,7 +254,7 @@ func TestFactoryProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T
 		{"remote", true, "nested"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentFactory, ProviderConfig{Roots: []string{sessions}})
+			provider, ok := newTestProvider(AgentFactory, ProviderConfig{Roots: []string{sessions}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

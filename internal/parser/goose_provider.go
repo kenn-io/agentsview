@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 )
 
-func newGooseProviderFactory(def AgentDef) ProviderFactory {
+func NewGooseProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
-		def:            cloneAgentDef(def),
+		def:            CloneAgentDef(def),
 		spec:           gooseProviderSpec,
 		normalizeRoots: normalizeGooseRoots,
 		tracker: &sqliteChangeTracker{

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // A result moved to a derived id keeps its retry flag, so an incomplete
@@ -35,7 +36,7 @@ func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: id, Project: "p", Machine: "local", Agent: string(parser.AgentGemini), FilePath: &owner,
 	}))
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	e := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local",
@@ -67,7 +68,7 @@ func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "tmp", "hash", "chats", "session-2026-01-01T10-00-a.json")
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local",

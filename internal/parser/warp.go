@@ -542,9 +542,9 @@ func warpDBPath(dir string) string {
 	return ""
 }
 
-func newWarpProviderFactory(def AgentDef) ProviderFactory {
+func NewWarpProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
-		def:  cloneAgentDef(def),
+		def:  CloneAgentDef(def),
 		spec: warpProviderSpec,
 	}
 }

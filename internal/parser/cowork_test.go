@@ -16,7 +16,7 @@ import (
 // coworkProviderForRoot constructs a cowork provider rooted at root.
 func coworkProviderForRoot(t *testing.T, root, machine string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentCowork, ProviderConfig{
+	provider, ok := newTestProvider(AgentCowork, ProviderConfig{
 		Roots:   []string{root},
 		Machine: machine,
 	})

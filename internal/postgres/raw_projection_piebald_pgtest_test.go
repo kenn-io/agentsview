@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
 
@@ -36,7 +37,7 @@ INSERT INTO message_part_text VALUES(1,0),(2,0);
 INSERT INTO message_content_nodes VALUES(1,1,0,'text'),(2,2,0,'text');
 INSERT INTO message_node_text VALUES(1,'Please check this'),(2,'Checked');`)
 	require.NoError(t, err)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentPiebald)
+	factory, ok := providers.FactoryByType(parser.AgentPiebald)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 	sources, err := provider.Discover(t.Context())

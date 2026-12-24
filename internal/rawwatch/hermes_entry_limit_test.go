@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -190,7 +191,7 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{RawCaptureMaxEntries: hermesManifestMaxEntries, Roots: []string{container}})
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{RawCaptureMaxEntries: hermesManifestMaxEntries, Roots: []string{container}})
 	require.True(t, ok)
 	transport := newBackfillCustody(t)
 	capturer := rawcapture.NewWithLimits(store, hermesTestLimits())

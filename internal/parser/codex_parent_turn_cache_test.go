@@ -152,7 +152,7 @@ func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 	assertStringNotAliasingLine(t, rawLine, builder.model, "model")
 	assertStringNotAliasingLine(t, rawLine, builder.reasoningEffort, "reasoningEffort")
 
-	factory, ok := ProviderFactoryByType(AgentCodex)
+	factory, ok := testFactoryFor(AgentCodex)
 	require.True(t, ok)
 	p := factory.NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
 
@@ -179,14 +179,14 @@ func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 func BenchmarkCodexParentTurnResolver(b *testing.B) {
 	const turns = 200
 	root, childPath, parentID := writeCodexTurnContextFixture(b, turns, 4096)
-	factory, ok := ProviderFactoryByType(AgentCodex)
+	factory, ok := testFactoryFor(AgentCodex)
 	require.True(b, ok)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		// New provider per iteration exercises the cold parent-turn scan rather than hitting the cache.
-		p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+		p := NewCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
 		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
 		require.True(b, resolved)
 		require.Len(b, ids, turns)

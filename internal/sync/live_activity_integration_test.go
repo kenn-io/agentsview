@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -102,7 +103,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	))
 	require.NoError(t, err)
 
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots:   []string{sessions},
 		Machine: "local",
 	})
@@ -231,7 +232,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	require.NoError(t, err)
 	require.NoFileExists(t, filepath.Join(base, "history.jsonl"))
 
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots:   []string{sessions},
 		Machine: "local",
 	})
@@ -327,7 +328,7 @@ func TestLiveActivityPollerRefreshesRecentSessionsFromPeerLabeledSource(t *testi
 	require.NoError(t, err)
 	require.NoError(t, appendDescriptor.Close())
 
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{sessions}, Machine: "local",
 		SourceMachines: sourceMachines[parser.AgentCodex],
 	})

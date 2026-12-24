@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func newMusePersonalProviderFactory(def AgentDef) ProviderFactory {
+func NewMusePersonalProviderFactory(def AgentDef) ProviderFactory {
 	return musePersonalProviderFactory{NewSourceSetFactory(def, musePersonalProviderCapabilities(), func(cfg ProviderConfig) SourceSet {
 		return musePersonalSourceSet{NewSingleFileSourceSet(def.Type, cfg.Roots,
 			WithStreamingFileDiscovery(musePersonalDiscoverEach),

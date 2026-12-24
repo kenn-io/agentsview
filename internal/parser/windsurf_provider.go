@@ -35,12 +35,12 @@ type windsurfProviderFactory struct {
 	def AgentDef
 }
 
-func newWindsurfProviderFactory(def AgentDef) ProviderFactory {
-	return windsurfProviderFactory{def: cloneAgentDef(def)}
+func NewWindsurfProviderFactory(def AgentDef) ProviderFactory {
+	return windsurfProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f windsurfProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f windsurfProviderFactory) Capabilities() Capabilities {
@@ -50,7 +50,7 @@ func (f windsurfProviderFactory) Capabilities() Capabilities {
 func (f windsurfProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &windsurfProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    windsurfProviderCapabilities(),
 		Config:  cfg,
 		sources: newWindsurfSourceSet(cfg.Roots),

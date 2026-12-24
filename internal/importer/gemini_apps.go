@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // ImportGeminiApps reads a Google Takeout Gemini Apps HTML export and upserts
@@ -24,7 +25,7 @@ func ImportGeminiApps(
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentGeminiApps, parser.ProviderConfig{},
 	)
 	if !ok {

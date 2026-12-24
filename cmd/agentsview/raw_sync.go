@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -495,10 +496,10 @@ func rawSyncProvidersAndRoots(
 	ctx context.Context,
 	cfg config.Config,
 ) ([]parser.Provider, []syncpkg.WatchRoot, error) {
-	var providers []parser.Provider
+	var found []parser.Provider
 	rootIndex := make(map[string]int)
 	var roots []syncpkg.WatchRoot
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
@@ -516,7 +517,7 @@ func rawSyncProvidersAndRoots(
 		if err != nil {
 			return nil, nil, fmt.Errorf("raw-sync watch roots for %s: %w", def.Type, err)
 		}
-		providers = append(providers, provider)
+		found = append(found, provider)
 		for _, planned := range watchRoots {
 			path := filepath.Clean(planned.Path)
 			info, statErr := os.Stat(path)
@@ -557,7 +558,7 @@ func rawSyncProvidersAndRoots(
 			})
 		}
 	}
-	return providers, roots, nil
+	return found, roots, nil
 }
 
 // rawSyncProviderConfig builds the provider configuration raw sync captures

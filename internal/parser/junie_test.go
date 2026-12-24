@@ -18,7 +18,7 @@ func parseJunieProviderSession(
 ) (*ParsedSession, []ParsedMessage) {
 	t.Helper()
 	root := filepath.Dir(filepath.Dir(path))
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -165,7 +165,7 @@ func TestJunieSourceSetDiscoversOnlyEventStreams(t *testing.T) {
 			`{"sessionId":"session-two","projectDir":"/old-two"}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -224,7 +224,7 @@ func TestJunieDiscoveryContinuesAfterRootRemoval(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
 	}
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: roots})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestJunieFingerprintKeepsExistingSummaryEncoding(t *testing.T) {
 		`{"sessionId":"session-one","projectDir":"/a<b&\u2028","taskName":"Demo"}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -296,7 +296,7 @@ func TestJunieScopedDiscoveryPreparesOnlyRequestedRoots(t *testing.T) {
 			require.NoError(t, os.Mkdir(filepath.Join(unrelated, "index.jsonl"), 0o755))
 			def, ok := AgentByType(AgentJunie)
 			require.True(t, ok)
-			provider := newJunieProviderFactory(def).NewProvider(ProviderConfig{Roots: []string{root, unrelated}, Machine: "local"})
+			provider := NewJunieProviderFactory(def).NewProvider(ProviderConfig{Roots: []string{root, unrelated}, Machine: "local"})
 			discoverer, ok := provider.(ScopedStreamingDiscoverer)
 			require.True(t, ok)
 			discover := func(root string) ([]SourceRef, error) {
@@ -359,7 +359,7 @@ func TestJunieSourceSetReusesIndexSnapshotWhileParsing(t *testing.T) {
 		`{"sessionId":"session-one","taskName":"Cached title"}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -400,7 +400,7 @@ func TestJunieIndexChangeWorkIsBoundedByChangedSessions(t *testing.T) {
 			require.NoError(t, os.WriteFile(indexPath, []byte(before.String()), 0o600))
 			def, ok := AgentByType(AgentJunie)
 			require.True(t, ok)
-			factory := newJunieProviderFactory(def)
+			factory := NewJunieProviderFactory(def)
 			cfg := ProviderConfig{Roots: []string{root}, Machine: "local"}
 			provider := factory.NewProvider(cfg)
 			_, err := provider.WatchPlan(t.Context())
@@ -498,7 +498,7 @@ func TestParseJunieSessionRejectsSymlinkedIndex(t *testing.T) {
 		`{"kind":"UserResponseEvent","prompt":"Safe","timestampMs":1704067201000}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.ErrorContains(t, err, "is not a regular file")
@@ -517,7 +517,7 @@ func TestJunieIndexChangeIgnoresSymlinkedSessionDirectory(t *testing.T) {
 
 	indexPath := filepath.Join(root, "index.jsonl")
 	require.NoError(t, os.WriteFile(indexPath, nil, 0o600))
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -542,7 +542,7 @@ func TestJunieSessionDirectorySwapCannotEscapeRoot(t *testing.T) {
 		`{"kind":"UserPromptEvent","requestId":"safe","prompt":"Safe"}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -577,7 +577,7 @@ func TestJunieConfiguredRootSwapCannotEscapeRoot(t *testing.T) {
 		`{"kind":"UserPromptEvent","requestId":"safe","prompt":"Safe"}`+"\n",
 	), 0o600))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -602,7 +602,7 @@ func TestJunieConfiguredRootSwapCannotEscapeRoot(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "junie root is not a directory")
 
-	freshProvider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	freshProvider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err = freshProvider.Discover(t.Context())
 	require.ErrorContains(t, err, "junie root is not a directory")
@@ -621,7 +621,7 @@ func TestJunieDiscoveryFindsRecreatedConfiguredRoot(t *testing.T) {
 		)), 0o600))
 	}
 	writeSession("Before")
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -660,7 +660,7 @@ func TestJunieRecreatedRootDiscardsPreviousIndexMetadata(t *testing.T) {
 		0o600,
 	))
 
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -700,7 +700,7 @@ func TestJunieFindSourceRefreshesIndexSummary(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, []byte(
 		`{"sessionId":"session-one","taskName":"Before"}`+"\n",
 	), 0o600))
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -746,7 +746,7 @@ func TestJunieFindSourcePreservesPendingIndexChanges(t *testing.T) {
 				`{"sessionId":"session-a","projectDir":"/work/old-a","taskName":"Before A"}`+"\n"+
 					`{"sessionId":"session-b","projectDir":"/work/old-b","taskName":"Before B"}`+"\n",
 			), 0o600))
-			provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			_, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -812,7 +812,7 @@ func TestJunieIncompleteIndexDoesNotReplaceCachedSnapshot(t *testing.T) {
 	before := `{"sessionId":"session-a","taskName":"Before"}` + "\n" +
 		`{"sessionId":"session-b","taskName":"Stable"}` + "\n"
 	require.NoError(t, os.WriteFile(indexPath, []byte(before), 0o600))
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -840,7 +840,7 @@ func TestJunieUnavailableIndexSessionDoesNotStayPending(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "index.jsonl")
-	provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -881,7 +881,7 @@ func TestJunieIndexStatErrorPreservesBaseline(t *testing.T) {
 			require.NoError(t, os.WriteFile(eventsPath, []byte("{}\n"), 0o600))
 			indexPath := filepath.Join(root, "index.jsonl")
 			require.NoError(t, os.WriteFile(indexPath, []byte(`{"sessionId":"session-one","taskName":"before"}`+"\n"), 0o600))
-			provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			_, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -942,7 +942,7 @@ func TestJunieOversizedRecords(t *testing.T) {
 			indexPath := filepath.Join(root, "index.jsonl")
 			index := `{"sessionId":"session-one","taskName":"Original title"}` + "\n"
 			require.NoError(t, os.WriteFile(indexPath, []byte(index), 0o600))
-			provider, ok := NewProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentJunie, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

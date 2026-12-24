@@ -17,7 +17,7 @@ import (
 // session per composer, addressed by "<db>#<composerID>" virtual paths. All
 // behavior is wired into the shared multi-session-container base via
 // options, mirroring the Zed provider.
-func newCursorIDEProviderFactory(def AgentDef) ProviderFactory {
+func NewCursorIDEProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(
 		def,
 		cursorIDEProviderCapabilities(),

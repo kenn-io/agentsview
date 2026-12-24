@@ -28,7 +28,7 @@ func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
 		0o644,
 	))
 
-	provider, ok := NewProvider(AgentOpenHands, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -131,7 +131,7 @@ func TestParseOpenHandsSession(t *testing.T) {
 		))
 	}
 
-	provider, ok := NewProvider(AgentOpenHands, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})

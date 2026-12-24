@@ -29,7 +29,7 @@ func TestCodexProviderSourceMethods(t *testing.T) {
 	newer := time.Now().Add(time.Hour)
 	require.NoError(t, os.Chtimes(indexPath, newer, newer))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -114,7 +114,7 @@ func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
 	)
 	writeCodexProviderSessionContent(t, root, childID, content)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, childID)
 
@@ -158,7 +158,7 @@ func TestCodexProviderTurnlessParentResolvesWithoutRetry(t *testing.T) {
 				testjsonl.CodexMsgJSON("user", "child task", tsEarlyS1),
 				testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
 			))
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source := requireCodexProviderSource(t, provider, childID)
 
@@ -187,7 +187,7 @@ func TestCodexProviderUnresolvedParentWithoutFinalNewlineNeedsRetry(t *testing.T
 		),
 	), "\n")
 	writeCodexProviderSessionContent(t, root, childID, content)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, childID)
 
@@ -211,7 +211,7 @@ func TestCodexProviderChildOnlySubagentWithoutParentStaysCurrent(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "child task", tsEarlyS1),
 	)
 	writeCodexProviderSessionContent(t, root, childID, content)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, childID)
 
@@ -225,7 +225,7 @@ func TestCodexProviderChildOnlySubagentWithoutParentStaysCurrent(t *testing.T) {
 func TestCodexActivityHintsUseConfiguredRootParent(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{
 		"",
 		filepath.Join(base, "sessions"),
 		filepath.Join(base, "archived_sessions"),
@@ -243,7 +243,7 @@ func TestCodexActivityHintsUseConfiguredRootParent(t *testing.T) {
 
 func TestCodexActivityHintDecodesIdentityWithoutPrompt(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
 	require.True(t, ok)
@@ -262,7 +262,7 @@ func TestCodexActivityHintDecodesIdentityWithoutPrompt(t *testing.T) {
 
 func TestCodexActivityHintRejectsInvalidRecords(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
 	require.True(t, ok)
@@ -293,7 +293,7 @@ func TestCodexProviderForceParseReloadsSameStatSessionIndex(t *testing.T) {
 	stableTime := time.Unix(1_800_000_000, 123_000_000)
 	require.NoError(t, os.Chtimes(indexPath, stableTime, stableTime))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -333,7 +333,7 @@ func TestCodexProviderFactoryScopesCursorCache(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e3"
 	path := writeCodexProviderSession(t, root, uuid, "seed shared cache")
 
-	sharedFactory := newCodexProviderFactory(def)
+	sharedFactory := NewCodexProviderFactory(def)
 	seedingProvider, ok := sharedFactory.NewProvider(ProviderConfig{
 		Roots: []string{root},
 	}).(*codexProvider)
@@ -342,7 +342,7 @@ func TestCodexProviderFactoryScopesCursorCache(t *testing.T) {
 		Roots: []string{root},
 	}).(*codexProvider)
 	require.True(t, ok)
-	isolatedFactory := newCodexProviderFactory(def)
+	isolatedFactory := NewCodexProviderFactory(def)
 	isolatedProvider, ok := isolatedFactory.NewProvider(ProviderConfig{
 		Roots: []string{root},
 	}).(*codexProvider)
@@ -378,7 +378,7 @@ func TestCodexProviderFullParseSnapshotExcludesLaterGrowth(t *testing.T) {
 		codexEventMsgJSON("task_complete", "2024-01-01T10:00:03Z"),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -442,7 +442,7 @@ func TestCodexFullParseHonorsContextBetweenLines(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ed"
 	path := writeCodexProviderSession(t, root, uuid, "question")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -481,7 +481,7 @@ func TestCodexProviderFullParseSnapshotKeepsDescriptorIdentityAfterReplacement(
 		testjsonl.CodexMsgJSON("user", "new pathname", tsEarlyS1),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, original)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -536,7 +536,7 @@ func TestCodexProviderIncrementalSnapshotExcludesLaterGrowth(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "persisted request", "2024-01-01T10:00:02Z"),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -628,7 +628,7 @@ func TestCodexProviderIncrementalSnapshotKeepsCapturedEOFConservative(t *testing
 	path := writeCodexProviderSessionContent(
 		t, root, uuid, prefix+unterminated,
 	)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -682,7 +682,7 @@ func TestCodexProviderIncrementalAppendedSessionMetaNeedsFullParse(t *testing.T)
 		),
 	)
 	path := writeCodexProviderSessionContent(t, root, childID, prefix)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, childID)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -730,7 +730,7 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 		testjsonl.CodexMsgJSON("assistant", "new answer", tsLate),
 	)
 	writeCodexProviderSessionContent(t, root, uuid, prefix+tail)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -814,7 +814,7 @@ func testCodexIncrementalFirstGenuinePrompt(
 	path := writeCodexProviderSessionContent(
 		t, root, uuid, content,
 	)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -890,7 +890,7 @@ func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T)
 			path := writeCodexProviderSessionContent(
 				t, root, uuid, content,
 			)
-			provider, ok := NewProvider(
+			provider, ok := newTestProvider(
 				AgentCodex, ProviderConfig{Roots: []string{root}},
 			)
 			require.True(t, ok)
@@ -958,7 +958,7 @@ func TestCodexProviderIncrementalLateOutputAttachesCommittedUsage(t *testing.T) 
 
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	prefixFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1020,7 +1020,7 @@ func TestCodexProviderColdIncrementalStagesRetryCursorVersions(t *testing.T) {
 		codexEventMsgJSON("task_started", "2024-01-01T10:00:06Z"),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix+tail)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -1090,7 +1090,7 @@ func TestCodexProviderParseIncrementalSuccess(t *testing.T) {
 		codexEventMsgJSON("task_complete", "2024-01-01T10:00:03Z"),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1212,7 +1212,7 @@ func TestCodexProviderTokenCountCursorParity(t *testing.T) {
 			writeCodexProviderSessionContent(
 				t, fullRoot, tc.uuid, prefix+tail,
 			)
-			fullProvider, ok := NewProvider(
+			fullProvider, ok := newTestProvider(
 				AgentCodex, ProviderConfig{Roots: []string{fullRoot}},
 			)
 			require.True(t, ok)
@@ -1244,7 +1244,7 @@ func TestCodexProviderTokenCountCursorParity(t *testing.T) {
 					path := writeCodexProviderSessionContent(
 						t, root, tc.uuid, content,
 					)
-					provider, ok := NewProvider(
+					provider, ok := newTestProvider(
 						AgentCodex, ProviderConfig{Roots: []string{root}},
 					)
 					require.True(t, ok)
@@ -1310,7 +1310,7 @@ func TestCodexProviderParseIncrementalInboundAgentMessage(t *testing.T) {
 		),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
-	provider, ok := NewProvider(
+	provider, ok := newTestProvider(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
@@ -1358,7 +1358,7 @@ func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1402,7 +1402,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
 		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
 	))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1457,7 +1457,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	nextFingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
 	for _, cursor := range [][]byte{outcome.NextCursor, nil} {
-		fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		fresh, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		next, status, err := fresh.ParseIncremental(t.Context(), IncrementalRequest{Source: source, Fingerprint: nextFingerprint, SessionID: "codex:" + uuid, Offset: currentFingerprint.Size, StartOrdinal: 1, Seed: cursor})
 		require.NoError(t, err)
@@ -1473,7 +1473,7 @@ func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e6"
 	writeCodexProviderSession(t, root, uuid, "initial request")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1523,7 +1523,7 @@ func TestCodexProviderParseIncrementalUnsafePartialOffset(t *testing.T) {
 		uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
 	) + "\n" + messageLine[:cut]
 	path := writeCodexProviderSessionContent(t, root, uuid, partial)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	partialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1571,7 +1571,7 @@ func TestCodexProviderParseIncrementalStagesCompleteRecordsOnly(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e8"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1656,7 +1656,7 @@ func TestCodexProviderParseIncrementalValidEOFNeedsFullParse(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ea"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1719,7 +1719,7 @@ func TestCodexProviderParseIncrementalFallbackDoesNotStage(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "initial answer", tsLate),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 	initialFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1777,7 +1777,7 @@ func TestCodexProviderColdSeedErrorDoesNotStage(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "new answer", tsLate),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix+tail)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	concrete, ok := provider.(*codexProvider)
 	require.True(t, ok)
@@ -1822,7 +1822,7 @@ func TestCodexProviderColdSeedErrorDoesNotStage(t *testing.T) {
 
 func TestCodexProviderParseIncrementalHonorsContext(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{})
 	require.True(t, ok)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -1854,7 +1854,7 @@ func TestCodexProviderRawDiscoveryKeepsLiveAndArchivedPhysicalSources(t *testing
 	require.NoError(t, os.Rename(archivedPath, renamedArchivedPath))
 	archivedPath = renamedArchivedPath
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{archivedRoot, liveRoot},
 	})
 	require.True(t, ok)
@@ -1880,7 +1880,7 @@ func TestCodexProviderDiscoverEachYieldsDuplicateCandidates(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
 	livePath := writeCodexProviderSession(t, liveRoot, uuid, "live")
 	archivedPath := writeCodexProviderArchivedSession(t, archivedRoot, uuid, "archived")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{archivedRoot, liveRoot},
 	})
 	require.True(t, ok)
@@ -1902,7 +1902,7 @@ func TestCodexRawCaptureDiscoveryContinuesAfterIncompleteRoot(t *testing.T) {
 	healthyRoot := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
 	healthyPath := writeCodexProviderSession(t, healthyRoot, uuid, "healthy")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{unreadableRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -1941,7 +1941,7 @@ func TestCodexProviderDiscoverEachIncludesNoncanonicalRollout(t *testing.T) {
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1977,7 +1977,7 @@ func TestCodexProviderDiscoverEachExcludesNoncanonicalRolloutOutsideSupportedLay
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -2008,7 +2008,7 @@ func TestCodexProviderFindSourcePinsExactArchivedDuplicate(t *testing.T) {
 		t, archivedRoot, uuid, "archived",
 	)
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{archivedRoot, liveRoot},
 	})
 	require.True(t, ok)
@@ -2040,7 +2040,7 @@ func TestCodexProviderFindSourcePreferStoredSourceKeepsArchivedDuplicate(t *test
 		t, archivedRoot, uuid, "archived",
 	)
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{archivedRoot, liveRoot},
 	})
 	require.True(t, ok)
@@ -2094,7 +2094,7 @@ func TestCodexProviderFindSourceAcceptsLegacyShapedStoredPath(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
 	require.NoError(t, os.WriteFile(sourcePath, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -2155,7 +2155,7 @@ func TestCodexProviderChangedPathPinsArchivedDuplicate(t *testing.T) {
 		t, archivedRoot, uuid, "archived",
 	)
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots: []string{archivedRoot, liveRoot},
 	})
 	require.True(t, ok)
@@ -2181,7 +2181,7 @@ func TestCodexProviderChangedPathClassifiesRemovedTranscript(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e8"
 	sourcePath := writeCodexProviderSession(t, root, uuid, "remove")
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	require.NoError(t, os.Remove(sourcePath))
 
@@ -2207,7 +2207,7 @@ func TestCodexProviderIndexPathClassifiesAllSiblingSources(t *testing.T) {
 		`{"id":"`+firstUUID+`","thread_name":"Only first remains","updated_at":"2026-06-11T17:34:20Z"}`+"\n",
 	), 0o644))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
@@ -2229,7 +2229,7 @@ func TestCodexProviderRawIndexPathDefersToBoundedAudit(t *testing.T) {
 	)
 	indexPath := filepath.Join(base, CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(indexPath, []byte("{}\n"), 0o644))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := RawCaptureSourcesForChangedPath(
@@ -2325,7 +2325,7 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 	t.Run("user without a new assistant blocks committed target", func(t *testing.T) {
 		root := t.TempDir()
 		path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-		provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		source := requireCodexProviderSource(t, provider, uuid)
 		prefixFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -2366,7 +2366,7 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 	t.Run("new assistant after the user receives usage", func(t *testing.T) {
 		root := t.TempDir()
 		path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-		provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		source := requireCodexProviderSource(t, provider, uuid)
 		prefixFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -2412,9 +2412,9 @@ func TestCodexChangedPathRelevance(t *testing.T) {
 	newProvider := func(agent AgentType) Provider {
 		def, ok := AgentByType(agent)
 		require.True(t, ok)
-		factory := newCodexProviderFactory(def)
+		factory := NewCodexProviderFactory(def)
 		if agent == AgentTraeX {
-			factory = newTraeXProviderFactory(def)
+			factory = NewTraeXProviderFactory(def)
 		}
 		return factory.NewProvider(ProviderConfig{Roots: []string{sessions, archived}})
 	}
@@ -2477,7 +2477,7 @@ func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
 			for i, dir := range tc.roots {
 				roots[i] = filepath.Join(root, filepath.FromSlash(dir))
 			}
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: roots})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: roots})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -2512,7 +2512,7 @@ func TestCodexDirectRunRootPreferredOverOrdinaryCopy(t *testing.T) {
 	ordinary := writeCodexProviderSessionContent(t, filepath.Join(root, "ordinary"), id, content)
 	now := time.Now().Add(time.Hour)
 	require.NoError(t, os.Chtimes(ordinary, now, now))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{filepath.Join(root, "ordinary"), runRoot}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{filepath.Join(root, "ordinary"), runRoot}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2536,7 +2536,7 @@ func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
 	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly))
 	older := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "older", ".codex-run-v1-abc", "sessions"), id, content)
 	ordinary := writeCodexProviderSessionContent(t, root, id, content)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	newer := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "newer", ".codex-run-v1-abc", "sessions"), id, content)
 	now := time.Now().Add(time.Hour)
@@ -2582,7 +2582,7 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 		t.Skip("the current user bypasses file permissions")
 	}
 	require.ErrorIs(t, err, os.ErrPermission)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2632,7 +2632,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 				startOrdinal++
 			}
 			path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(rows...))
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source := requireCodexProviderSource(t, provider, uuid)
 			before, err := provider.Fingerprint(t.Context(), source)

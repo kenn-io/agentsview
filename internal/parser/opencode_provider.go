@@ -18,15 +18,15 @@ import (
 
 var _ SourceSet = openCodeFormatSourceSet{}
 
-func newOpenCodeProviderFactory(def AgentDef) ProviderFactory {
+func NewOpenCodeProviderFactory(def AgentDef) ProviderFactory {
 	return newOpenCodeFormatProviderFactory(def, AgentOpenCode)
 }
 
-func newKiloProviderFactory(def AgentDef) ProviderFactory {
+func NewKiloProviderFactory(def AgentDef) ProviderFactory {
 	return newOpenCodeFormatProviderFactory(def, AgentKilo)
 }
 
-func newMiMoCodeProviderFactory(def AgentDef) ProviderFactory {
+func NewMiMoCodeProviderFactory(def AgentDef) ProviderFactory {
 	return newOpenCodeFormatProviderFactory(def, AgentMiMoCode)
 }
 

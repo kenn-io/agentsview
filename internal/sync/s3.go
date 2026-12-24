@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 var findCodexS3ParentSessionObjects = parser.FindCodexS3ParentSessionObjects
@@ -524,7 +525,7 @@ func (e *Engine) parseMaterializedS3Source(
 		Roots:   []string{tempDir},
 		Machine: machine,
 	}
-	provider, ok := parser.NewProvider(file.Agent, providerConfig)
+	provider, ok := providers.New(file.Agent, providerConfig)
 	if !ok {
 		return processResult{}, fmt.Errorf(
 			"no provider for s3 agent %s", file.Agent,

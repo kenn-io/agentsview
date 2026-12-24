@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -47,7 +48,7 @@ func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 			write("control", "first")
 			database := dbtest.OpenTestDB(t)
 			cfg := config.Config{Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, SyncInterval: time.Second}
-			for _, factory := range parser.ProviderFactories() {
+			for _, factory := range providers.Factories() {
 				if agent := factory.Definition().Type; agent != parser.AgentClaude {
 					cfg.DisabledAgents = append(cfg.DisabledAgents, agent)
 				}

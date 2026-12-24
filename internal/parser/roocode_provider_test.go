@@ -24,7 +24,7 @@ func TestRooCodeDiscoveryUnreadableTaskDirFails(t *testing.T) {
 	root := t.TempDir()
 	historyPath := writeRooCodeDiscoveryTask(t, root, "task-1")
 	taskDir := filepath.Dir(historyPath)
-	provider, ok := NewProvider(AgentRooCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentRooCode, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -84,7 +84,7 @@ func TestRooCodeDiscoveryUnreadableTasksDirFails(t *testing.T) {
 	historyPath := writeRooCodeDiscoveryTask(t, root, "task-1")
 	tasksDir := filepath.Join(root, "tasks")
 
-	provider, ok := NewProvider(AgentRooCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentRooCode, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -114,7 +114,7 @@ func TestRooCodeDiscoveryUnreadableTasksDirFails(t *testing.T) {
 // failure: discovery completes with no sources and no error.
 func TestRooCodeDiscoveryMissingTasksDirIsEmptyComplete(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentRooCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentRooCode, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
 	require.True(t, ok)
@@ -137,7 +137,7 @@ func TestRooCodeDiscoverySkipsNonSessionEntries(t *testing.T) {
 		filepath.Join(tasksDir, "stray.json"), []byte("{}"), 0o644,
 	))
 
-	provider, ok := NewProvider(AgentRooCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentRooCode, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

@@ -23,7 +23,7 @@ func TestEvenerProviderLifecycle(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "logs", "request.transcript.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(filepath.Dir(path), "session-1.api.jsonl"), "{}\n")
 	for _, roots := range [][]string{{root}, {filepath.Join(root, "projects", "example")}, {filepath.Dir(path)}, {root, filepath.Dir(path)}} {
-		provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: roots})
+		provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: roots})
 		require.True(t, ok, "Evener provider must be registered")
 		for range 2 {
 			sources, err := provider.Discover(t.Context())
@@ -50,7 +50,7 @@ func TestEvenerProviderLifecycle(t *testing.T) {
 func TestEvenerProviderMissingRootAndNewDirectories(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "state")
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -68,7 +68,7 @@ func TestEvenerProviderLookupRejectsUnsafeAndMismatchedHints(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	writeSourceFile(t, path, "{}\n")
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, id := range []string{"../good", "a/b", "a\\b", "..", ".", "wrong"} {
 		_, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id, StoredFilePath: path, RequireFreshSource: true})
@@ -90,7 +90,7 @@ func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
 	meta := filepath.Join(root, "sessions", "good.meta.json")
 	writeSourceFile(t, path, "{\"one\":1}\n")
 	writeSourceFile(t, meta, `{"id":"good","name":"one"}`)
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -155,7 +155,7 @@ func TestEvenerProviderChangedPathStaysLocal(t *testing.T) {
 		}
 		owner := filepath.Join(root, "projects", "target", "sessions", "good.transcript.jsonl")
 		writeSourceFile(t, owner, "{}\n")
-		provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: filepath.Join(filepath.Dir(owner), "good.meta.json"), EventKind: "remove"})
 		require.NoError(t, err)
@@ -177,7 +177,7 @@ func TestEvenerProviderRawCaptureNamesOnlyTranscriptAndMetadata(t *testing.T) {
 	writeSourceFile(t, path, "{}\n")
 	writeSourceFile(t, meta, "{}")
 	writeSourceFile(t, filepath.Join(filepath.Dir(path), "good.api.jsonl"), "{}\n")
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestEvenerProviderParseReplacementAndRetry(t *testing.T) {
 	header := `{"kind":"header","format_version":2,"session_id":"good","created_at":"2026-09-01T10:00:00Z","working_dir":"/workspace/example"}` + "\n"
 	entry := `{"kind":"entry","seq":1,"turn":{"kind":"USER_INPUT","timestamp":"2026-09-01T10:00:01Z","message":{"role":"user","content":[{"kind":"text","text":"Hello"}]}}}` + "\n"
 	writeSourceFile(t, path, header+entry)
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}, Machine: "test-machine"})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}, Machine: "test-machine"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestEvenerProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T)
 			if tc.remote {
 				ctx = WithoutFilesystemProjectDiscovery(ctx)
 			}
-			provider, ok := NewProvider(AgentEvener, cfg)
+			provider, ok := newTestProvider(AgentEvener, cfg)
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -294,7 +294,7 @@ func TestEvenerProviderRejectsSymlinkCompanions(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "metadata")
 	writeSourceFile(t, outside, "{}")
 	require.NoError(t, os.Symlink(outside, filepath.Join(filepath.Dir(path), "good.meta.json")))
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -312,7 +312,7 @@ func TestEvenerProviderParentArrivalChangesFingerprint(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	child := writeEvenerFixture(t, dir, "child", map[string]any{"parent_session_id": "parent"}, evenerTestTurn("USER_INPUT", "copied"), evenerTestTurn("USER_INPUT", "new"))
 	writeEvenerMeta(t, child, map[string]any{"id": "child", "parent_session_id": "parent", "divergence_turn": 2})
-	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "child"})
 	require.NoError(t, err)
@@ -343,7 +343,7 @@ func TestEvenerProviderMetadataRemovalClearsSourceTitle(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	path := writeEvenerFixture(t, dir, "session", nil, evenerTestTurn("USER_INPUT", "hello"))
 	writeEvenerMeta(t, path, map[string]any{"id": "session", "name": "Source title"})
-	provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "session"})
 	require.NoError(t, err)
@@ -387,7 +387,7 @@ func TestEvenerProviderUnavailableParentRetainsChild(t *testing.T) {
 				}
 				require.True(t, os.IsPermission(err))
 			}
-			provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "child"})
 			require.NoError(t, err)
@@ -434,7 +434,7 @@ func TestEvenerProviderTruncatedTranscriptDefersReplacement(t *testing.T) {
 	dir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	path := writeEvenerFixture(t, dir, "session", nil, evenerTestTurn("USER_INPUT", "first"), evenerTestTurn("ASSISTANT", "answer"))
-	provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "session"})
 	require.NoError(t, err)
@@ -475,7 +475,7 @@ func TestEvenerProviderRemoteChangesRequestReconciliation(t *testing.T) {
 			if tc.remote {
 				cfg.PathRewriter = func(path string) string { return "remote:" + path }
 			}
-			provider, ok := NewProvider(AgentEvener, cfg)
+			provider, ok := newTestProvider(AgentEvener, cfg)
 			require.True(t, ok)
 			changedPath := path
 			if tc.metadata {
@@ -495,7 +495,7 @@ func TestEvenerProviderParentMetadataFingerprint(t *testing.T) {
 	child := writeEvenerFixture(t, dir, "child", map[string]any{"parent_session_id": "parent"}, evenerTestTurn("USER_INPUT", "copied"))
 	writeEvenerMeta(t, child, map[string]any{"id": "child", "parent_session_id": "parent", "divergence_turn": 2})
 	writeEvenerFixture(t, dir, "parent", nil, evenerTestTurn("USER_INPUT", "copied"))
-	provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "child"})
 	require.NoError(t, err)
@@ -554,7 +554,7 @@ func TestEvenerRawDiscoveryStreamsWithProgress(t *testing.T) {
 				writeSourceFile(t, filepath.Join(sessions, fmt.Sprintf("session-%d.transcript.jsonl", i)), "{}\n")
 			}
 			writeSourceFile(t, filepath.Join(sessions, "ignored.api.jsonl"), "{}\n")
-			provider, ok := NewProvider(AgentEvener, ProviderConfig{Roots: []string{root, sessions}})
+			provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root, sessions}})
 			require.True(t, ok)
 			steps, largestBatch, yielded := 0, 0, 0
 			ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { steps++; return nil })

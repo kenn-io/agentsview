@@ -36,7 +36,7 @@ func parseQClawSessionForTest(
 	path, project, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
-	provider, ok := NewProvider(AgentQClaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQClaw, ProviderConfig{
 		Roots:   []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))},
 		Machine: machine,
 	})
@@ -48,7 +48,7 @@ func parseQClawSessionForTest(
 
 func discoverQClawSessionsForTest(t *testing.T, root string) []SourceRef {
 	t.Helper()
-	provider, ok := NewProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func discoverQClawSessionsForTest(t *testing.T, root string) []SourceRef {
 
 func findQClawSourceForTest(t *testing.T, root, rawID string) string {
 	t.Helper()
-	provider, ok := NewProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentQClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: rawID,

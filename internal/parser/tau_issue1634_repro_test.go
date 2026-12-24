@@ -17,7 +17,7 @@ func TestTauIssue1634ArtifactReproduction(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 
-	factory, ok := ProviderFactoryByType(AgentType("tau"))
+	factory, ok := testFactoryFor(AgentType("tau"))
 	require.True(t, ok, "AgentType(\"tau\") provider must be registered")
 	root := t.TempDir()
 	project := filepath.Join(root, "project.with-hyphen_and-dots")

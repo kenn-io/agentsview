@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// newClineProviderFactory creates a provider factory for Cline CLI.
+// NewClineProviderFactory creates a provider factory for Cline CLI.
 // Cline stores sessions as directories under <root>/data/sessions/<sessionId>/
 // with <sessionId>.json (metadata) and <sessionId>.messages.json (transcript).
 // Roots may point directly to ~/.cline or to ~/.cline/data/sessions.
-func newClineProviderFactory(def AgentDef) ProviderFactory {
+func NewClineProviderFactory(def AgentDef) ProviderFactory {
 	return NewSingleFileProviderFactory(
 		def,
 		clineProviderCapabilities(),

@@ -19,7 +19,7 @@ func TestGptmeProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "nested", sessionID, "conversation.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "other", "notes.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -72,7 +72,7 @@ func TestGptmeProviderDiscoversSymlinkSessionDirectories(t *testing.T) {
 		t.Skipf("creating directory symlink: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -91,7 +91,7 @@ func TestGptmeProviderClassifiesDeletedConversationPath(t *testing.T) {
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
 	writeSourceFile(t, sourcePath, gptmeProviderFixture())
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -120,7 +120,7 @@ func TestGptmeProviderFindSourceUsesPersistedFallbacks(t *testing.T) {
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
 	writeSourceFile(t, sourcePath, gptmeProviderFixture())
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -145,7 +145,7 @@ func TestGptmeProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
 	writeSourceFile(t, sourcePath, gptmeProviderFixture())
 
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -184,7 +184,7 @@ func TestGptmeProviderParse(t *testing.T) {
 
 func TestGptmeProviderParseMissingSourceIsWholeSourceError(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentGptme, ProviderConfig{
+	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{t.TempDir()},
 		Machine: "devbox",
 	})

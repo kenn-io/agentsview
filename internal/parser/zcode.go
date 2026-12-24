@@ -22,12 +22,12 @@ type zcodeProviderFactory struct {
 	def AgentDef
 }
 
-func newZcodeProviderFactory(def AgentDef) ProviderFactory {
-	return zcodeProviderFactory{def: cloneAgentDef(def)}
+func NewZcodeProviderFactory(def AgentDef) ProviderFactory {
+	return zcodeProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f zcodeProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f zcodeProviderFactory) Capabilities() Capabilities {
@@ -39,7 +39,7 @@ func (f zcodeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg.Roots = normalizeZCodeRoots(cfg.Roots, cfg.StableSourceSnapshots)
 	spec := zcodeProviderSpec(cfg.StableSourceSnapshots)
 	return &dbBackedProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    withDBBackedRawCapture(spec.caps),
 		Config:  cfg,
 		spec:    spec,

@@ -18,7 +18,7 @@ import (
 func TestMusePersonalRejectsFIFOWithoutBlocking(t *testing.T) {
 	t.Parallel()
 	if root := os.Getenv("AGENTSVIEW_MUSE_FIFO_TEST_ROOT"); root != "" {
-		p, ok := NewProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
+		p, ok := newTestProvider(AgentMusePersonal, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := p.Discover(t.Context())
 		require.NoError(t, err)

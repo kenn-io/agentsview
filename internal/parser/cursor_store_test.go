@@ -236,7 +236,7 @@ func setupCursorStoreFixture(t *testing.T, keepWriterOpen bool) cursorStoreFixtu
 		t.Cleanup(func() { _ = writer.Close() })
 	}
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{projects},
 		Machine: "devbox",
 		MetadataDirs: map[string][]string{
@@ -698,7 +698,7 @@ func TestCursorStoreUncachedEventAccessFailureRemainsRetryable(t *testing.T) {
 	for _, discovery := range []string{"before discovery", "after transcript-only discovery"} {
 		t.Run(discovery, func(t *testing.T) {
 			fx := setupCursorStoreFixture(t, false)
-			provider, ok := NewProvider(AgentCursor, ProviderConfig{
+			provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 				Roots: []string{fx.ProjectsRoot},
 				MetadataDirs: map[string][]string{
 					fx.ProjectsRoot: {fx.ChatsRoot},
@@ -765,7 +765,7 @@ func TestCursorStoreEnrichesSourceWithoutOpaque(t *testing.T) {
 func TestCursorStoreEnrichesTargetedLookupWithoutDiscovery(t *testing.T) {
 	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots: []string{fx.ProjectsRoot},
 		MetadataDirs: map[string][]string{
 			filepath.Clean(fx.ProjectsRoot): {filepath.Clean(fx.ChatsRoot)},
@@ -1078,7 +1078,7 @@ func TestCursorStoreChangedPathUsesTranscriptSource(t *testing.T) {
 func TestCursorStoreChangedPathFindsTranscriptBeforeDiscovery(t *testing.T) {
 	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots: []string{fx.ProjectsRoot},
 		MetadataDirs: map[string][]string{
 			filepath.Clean(fx.ProjectsRoot): {filepath.Clean(fx.ChatsRoot)},
@@ -1218,7 +1218,7 @@ func TestCursorStoreCustomRootKeepsTranscriptOnly(t *testing.T) {
 	require.NoError(t, os.Rename(fx.ProjectsRoot, archive))
 	root, metadata, err := ResolveProviderRoot(AgentCursor, archive)
 	require.NoError(t, err)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots: []string{root},
 		MetadataDirs: map[string][]string{
 			root: {metadata},

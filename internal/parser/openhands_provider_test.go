@@ -22,7 +22,7 @@ func TestOpenHandsProviderSourceMethods(t *testing.T) {
 	openHandsProviderWriteInvalidSession(t, root, "missing-events")
 	writeSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
 
-	provider, ok := NewProvider(AgentOpenHands, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -119,7 +119,7 @@ func TestOpenHandsProviderParse(t *testing.T) {
 	sessionDir := openHandsProviderWriteSession(
 		t, root, "086c7ecf6cb746b69fbcb900358d1247", sessionID, "parse question",
 	)
-	provider, ok := NewProvider(AgentOpenHands, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -166,7 +166,7 @@ func TestOpenHandsProviderProjectDiscoveryPolicy(t *testing.T) {
 				[]byte(fmt.Sprintf(`{"id":"e1","timestamp":"2026-04-02T15:25:42","source":"environment",
 "observation":{"content":[{"type":"text","text":"terminal output"}],
 "metadata":{"working_dir":%s},"kind":"TerminalObservation"},"kind":"ObservationEvent"}`, cwdJSON)), 0o600))
-			provider, ok := NewProvider(AgentOpenHands, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

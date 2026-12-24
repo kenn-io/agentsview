@@ -20,7 +20,7 @@ func TestOpenCodeReviewIssue1612Sample(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, raw, 0o644))
 
-	provider, ok := NewProvider(AgentOpenCodeReview, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := newTestProvider(AgentOpenCodeReview, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	assert.Equal(t, CapabilitySupported, provider.Capabilities().Source.ForceReplaceOnParse)
 	discovered, err := provider.Discover(t.Context())
@@ -314,7 +314,7 @@ func TestOpenCodeReviewForceReplacesAppendedToolResult(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
 
-	provider, ok := NewProvider(AgentOpenCodeReview, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := newTestProvider(AgentOpenCodeReview, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

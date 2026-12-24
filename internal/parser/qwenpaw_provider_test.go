@@ -35,7 +35,7 @@ func TestQwenPawProviderSourceMethods(t *testing.T) {
 		0o644,
 	))
 
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -124,7 +124,7 @@ func TestQwenPawProviderParse(t *testing.T) {
 	sourcePath := qwenPawProviderWriteSession(
 		t, root, "default", "console", "console_1", "provider question",
 	)
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -164,7 +164,7 @@ func TestQwenPawProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 
 	// Provider is configured with an unrelated root, so the in-root lookup
 	// cannot match the stored path.
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   []string{t.TempDir()},
 		Machine: "devbox",
 	})
@@ -209,7 +209,7 @@ func TestQwenPawProviderDiscoversSymlinkedWorkspace(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -241,7 +241,7 @@ func TestQwenPawProviderPrunesSymlinkedSessionNamespaces(t *testing.T) {
 	}
 	linkedPath := filepath.Join(linkedDir, "linked_1.json")
 
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

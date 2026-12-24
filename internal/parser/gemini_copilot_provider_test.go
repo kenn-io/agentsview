@@ -37,7 +37,7 @@ func TestGeminiProviderSourceMethods(t *testing.T) {
 		},
 	))
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -106,7 +106,7 @@ func TestGeminiProviderDiscoverEmptyRootSkipsProjectMap(t *testing.T) {
 	}
 	t.Cleanup(func() { buildGeminiProjectMap = orig })
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestGeminiProviderDiscoverEachEmptyRootSkipsProjectMap(t *testing.T) {
 	}
 	t.Cleanup(func() { newGeminiDiscoveryMap = orig })
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -164,7 +164,7 @@ func TestGeminiProviderDiscoverEachBuildsOneProjectMapForSessions(t *testing.T) 
 	}
 	t.Cleanup(func() { newGeminiDiscoveryMap = orig })
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -204,7 +204,7 @@ func TestGeminiProviderReconciliationProjectMapWorkIsArchiveBounded(t *testing.T
 				writeSourceFile(t, sourcePaths[i], "{}")
 			}
 
-			provider, ok := NewProvider(AgentGemini, ProviderConfig{
+			provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -253,7 +253,7 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 		},
 	))
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -404,7 +404,7 @@ func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
 		},
 	))
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -454,7 +454,7 @@ func TestGeminiProviderParse(t *testing.T) {
 		},
 	))
 
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -510,7 +510,7 @@ func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 	}
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
-		provider, ok := NewProvider(AgentGemini, ProviderConfig{
+		provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 			Roots: []string{root},
 		})
 		require.True(t, ok)
@@ -596,7 +596,7 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, dirEvents, content)
 	writeSourceFile(t, workspacePath, "name: Workspace title\n")
 
-	provider, ok := NewProvider(AgentCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentCopilot, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -714,7 +714,7 @@ func TestGeminiSubagentSources(t *testing.T) {
 	err = s.DiscoverEach(t.Context(), func(ref SourceRef) error { streamed = append(streamed, ref.DisplayPath); return nil })
 	require.NoError(t, err)
 	assert.Equal(t, []string{path}, streamed)
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	out, err := provider.Parse(t.Context(), ParseRequest{Source: refs[0]})
 	require.NoError(t, err)
@@ -737,7 +737,7 @@ func TestGeminiProviderCwd(t *testing.T) {
 	for dir := range folders {
 		writeSourceFile(t, filepath.Join(root, "tmp", dir, geminiChatsDir, "session-2026-06-19T12-00-test.json"), `{"sessionId":"test","messages":[{"type":"user","content":"hello"}]}`)
 	}
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	p := provider.(*geminiProvider)
 	ctx := t.Context()

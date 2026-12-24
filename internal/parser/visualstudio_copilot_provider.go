@@ -23,7 +23,7 @@ import (
 // of being silently dropped. Parse of a conversation virtual path yields that one
 // session; Parse of a bare trace fans out every conversation in it. All behavior
 // is wired into the shared multi-session-container base via options.
-func newVisualStudioCopilotProviderFactory(def AgentDef) ProviderFactory {
+func NewVisualStudioCopilotProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(
 		def,
 		visualStudioCopilotProviderCapabilities(),

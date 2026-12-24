@@ -20,7 +20,7 @@ import (
 // package-level entrypoints.
 func newCopilotTestProvider(t *testing.T, roots ...string) *copilotProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentCopilot, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -61,7 +62,7 @@ func TestCodexRawReplay(t *testing.T) {
 			}
 			index := filepath.Join(primary, parser.CodexSessionIndexFilename)
 			require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"Primary title"}`+"\n"), 0o600))
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: roots, MetadataDirs: metadata})
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: roots, MetadataDirs: metadata})
 			require.True(t, ok)
 			discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 			require.NoError(t, err)
@@ -117,7 +118,7 @@ func TestCodexRawReplayMultipleHomeIndexes(t *testing.T) {
 		mtime := time.Unix(int64(100+i), 0)
 		require.NoError(t, os.Chtimes(index, mtime, mtime))
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{base}, MetadataDirs: map[string][]string{sessions: {home, label}}, StableSourceSnapshots: true,
 	})
 	require.True(t, ok)
@@ -151,7 +152,7 @@ func assertCodexReplayMatchesDirect(t *testing.T, provider parser.Provider, sour
 	materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	replayed, err := dispatch.Parse(t.Context(), manifest, materialized)
 	require.NoError(t, err)

@@ -240,7 +240,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 func TestParseEachKeepsOmnigentParseOverride(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)

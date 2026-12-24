@@ -125,7 +125,7 @@ func TestVibeUnifiedParseSourceSize(t *testing.T) {
 	second := `[{"type":"message","role":"assistant","content":[{"text":"second chunk answer"}]}]`
 	setVibeUnifiedTranscript(t, sessionDir, vibeUnifiedChunkFixture(), second)
 	writeVibeUnifiedJournal(t, sessionDir, [2]string{"projection_delta", `{"delta":[],"watermark":1}`})
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: filepath.Join(sessionDir, "CURRENT")})
 	require.NoError(t, err)
@@ -175,7 +175,7 @@ func TestVibeUnifiedProviderParseInlineHistory(t *testing.T) {
 				{"type":"message","role":"assistant","content":[{"text":"inline answer"}]}
 			]}}}`)
 			require.NoError(t, os.RemoveAll(filepath.Join(sessionDir, "chunks")))
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestVibeUnifiedProviderSourceMethods(t *testing.T) {
 	sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 	anchor := filepath.Join(sessionDir, "CURRENT")
 
-	provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -295,7 +295,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "logs", "session")
 		writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 
-		provider, ok := NewProvider(AgentVibe, ProviderConfig{
+		provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 			Roots:   []string{root},
 			Machine: "devbox",
 		})
@@ -727,7 +727,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 			if tc.republish {
 				writeVibeUnifiedPointer(t, sessionDir, vibeUnifiedTestGeneration)
 			}
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: vibeUnifiedSessionID})
 			require.NoError(t, err)
@@ -793,7 +793,7 @@ func TestVibeUnifiedProviderParseSubagentSession(t *testing.T) {
 				writeVibeUnifiedManifest(t, parentDir, "0000000000000002", `{"chunks":null}`)
 			}
 
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: childID})
 			require.NoError(t, err)
@@ -917,7 +917,7 @@ func TestVibeUnifiedProviderParseJournal(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, journal.Close())
 
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: vibeUnifiedSessionID})
 			require.NoError(t, err)
@@ -961,7 +961,7 @@ func TestVibeUnifiedProviderParseLineage(t *testing.T) {
 				{"type":"message","id":"new-1","role":"user","content":[{"text":"new question"}]},
 				{"type":"message","id":"new-2","role":"assistant","content":[{"text":"new answer"}]}
 			]`)
-			provider, ok := NewProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentVibe, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: vibeUnifiedSessionID})
 			require.NoError(t, err)

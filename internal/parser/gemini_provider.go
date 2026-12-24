@@ -19,12 +19,12 @@ type geminiProviderFactory struct {
 	def AgentDef
 }
 
-func newGeminiProviderFactory(def AgentDef) ProviderFactory {
-	return geminiProviderFactory{def: cloneAgentDef(def)}
+func NewGeminiProviderFactory(def AgentDef) ProviderFactory {
+	return geminiProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f geminiProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f geminiProviderFactory) Capabilities() Capabilities {
@@ -34,7 +34,7 @@ func (f geminiProviderFactory) Capabilities() Capabilities {
 func (f geminiProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &geminiProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    geminiProviderCapabilities(),
 		Config:  cfg,
 		sources: newGeminiSourceSet(cfg.Roots),

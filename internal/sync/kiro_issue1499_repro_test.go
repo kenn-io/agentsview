@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // Synthetic reproduction: issue #1499 shipped no loadable transcript artifact.
@@ -20,7 +21,7 @@ func TestKiroIssue1499CurrentLayoutReproduction(t *testing.T) {
 	require.NoError(t, os.WriteFile(transcript,
 		[]byte(`{"payload":{"type":"user","content":"synthetic prompt"}}`+"\n"), 0o644))
 
-	provider, ok := parser.NewProvider(parser.AgentKiro, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentKiro, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

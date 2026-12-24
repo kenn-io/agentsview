@@ -17,7 +17,7 @@ import (
 // package-level entrypoints.
 func newGeminiTestProvider(t *testing.T, roots ...string) *geminiProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentGemini, ProviderConfig{
+	provider, ok := newTestProvider(AgentGemini, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

@@ -63,7 +63,7 @@ func (c *junieIndexCache) stateLocked(root string) *junieRootState {
 	return state
 }
 
-func newJunieProviderFactory(def AgentDef) ProviderFactory {
+func NewJunieProviderFactory(def AgentDef) ProviderFactory {
 	indexCache := new(junieIndexCache)
 	return NewSourceSetFactory(
 		def,

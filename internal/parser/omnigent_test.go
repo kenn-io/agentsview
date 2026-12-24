@@ -432,7 +432,7 @@ func TestOmnigentProviderMemberParseInfersContinuationRelationship(t *testing.T)
 	)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -617,7 +617,7 @@ func TestOmnigentProviderUnsupportedSchemaIsNonDestructive(t *testing.T) {
 			data TEXT, search_text TEXT);`)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -650,7 +650,7 @@ func TestOmnigentProviderPartialItemIndexIsNonDestructive(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -713,7 +713,7 @@ func TestOmnigentChangedPathParsingIsBounded(t *testing.T) {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			path := writeOmnigentSingleWorkspaceCardinalityDB(t, archiveSize)
 			changedID := fmt.Sprintf("conv_%03d", archiveSize/2)
-			provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+			provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 				Roots: []string{filepath.Dir(path)}, Machine: "host",
 			})
 			require.True(t, ok)
@@ -760,7 +760,7 @@ func TestOmnigentChangedPathParsingIsBounded(t *testing.T) {
 func TestOmnigentWarmDiscoveryYieldsContainer(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 100)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -785,7 +785,7 @@ func TestOmnigentWarmDiscoveryYieldsContainer(t *testing.T) {
 func TestOmnigentColdEmptyChangedPathReconcilesAuthoritatively(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 0)
-	factory, ok := ProviderFactoryByType(AgentOmnigent)
+	factory, ok := testFactoryFor(AgentOmnigent)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -835,7 +835,7 @@ func TestOmnigentChangedPathCancellationDoesNotAdvanceFloor(t *testing.T) {
 func TestOmnigentContainerParseHonorsCancellationAfterStart(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -876,7 +876,7 @@ func TestOmnigentContainerParseHonorsCancellationAfterStart(t *testing.T) {
 func TestOmnigentWarmEventsDeferStoredHintDeletionReconciliation(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 65)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -996,7 +996,7 @@ func TestOmnigentSplitWorkspaceChangedPathClassification(t *testing.T) {
 func TestOmnigentSplitMetadataOnlyChangesDeferToContainerParse(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentSplitGenDB(t)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -1484,7 +1484,7 @@ func seedOmnigentBinaryIDRows(t *testing.T, db *sql.DB) {
 func TestOmnigentBinaryIDGenerationParses(t *testing.T) {
 	t.Parallel()
 	path := writeOmnigentBinaryIDDB(t)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
+	provider, ok := newTestProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
 	})
 	require.True(t, ok)

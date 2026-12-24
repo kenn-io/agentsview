@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -928,7 +929,7 @@ func TestSyncAllBaselinesSuccessfulSkipDespiteUnrelatedProviderFailure(t *testin
 			String()),
 		0o644,
 	))
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	failing := failingDBBackedProvider{
 		Def: parser.AgentDef{
@@ -980,7 +981,7 @@ func TestOmitMissingPersistentContainerPathsSkipsOmnigentDatabase(t *testing.T) 
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "chat.db")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOmnigent)
+	factory, ok := providers.FactoryByType(parser.AgentOmnigent)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}})
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{
@@ -3323,7 +3324,7 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	path := filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentCursor)
+	factory, ok := providers.FactoryByType(parser.AgentCursor)
 	require.True(t, ok)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -8104,7 +8105,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8166,7 +8167,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexDataVersion(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8460,7 +8461,7 @@ func TestProcessFileCodexDBFreshSkipIsNotCached(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	// Missing optimization state must not force an unchanged remote source
@@ -8583,7 +8584,7 @@ func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8681,7 +8682,7 @@ func TestProcessCodexAppendedStaleProjectCarriesForceReplace(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -9156,7 +9157,7 @@ func newAiderProviderTestEngine(
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentAider: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 }
 

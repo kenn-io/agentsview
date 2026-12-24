@@ -131,7 +131,7 @@ func TestCodexPlainRolloutWinsOverCompressedSibling(t *testing.T) {
 	compressed := writeFileIn(t, day, compressedDayPrefix+compressedThreadA+".jsonl.zst",
 		zstdCompress(t, []byte(content)))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -176,7 +176,7 @@ func TestCodexParseCompressedRolloutMatchesPlain(t *testing.T) {
 
 	parse := func(root, path string) (ParseResultOutcome, SourceFingerprint) {
 		t.Helper()
-		provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+		provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 		require.True(t, ok)
 		source, ok := provider.(interface {
 			SourceRefForPath(string) (SourceRef, bool)
@@ -210,7 +210,7 @@ func TestCodexParseCompressedRolloutMatchesPlain(t *testing.T) {
 
 	// Without a fingerprint hash (a first sync at this path) the parse must
 	// still report the compressed file's own hash, never the unpacked bytes'.
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{compressedRoot}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{compressedRoot}, Machine: "devbox"})
 	require.True(t, ok)
 	source, ok := provider.(interface {
 		SourceRefForPath(string) (SourceRef, bool)
@@ -261,7 +261,7 @@ func TestCodexIncrementalParseRefusesCompressedRollout(t *testing.T) {
 	content := codexRolloutContent(compressedThreadA, "no offsets")
 	compressed := writeFileIn(t, codexDayDir(root),
 		compressedDayPrefix+compressedThreadA+".jsonl.zst", zstdCompress(t, []byte(content)))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok := provider.(interface {
 		SourceRefForPath(string) (SourceRef, bool)
@@ -289,7 +289,7 @@ func TestCodexParseTruncatedCompressedRolloutFails(t *testing.T) {
 	whole := zstdCompress(t, []byte(content))
 	truncated := writeFileIn(t, codexDayDir(root),
 		compressedDayPrefix+compressedThreadA+".jsonl.zst", whole[:len(whole)/2])
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok := provider.(interface {
 		SourceRefForPath(string) (SourceRef, bool)
@@ -331,7 +331,7 @@ func TestCodexCompressedForkChildFindsItsReplayParent(t *testing.T) {
 	require.True(t, ok, "a compressed fork child must still report its parent")
 	assert.Equal(t, compressedThreadA, parentID)
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider,
 		requireCodexProviderSource(t, provider, compressedThreadB))
@@ -355,7 +355,7 @@ func TestCodexAllSourcePathsHideCompressedBesidePlain(t *testing.T) {
 	plain := writeFileIn(t, day, compressedDayPrefix+compressedThreadA+".jsonl", []byte(content))
 	compressed := writeFileIn(t, day, compressedDayPrefix+compressedThreadA+".jsonl.zst",
 		zstdCompress(t, []byte(content)))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	lister := provider.(interface{ AllSourcePathsForUUID(string) []string })
 
@@ -388,7 +388,7 @@ func TestCodexKnownRolloutLookup(t *testing.T) {
 				name := fmt.Sprintf("rollout-2026-06-11T12-44-06-019f1000-0000-7000-8001-%012d.jsonl.zst", i)
 				require.NoError(t, os.WriteFile(filepath.Join(root, name), nil, 0o644))
 			}
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			if reconciliation {
 				source, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(
@@ -421,7 +421,7 @@ func BenchmarkCodexKnownRolloutLookup(b *testing.B) {
 					name := fmt.Sprintf("rollout-2026-06-11T12-44-06-019f1000-0000-7000-8001-%012d.jsonl.zst", i)
 					require.NoError(b, os.WriteFile(filepath.Join(root, name), nil, 0o644))
 				}
-				provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+				provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 				require.True(b, ok)
 				b.ReportAllocs()
 				b.ResetTimer()
@@ -454,7 +454,7 @@ func TestCodexCompressedChangedPathFindsDatedPlainByFilename(t *testing.T) {
 	content := []byte(codexRolloutContent(compressedThreadA, "same rollout"))
 	compressed := writeFileIn(t, flat, name+".zst", zstdCompress(t, content))
 	plain := writeFileIn(t, codexDayDir(live), name, content)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{flat, live}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{flat, live}})
 	require.True(t, ok)
 	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 		Path: compressed, EventKind: "write",
@@ -470,7 +470,7 @@ func TestCodexPlainPathAfterCompression(t *testing.T) {
 	name := compressedDayPrefix + compressedThreadA + ".jsonl"
 	content := codexRolloutContent(compressedThreadA, "rollover")
 	plain := writeFileIn(t, codexDayDir(root), name, []byte(content))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	request := ChangedPathRequest{Path: plain, EventKind: "remove"}
 	before, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: plain, EventKind: "write"})

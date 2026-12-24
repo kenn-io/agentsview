@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 var (
@@ -76,44 +75,44 @@ type codexProviderFactory struct {
 	threadFiles     codexThreadFileCache
 }
 
-func newCodexProviderFactory(def AgentDef) ProviderFactory {
+func NewCodexProviderFactory(def AgentDef) ProviderFactory {
 	return &codexProviderFactory{
-		def:             cloneAgentDef(def),
+		def:             CloneAgentDef(def),
 		spec:            codexProviderSpecForAgent(AgentCodex),
 		cursorCache:     newProductionCodexCursorCache(),
 		parentTurnCache: newCodexProductionParentTurnCache(),
 	}
 }
 
-// newTraeXProviderFactory serves TRAE CLI's rollout archive with the Codex
+// NewTraeXProviderFactory serves TRAE CLI's rollout archive with the Codex
 // provider, relabeling every parsed session onto the traex: ID prefix.
-func newTraeXProviderFactory(def AgentDef) ProviderFactory {
+func NewTraeXProviderFactory(def AgentDef) ProviderFactory {
 	return &codexProviderFactory{
-		def:             cloneAgentDef(def),
+		def:             CloneAgentDef(def),
 		spec:            codexProviderSpecForAgent(AgentTraeX),
 		cursorCache:     newProductionCodexCursorCache(),
 		parentTurnCache: newCodexProductionParentTurnCache(),
 	}
 }
 
-// newAugureCodeProviderFactory serves Augure Code's rollout archive with the
+// NewAugureCodeProviderFactory serves Augure Code's rollout archive with the
 // Codex provider, relabeling every parsed session onto the augure-code: ID
 // prefix.
-func newAugureCodeProviderFactory(def AgentDef) ProviderFactory {
+func NewAugureCodeProviderFactory(def AgentDef) ProviderFactory {
 	return &codexProviderFactory{
-		def:             cloneAgentDef(def),
+		def:             CloneAgentDef(def),
 		spec:            codexProviderSpecForAgent(AgentAugureCode),
 		cursorCache:     newProductionCodexCursorCache(),
 		parentTurnCache: newCodexProductionParentTurnCache(),
 	}
 }
 
-// newOpenInterpreterProviderFactory serves Open Interpreter's rollout archive
+// NewOpenInterpreterProviderFactory serves Open Interpreter's rollout archive
 // with the Codex provider, relabeling every parsed session onto the
 // open-interpreter: ID prefix.
-func newOpenInterpreterProviderFactory(def AgentDef) ProviderFactory {
+func NewOpenInterpreterProviderFactory(def AgentDef) ProviderFactory {
 	return &codexProviderFactory{
-		def:             cloneAgentDef(def),
+		def:             CloneAgentDef(def),
 		spec:            codexProviderSpecForAgent(AgentInterpreter),
 		cursorCache:     newProductionCodexCursorCache(),
 		parentTurnCache: newCodexProductionParentTurnCache(),
@@ -121,7 +120,7 @@ func newOpenInterpreterProviderFactory(def AgentDef) ProviderFactory {
 }
 
 func (f *codexProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f *codexProviderFactory) Capabilities() Capabilities {
@@ -143,7 +142,7 @@ func (f *codexProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	sources.metadata = CodexMetadata{roots: cfg.MetadataDirs}
 	sources.threadFiles = &f.threadFiles
 	return &codexProvider{
-		Def:             cloneAgentDef(f.def),
+		Def:             CloneAgentDef(f.def),
 		Caps:            f.Capabilities(),
 		Config:          cfg,
 		spec:            f.spec,
@@ -1812,10 +1811,3 @@ func codexProviderCapabilities() Capabilities {
 }
 
 func (p *codexProvider) Metadata() CodexMetadata { return p.sources.metadata }
-
-func (f *codexProviderFactory) ResolveMetadataDir(path string) (string, error) {
-	if f.spec.agent != AgentCodex {
-		return "", nil
-	}
-	return pathutil.ResolveAbsolute(filepath.Dir(path))
-}

@@ -14,7 +14,7 @@ import (
 
 func TestMusePersonalFixture(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{filepath.Join("testdata", "muse_personal")}, Machine: "fixture"})
+	provider, ok := newTestProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{filepath.Join("testdata", "muse_personal")}, Machine: "fixture"})
 	require.True(t, ok, "Muse Personal must have a distinct registered provider")
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -262,7 +262,7 @@ func musePersonalTestProvider(t *testing.T, body string) (Provider, string) {
 	root := t.TempDir()
 	path := filepath.Join(root, "agent-66666666-7777-4888-8999-000000000000", "sessions", musePersonalTestID+".jsonl")
 	writeSourceFile(t, path, musePersonalTestHeader+body)
-	p, ok := NewProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
+	p, ok := newTestProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	return p, path
 }

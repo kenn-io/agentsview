@@ -83,7 +83,7 @@ func TestTraeWorkspaceGlobalDiscoveryAndParsing(t *testing.T) {
 	writeTraeDB(t, globalDB, traeFixtureValue(t), "memento/unrelated-chat-storage")
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(workspaceDB), "workspace.json"), []byte(`{"folder":"file:///tmp/project"}`), 0o644))
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	sources, err := provider.Discover(t.Context())
@@ -121,7 +121,7 @@ func TestTraeStreamingDiscoveryBoundsWorkspaceAndStopsEarly(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, nil, 0o600))
 	}
-	provider, ok := NewProvider(AgentTrae, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTrae, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	streaming, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -175,7 +175,7 @@ func TestTraeWatchChangedPathAndVirtualLookup(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, dbPath, traeFixtureValue(t), "memento/unrelated-chat-storage")
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	plan, err := provider.WatchPlan(t.Context())
@@ -215,7 +215,7 @@ func TestTraeStoredSourceHintScopesResolveEventToContainer(t *testing.T) {
 	globalDB := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, workspaceDB, traeFixtureValue(t), "")
 	writeTraeDB(t, globalDB, traeFixtureValue(t), "")
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	resolver, ok := provider.(StoredSourceHintScopeProvider)
@@ -245,7 +245,7 @@ func TestTraeWorkspaceChangedPathAndRawExport(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	writeTraeDB(t, path, traeFixtureValue(t), "memento/unrelated-chat-storage")
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{WatchRoot: filepath.Join(root, "workspaceStorage"), Path: filepath.Join(root, "workspaceStorage", "hash", "workspace.json")})
@@ -261,7 +261,7 @@ func TestTraeUnsupportedKeyNegativeSpace(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	writeTraeDB(t, path, traeFixtureValue(t), "memento/unrelated-chat-storage")
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	sources, err := factory.NewProvider(ProviderConfig{Roots: []string{root}}).Discover(t.Context())
 	require.NoError(t, err)
@@ -296,7 +296,7 @@ func TestTraeMalformedSessionEntryDoesNotBlockSiblingDiscovery(t *testing.T) {
 	writeTraeDB(t, workspaceDB, workspaceValue, "memento/unrelated-chat-storage")
 	writeTraeDB(t, globalDB, globalValue, "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	sources, err := factory.NewProvider(ProviderConfig{Roots: []string{root}}).Discover(t.Context())
 	require.NoError(t, err)
@@ -322,7 +322,7 @@ func TestTraeMalformedStorageDoesNotBlockSiblingDiscovery(t *testing.T) {
 		},
 	}), "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	sources, err := factory.NewProvider(ProviderConfig{Roots: []string{root}}).Discover(t.Context())
 	require.NoError(t, err)
@@ -344,7 +344,7 @@ func TestTraeValidEmptyStoreReturnsCompleteNoSessionOutcome(t *testing.T) {
 	path := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, path, `{"list":[]}`, "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	sources, err := provider.Discover(t.Context())
@@ -371,7 +371,7 @@ func TestTraeMissingContainerReturnsCompleteNoSessionOutcome(t *testing.T) {
 		},
 	}), "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	sources, err := provider.Discover(t.Context())
@@ -394,7 +394,7 @@ func TestTraeUnknownStoragePreservesArchiveUntilExplicitList(t *testing.T) {
 			path := filepath.Join(root, "globalStorage", traeStateDBName)
 			writeTraeDB(t, path, value, "memento/unrelated-chat-storage")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -435,7 +435,7 @@ func TestTraeRequireFreshSourceFallsBackToRawIDAfterStoredVirtualPathRelocates(t
 	}), "memento/unrelated-chat-storage")
 	writeTraeDB(t, newDB, `{"list":[]}`, "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -489,7 +489,7 @@ func TestTraeMalformedSessionEntryKeepsContainerIncomplete(t *testing.T) {
 		},
 	}), "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	sources, err := provider.Discover(t.Context())
@@ -546,7 +546,7 @@ func TestTraeEncryptedLayoutOutcomeUnsupported(t *testing.T) {
 			test.setup(t, path)
 			writeTraeModularData(t, root, "encrypted header")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -580,7 +580,7 @@ func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
 	}), "memento/unrelated-chat-storage")
 	writeTraeModularData(t, root, "encrypted header")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	sources, err := provider.Discover(t.Context())
@@ -640,7 +640,7 @@ func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
 			path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -723,7 +723,7 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
 			writeTraeModularData(t, root, "encrypted header")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -794,7 +794,7 @@ func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
 				},
 			}), "memento/unrelated-chat-storage")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -867,7 +867,7 @@ func TestTraeUnparseableEncryptedSessionsStayIncomplete(t *testing.T) {
 			writeTraeDB(t, path, traeStoreValue(t, []any{tc.session}), "memento/unrelated-chat-storage")
 			writeTraeModularData(t, root, "encrypted header")
 
-			factory, ok := ProviderFactoryByType(AgentTrae)
+			factory, ok := testFactoryFor(AgentTrae)
 			require.True(t, ok)
 			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 			sources, err := provider.Discover(t.Context())
@@ -895,7 +895,7 @@ func TestTraeChangedPathTombstonesRefreshWarmMemberPresenceCache(t *testing.T) {
 		},
 	}), "memento/unrelated-chat-storage")
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	virtual := traeVirtualPath(dbPath, "session-1")
@@ -960,7 +960,7 @@ func TestTraeChangedPathTombstonesDecodeSnapshotOncePerContainer(t *testing.T) {
 		return orig(ctx, path)
 	}
 
-	factory, ok := ProviderFactoryByType(AgentTrae)
+	factory, ok := testFactoryFor(AgentTrae)
 	require.True(t, ok)
 	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
 	stored := []string{

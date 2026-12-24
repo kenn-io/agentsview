@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -28,7 +29,7 @@ func TestProviderToolResultFailureMetadata(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			provider, ok := parser.NewProvider(tt.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := providers.New(tt.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			var parsed parser.ParseResult
 			if tt.agent == parser.AgentClaude {

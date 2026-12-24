@@ -26,7 +26,7 @@ func parseAmpTestSession(
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
 
-	provider, ok := NewProvider(AgentAmp, ProviderConfig{
+	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{filepath.Dir(path)},
 		Machine: machine,
 	})

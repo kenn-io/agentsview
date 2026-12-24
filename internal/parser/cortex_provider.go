@@ -16,12 +16,12 @@ type cortexProviderFactory struct {
 	def AgentDef
 }
 
-func newCortexProviderFactory(def AgentDef) ProviderFactory {
-	return cortexProviderFactory{def: cloneAgentDef(def)}
+func NewCortexProviderFactory(def AgentDef) ProviderFactory {
+	return cortexProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f cortexProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f cortexProviderFactory) Capabilities() Capabilities {
@@ -31,7 +31,7 @@ func (f cortexProviderFactory) Capabilities() Capabilities {
 func (f cortexProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &cortexProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    cortexProviderCapabilities(),
 		Config:  cfg,
 		sources: newCortexSourceSet(cfg.Roots),

@@ -18,9 +18,9 @@ type freebuffDesktopProviderFactory struct {
 	tracker *sqliteChangeTracker
 }
 
-func newFreebuffDesktopProviderFactory(def AgentDef) ProviderFactory {
+func NewFreebuffDesktopProviderFactory(def AgentDef) ProviderFactory {
 	return &freebuffDesktopProviderFactory{
-		def: cloneAgentDef(def),
+		def: CloneAgentDef(def),
 		tracker: &sqliteChangeTracker{
 			agent:  AgentFreebuffDesktop,
 			open:   openFreebuffDesktopDB,
@@ -30,7 +30,7 @@ func newFreebuffDesktopProviderFactory(def AgentDef) ProviderFactory {
 }
 
 func (f *freebuffDesktopProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f *freebuffDesktopProviderFactory) Capabilities() Capabilities {
@@ -45,7 +45,7 @@ func (f *freebuffDesktopProviderFactory) NewProvider(cfg ProviderConfig) Provide
 
 	spec := freebuffDesktopProviderSpec(cfg.StableSourceSnapshots)
 	base := &dbBackedProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    withDBBackedRawCapture(spec.caps),
 		Config:  cfg,
 		spec:    spec,

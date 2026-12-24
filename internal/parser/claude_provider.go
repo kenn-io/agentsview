@@ -25,12 +25,12 @@ type claudeProviderFactory struct {
 	def AgentDef
 }
 
-func newClaudeProviderFactory(def AgentDef) ProviderFactory {
-	return claudeProviderFactory{def: cloneAgentDef(def)}
+func NewClaudeProviderFactory(def AgentDef) ProviderFactory {
+	return claudeProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f claudeProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f claudeProviderFactory) Capabilities() Capabilities {
@@ -40,7 +40,7 @@ func (f claudeProviderFactory) Capabilities() Capabilities {
 func (f claudeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &claudeProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    claudeProviderCapabilities(),
 		Config:  cfg,
 		sources: newClaudeSourceSet(cfg.Roots),

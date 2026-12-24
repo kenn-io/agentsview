@@ -48,7 +48,7 @@ func revertPageMeta(id, base string, extra map[string]any) string {
 
 func parseRevertSource(t *testing.T, agent AgentType, root, rawID string) *ParsedSession {
 	t.Helper()
-	provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestCodexFindSourceResolvesRevertPageID(t *testing.T) {
 	require.NoError(t, os.MkdirAll(archived, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(archived, filepath.Base(datedPath)), content, 0o600))
 
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{dated, archived}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{dated, archived}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: "codex:" + pageKey})
 	require.NoError(t, err)
@@ -344,9 +344,9 @@ func TestCodexForkOfRevertedThreadDropsReplayedPageTurns(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				t.Skip("chmod does not remove directory read access on Windows")
 			}
-			registered, ok := ProviderFactoryByType(AgentCodex)
+			registered, ok := testFactoryFor(AgentCodex)
 			require.True(t, ok)
-			factory := newCodexProviderFactory(registered.Definition())
+			factory := NewCodexProviderFactory(registered.Definition())
 			cfg := ProviderConfig{Roots: []string{root, filepath.Join(root, "missing_archive")}}
 			provider := factory.NewProvider(cfg)
 			source := requireCodexProviderSource(t, provider, forkID)
@@ -412,7 +412,7 @@ func TestCodexForkWithOnlyParentPageNeedsRetry(t *testing.T) {
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
 		testjsonl.CodexMsgJSON("user", "child question", tsEarlyS1),
 	)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, revertOther)
 	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})

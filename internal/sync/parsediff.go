@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // ParseDiffOptions configures a report-only re-parse comparison.
@@ -1236,7 +1237,7 @@ func (e *Engine) parseDiffSweepStored(
 func eParseDiffAgentHasProviderSource(def parser.AgentDef) bool {
 	switch parser.ProviderMigrationModes()[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
-		_, ok := parser.ProviderFactoryByType(def.Type)
+		_, ok := providers.FactoryByType(def.Type)
 		return ok
 	default:
 		return false

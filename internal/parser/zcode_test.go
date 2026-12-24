@@ -184,7 +184,7 @@ func TestZCodeParsesReportedIntegerTimestamps(t *testing.T) {
 	oldDBMtime := time.Date(2026, 7, 6, 13, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(fixture.DBPath, oldDBMtime, oldDBMtime))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -214,7 +214,7 @@ func TestZCodeProviderFindsRawDatabaseInDirectRoot(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dir, ZCodeDBName), []byte("sqlite\n"), 0o600,
 	))
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:                 []string{dir},
 		StableSourceSnapshots: true,
 	})
@@ -248,7 +248,7 @@ func TestZCodeDiscoveryPreservesSessionsWhenUsageTableCorrupt(t *testing.T) {
 	contents[(page-1)*pageSize] = 0
 	require.NoError(t, os.WriteFile(fixture.DBPath, contents, 0o600))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -285,7 +285,7 @@ func TestZCodeConfiguredRootKeepsEstablishedDBLayoutPrecedence(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	sources, err := provider.Discover(t.Context())
@@ -322,7 +322,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 		fixture.insertSession(t, "session-newer", "/project", "newer", "2026-07-06T13:15:00Z", "2026-07-06T13:15:00Z", "", "")
 		dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
 		require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
-		provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
+		provider, ok := newTestProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -431,7 +431,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 		`{"type":"tool_result","tool_use_id":"call-1","content":"package auth"}`,
 	)
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots: []string{
 			fixture.CLIRoot,
 			fixture.DBDir,
@@ -562,7 +562,7 @@ func TestZCodeUsageEventMapping(t *testing.T) {
 		2,
 	)
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -886,7 +886,7 @@ func TestZCodeFingerprintTracksUsageMtime(t *testing.T) {
 	oldDBMtime := time.Date(2026, 7, 6, 13, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(fixture.DBPath, oldDBMtime, oldDBMtime))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -931,7 +931,7 @@ func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
 	dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -969,7 +969,7 @@ func TestZCodeFingerprintIgnoresShmIndexMtime(t *testing.T) {
 	shmMtime := dbMtime.Add(time.Hour)
 	require.NoError(t, os.Chtimes(shmPath, shmMtime, shmMtime))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -999,7 +999,7 @@ func TestZCodeFallsBackToDBMtimeWhenTimestampsAreMissing(t *testing.T) {
 	dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -1034,7 +1034,7 @@ func TestZCodeParsesSessionWhenUsageTableIsMissing(t *testing.T) {
 		"",
 	)
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{fixture.CLIRoot},
 		Machine: "devbox",
 	})
@@ -1107,7 +1107,7 @@ func TestZCodeProviderRootWithoutDB(t *testing.T) {
 	cliRoot := filepath.Join(root, ".zcode", "cli")
 	require.NoError(t, os.MkdirAll(cliRoot, 0o755))
 
-	provider, ok := NewProvider(AgentZCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentZCode, ProviderConfig{
 		Roots:   []string{cliRoot},
 		Machine: "devbox",
 	})

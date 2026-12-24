@@ -17,7 +17,7 @@ import (
 // source-lookup behavior directly through provider methods.
 func newQwenPawTestProvider(t *testing.T, roots ...string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentQwenPaw, ProviderConfig{
+	provider, ok := newTestProvider(AgentQwenPaw, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

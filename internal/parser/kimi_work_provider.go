@@ -26,7 +26,7 @@ const defaultKimiWorkModel = "daimon-kimi-code"
 // narrows the accepted path shapes to conv-* session directories and
 // re-labels the parsed session identity (kimi-work: prefix, AgentKimiWork)
 // after parsing instead of forking the parser.
-func newKimiWorkProviderFactory(def AgentDef) ProviderFactory {
+func NewKimiWorkProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		// Kimi's title companions do not apply to Kimi Work sessions.

@@ -837,7 +837,7 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 				forkLines = append(forkLines, tc.childLines...)
 				writeCodexProviderSessionContent(t, root, childID, testjsonl.JoinJSONL(forkLines...))
 
-				provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+				provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 				require.True(t, ok)
 				source := requireCodexProviderSource(t, provider, childID)
 				ctx := WithoutFilesystemProjectDiscovery(t.Context())
@@ -930,7 +930,7 @@ func TestCodexPostCompactionIncrementalMatchesFullParse(t *testing.T) {
 			tail := testjsonl.JoinJSONL(lines[split.index:]...)
 			root := t.TempDir()
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source := requireCodexProviderSource(t, provider, uuid)
 			ctx := WithoutFilesystemProjectDiscovery(t.Context())

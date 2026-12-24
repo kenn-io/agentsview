@@ -83,7 +83,7 @@ func geminiAppsMessageContents(result ParseResult) []string {
 
 func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentGeminiApps, ProviderConfig{})
+	provider, ok := newTestProvider(AgentGeminiApps, ProviderConfig{})
 	require.True(t, ok)
 	exporter, ok := provider.(GeminiAppsExportParser)
 	require.True(t, ok)

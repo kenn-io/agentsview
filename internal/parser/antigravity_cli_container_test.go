@@ -104,7 +104,7 @@ func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
 			implicitA := filepath.Join(rootA, "implicit", idA+".pb")
 			implicitB := filepath.Join(rootB, "implicit", idB+".pb")
 
-			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+			provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 				Roots:   []string{configuredRoot},
 				Machine: "devbox",
 			})
@@ -192,7 +192,7 @@ func TestAntigravityCLIProviderContainerWatchPlanAndRelevance(t *testing.T) {
 	base := t.TempDir()
 	// Known T3 container path must emit the container watch plan even before it exists.
 	container := filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container},
 		Machine: "devbox",
 	})
@@ -249,7 +249,7 @@ func TestAntigravityCLIProviderContainerChangedPathDoesNotScanSiblings(t *testin
 	require.NoError(t, os.Chmod(blockedSibling, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(blockedSibling, 0o755) })
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container},
 		Machine: "devbox",
 	})
@@ -287,7 +287,7 @@ func TestAntigravityCLIProviderContainerSkipsSymlinksAndReportsUnreadable(t *tes
 	healthyInstance := filepath.Join(container, "healthy", "antigravity-acp")
 	writeAntigravityCLIProviderFixture(t, healthyInstance, healthyID)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container, directRoot},
 		Machine: "devbox",
 	})
@@ -350,7 +350,7 @@ func TestAntigravityCLIProviderContainerForeignMachinePreservesRemoteCwd(t *test
 	mustMkdir(t, workspace)
 	writeAntigravitySummaryRow(t, instanceRoot, id, workspace)
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container},
 		Machine: "localbox",
 		SourceMachines: map[string]string{
@@ -420,7 +420,7 @@ func TestAntigravityCLIProviderContainerInstanceNamedCacheOrBrain(t *testing.T) 
 			require.NoError(t, os.MkdirAll(filepath.Dir(transcriptPath), 0o755))
 			mustWrite(t, transcriptPath, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hi"}`+"\n"))
 
-			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+			provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 				Roots:   []string{container},
 				Machine: "devbox",
 			})
@@ -486,7 +486,7 @@ func TestAntigravityCLIProviderContainerDiscoverEachContinuesPastUnreadableInsta
 	require.NoError(t, os.Chmod(blockedACP, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(blockedACP, 0o755) })
 
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container},
 		Machine: "devbox",
 	})

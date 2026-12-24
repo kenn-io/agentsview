@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-func newDevinProviderFactory(def AgentDef) ProviderFactory {
-	return devinProviderFactory{def: cloneAgentDef(def)}
+func NewDevinProviderFactory(def AgentDef) ProviderFactory {
+	return devinProviderFactory{def: CloneAgentDef(def)}
 }
 
 type devinProviderFactory struct {
@@ -22,7 +22,7 @@ type devinProviderFactory struct {
 }
 
 func (f devinProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f devinProviderFactory) Capabilities() Capabilities {
@@ -32,7 +32,7 @@ func (f devinProviderFactory) Capabilities() Capabilities {
 func (f devinProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &devinProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    devinProviderCapabilities(),
 		Config:  cfg,
 		sources: newDevinSourceSet(cfg.Roots),

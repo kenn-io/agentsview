@@ -21,7 +21,7 @@ func TestOMOProviderKeepsPiLineageAndOMOIdentity(t *testing.T) {
 		`{"type":"message","id":"msg-2","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Looks ready."},{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}}],"model":"claude-opus-4-5"}}`,
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentOMO, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMO, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -66,7 +66,7 @@ func TestDirectAPIProviderParsesUsageOnlySessions(t *testing.T) {
 		`{"type":"message","id":"cccccccc","parentId":"bbbbbbbb","timestamp":"2026-01-01T10:00:02Z","message":{"role":"assistant","provider":"example","model":"model-b","content":[],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15},"timestamp":1767261602000}}`,
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentDirectAPI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDirectAPI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -103,7 +103,7 @@ func TestOMPProviderSourceMethods(t *testing.T) {
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -160,7 +160,7 @@ func TestOMPProviderFindsV1SessionByFilenameID(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -193,7 +193,7 @@ func TestOMPProviderDiscoversTitleSlotSession(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -246,7 +246,7 @@ func TestStepCodeProviderSourceMethods(t *testing.T) {
 	// Rejected: the first line's type is not "session".
 	writeSourceFile(t, filepath.Join(root, project, "notes.jsonl"), `{"type":"message"}`+"\n")
 
-	provider, ok := NewProvider(AgentStepCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentStepCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -327,7 +327,7 @@ func TestPiProviderSourceMethods(t *testing.T) {
 	deepPath := filepath.Join(root, "encoded-cwd", "nested", "deep.jsonl")
 	writeSourceFile(t, deepPath, piProviderFixture("deep"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -390,7 +390,7 @@ func TestPiProviderDiscoveryAcceptsSessionHeaderInNonSessionIDFilename(t *testin
 	sourcePath := filepath.Join(root, "encoded-cwd", "2025.01.01.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("header-session-id"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -426,7 +426,7 @@ func TestPiProviderDiscoversSymlinkedCWDDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -475,7 +475,7 @@ func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
 				t.Skipf("symlink not supported: %v", err)
 			}
 
-			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			discovered, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -528,7 +528,7 @@ func TestPiProviderKeepsExplicitArtifactNamedSessionRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "subagent-artifacts")
 	path := filepath.Join(root, "session.jsonl")
 	writeSourceFile(t, path, piProviderFixture("explicit-session"))
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -547,7 +547,7 @@ func TestPiProviderKeepsIncompleteSessionDiscovery(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing-sessions"), filepath.Join(root, "linked-sessions")); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	_, err := provider.Discover(t.Context())
@@ -565,7 +565,7 @@ func TestPiProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -608,7 +608,7 @@ func TestPiProviderFingerprintIncludesContentHash(t *testing.T) {
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -664,7 +664,7 @@ func TestPiProviderDiscoversAndParsesNativeParentSession(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -741,7 +741,7 @@ func TestOMPProviderDiscoversNestedSubagents(t *testing.T) {
 	writeSourceFile(t, filepath.Join(proj, stem, "Scout.md"), "notes")
 	writeSourceFile(t, filepath.Join(proj, stem, "0.bash.log"), "log output")
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -853,7 +853,7 @@ func TestOMPProviderDiscoversPathParentSubagentTree(t *testing.T) {
 				"",
 			}, "\n"))
 
-			provider, ok := NewProvider(AgentOMP, ProviderConfig{
+			provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 				Roots:   []string{root},
 				Machine: "devbox",
 			})
@@ -905,7 +905,7 @@ func TestOMPProviderFindSourceByNestedSubagentRawID(t *testing.T) {
 	writeSourceFile(t, mainPath, ompMainFixture("parent-uuid"))
 	writeSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -939,7 +939,7 @@ func TestOMPProviderMapsSubagentChangedPath(t *testing.T) {
 	writeSourceFile(t, filepath.Join(proj, stem+".jsonl"), ompMainFixture("parent-uuid"))
 	writeSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
 
-	provider, ok := NewProvider(AgentOMP, ProviderConfig{
+	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -970,7 +970,7 @@ func TestPiProviderDiscoversSubagentSessionsInSubdirectory(t *testing.T) {
 	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
 	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1022,7 +1022,7 @@ func TestPiProviderLinksForkedSubagentToParent(t *testing.T) {
 		"",
 	}, "\n"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1134,7 +1134,7 @@ func TestPiProviderDiscoversNestedSubagentsWithoutDuplicates(t *testing.T) {
 	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
 	writeSourceFile(t, deepPath, piProviderFixture("grandchild-uuid"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1196,7 +1196,7 @@ func TestPiProviderLeavesUnmatchedSubagentShapesUnlinked(t *testing.T) {
 			childPath := filepath.Join(root, tt.child)
 			writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
-			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 				StoredFilePath: childPath,
@@ -1228,7 +1228,7 @@ func TestPiProviderIgnoresTranscriptlessSubagentDirectory(t *testing.T) {
 	runDir := filepath.Join(proj, parentStem, "run-abc", "run-0")
 	writeSourceFile(t, filepath.Join(runDir, "output.md"), "no transcript here")
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -1249,7 +1249,7 @@ func TestPiProviderDiscoversSubagentsUnderOverlappingRoots(t *testing.T) {
 	writeSourceFile(t, filepath.Join(proj, parentStem+".jsonl"), piProviderFixture("parent-uuid"))
 	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root, proj}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root, proj}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())

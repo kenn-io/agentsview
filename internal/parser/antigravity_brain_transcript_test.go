@@ -32,7 +32,7 @@ const antigravityBrainTranscriptShort = `{"step_index":0,"source":"USER_EXPLICIT
 
 func newAntigravityProviderForRoots(t *testing.T, roots ...string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{
+	provider, ok := newTestProvider(AgentAntigravity, ProviderConfig{
 		Roots:   roots,
 		Machine: "devbox",
 	})

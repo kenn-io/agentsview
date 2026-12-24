@@ -779,9 +779,9 @@ func firstNonEmptyPiebald(values ...string) string {
 	return ""
 }
 
-func newPiebaldProviderFactory(def AgentDef) ProviderFactory {
+func NewPiebaldProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
-		def:  cloneAgentDef(def),
+		def:  CloneAgentDef(def),
 		spec: piebaldProviderSpec,
 	}
 }

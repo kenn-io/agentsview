@@ -20,12 +20,12 @@ type kiroProviderFactory struct {
 	def AgentDef
 }
 
-func newKiroProviderFactory(def AgentDef) ProviderFactory {
-	return kiroProviderFactory{def: cloneAgentDef(def)}
+func NewKiroProviderFactory(def AgentDef) ProviderFactory {
+	return kiroProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f kiroProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f kiroProviderFactory) Capabilities() Capabilities {
@@ -35,7 +35,7 @@ func (f kiroProviderFactory) Capabilities() Capabilities {
 func (f kiroProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &kiroProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    kiroProviderCapabilities(),
 		Config:  cfg,
 		sources: newKiroSourceSet(cfg.Roots),

@@ -39,7 +39,7 @@ func TestKiroProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, shadowedPath, kiroProviderJSONLFixture("Shadowed question"))
 	writeSourceFile(t, filepath.Join(root, "notes", "nested.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -98,7 +98,7 @@ func TestKiroProviderParsePhysicalVirtualAndLegacySources(t *testing.T) {
 	writeSourceFile(t, legacyPath, kiroProviderJSONLFixture("Legacy question"))
 	writeSourceFile(t, filepath.Join(root, "legacy-session.json"), `{"title":"Legacy title"}`)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -167,7 +167,7 @@ func TestKiroProviderSQLiteProjectDiscoveryPolicy(t *testing.T) {
 	seedKiroSQLiteSession(t, db, cwd, "sqlite-session",
 		readKiroFixture(t, "standard_payload.json"), 1779012000000, 1779012030000)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -230,7 +230,7 @@ func TestKiroProviderSkipsShadowedLegacySource(t *testing.T) {
 	shadowedPath := filepath.Join(root, "shadowed-session.jsonl")
 	writeSourceFile(t, shadowedPath, kiroProviderJSONLFixture("Shadowed question"))
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID:   "shadowed-session",
@@ -269,7 +269,7 @@ func TestKiroProviderShadowsLegacyAcrossAllRoots(t *testing.T) {
 	writeSourceFile(t, filepath.Join(legacyRoot, "legacy-storage.json"),
 		kiroProviderMetaFixture("shared-session", "/home/user/code/legacy"))
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots: []string{sqliteRoot, legacyRoot},
 	})
 	require.True(t, ok)
@@ -311,7 +311,7 @@ func TestKiroProviderZeroWinnerSQLitePreservesArchive(t *testing.T) {
 		readKiroFixture(t, "standard_payload.json"),
 		1779012000000, 1779012030000,
 	)
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots: []string{currentRoot, sqliteRoot},
 	})
 	require.True(t, ok)
@@ -353,7 +353,7 @@ func TestKiroProviderFingerprintsSQLiteAndLegacySources(t *testing.T) {
 	legacyPath := filepath.Join(root, "legacy-session.jsonl")
 	writeSourceFile(t, legacyPath, kiroProviderJSONLFixture("Legacy question"))
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	virtualSource, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -403,7 +403,7 @@ func TestKiroProviderMissingSQLiteSourcesCanReachParse(t *testing.T) {
 		1779012000000, 1779012030000,
 	)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -486,7 +486,7 @@ func TestKiroProviderChangedPathTombstonesDeletedRow(t *testing.T) {
 		1779012000000, 1779012040000,
 	)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -566,7 +566,7 @@ func TestKiroProviderRejectsInvalidStoredSQLitePaths(t *testing.T) {
 		readKiroFixture(t, "standard_payload.json"),
 		1779012000000, 1779012030000,
 	)
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, path := range []string{
@@ -595,7 +595,7 @@ func TestKiroProviderCurrentLayoutParsesMessages(t *testing.T) {
 		`{"payload":{"type":"tool_result","toolCallId":"call-1","content":"ok"}}`,
 		`{"payload":{"type":"informational","content":"skip"}}`,
 	}, "\n")+"\n")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -625,7 +625,7 @@ func TestKiroProviderCurrentLayoutRejectsLookalikesAndEscapes(t *testing.T) {
 	} {
 		writeSourceFile(t, path, `{"payload":{"type":"user","content":"bad"}}`+"\n")
 	}
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -661,7 +661,7 @@ func TestKiroProviderCurrentLayoutLifecycleAndExactLookup(t *testing.T) {
 	writeSourceFile(t, path, `{"payload":{"type":"user","content":"hello"}}`+"\n")
 	sidecar := filepath.Join(filepath.Dir(path), "session.json")
 	writeSourceFile(t, sidecar, `{"title":"Synthetic","workspacePaths":["/home/user/project"]}`)
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: sidecar, WatchRoot: root, EventKind: "write"})
 	require.NoError(t, err)
@@ -685,7 +685,7 @@ func TestKiroProviderCurrentFingerprintIncludesSidecarContent(t *testing.T) {
 	writeSourceFile(t, path, `{"payload":{"type":"user","content":"hello"}}`+"\n")
 	writeSourceFile(t, sidecar, `{"title":"A"}`)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
 	require.NoError(t, err)
@@ -711,7 +711,7 @@ func TestKiroProviderCurrentMetadataDecodeFailureIsRetryable(t *testing.T) {
 	writeSourceFile(t, path, `{"payload":{"type":"user","content":"hello"}}`+"\n")
 	writeSourceFile(t, sidecar, "{")
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
 	require.NoError(t, err)
@@ -732,7 +732,7 @@ func TestKiroProviderCurrentBoundsUseAcceptedMessageTimestamps(t *testing.T) {
 		`{"timestamp":"2026-08-24T12:00:00Z","payload":{"type":"user","content":"earliest"}}`,
 	}, "\n")+"\n")
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
 	require.NoError(t, err)
@@ -758,7 +758,7 @@ func TestKiroProviderStablePathTieBreak(t *testing.T) {
 	require.NoError(t, os.Chtimes(direct, tie, tie))
 	require.NoError(t, os.Chtimes(workspace, tie, tie))
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, foundOK, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: rawID})
 	require.NoError(t, err)
@@ -771,7 +771,7 @@ func TestKiroProviderDiscoveryFailsOnSQLiteMetadataError(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, kiroSQLiteDBName)
 	writeSourceFile(t, dbPath, "not a sqlite database")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	assert.Error(t, err)
@@ -786,7 +786,7 @@ func TestKiroProviderLogicalIdentityAndRankUnifyLegacyAndCurrent(t *testing.T) {
 	writeSourceFile(t, legacy, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, current, `{"timestamp":"2026-08-24T12:34:56Z","payload":{"type":"user","content":"current"}}`+"\n")
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -840,7 +840,7 @@ func TestKiroProviderRejectsCurrentSymlinkEscapeOnLookupAndChange(t *testing.T) 
 	if err := os.Symlink(outsidePath, path); err != nil {
 		t.Skipf("symlink creation unavailable: %v", err)
 	}
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
 	require.NoError(t, err)
@@ -858,7 +858,7 @@ func TestKiroProviderFindSourceRanksAllRepresentationsAndRoots(t *testing.T) {
 	current := filepath.Join(root, "workspace", rawID, "messages.jsonl")
 	writeSourceFile(t, legacy, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, current, `{"payload":{"type":"user","content":"current"}}`+"\n")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: rawID, StoredFilePath: legacy,
@@ -884,7 +884,7 @@ func TestKiroProviderChangedCurrentEventIncludesSQLiteDuplicate(t *testing.T) {
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(t, db, "/home/user/code/kiro-app", rawID,
 		readKiroFixture(t, "standard_payload.json"), 1779012000000, 1779012030000)
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 		Path: current, WatchRoot: root, EventKind: "write",
@@ -910,7 +910,7 @@ func TestKiroProviderChangedCurrentEventScansOnlyAffectedSession(t *testing.T) {
 		path := filepath.Join(root, "workspace", id, "messages.jsonl")
 		writeSourceFile(t, path, `{"payload":{"type":"user","content":"decoy"}}`+"\n")
 	}
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	kiro := provider.(*kiroProvider)
 	var readDirs []string
@@ -937,7 +937,7 @@ func TestKiroProviderChangedCurrentEventIgnoresUnrelatedLegacyDamage(t *testing.
 	writeSourceFile(t, current, `{"payload":{"type":"user","content":"current"}}`+"\n")
 	writeSourceFile(t, filepath.Join(root, "broken.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "broken.json"), "{")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -956,7 +956,7 @@ func TestKiroProviderChangedLegacyEventPreservesMetadataIdentity(t *testing.T) {
 	writeSourceFile(t, path, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, filepath.Join(root, "storage-name.json"),
 		kiroProviderMetaFixture("mapped-session", "/home/user/code/legacy"))
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -974,7 +974,7 @@ func TestKiroProviderLegacySidecarEventAndFingerprint(t *testing.T) {
 	sidecar := filepath.Join(root, "storage-name.json")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, sidecar, kiroProviderMetaFixture("mapped-session", "/home/user/code/legacy"))
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -1006,7 +1006,7 @@ func TestKiroProviderLegacyMetadataDecodeFailureIsRetryable(t *testing.T) {
 	path := filepath.Join(root, "storage-name.jsonl")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, filepath.Join(root, "storage-name.json"), "{")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	_, err := provider.Discover(t.Context())
 	require.Error(t, err)
@@ -1024,7 +1024,7 @@ func TestKiroProviderChangedCurrentEventRanksMetadataMappedLegacy(t *testing.T) 
 	writeSourceFile(t, legacy, kiroProviderJSONLFixture("legacy"))
 	writeSourceFile(t, filepath.Join(legacyRoot, "storage-name.json"),
 		kiroProviderMetaFixture(rawID, "/home/user/code/legacy"))
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{
 		Roots: []string{currentRoot, legacyRoot},
 	})
 	require.True(t, ok)
@@ -1040,7 +1040,7 @@ func TestKiroProviderChangedCurrentEventRanksMetadataMappedLegacy(t *testing.T) 
 func TestKiroProviderDiscoveryFailsOnCurrentRootReadError(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	provider.(*kiroProvider).sources.readDir = func(string) ([]os.DirEntry, error) {
 		return nil, errors.New("current root is unreadable")
@@ -1054,7 +1054,7 @@ func TestKiroProviderDiscoveryFailsOnCurrentWorkspaceReadError(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o755))
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	provider.(*kiroProvider).sources.readDir = func(path string) ([]os.DirEntry, error) {
 		if samePath(path, root) {
@@ -1074,7 +1074,7 @@ func TestKiroProviderCurrentSidecarRequiresRegularContainedFile(t *testing.T) {
 	writeSourceFile(t, current, `{"payload":{"type":"user","content":"hello"}}`+"\n")
 	sidecar := filepath.Join(filepath.Dir(current), "session.json")
 	require.NoError(t, os.Mkdir(sidecar, 0o755))
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 		Path: sidecar, WatchRoot: root, EventKind: "write",
@@ -1102,7 +1102,7 @@ func TestKiroProviderRejectsSQLiteSymlinkEscape(t *testing.T) {
 		t.Skipf("symlink creation unavailable: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1131,7 +1131,7 @@ func TestKiroIDEProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "workspace-sessions", "encoded-workspace", "sessions.json"), "[]\n")
 	writeSourceFile(t, filepath.Join(root, "default", "ignored.chat"), kiroIDEProviderOldFixture("Ignored"))
 
-	provider, ok := NewProvider(AgentKiroIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiroIDE, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1176,7 +1176,7 @@ func TestKiroIDEProviderParsesOldAndNewSources(t *testing.T) {
 	newPath := filepath.Join(root, "workspace-sessions", "encoded-workspace", "new-session.json")
 	writeSourceFile(t, newPath, kiroIDEProviderNewFixture("New IDE question"))
 
-	provider, ok := NewProvider(AgentKiroIDE, ProviderConfig{
+	provider, ok := newTestProvider(AgentKiroIDE, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1209,7 +1209,7 @@ func TestKiroIDEProviderFingerprintsSessionContent(t *testing.T) {
 	path := filepath.Join(root, "workspace-sessions", "encoded-workspace", "new-session.json")
 	writeSourceFile(t, path, kiroIDEProviderNewFixture("New IDE question"))
 
-	provider, ok := NewProvider(AgentKiroIDE, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiroIDE, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "new-session",
@@ -1266,7 +1266,7 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 		1779012000000, 1779012030000,
 	)
 
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -1322,7 +1322,7 @@ func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.
 			if tc.deniedFirst {
 				roots = []string{deniedRoot, corruptRoot}
 			}
-			provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: roots})
+			provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: roots})
 			require.True(t, ok)
 
 			streamErr := provider.(interface {

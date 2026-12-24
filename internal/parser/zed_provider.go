@@ -14,7 +14,7 @@ import (
 // surfaces the database as a single source and Parse fans it out into one
 // session per thread, addressed by "<db>::<threadID>" virtual paths. All
 // behavior is wired into the shared multi-session-container base via options.
-func newZedProviderFactory(def AgentDef) ProviderFactory {
+func NewZedProviderFactory(def AgentDef) ProviderFactory {
 	return NewMultiSessionProviderFactory(
 		def,
 		zedProviderCapabilities(),

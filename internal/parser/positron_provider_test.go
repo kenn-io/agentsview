@@ -22,7 +22,7 @@ func TestPositronProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, sourcePath,
 		vscodeCopilotProviderJSONL(sessionID, "Hello Positron"))
 
-	provider, ok := NewProvider(AgentPositron, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositron, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -92,7 +92,7 @@ func TestPositronProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 	writeSourceFile(t, sourcePath,
 		vscodeCopilotProviderJSONL("metadata", "Hello metadata"))
 
-	provider, ok := NewProvider(AgentPositron, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPositron, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	metadataChanged, err := provider.SourcesForChangedPath(

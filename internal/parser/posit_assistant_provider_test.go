@@ -36,7 +36,7 @@ func positAssistantTestConvPath(root string, elem ...string) string {
 func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
 	t.Parallel()
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -77,7 +77,7 @@ func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
 
 func TestPositAssistantProviderFindSource(t *testing.T) {
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -128,7 +128,7 @@ func TestPositAssistantProviderFindSource(t *testing.T) {
 
 func TestPositAssistantProviderClassifiesChangedPaths(t *testing.T) {
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -195,7 +195,7 @@ func TestPositAssistantProviderClassifiesChangedPaths(t *testing.T) {
 func TestPositAssistantProviderParseMainConversation(t *testing.T) {
 	t.Parallel()
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -310,7 +310,7 @@ func TestPositAssistantProviderParseMainConversation(t *testing.T) {
 func TestPositAssistantProviderParseSubagentConversation(t *testing.T) {
 	t.Parallel()
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -345,7 +345,7 @@ func TestPositAssistantProviderParseSubagentConversation(t *testing.T) {
 func TestPositAssistantProviderParseDefaultWorkspace(t *testing.T) {
 	t.Parallel()
 	root := positAssistantTestRoot(t)
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -431,7 +431,7 @@ func TestPositAssistantProviderParseEdgeCases(t *testing.T) {
 					filepath.Join(convDir, "lm-messages.jsonl"), tt.lmMessages)
 			}
 
-			provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+			provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -476,7 +476,7 @@ func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
 			`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"partial"}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689601000,"modelId":"claude-haiku-4-5","usage":{"outputTokens":17}}}}}}`+"\n"+
 			`{"id":2,"message":{"role":"assistant","content":[{"type":"text","text":"empty"}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689602000,"modelId":"claude-haiku-4-5","usage":{}}}}}}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -583,7 +583,7 @@ func TestPositAssistantProviderNormalizesInferredCacheWrites(t *testing.T) {
 				`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n"+
 					`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"done"}],"providerOptions":{"providerMetadata":{"positai":{`+tt.positai+`}}}}}`+"\n")
 
-			provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+			provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -619,7 +619,7 @@ func TestPositAssistantProviderClassifiesDeletedPaths(t *testing.T) {
 	writeSourceFile(t, lmPath,
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -657,7 +657,7 @@ func TestPositAssistantProviderFingerprintTracksTranscriptAppends(t *testing.T) 
 	writeSourceFile(t, lmPath,
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -693,7 +693,7 @@ func TestPositAssistantProviderFingerprintTracksWorkspaceManifest(t *testing.T) 
 	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -742,7 +742,7 @@ func TestPositAssistantProviderParseUsageEventsSidecar(t *testing.T) {
 			`{"type":"usage","kind":"classifier","timestamp":0,"anchorMessageId":"n1","providerId":"anthropic","modelId":"claude-haiku-4-5","inputTokens":7,"outputTokens":1,"totalTokens":8,"cacheReadTokens":0,"cacheWriteTokens":0}`+"\n"+
 			"not json\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -829,7 +829,7 @@ func TestPositAssistantProviderPreservesUsageOnlySession(t *testing.T) {
 	writeSourceFile(t, filepath.Join(convDir, "usage-events.jsonl"),
 		`{"type":"usage","kind":"classifier","timestamp":1735689900000,"providerId":"positai","modelId":"claude-haiku-4-5","inputTokens":400,"outputTokens":10,"totalTokens":410,"cacheReadTokens":0,"cacheWriteTokens":0}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -867,7 +867,7 @@ func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T)
 	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
-	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -985,7 +985,7 @@ func TestPositAssistantProviderReasoningEffort(t *testing.T) {
 			}`, convID, convID))
 			writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"), tt.lm)
 
-			provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
+			provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)

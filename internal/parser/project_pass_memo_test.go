@@ -208,7 +208,7 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 			"type": "text", "text": "storage message",
 		})
 
-		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -228,7 +228,7 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 {"id":"m2","timestamp":"2026-06-01T10:00:03Z","sessionId":"command-session","role":"assistant","content":[{"type":"text","text":"Answer"}]}`,
 			cwd,
 		))
-		provider, ok := NewProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -244,7 +244,7 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 			`{"session_id":"kiro-session","cwd":%q,"title":"kiro-session","created_at":"2026-06-01T10:00:00Z","updated_at":"2026-06-01T10:01:00Z"}`+"\n",
 			cwd,
 		))
-		provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
@@ -261,7 +261,7 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 				`{"payload":{"type":"assistant","content":"Answer"}}`+"\n")
 		writeSourceFile(t, filepath.Join(filepath.Dir(path), "session.json"),
 			fmt.Sprintf(`{"workspacePaths":[%q],"createdAt":"2026-06-01T10:00:00Z","lastModifiedAt":"2026-06-01T10:01:00Z"}`+"\n", cwd))
-		provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)

@@ -43,7 +43,7 @@ func TestVSCodeCopilotDiscoverReadsWorkspaceManifestOncePerDir(t *testing.T) {
 	writeWorkspaceManifestSessions(t, root, "s1", "s2", "s3")
 
 	calls := countWorkspaceManifestReads(t)
-	provider, ok := NewProvider(AgentVSCodeCopilot, ProviderConfig{
+	provider, ok := newTestProvider(AgentVSCodeCopilot, ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -66,7 +66,7 @@ func TestPositronDiscoverReadsWorkspaceManifestOncePerDir(t *testing.T) {
 	writeWorkspaceManifestSessions(t, root, "s1", "s2", "s3")
 
 	calls := countWorkspaceManifestReads(t)
-	provider, ok := NewProvider(AgentPositron, ProviderConfig{
+	provider, ok := newTestProvider(AgentPositron, ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok)

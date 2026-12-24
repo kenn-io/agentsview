@@ -197,7 +197,7 @@ func writeProviderFuzzFile(tb testing.TB, path string, data []byte) {
 func parseProviderFuzzInput(t *testing.T, target providerFuzzTarget, data []byte) []ParseResult {
 	t.Helper()
 	root := placeProviderFuzzInput(t, target, data)
-	provider, ok := NewProvider(target.agent, ProviderConfig{
+	provider, ok := newTestProvider(target.agent, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "fuzz",
 	})

@@ -28,7 +28,7 @@ func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
 	writeSourceFile(t, jsonPath, hermesProviderJSONFixture("json question"))
 	writeSourceFile(t, filepath.Join(root, "scratch.json"), "{}\n")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -108,7 +108,7 @@ func TestHermesProviderStateDBSourceMethods(t *testing.T) {
 	writeSourceFile(t, transcriptPath, hermesProviderJSONFixture("transcript question"))
 	stateDB := filepath.Join(root, "state.db")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -251,7 +251,7 @@ func TestHermesStreamingDiscoveryYieldsFallbackAndReportsUnreadableStateDB(
 			jsonPath := filepath.Join(sessionsDir, "session_jsononly.json")
 			writeSourceFile(t, jsonPath, hermesProviderJSONFixture("json question"))
 
-			provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 				RawSessionID: "orphan",
@@ -286,7 +286,7 @@ func TestHermesStreamingDiscoveryPreservesStateYieldError(t *testing.T) {
 	createHermesStateDB(t, root)
 	writeSourceFile(t, filepath.Join(sessionsDir, "orphan.jsonl"),
 		hermesProviderJSONLFixture("orphan question"))
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discoverer, ok := provider.(StreamingDiscoverer)
 	require.True(t, ok)
@@ -315,7 +315,7 @@ func TestHermesStreamingFallbackErrorPrecedence(t *testing.T) {
 			hermesProviderJSONLFixture("orphan question"))
 		writeSourceFile(t, filepath.Join(sessionsDir, "session_orphan.json"),
 			hermesProviderJSONFixture("duplicate legacy question"))
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		discoverer, ok := provider.(StreamingDiscoverer)
 		require.True(t, ok)
@@ -391,7 +391,7 @@ func TestHermesStreamingFallbackContinuesAcrossRoots(t *testing.T) {
 	incompatibleTranscript := filepath.Join(incompatibleSessions, "second.jsonl")
 	writeSourceFile(t, incompatibleTranscript, hermesProviderJSONLFixture("second fallback"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots: []string{malformedRoot, incompatibleRoot},
 	})
 	require.True(t, ok)
@@ -426,7 +426,7 @@ func TestHermesStreamingTranscriptFailureContinuesLaterRoots(t *testing.T) {
 		}
 		return streamDirectoryEntriesDirect(ctx, dir, yield)
 	})
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots: []string{failedRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -474,7 +474,7 @@ func TestHermesProfilesContainerEnumerationFailureIsIncompleteDiscovery(t *testi
 	healthyPath := filepath.Join(healthyRoot, "healthy.jsonl")
 	writeSourceFile(t, healthyPath, hermesProviderJSONLFixture("healthy root"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots: []string{profilesRoot, healthyRoot},
 	})
 	require.True(t, ok)
@@ -551,7 +551,7 @@ func TestHermesStreamingArchiveTranscriptFailureContinuesLaterRoots(t *testing.T
 				}
 				return streamDirectoryEntriesDirect(ctx, dir, yield)
 			})
-			provider, ok := NewProvider(AgentHermes, ProviderConfig{
+			provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 				Roots: []string{failedRoot, healthyRoot},
 			})
 			require.True(t, ok)
@@ -580,7 +580,7 @@ func TestHermesSourceForReconciliationPreservesOrdinaryTranscript(t *testing.T) 
 	transcriptPath := filepath.Join(sessionsDir, "orphan.jsonl")
 	writeSourceFile(t, transcriptPath, hermesProviderJSONLFixture("orphan question"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	resolver, ok := provider.(ReconciliationSourceResolver)
 	require.True(t, ok)
@@ -606,7 +606,7 @@ func TestHermesStateMemberFingerprintIncludesSelectedTranscriptMetadata(t *testi
 	require.NoError(t, os.Chtimes(transcriptPath, transcriptTime, transcriptTime))
 	stateDB := filepath.Join(root, "state.db")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "child",
@@ -653,7 +653,7 @@ func TestHermesFingerprintsIgnoreTheLocalFolder(t *testing.T) {
 	}
 	archiveHash := func(root string) string {
 		t.Helper()
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		source, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(
 			t.Context(), filepath.Join(root, "state.db"), "",
@@ -669,7 +669,7 @@ func TestHermesFingerprintsIgnoreTheLocalFolder(t *testing.T) {
 	// cache still lists it, which hashes the unreadable-candidate marker.
 	memberHashes := func(root string) (string, string) {
 		t.Helper()
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "child"})
 		require.NoError(t, err)
@@ -718,7 +718,7 @@ func TestHermesArchiveFingerprintIgnoresEmptyWAL(t *testing.T) {
 	createHermesStateDB(t, root)
 	stateDB := filepath.Join(root, "state.db")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, found, err := provider.(ReconciliationSourceResolver).SourceForReconciliation(t.Context(), stateDB, "")
 	require.NoError(t, err)
@@ -765,7 +765,7 @@ func TestHermesStateMemberFingerprintIncludesStateMetadataWhenTranscriptWins(t *
 	writeSourceFile(t, transcriptPath, hermesProviderJSONFixture("transcript question"))
 	stateDB := filepath.Join(root, "state.db")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "child",
@@ -805,7 +805,7 @@ func TestHermesStateMemberFingerprintIncludesCronAncestry(t *testing.T) {
 				INSERT INTO messages (session_id, role, content, timestamp)
 				VALUES ('ordinary', 'user', 'hello', 1)`)
 			require.NoError(t, err)
-			provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			child, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "child"})
 			require.NoError(t, err)
@@ -864,7 +864,7 @@ func TestHermesProviderArchiveWatchRoots(t *testing.T) {
 		{name: "state db file", configRoot: stateDB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentHermes, ProviderConfig{
+			provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 				Roots:   []string{tc.configRoot},
 				Machine: "devbox",
 			})
@@ -896,7 +896,7 @@ func TestHermesProviderDiscoversProfileCreatedAfterInitialization(t *testing.T) 
 	profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(profilesRoot, 0o755))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{profilesRoot},
 		Machine: "devbox",
 	})
@@ -959,7 +959,7 @@ func setupHermesProfileChangedPathFixture(tb testing.TB, profileCount int) (Prov
 	targetRoot := filepath.Join(profilesRoot, "current")
 	targetPath := filepath.Join(targetRoot, "sessions", "child.jsonl")
 	writeSourceFile(tb, targetPath, hermesProviderJSONLFixture("bounded"))
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots: []string{profilesRoot},
 	})
 	require.True(tb, ok)
@@ -1143,7 +1143,7 @@ func TestHermesProviderArchiveWatchRootsBeforeArchiveComplete(t *testing.T) {
 		stateDB := filepath.Join(root, "state.db")
 		sessionsDir := filepath.Join(root, "sessions")
 
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 			Roots:   []string{root},
 			Machine: "devbox",
 		})
@@ -1173,7 +1173,7 @@ func TestHermesProviderArchiveWatchRootsBeforeArchiveComplete(t *testing.T) {
 		stateDB := filepath.Join(root, "state.db")
 		sessionsDir := filepath.Join(root, "sessions")
 
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 			Roots:   []string{stateDB},
 			Machine: "devbox",
 		})
@@ -1205,7 +1205,7 @@ func TestHermesProviderArchiveWatchRootsBeforeArchiveComplete(t *testing.T) {
 		sessionsDir := filepath.Join(root, "sessions")
 		require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
 
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 			Roots:   []string{sessionsDir},
 			Machine: "devbox",
 		})
@@ -1238,7 +1238,7 @@ func TestHermesProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(root, "child.jsonl")
 	writeSourceFile(t, sourcePath, hermesProviderJSONLFixture("parse question"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1280,7 +1280,7 @@ func TestHermesProviderParseStateDB(t *testing.T) {
 	)
 	stateDB := filepath.Join(root, "state.db")
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1348,7 +1348,7 @@ func TestHermesDefaultRootsDiscoverWindowsStateDB(t *testing.T) {
 			roots = append(roots, filepath.Join(home, filepath.FromSlash(relative)))
 		}
 
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 			Roots:   roots,
 			Machine: "test-machine",
 		})
@@ -1434,7 +1434,7 @@ func TestHermesDefaultRootsDiscoverWindowsStateDB(t *testing.T) {
 		for _, relative := range def.DefaultDirs {
 			roots = append(roots, filepath.Join(home, filepath.FromSlash(relative)))
 		}
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: roots})
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: roots})
 		require.True(t, ok)
 
 		plan, err := provider.WatchPlan(t.Context())
@@ -1504,7 +1504,7 @@ func TestHermesProviderFindSourceDoesNotReturnStateDBForMissingRawID(t *testing.
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 	createHermesStateDB(t, root)
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1535,7 +1535,7 @@ func TestHermesProviderFindSourceFallsBackToTranscriptWhenStateDBUnreadable(t *t
 	transcriptPath := filepath.Join(sessionsDir, "freshchild.jsonl")
 	writeSourceFile(t, transcriptPath, hermesProviderJSONLFixture("transcript question"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -1559,7 +1559,7 @@ func TestHermesProviderFindSourceResolvesStoredTranscriptInItsOwnRoot(t *testing
 	storedPath := filepath.Join(secondRoot, "shared-id.jsonl")
 	writeSourceFile(t, storedPath, hermesProviderJSONLFixture("archived session"))
 
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   []string{firstRoot, secondRoot},
 		Machine: "devbox",
 	})
@@ -1593,7 +1593,7 @@ func TestHermesProviderFindSourcePrefersArchiveHintOwningRoot(t *testing.T) {
 	}
 	findSource := func(t *testing.T, roots []string, storedPath string) SourceRef {
 		t.Helper()
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 			Roots:   roots,
 			Machine: "devbox",
 		})
@@ -1756,7 +1756,7 @@ func TestHermesCronStateGroups(t *testing.T) {
 					sessionsDir := filepath.Join(root, "sessions")
 					require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
 					require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, name), []byte(body), 0o644))
-					provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}, Machine: "local"})
+					provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}, Machine: "local"})
 					require.True(t, ok)
 					sources, err := provider.Discover(t.Context())
 					require.NoError(t, err)
@@ -1851,7 +1851,7 @@ func TestHermesChangedPathIgnoresReaderWALEvents(t *testing.T) {
 			createHermesStateDB(t, root)
 			stateDB := filepath.Join(root, "state.db")
 			walPath := stateDB + "-wal"
-			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			for _, event := range []string{"create", "write", "remove"} {
 				t.Run(event, func(t *testing.T) {
@@ -1894,7 +1894,7 @@ func TestHermesStandaloneEventsPreferJSONL(t *testing.T) {
 			jsonPath := filepath.Join(dir, "session_standalone.json")
 			writeSourceFile(t, jsonlPath, hermesProviderJSONLFixture("current prompt"))
 			writeSourceFile(t, jsonPath, hermesProviderJSONFixture("stale prompt"))
-			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			for _, test := range []struct {
 				path, event, want string
@@ -1927,7 +1927,7 @@ func TestHermesLedgerFingerprintChangesOnlyItsMember(t *testing.T) {
 	hermesfixture.CreateLedger(t, conn)
 	_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions (id, source, model, started_at) VALUES ('sibling', 'cli', 'main', 1778767200)`)
 	require.NoError(t, err)
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}, Machine: "test"})
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{Roots: []string{root}, Machine: "test"})
 	require.True(t, ok)
 	fingerprints := func() map[string]string {
 		t.Helper()

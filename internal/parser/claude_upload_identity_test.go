@@ -123,7 +123,7 @@ func TestClaudeLocalProviderPreservesFilenameIdentity(t *testing.T) {
 	path := filepath.Join(root, "-Users-dev-demo", "transport-name.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(uploadIdentityTranscript("embedded", "false", "embedded")), 0o644))
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestClaudeUploadedTranscriptLinksLaunchedHelper(t *testing.T) {
 		`{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"helper","isSidechain":false,"timestamp":"2026-01-01T10:00:00Z","message":{"content":"review this"}}` + "\n"
 	path := filepath.Join(t.TempDir(), "helper.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{})
 	require.True(t, ok)
 	uploaded, err := provider.(ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "chosen-project", "remote")
 	require.NoError(t, err)

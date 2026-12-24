@@ -37,7 +37,7 @@ func runCodexParserTest(t *testing.T, fileName, content string, includeExec bool
 // functions are gone.
 func newCodexTestProvider(t *testing.T, roots ...string) *codexProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

@@ -75,7 +75,7 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -166,7 +166,7 @@ func TestOpenClaudeTerminationUsesSystemToolResults(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestOpenClaudeTerminationCompactBoundaryDoesNotResolveToolCall(t *testing.T
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -316,7 +316,7 @@ func TestOpenClaudeQueuedCommandAttachment(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -395,7 +395,7 @@ func TestOpenClaudeSkipsMetaUserMessages(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -456,7 +456,7 @@ func TestOpenClaudeDiscoverParseSubagentRelationship(t *testing.T) {
 		}),
 	}, "\n")+"\n"), 0o644))
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -481,7 +481,7 @@ func TestOpenClaudeDiscoverParseSubagentRelationship(t *testing.T) {
 
 func openClaudeDiscoverEach(t *testing.T, root string) ([]string, error) {
 	t.Helper()
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -520,7 +520,7 @@ func TestOpenClaudeDiscoverEachFollowsSymlinkedProjectDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentOpenClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentOpenClaude, ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

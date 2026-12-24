@@ -22,7 +22,7 @@ func TestDeepSeekTUIProviderDiscoversSessions(t *testing.T) {
 	require.NoError(t, os.MkdirAll(checkpointDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(checkpointDir, "nested.json"), []byte(`{}`), 0o644))
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -43,7 +43,7 @@ func TestDeepSeekTUIProviderFindsSourceFile(t *testing.T) {
 	path := filepath.Join(root, "session_123.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{}`), 0o644))
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})
@@ -234,7 +234,7 @@ func parseDeepSeekTUITestSession(
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{filepath.Dir(path)},
 		Machine: machine,
 	})

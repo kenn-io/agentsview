@@ -25,7 +25,7 @@ func TestFactoryParseIgnoresFIFOSettings(t *testing.T) {
 `), 0o644))
 	require.NoError(t, syscall.Mkfifo(factorySettingsPath(transcript), 0o644))
 
-	provider, ok := NewProvider(AgentFactory, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentFactory, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

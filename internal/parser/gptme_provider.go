@@ -12,12 +12,12 @@ type gptmeProviderFactory struct {
 	def AgentDef
 }
 
-func newGptmeProviderFactory(def AgentDef) ProviderFactory {
-	return gptmeProviderFactory{def: cloneAgentDef(def)}
+func NewGptmeProviderFactory(def AgentDef) ProviderFactory {
+	return gptmeProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f gptmeProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f gptmeProviderFactory) Capabilities() Capabilities {
@@ -27,7 +27,7 @@ func (f gptmeProviderFactory) Capabilities() Capabilities {
 func (f gptmeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &gptmeProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    gptmeProviderCapabilities(),
 		Config:  cfg,
 		sources: newGptmeSourceSet(cfg.Roots),

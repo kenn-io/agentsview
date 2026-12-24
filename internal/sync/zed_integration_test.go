@@ -13,6 +13,7 @@ import (
 	dbpkg "go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -74,7 +75,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), string(artifact))
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	provider, ok := parser.NewProvider(parser.AgentZed, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentZed, parser.ProviderConfig{
 		Roots: []string{zedDir}, Machine: "local",
 	})
 	require.True(t, ok)

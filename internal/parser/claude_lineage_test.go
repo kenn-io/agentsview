@@ -763,7 +763,7 @@ func TestClaudeProviderParseTrimsBackgroundFork(t *testing.T) {
 	forkPath := filepath.Join(projDir, "fork-2222.jsonl")
 	require.NoError(t, os.WriteFile(forkPath, []byte(lineageForkContent()), 0o644))
 
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "local",
 	})

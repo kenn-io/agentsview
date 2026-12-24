@@ -11,10 +11,10 @@ import (
 	"strings"
 )
 
-// newPoolsideProviderFactory creates a provider factory for Poolside Agent CLI.
+// NewPoolsideProviderFactory creates a provider factory for Poolside Agent CLI.
 // Poolside Agent CLI stores sessions as trajectory NDJSON files under
 // <root>/trajectories/ with pattern trajectory-<type>_<uuid>.ndjson.
-func newPoolsideProviderFactory(def AgentDef) ProviderFactory {
+func NewPoolsideProviderFactory(def AgentDef) ProviderFactory {
 	return NewSingleFileProviderFactory(
 		def,
 		poolsideProviderCapabilities(),

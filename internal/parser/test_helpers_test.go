@@ -238,7 +238,7 @@ func parseChatGPTExport(
 	assets AssetResolver,
 	onConversation func(ParseResult) error,
 ) error {
-	p, ok := NewProvider(AgentChatGPT, ProviderConfig{})
+	p, ok := newTestProvider(AgentChatGPT, ProviderConfig{})
 	if !ok {
 		return errors.New("chatgpt provider unavailable")
 	}
@@ -256,7 +256,7 @@ func parseClaudeAIExport(
 	r io.Reader,
 	onConversation func(ParseResult) error,
 ) error {
-	p, ok := NewProvider(AgentClaudeAI, ProviderConfig{})
+	p, ok := newTestProvider(AgentClaudeAI, ProviderConfig{})
 	if !ok {
 		return errors.New("claude.ai provider unavailable")
 	}
@@ -416,7 +416,7 @@ func parseClaudeTestFile(
 func parseClaudeSession(
 	path, project, machine string,
 ) ([]ParseResult, error) {
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Machine: machine})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Machine: machine})
 	if !ok {
 		return nil, errors.New("claude provider unavailable")
 	}

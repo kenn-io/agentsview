@@ -22,7 +22,7 @@ func TestAmpProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "notes.json"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "nested", threadID+".json"), "{}\n")
 
-	provider, ok := NewProvider(AgentAmp, ProviderConfig{
+	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -63,7 +63,7 @@ func TestAmpProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentAmp, ProviderConfig{
+	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -98,7 +98,7 @@ func TestAmpProviderParse(t *testing.T) {
 	content := ampProviderFixture(threadID)
 	writeSourceFile(t, sourcePath, content)
 
-	provider, ok := NewProvider(AgentAmp, ProviderConfig{
+	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -135,7 +135,7 @@ func TestZencoderProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "nested", "abc-def-123.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -175,7 +175,7 @@ func TestZencoderProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -209,7 +209,7 @@ func TestZencoderProviderParse(t *testing.T) {
 	content := zencoderProviderFixture("abc-def-123")
 	writeSourceFile(t, sourcePath, content)
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

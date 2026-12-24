@@ -15,7 +15,7 @@ func BenchmarkCodexStreamingDiscovery(b *testing.B) {
 		path := filepath.Join(root, fmt.Sprintf("rollout-2026-06-01T10-00-00-00000000-0000-4000-8000-%012d.jsonl", i))
 		require.NoError(b, os.WriteFile(path, nil, 0o600))
 	}
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(b, ok)
 	discoverer := provider.(StreamingDiscoverer)
 	b.ReportAllocs()
@@ -36,7 +36,7 @@ func TestCodexStreamingDiscoveryExcludesSymlinksAndDirectories(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "rollout-link.jsonl")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	var paths []string
 	require.NoError(t, provider.(StreamingDiscoverer).DiscoverEach(t.Context(), func(s SourceRef) error { paths = append(paths, s.DisplayPath); return nil }))

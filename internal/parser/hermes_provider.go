@@ -53,29 +53,29 @@ type hermesProviderFactory struct {
 	spec hermesProviderSpec
 }
 
-func newHermesProviderFactory(def AgentDef) ProviderFactory {
+func NewHermesProviderFactory(def AgentDef) ProviderFactory {
 	return hermesProviderFactory{
-		def:  cloneAgentDef(def),
+		def:  CloneAgentDef(def),
 		spec: hermesProviderSpecForAgent(AgentHermes),
 	}
 }
 
-// newAugureDesktopProviderFactory serves Augure Desktop v3's Hermes-schema
+// NewAugureDesktopProviderFactory serves Augure Desktop v3's Hermes-schema
 // state.db with the shared Hermes provider, relabeling every parsed session
 // onto the augure-desktop: ID prefix. Configured roots are accepted as
 // given, matching the TraeX fork: the defaults are fork-marker-named by
 // construction, so auto-discovery can never hand this provider a stock
 // Hermes-shaped store, and an explicitly configured root — a restored
 // backup or custom install dir — is the user's call.
-func newAugureDesktopProviderFactory(def AgentDef) ProviderFactory {
+func NewAugureDesktopProviderFactory(def AgentDef) ProviderFactory {
 	return hermesProviderFactory{
-		def:  cloneAgentDef(def),
+		def:  CloneAgentDef(def),
 		spec: hermesProviderSpecForAgent(AgentAugureDesktop),
 	}
 }
 
 func (f hermesProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f hermesProviderFactory) Capabilities() Capabilities {
@@ -90,7 +90,7 @@ func (f hermesProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 		caps.Source.ExplicitDeletionOnly = CapabilitySupported
 	}
 	return &hermesProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    caps,
 		Config:  cfg,
 		spec:    f.spec,
@@ -233,10 +233,11 @@ func WriteHermesSessionJSONL(ctx context.Context,
 			return copyHermesTranscriptFile(w, transcript)
 		}
 	}
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: roots})
+	def, ok := AgentByType(AgentHermes)
 	if !ok {
 		return errors.New("hermes provider unavailable")
 	}
+	provider := NewHermesProviderFactory(def).NewProvider(ProviderConfig{Roots: roots})
 	hp, ok := provider.(*hermesProvider)
 	if !ok {
 		return errors.New("hermes provider unavailable")
@@ -543,18 +544,6 @@ func (s hermesSourceSet) physical(root string) string {
 		return target
 	}
 	return root
-}
-
-// ResolveMetadataDir records a Hermes root's configured spelling.
-// Configuration resolves symlinks before providers see a root, so raw sync
-// marks a linked profiles container from its recorded spelling and gives every
-// other role its own selector string. Local sync ignores the spelling and keeps
-// the resolved root.
-func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
-	if f.spec.agent != AgentHermes {
-		return "", nil
-	}
-	return absoluteHermesPath(path), nil
 }
 
 // IsHermesProfilesContainerPath reports whether path is spelled as the default
@@ -1327,15 +1316,6 @@ func (s hermesSourceSet) SourceForReconciliation(
 		return SourceRef{}, false, incompleteProfileExpansionError(expandErr)
 	}
 	return SourceRef{}, false, nil
-}
-
-func absoluteHermesPath(path string) string {
-	cleaned := filepath.Clean(path)
-	abs, err := filepath.Abs(cleaned)
-	if err != nil {
-		return cleaned
-	}
-	return abs
 }
 
 func hermesPathWithinOrSame(path, root string) bool {

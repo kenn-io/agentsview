@@ -36,9 +36,9 @@ func codexForkInventoryFixture(tb testing.TB, files int) (ProviderFactory, Provi
 	)
 	path := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+revertOther+".jsonl")
 	require.NoError(tb, os.WriteFile(path, []byte(fork), 0o600))
-	registered, ok := ProviderFactoryByType(AgentCodex)
+	registered, ok := testFactoryFor(AgentCodex)
 	require.True(tb, ok)
-	factory := newCodexProviderFactory(registered.Definition())
+	factory := NewCodexProviderFactory(registered.Definition())
 	cfg := ProviderConfig{Roots: []string{root}}
 	tb.Cleanup(func() { factory.(*codexProviderFactory).threadFiles.invalidate(cfg.Roots) })
 	source, found, err := factory.NewProvider(cfg).FindSource(tb.Context(), FindSourceRequest{RawSessionID: revertOther})
@@ -530,9 +530,9 @@ func TestCodexHasParentRollout(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(childPath), 0o700))
 	require.NoError(t, os.WriteFile(childPath, []byte("{}\n"), 0o600))
 
-	registered, ok := ProviderFactoryByType(AgentCodex)
+	registered, ok := testFactoryFor(AgentCodex)
 	require.True(t, ok)
-	factory := newCodexProviderFactory(registered.Definition())
+	factory := NewCodexProviderFactory(registered.Definition())
 	cfg := ProviderConfig{Roots: []string{liveRoot, archivedRoot}}
 	t.Cleanup(func() { factory.(*codexProviderFactory).threadFiles.invalidate(cfg.Roots) })
 	provider := factory.NewProvider(cfg)
@@ -577,9 +577,9 @@ func TestCodexHasParentRolloutInLabeledHome(t *testing.T) {
 	parentPath := filepath.Join(day, "rollout-2026-07-08T08-00-00-"+parent+".jsonl")
 	require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "codex_exec", tsEarly)+"\n"), 0o600))
 
-	registered, ok := ProviderFactoryByType(AgentCodex)
+	registered, ok := testFactoryFor(AgentCodex)
 	require.True(t, ok)
-	factory := newCodexProviderFactory(registered.Definition())
+	factory := NewCodexProviderFactory(registered.Definition())
 	cfg := ProviderConfig{Roots: []string{root}}
 	t.Cleanup(func() { factory.(*codexProviderFactory).threadFiles.invalidate([]string{root, sessions}) })
 	checker := factory.NewProvider(cfg).(CodexParentRolloutChecker)
@@ -607,7 +607,7 @@ func TestCodexLabeledForkResolvesAndCapturesParent(t *testing.T) {
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
 		testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
 	)), 0o600))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok := provider.(interface {
 		SourceRefForPath(string) (SourceRef, bool)

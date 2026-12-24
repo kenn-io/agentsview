@@ -73,7 +73,7 @@ func TestIcodemateCLIDiscoverParseAndFindSource(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -264,7 +264,7 @@ func TestIcodemateProviderMergesOpenCodeAndCLIRoots(t *testing.T) {
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(cliPath, []byte(cliContent), 0o644))
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{opencodeRoot, cliRoot},
 		Machine: "testmachine",
 	})
@@ -332,7 +332,7 @@ func TestIcodemateCLIProviderDiscoversS3Sessions(t *testing.T) {
 		}, nil
 	}
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -374,7 +374,7 @@ func TestIcodemateCLIProviderParsesMaterializedSource(t *testing.T) {
 	path := filepath.Join(projectDir, "session-mat.jsonl")
 	writeSourceFile(t, path, claudeProviderFixture("hello materialized"))
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -424,7 +424,7 @@ func TestIcodemateCLISourceMethods(t *testing.T) {
 	writeSourceFile(t, sourcePath, claudeProviderFixture("hello cli source methods"))
 	writeSourceFile(t, outsidePath, claudeProviderFixture("outside"))
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -492,7 +492,7 @@ func TestIcodemateCLIProviderHonorsContextDuringWork(t *testing.T) {
 		root, "project", "cancel", "tool-results", "output.txt",
 	), "persisted output\n")
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "cancel",
@@ -543,7 +543,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(persistedContent) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPathJSON) + `}}`,
 	}, "\n")+"\n")
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "sidecar-session",
@@ -592,7 +592,7 @@ func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
 		writeSourceFile(t, sessionPath, transcript)
 		writeSourceFile(t, resultPath, "same persisted output\n")
 
-		provider, ok := NewProvider(
+		provider, ok := newTestProvider(
 			AgentIcodemate, ProviderConfig{Roots: []string{root}},
 		)
 		require.True(t, ok)
@@ -626,7 +626,7 @@ func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testi
 	writeSourceFile(t, childPath, claudeProviderFixture("child"))
 	writeSourceFile(t, resultPath, "persisted output\n")
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 		Path: filepath.Dir(resultPath), EventKind: "remove", WatchRoot: root,
@@ -654,7 +654,7 @@ func TestIcodemateParseSourceSize(t *testing.T) {
 	writeSourceFile(t, oversized, "head")
 	require.NoError(t, os.Truncate(oversized, maxPersistedToolResultSize+4096))
 
-	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{cliRoot}})
+	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{cliRoot}})
 	require.True(t, ok)
 	sizer, ok := provider.(ParseSourceSizer)
 	require.True(t, ok)

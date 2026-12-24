@@ -42,7 +42,7 @@ func parseCortexSessionForTest(
 	path, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{Machine: machine})
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{Machine: machine})
 	require.True(t, ok)
 	cortex, ok := provider.(*cortexProvider)
 	require.True(t, ok)
@@ -344,7 +344,7 @@ func TestDiscoverCortexSessions(t *testing.T) {
 			filepath.Join(dir, name), []byte(""), 0o644))
 	}
 
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func TestDiscoverCortexSessions(t *testing.T) {
 
 func TestDiscoverCortexSessions_EmptyDir(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentCortex, ProviderConfig{
+	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots: []string{"", "/nonexistent"},
 	})
 	require.True(t, ok)
@@ -385,7 +385,7 @@ func TestFindCortexSourceFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentCortex, ProviderConfig{
+			provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 				Roots: []string{tt.dir},
 			})
 			require.True(t, ok)

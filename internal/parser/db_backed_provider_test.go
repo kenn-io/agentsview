@@ -21,7 +21,7 @@ import (
 func parseDBBackedAll(
 	agent AgentType, dbPath, machine string,
 ) ([]ParseResult, error) {
-	provider, ok := NewProvider(agent, ProviderConfig{
+	provider, ok := newTestProvider(agent, ProviderConfig{
 		Roots:   []string{filepath.Dir(dbPath)},
 		Machine: machine,
 	})
@@ -71,7 +71,7 @@ func TestForgeProviderSourceMethodsAndParse(t *testing.T) {
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -113,7 +113,7 @@ func TestDBBackedProviderRawCaptureUsesOnePhysicalDatabaseSource(t *testing.T) {
 		"2026-05-03 10:00:16.000000000", "",
 	)
 	root := filepath.Dir(dbPath)
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discoverer, ok := provider.(RawCaptureSourceProvider)
@@ -219,7 +219,7 @@ func TestDBBackedProviderRawCaptureReportsDiscoveryCompleteness(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, ok := NewProvider(AgentForge, ProviderConfig{
+			provider, ok := newTestProvider(AgentForge, ProviderConfig{
 				Roots: []string{healthyRoot, tt.secondRoot},
 			})
 			require.True(t, ok)
@@ -256,7 +256,7 @@ func TestDBBackedProviderRawSnapshotSessionsFanOutLogicalSessions(t *testing.T) 
 		"2026-05-03 10:00:16.000000000", "",
 	)
 	root := filepath.Dir(dbPath)
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -303,7 +303,7 @@ func TestResolveRawSnapshotSessionsLeavesFileShapedProvidersAlone(t *testing.T) 
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dir, "session.jsonl"), []byte("{}\n"), 0o600,
 	))
-	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{dir}})
+	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{dir}})
 	require.True(t, ok)
 
 	sessions, supported, err := ResolveRawSnapshotSessions(t.Context(), provider, SourceRef{
@@ -321,7 +321,7 @@ func TestPiebaldProviderSourceMethodsAndParse(t *testing.T) {
 	seedPiebaldProviderBasicChat(t, dbPath)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentPiebald, ProviderConfig{
+	provider, ok := newTestProvider(AgentPiebald, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -365,7 +365,7 @@ func TestWarpProviderSourceMethodsAndParse(t *testing.T) {
 	seedWarpConversation(t, seeder)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentWarp, ProviderConfig{
+	provider, ok := newTestProvider(AgentWarp, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -402,7 +402,7 @@ func TestDBBackedProviderFingerprintIgnoresUnrelatedRows(t *testing.T) {
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "conv-001",
@@ -442,7 +442,7 @@ func TestDBBackedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	changed, err := provider.SourcesForChangedPath(
@@ -467,7 +467,7 @@ func TestDBBackedProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
 	seedForgeConversation(t, seeder)
 	root := filepath.Dir(dbPath)
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "conv-001",
@@ -512,7 +512,7 @@ func TestDBBackedProviderStoredVirtualPathFreshness(t *testing.T) {
 	root := filepath.Dir(dbPath)
 	virtualPath := dbPath + "#conv-001"
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath:     virtualPath,
@@ -574,7 +574,7 @@ func TestDBBackedProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 		"",
 	)
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, path := range []string{
 		dbPath + "#",
@@ -614,7 +614,7 @@ func TestDBBackedProviderMissingDBSkipsAndPreservesSessions(t *testing.T) {
 	root := filepath.Dir(dbPath)
 	virtualPath := dbPath + "#conv-001"
 
-	provider, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath: virtualPath,
@@ -808,7 +808,7 @@ func TestDBBackedSQLiteReadModes(t *testing.T) {
 					require.NoError(t, os.Chmod(root, 0o500))
 					t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
 				}
-				provider, ok := NewProvider(agent, ProviderConfig{
+				provider, ok := newTestProvider(agent, ProviderConfig{
 					Roots: []string{root}, StableSourceSnapshots: stableSnapshot,
 				})
 				require.True(t, ok)

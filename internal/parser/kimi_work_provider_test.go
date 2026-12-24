@@ -79,7 +79,7 @@ func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
 	), kimiWorkFixture("bad agent"))
 	writeSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
 
-	provider, ok := NewProvider(AgentKimiWork, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -120,7 +120,7 @@ func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
 	writeSourceFile(t, mainPath, kimiWorkFixture("round trip"))
 	writeSourceFile(t, legacyPath, kimiWorkFixture("legacy round trip"))
 
-	provider, ok := NewProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	tests := []struct {
@@ -186,7 +186,7 @@ func TestKimiWorkProviderParse(t *testing.T) {
 	)
 	writeSourceFile(t, sourcePath, kimiWorkFixture("provider question"))
 
-	provider, ok := NewProvider(AgentKimiWork, ProviderConfig{
+	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -239,7 +239,7 @@ func TestKimiWorkProviderParseRetainsProviderCwd(t *testing.T) {
 	writeSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
 		kimiWorkSessionUsageFixture())
 
-	provider, ok := NewProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -284,7 +284,7 @@ func TestKimiWorkProviderMissingModelUsesDateAmbiguousAlias(t *testing.T) {
 			writeSourceFile(t, sourcePath,
 				kimiWorkFixtureAt("missing model", tt.timestamp))
 
-			provider, ok := NewProvider(AgentKimiWork, ProviderConfig{
+			provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
 				Roots: []string{root},
 			})
 			require.True(t, ok)
@@ -336,7 +336,7 @@ func TestKimiWorkProviderDiscoversSymlinkedWorkspaceDirectory(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)

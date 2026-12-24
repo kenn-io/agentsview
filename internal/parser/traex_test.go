@@ -140,7 +140,7 @@ func TestTraeXProviderParseRelabelsCodexSession(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -214,7 +214,7 @@ func TestTraeXProviderIgnoresCopiedCodexSessionIndex(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, []byte(bravoIndex), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots: []string{sessionsRoot}, Machine: "host",
 	})
 	require.True(t, ok)
@@ -261,7 +261,7 @@ func TestTraeXProviderParsesDeidentifiedRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(dst, fixture, 0o644))
 
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -315,7 +315,7 @@ func TestTraeXProviderParsesHistoryMutationRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(dst, fixture, 0o644))
 
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -402,7 +402,7 @@ func TestTraeXProviderIgnoresCodexSidecars(t *testing.T) {
 			`"2026-08-01T18:07:03Z"}`+"\n",
 	), 0o644))
 
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -437,7 +437,7 @@ func TestTraeXProviderIgnoresCodexSidecars(t *testing.T) {
 			Fingerprint:  "s3-meta:rollout",
 		}}, nil
 	}
-	s3Provider, ok := NewProvider(AgentTraeX, ProviderConfig{
+	s3Provider, ok := newTestProvider(AgentTraeX, ProviderConfig{
 		Roots: []string{"s3://bucket/devbox/raw/codex"},
 	})
 	require.True(t, ok)
@@ -481,7 +481,7 @@ func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
 				testjsonl.CodexMsgJSON("user", "Inspect", tsEarlyS1),
 			)
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -530,7 +530,7 @@ func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
 				testjsonl.CodexMsgJSON("user", "Inspect", tsEarlyS1),
 			)
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -585,7 +585,7 @@ func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
 				`{"type":"turn_context","payload":{"turn_id":"child-turn"}}`,
 				`{"type":"history_mutation","payload":{"version":1,"operation":"append","items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Child prompt"}]}]}}`,
 			))
-			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: child, StoredFilePath: path})
 			require.NoError(t, err)
@@ -609,7 +609,7 @@ func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
 		`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ignore"}]}]}}`,
 		`{"type":"history_mutation","payload":{"version":2,"operation":"replace","items":[]}}`,
 	))
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: uuid, StoredFilePath: path})
 	require.NoError(t, err)
@@ -634,7 +634,7 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 	)
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
-	provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -700,7 +700,7 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
 				`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"function_call","name":"`+tt.tool+`","call_id":"call-1","arguments":"{}"},{"type":"function_call_output","call_id":"call-1","output":`+tt.output+`}]}}`,
 			))
-			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

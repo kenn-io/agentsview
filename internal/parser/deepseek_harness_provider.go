@@ -12,7 +12,7 @@ import (
 
 const deepSeekHarnessSessionPrefix = "deepseek-harness:"
 
-func newDeepSeekHarnessProviderFactory(def AgentDef) ProviderFactory {
+func NewDeepSeekHarnessProviderFactory(def AgentDef) ProviderFactory {
 	inner := NewSourceSetFactory(
 		def,
 		deepSeekHarnessProviderCapabilities(),

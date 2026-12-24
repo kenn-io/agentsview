@@ -175,7 +175,7 @@ func TestAntigravityCLIDirectRootWatchPlanIncludesTitleStore(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "conversations"), 0o755))
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	plan, err := provider.WatchPlan(t.Context())

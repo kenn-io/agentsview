@@ -24,7 +24,7 @@ import (
 // behavior directly through provider methods.
 func newHermesTestProvider(t *testing.T, roots ...string) *hermesProvider {
 	t.Helper()
-	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+	provider, ok := newTestProvider(AgentHermes, ProviderConfig{
 		Roots:   roots,
 		Machine: "local",
 	})

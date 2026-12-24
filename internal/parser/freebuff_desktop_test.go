@@ -529,7 +529,7 @@ func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
 	require.NoError(t, os.MkdirAll(newDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(newDir, FreebuffDesktopDBName), nil, 0o600))
 
-	provider := newFreebuffDesktopProviderFactory(AgentDef{
+	provider := NewFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
 	}).NewProvider(ProviderConfig{Roots: []string{root}})
 
@@ -610,7 +610,7 @@ func resolveFreebuffDesktopRawPlans(t *testing.T, provider Provider) map[string]
 func TestFreebuffDesktopRawCaptureAcceptsDatabaseFileRoot(t *testing.T) {
 	t.Parallel()
 	store := writeFreebuffDesktopRawCaptureStore(t, t.TempDir(), "proj-a", "thread-a")
-	provider := newFreebuffDesktopProviderFactory(AgentDef{
+	provider := NewFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
 	}).NewProvider(ProviderConfig{Roots: []string{store.dbPath}})
 
@@ -627,7 +627,7 @@ func TestFreebuffDesktopRawCaptureFindsProjectsAddedAfterStartup(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeFreebuffDesktopRawCaptureStore(t, root, "proj-a", "thread-a")
-	provider := newFreebuffDesktopProviderFactory(AgentDef{
+	provider := NewFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
 	}).NewProvider(ProviderConfig{Roots: []string{root}})
 	require.Len(t, resolveFreebuffDesktopRawPlans(t, provider), 1)
@@ -655,7 +655,7 @@ func TestFreebuffDesktopRawCapturePlanDoesNotListProjects(t *testing.T) {
 	}
 	root := t.TempDir()
 	writeFreebuffDesktopRawCaptureStore(t, root, "proj-a", "thread-a")
-	provider := newFreebuffDesktopProviderFactory(AgentDef{
+	provider := NewFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
 	}).NewProvider(ProviderConfig{Roots: []string{root}})
 	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)

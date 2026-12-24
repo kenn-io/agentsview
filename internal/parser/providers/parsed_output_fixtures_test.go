@@ -1,4 +1,4 @@
-package parser_test
+package providers_test
 
 import (
 	"os"
@@ -17,6 +17,6 @@ func parsedOutputFixture(t *testing.T, agent parser.AgentType) string {
 	if agent == parser.AgentCrush {
 		root = filepath.Join(root, "data")
 	}
-	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("testdata", "data-version-corpus", string(agent)))))
+	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "testdata", "data-version-corpus", string(agent)))))
 	return root
 }

@@ -10,7 +10,7 @@ import (
 
 func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
 	root := t.TempDir()
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, tc := range []struct {
 		path string
@@ -40,7 +40,7 @@ func TestSourceSetProviderPreservesSQLiteDiscoveryState(t *testing.T) {
 	seeder.AddMessage("message", "session", 1700000000000, 1700000000000, `{"role":"user"}`)
 	seeder.AddPart("part", "message", "session", 1700000000000, 1700000000000,
 		`{"type":"text","text":"SQLite message"}`)
-	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestSourceSetProviderPreservesSQLiteDiscoveryState(t *testing.T) {
 
 func TestSourceSetProviderReconcilesWithoutDiscoveryState(t *testing.T) {
 	fixture := shelleyProviderReadFixture(t)
-	provider, ok := NewProvider(AgentShelley, ProviderConfig{Roots: []string{fixture.Root}})
+	provider, ok := newTestProvider(AgentShelley, ProviderConfig{Roots: []string{fixture.Root}})
 	require.True(t, ok)
 	path := ShelleyVirtualPath(fixture.DBPath, "cMAIN1")
 	source, found, err := provider.(ReconciliationSourceStateResolver).

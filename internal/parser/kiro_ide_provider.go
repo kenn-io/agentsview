@@ -15,7 +15,7 @@ import (
 // option makes that source set a full SourceSet so it rides the generic
 // factory; RawSessionIDSourceFiles reconstructs the file path for the old
 // colon-joined IDs, which the filename-stem discovery scan cannot match.
-func newKiroIDEProviderFactory(def AgentDef) ProviderFactory {
+func NewKiroIDEProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		kiroIDEProviderCapabilities(),

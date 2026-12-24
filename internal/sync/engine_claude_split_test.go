@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -105,7 +106,7 @@ func (p *claudeIncrementalErrorProvider) ParseIncremental(
 func claudeSplitFactory(t *testing.T) parser.ProviderFactory {
 	t.Helper()
 	var factory parser.ProviderFactory
-	for _, f := range parser.ProviderFactories() {
+	for _, f := range providers.Factories() {
 		if f.Definition().Type == parser.AgentClaude {
 			factory = f
 		}

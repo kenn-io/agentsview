@@ -47,7 +47,7 @@ func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentMiMoCode, ProviderConfig{
+	provider, ok := newTestProvider(AgentMiMoCode, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "testmachine",
 	})
@@ -90,7 +90,7 @@ func TestMiMoCodeProviderDiscoversSessions(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentMiMoCode, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentMiMoCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

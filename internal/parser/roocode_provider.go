@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// newRooCodeProviderFactory creates a provider factory for RooCode.
+// NewRooCodeProviderFactory creates a provider factory for RooCode.
 // RooCode stores sessions as task directories under <root>/tasks/<taskId>/
 // with history_item.json (metadata) and ui_messages.json (transcript).
-func newRooCodeProviderFactory(def AgentDef) ProviderFactory {
+func NewRooCodeProviderFactory(def AgentDef) ProviderFactory {
 	return NewSingleFileProviderFactory(
 		def,
 		rooCodeProviderCapabilities(),

@@ -18,12 +18,12 @@ type vscodeCopilotProviderFactory struct {
 	def AgentDef
 }
 
-func newVSCodeCopilotProviderFactory(def AgentDef) ProviderFactory {
-	return vscodeCopilotProviderFactory{def: cloneAgentDef(def)}
+func NewVSCodeCopilotProviderFactory(def AgentDef) ProviderFactory {
+	return vscodeCopilotProviderFactory{def: CloneAgentDef(def)}
 }
 
 func (f vscodeCopilotProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f vscodeCopilotProviderFactory) Capabilities() Capabilities {
@@ -33,7 +33,7 @@ func (f vscodeCopilotProviderFactory) Capabilities() Capabilities {
 func (f vscodeCopilotProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	return &vscodeCopilotProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    vscodeCopilotProviderCapabilities(),
 		Config:  cfg,
 		sources: newVSCodeCopilotSourceSet(cfg.Roots),

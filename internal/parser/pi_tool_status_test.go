@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -30,7 +31,7 @@ func TestPiToolResultStatus(t *testing.T) {
 	assert.ElementsMatch(t, agents, db.ScopedDataVersionProviders(240, 241))
 	for _, agent := range agents {
 		t.Run(string(agent), func(t *testing.T) {
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			ctx := parser.WithoutFilesystemProjectDiscovery(t.Context())
 			outcome, err := provider.Parse(ctx, parser.ParseRequest{

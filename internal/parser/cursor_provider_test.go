@@ -49,7 +49,7 @@ func TestCursorProviderSourceMethods(t *testing.T) {
 		t, transcriptsDir, filepath.Join("subagents", "orphan.jsonl"), "orphan",
 	)
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -173,7 +173,7 @@ func TestCursorStreamingDiscoveryUsesCanonicalMixedLayoutPrecedence(t *testing.T
 		t, transcriptsDir, filepath.Join("mixed", "mixed.txt"),
 		"older nested source",
 	)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	setCursorTestResolver(t, provider, resolverRoot)
 
@@ -210,7 +210,7 @@ func TestCursorProviderParseCarriesPathDerivedCwd(t *testing.T) {
 	sourcePath := cursorProviderWriteJSONLTranscript(
 		t, transcriptsDir, "path-derived.jsonl", "path-derived",
 	)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	setCursorTestResolver(t, provider, resolverRoot)
 	sources, err := provider.Discover(t.Context())
@@ -234,7 +234,7 @@ func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *test
 		parent := t.TempDir()
 		root := filepath.Join(parent, "broken-root")
 		require.NoError(t, os.Symlink(filepath.Join(parent, "missing"), root))
-		provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 
 		err := provider.(StreamingDiscoverer).DiscoverEach(t.Context(), func(SourceRef) error {
@@ -253,7 +253,7 @@ func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *test
 			filepath.Join(root, "missing-transcripts"),
 			filepath.Join(project, "agent-transcripts"),
 		))
-		provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+		provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 
 		err := provider.(StreamingDiscoverer).DiscoverEach(t.Context(), func(SourceRef) error {
@@ -293,7 +293,7 @@ func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T)
 		}
 		return nil
 	})
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	var streamed []string
@@ -318,7 +318,7 @@ func TestCursorProviderResolvesDuplicateStemsWithinProject(t *testing.T) {
 	secondTxt := cursorProviderWriteTranscript(t, secondDir, "shared.txt", "second old")
 	secondJSONL := cursorProviderWriteJSONLTranscript(t, secondDir, "shared.jsonl", "second new")
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -364,7 +364,7 @@ func TestCursorProviderParse(t *testing.T) {
 		`{"role":"user","message":{"content":"parse question"}}
 		{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"working_directory":`+string(recordedCwdJSON)+`}},{"type":"tool_use","name":"Shell","parameters":{"working_directory":`+string(recordedCwdJSON)+`}},{"type":"text","text":"Done."}]}}`,
 	), 0o644))
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -408,7 +408,7 @@ func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 	require.NoError(t, file.Truncate(CursorMaxTranscriptBytes()+1))
 	require.NoError(t, file.Close())
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -497,7 +497,7 @@ func TestCursorProviderResolutionIsOperationLocalAndFresh(t *testing.T) {
 	workspace := filepath.Join(workspaceRoot, "Users", "helix", "Code", "app")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	p := provider.(*cursorProvider)
 	var calls int
@@ -579,7 +579,7 @@ func TestCursorProviderPathRewriterMakesResolutionRemote(t *testing.T) {
 		return os.Stat(path)
 	}
 
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:        []string{root},
 		PathRewriter: func(string) string { return "remote:" + path },
 		MetadataDirs: map[string][]string{root: {filepath.Join(root, "chats")}},
@@ -613,7 +613,7 @@ func TestCursorProviderSourceMachineMakesResolutionRemote(t *testing.T) {
 		t, filepath.Join(root, "Users-helix-Code-app", "agent-transcripts"),
 		"11111111-2222-4333-8444-555555555555.jsonl", "remote machine",
 	)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "localbox",
 		SourceMachines: map[string]string{
@@ -690,7 +690,7 @@ func (f cursorSubagentFixture) expectedPaths() []string {
 
 func (f cursorSubagentFixture) newProvider(t *testing.T) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{
 		Roots:   []string{f.root},
 		Machine: "devbox",
 	})
@@ -796,7 +796,7 @@ func TestCursorDiscoveryPrefersTopLevelOverSubagentStem(t *testing.T) {
 		t, transcriptsDir, filepath.Join("aaa", "subagents", "zzz.jsonl"), "child copy",
 	)
 	flat := cursorProviderWriteJSONLTranscript(t, transcriptsDir, "zzz.jsonl", "top-level copy")
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -836,7 +836,7 @@ func TestCursorTopLevelTranscriptOutranksSubagentCopyRegardlessOfExtension(t *te
 	subagentJSONL := cursorProviderWriteJSONLTranscript(
 		t, transcriptsDir, filepath.Join("parent", "subagents", "child.jsonl"), "subagent copy",
 	)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -900,7 +900,7 @@ func TestCursorDiscoverySkipsSymlinkedTranscriptsInBothWalks(t *testing.T) {
 			t.Skipf("symlink not supported: %v", err)
 		}
 	}
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -945,7 +945,7 @@ func TestCursorProviderDeduplicatesChildStemAcrossParents(t *testing.T) {
 	upgraded := cursorProviderWriteJSONLTranscript(
 		t, transcriptsDir, filepath.Join("bbb", "subagents", "mixed.jsonl"), "from b",
 	)
-	provider, ok := NewProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentCursor, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())

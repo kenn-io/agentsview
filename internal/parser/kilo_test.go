@@ -48,7 +48,7 @@ func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentKilo, ProviderConfig{
+	provider, ok := newTestProvider(AgentKilo, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "testmachine",
 	})
@@ -91,7 +91,7 @@ func TestKiloProviderDiscoversSessions(t *testing.T) {
 		},
 	})
 
-	provider, ok := NewProvider(AgentKilo, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentKilo, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

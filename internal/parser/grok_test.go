@@ -28,7 +28,7 @@ func grokSummaryPath(root, cwdKey, sessionID string) string {
 
 func newGrokTestProvider(t *testing.T, root string) Provider {
 	t.Helper()
-	provider, ok := NewProvider(AgentGrok, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentGrok, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	return provider
 }

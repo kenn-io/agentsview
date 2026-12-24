@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -744,7 +745,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 		Roots:   []string{root},
 		Machine: "local",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -975,7 +976,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -1197,7 +1198,7 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 // newCodexTestProvider builds the Codex provider a staged parse reads through.
 func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
 	tb.Helper()
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(tb, ok)
 	return provider
 }

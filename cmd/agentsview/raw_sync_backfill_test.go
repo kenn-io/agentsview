@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -248,7 +249,7 @@ func TestRunRawSyncBackfillAttemptCancellationWritesDurableJSON(t *testing.T) {
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
 	require.NoError(t, err)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	spec := rawcheckpoint.BackfillRunSpec{
 		RunID: "run-json-cancel", DeviceID: "device-a", Destination: "https://sync.example.test",
@@ -290,7 +291,7 @@ func TestRawSyncBackfillSpecReusesCompletedSelectionAfterRootRemoval(t *testing.
 	require.NoError(t, err)
 	_, err = store.CompleteBackfill(t.Context(), original.RunID)
 	require.NoError(t, err)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	require.NoError(t, os.Remove(root))
 

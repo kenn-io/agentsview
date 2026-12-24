@@ -12,7 +12,7 @@ import (
 // DirectoryJSONLSourceSet. The ParseFile option makes that source set a full
 // SourceSet so it rides the generic factory; RawSessionIDForLookup strips the
 // subagent suffix from stored IDs so FindSource still matches the base file.
-func newIflowProviderFactory(def AgentDef) ProviderFactory {
+func NewIflowProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		iflowProviderCapabilities(),

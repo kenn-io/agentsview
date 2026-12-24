@@ -182,6 +182,16 @@ type AgentDef struct {
 	// live outside the session tree, such as Codex's
 	// session_index.jsonl. Nil for agents with no such files.
 	ShallowWatchRootsFunc func(string) []string
+
+	// GitBranch marks agents whose parser reads git branch metadata from the
+	// source format. It matches the provider's GitBranch capability, so storage
+	// code can ask without depending on every provider.
+	GitBranch bool
+
+	// MetadataDirFunc resolves the directory of files that belong to a
+	// configured root but live outside it. It runs while configuration loads.
+	// Nil for agents without such files.
+	MetadataDirFunc func(root string) (string, error)
 }
 
 type UsageCapabilities struct {
@@ -194,6 +204,7 @@ type UsageCapabilities struct {
 var Registry = []AgentDef{
 	{
 		Type:              AgentClaude,
+		GitBranch:         true,
 		DisplayName:       "Claude Code",
 		EnvVar:            "CLAUDE_PROJECTS_DIR",
 		DefaultRootEnvVar: "CLAUDE_CONFIG_DIR",
@@ -205,6 +216,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentOpenClaude,
+		GitBranch:         true,
 		DisplayName:       "OpenClaude",
 		EnvVar:            "OPENCLAUDE_PROJECTS_DIR",
 		DefaultRootEnvVar: "OPENCLAUDE_CONFIG_DIR",
@@ -215,6 +227,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:         AgentCowork,
+		GitBranch:    true,
 		DisplayName:  "Claude Cowork",
 		EnvVar:       "COWORK_DIR",
 		ConfigKey:    "cowork_dirs",
@@ -225,6 +238,8 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentCodex,
+		MetadataDirFunc:   codexMetadataDir,
+		GitBranch:         true,
 		DisplayName:       "Codex",
 		EnvVar:            "CODEX_SESSIONS_DIR",
 		DefaultRootEnvVar: "CODEX_HOME",
@@ -247,6 +262,7 @@ var Registry = []AgentDef{
 		// tools keep separate session archives. Unlike the Trae IDE entry
 		// below, nothing here is encrypted, so remote sync is not excluded.
 		Type:        AgentTraeX,
+		GitBranch:   true,
 		DisplayName: "TraeX",
 		EnvVar:      "TRAEX_SESSIONS_DIR",
 		ConfigKey:   "traex_sessions_dirs",
@@ -272,6 +288,7 @@ var Registry = []AgentDef{
 		// resuming needs `augure resume` and the rollout UUIDs are a separate
 		// namespace from Codex's.
 		Type:               AgentAugureCode,
+		GitBranch:          true,
 		DisplayName:        "Augure Code",
 		EnvVar:             "AUGURE_CODE_SESSIONS_DIR",
 		ConfigKey:          "augure_code_sessions_dirs",
@@ -292,6 +309,7 @@ var Registry = []AgentDef{
 		// needs `interpreter resume` and the two products keep separate
 		// session archives.
 		Type:              AgentInterpreter,
+		GitBranch:         true,
 		DisplayName:       "Open Interpreter",
 		EnvVar:            "OPEN_INTERPRETER_SESSIONS_DIR",
 		DefaultRootEnvVar: "INTERPRETER_HOME",
@@ -363,6 +381,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentOpenCodeReview,
+		GitBranch:   true,
 		DisplayName: "Open Code Review",
 		EnvVar:      "OPENCODEREVIEW_DIR",
 		ConfigKey:   "opencodereview_dirs",
@@ -423,13 +442,14 @@ var Registry = []AgentDef{
 		PeriodicReconcile: true,
 	},
 	{
-		Type:        AgentCursor,
-		DisplayName: "Cursor",
-		EnvVar:      "CURSOR_PROJECTS_DIR",
-		ConfigKey:   "cursor_project_dirs",
-		DefaultDirs: []string{".cursor/projects"},
-		IDPrefix:    "cursor:",
-		FileBased:   true,
+		Type:            AgentCursor,
+		MetadataDirFunc: cursorMetadataDir,
+		DisplayName:     "Cursor",
+		EnvVar:          "CURSOR_PROJECTS_DIR",
+		ConfigKey:       "cursor_project_dirs",
+		DefaultDirs:     []string{".cursor/projects"},
+		IDPrefix:        "cursor:",
+		FileBased:       true,
 	},
 	{
 		// Cursor IDE (the GUI editor) is a distinct product from Cursor Agent
@@ -438,6 +458,7 @@ var Registry = []AgentDef{
 		// (state.vscdb), fanned out into one session per composer addressed
 		// by a "<db>#<composerID>" virtual path.
 		Type:        AgentCursorIDE,
+		GitBranch:   true,
 		DisplayName: "Cursor IDE",
 		EnvVar:      "CURSOR_IDE_DIR",
 		ConfigKey:   "cursor_ide_dirs",
@@ -701,6 +722,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentCommandCode,
+		GitBranch:   true,
 		DisplayName: "Command Code",
 		EnvVar:      "COMMANDCODE_PROJECTS_DIR",
 		ConfigKey:   "commandcode_project_dirs",
@@ -852,6 +874,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:                  AgentHermes,
+		MetadataDirFunc:       hermesMetadataDir,
 		RootDBFile:            "state.db",
 		DisplayName:           "Hermes Agent",
 		EnvVar:                "HERMES_SESSIONS_DIR",
@@ -894,6 +917,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentGrok,
+		GitBranch:         true,
 		DisplayName:       "Grok",
 		EnvVar:            "GROK_DIR",
 		DefaultRootEnvVar: "GROK_HOME",
@@ -972,6 +996,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentPiebald,
+		GitBranch:   true,
 		DisplayName: "Piebald",
 		EnvVar:      "PIEBALD_DIR",
 		ConfigKey:   "piebald_dirs",
@@ -1014,6 +1039,7 @@ var Registry = []AgentDef{
 		// lm-messages.jsonl transcript. Distinct from the Positron IDE's
 		// built-in Assistant above, which uses VS Code chatSessions files.
 		Type:        AgentPositAssistant,
+		GitBranch:   true,
 		DisplayName: "Posit Assistant",
 		EnvVar:      "POSIT_ASSISTANT_DIR",
 		ConfigKey:   "posit_assistant_dirs",
@@ -1120,6 +1146,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentVibe,
+		GitBranch:   true,
 		DisplayName: "Mistral Vibe",
 		EnvVar:      "VIBE_SESSIONS_DIR",
 		ConfigKey:   "vibe_session_dirs",
@@ -1183,6 +1210,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:           AgentIcodemate,
+		GitBranch:      true,
 		DisplayName:    "IcodeMate",
 		EnvVar:         "ICODEMATE_DIR",
 		ConfigKey:      "icodemate_dirs",
@@ -1220,6 +1248,7 @@ var Registry = []AgentDef{
 		// Cline CLI stores sessions under ~/.cline/data/sessions/<id>/
 		// with <id>.json (metadata) and <id>.messages.json (transcript).
 		Type:        AgentCline,
+		GitBranch:   true,
 		DisplayName: "Cline",
 		EnvVar:      "CLINE_DIR",
 		ConfigKey:   "cline_dirs",
@@ -1248,6 +1277,7 @@ var Registry = []AgentDef{
 		// (chat.db); the provider fans it out into one session per conversation
 		// addressed by a "<db>#<id>" virtual path.
 		Type:              AgentOmnigent,
+		GitBranch:         true,
 		DisplayName:       "Omnigent",
 		EnvVar:            "OMNIGENT_DIR",
 		ConfigKey:         "omnigent_dirs",
@@ -1274,6 +1304,7 @@ var Registry = []AgentDef{
 		// maps freebuff: IDs here), which avoids double-discovery and
 		// skip-cache contention over the shared roots.
 		Type:              AgentCodebuff,
+		GitBranch:         true,
 		DisplayName:       "Codebuff",
 		EnvVar:            "CODEBUFF_DIR",
 		ConfigKey:         "codebuff_dirs",
@@ -1293,6 +1324,7 @@ var Registry = []AgentDef{
 		// is the projects directory so auth material in state.json one level up
 		// stays outside discovery and raw capture.
 		Type:              AgentFreebuffDesktop,
+		GitBranch:         true,
 		DisplayName:       "Freebuff Desktop",
 		EnvVar:            "FREEBUFF_DESKTOP_DIR",
 		ConfigKey:         "freebuff_desktop_dirs",
@@ -1326,6 +1358,7 @@ var Registry = []AgentDef{
 		// Muse Code (Meta) keeps its data under
 		// ${XDG_DATA_HOME:-~/.local/share}/muse on every platform.
 		Type:              AgentMuse,
+		GitBranch:         true,
 		DisplayName:       "Muse Code",
 		EnvVar:            "MUSE_SESSIONS_DIR",
 		DefaultRootEnvVar: "XDG_DATA_HOME",

@@ -26,7 +26,7 @@ func parseZencoderTestSession(
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{filepath.Dir(path)},
 		Machine: machine,
 	})
@@ -368,7 +368,7 @@ func TestZencoderProviderDiscoversSessions(t *testing.T) {
 		filepath.Join(dir, "subdir"), 0o755,
 	))
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{dir},
 		Machine: "local",
 	})
@@ -384,7 +384,7 @@ func TestZencoderProviderDiscoversSessions(t *testing.T) {
 
 func TestZencoderProviderDiscoversEmptyDir(t *testing.T) {
 	t.Parallel()
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{""},
 		Machine: "local",
 	})
@@ -402,7 +402,7 @@ func TestZencoderProviderFindsSourceFile(t *testing.T) {
 	require.NoError(t, err)
 	f.Close()
 
-	provider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{dir},
 		Machine: "local",
 	})
@@ -424,7 +424,7 @@ func TestZencoderProviderFindsSourceFile(t *testing.T) {
 	assert.False(t, ok)
 
 	// Empty dir.
-	emptyProvider, ok := NewProvider(AgentZencoder, ProviderConfig{
+	emptyProvider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{""},
 		Machine: "local",
 	})

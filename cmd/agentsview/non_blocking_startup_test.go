@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -201,7 +202,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	defer releaseLive()
 	releaseFirst := sync.OnceFunc(func() { close(firstRelease) })
 	defer releaseFirst()
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	factory, ok := providers.FactoryByType(parser.AgentGemini)
 	require.True(t, ok)
 	liveParsed := make(chan struct{}, 1)
 	laterRelease := make(chan struct{})

@@ -251,7 +251,7 @@ func TestCrushProviderDiscoveryAndRoots(t *testing.T) {
 	assert.Equal(t, []string{fixture.dataDir}, registryMapping[filepath.Clean(registryDir)])
 	require.Len(t, projectMapping, 1)
 	assert.Equal(t, filepath.Clean(fixture.projectDir), projectMapping[filepath.Clean(fixture.dataDir)])
-	provider := newCrushProviderFactory(AgentDef{
+	provider := NewCrushProviderFactory(AgentDef{
 		Type: AgentCrush, IDPrefix: "crush:",
 	}).NewProvider(ProviderConfig{Roots: []string{registryDir}})
 	sources, err := provider.Discover(t.Context())
@@ -298,7 +298,7 @@ func TestCrushRawDiscoveryRefreshesRegistryAfterProviderConstruction(t *testing.
 	require.NoError(t, os.WriteFile(registryPath, []byte(`{"projects":[{"path":"`+
 		filepath.ToSlash(first.projectDir)+`","data_dir":"`+
 		filepath.ToSlash(first.dataDir)+`"}]}`), 0o600))
-	provider := newCrushProviderFactory(AgentDef{
+	provider := NewCrushProviderFactory(AgentDef{
 		Type: AgentCrush, IDPrefix: "crush:",
 	}).NewProvider(ProviderConfig{Roots: []string{registryDir}})
 
@@ -320,7 +320,7 @@ func TestCrushRawDiscoveryRefreshesRegistryAfterProviderConstruction(t *testing.
 // membership rather than the bare crush.db path.
 func TestCrushResolveReconciliationScopesMapsDatabaseFileRoot(t *testing.T) {
 	fixture := newCrushTestFixture(t)
-	factory := newCrushProviderFactory(AgentDef{
+	factory := NewCrushProviderFactory(AgentDef{
 		Type: AgentCrush, IDPrefix: "crush:",
 	})
 

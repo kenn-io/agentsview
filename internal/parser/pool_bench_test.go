@@ -19,7 +19,7 @@ func BenchmarkParseCodexSession(b *testing.B) {
 	)
 	require.NoError(b, err)
 
-	factory, ok := ProviderFactoryByType(AgentCodex)
+	factory, ok := testFactoryFor(AgentCodex)
 	require.True(b, ok)
 	provider, ok := factory.NewProvider(ProviderConfig{}).(*codexProvider)
 	require.True(b, ok)

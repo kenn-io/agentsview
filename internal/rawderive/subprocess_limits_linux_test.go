@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -128,7 +129,7 @@ func TestSandboxProviderJSONAndSQLite(t *testing.T) {
 				assert.Equal(t, id, got.Outcome.Results[i].Result.Session.ID)
 				require.Len(t, got.Outcome.Results[i].Result.Messages, 2)
 			}
-			plain, err := NewProviderParser(parser.ProviderFactories(), "hosted")
+			plain, err := NewProviderParser(providers.Factories(), "hosted")
 			require.NoError(t, err)
 			expected, err := plain.Parse(t.Context(), m, tree)
 			require.NoError(t, err)
@@ -171,7 +172,7 @@ func TestSandboxCodexOutcomesAboveFormerLimit(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, file.Close())
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + id})
 			require.NoError(t, err)
@@ -245,7 +246,7 @@ func TestSandboxAntigravityCompanions(t *testing.T) {
 			_, err = summaries.ExecContext(t.Context(), `CREATE TABLE conversation_summaries(conversation_id TEXT, workspace_uris TEXT, title TEXT); INSERT INTO conversation_summaries VALUES (?, ?, 'Preserve the session')`, id, workspace)
 			require.NoError(t, err)
 			require.NoError(t, summaries.Close())
-			provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -259,7 +260,7 @@ func TestSandboxAntigravityCompanions(t *testing.T) {
 			tree, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tree.Cleanup()) })
-			plain, err := NewProviderParser(parser.ProviderFactories(), "hosted")
+			plain, err := NewProviderParser(providers.Factories(), "hosted")
 			require.NoError(t, err)
 			expected, err := plain.Parse(t.Context(), manifest, tree)
 			require.NoError(t, err)

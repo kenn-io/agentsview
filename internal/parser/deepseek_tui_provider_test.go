@@ -20,7 +20,7 @@ func TestDeepSeekTUIProviderSourceMethods(t *testing.T) {
 	writeSourceFile(t, filepath.Join(root, "offline_queue.json"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "nested", "session_456.json"), "{}\n")
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -67,7 +67,7 @@ func TestDeepSeekTUIProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})
@@ -101,7 +101,7 @@ func TestDeepSeekTUIProviderParse(t *testing.T) {
 	content := deepSeekTUIProviderFixture()
 	writeSourceFile(t, sourcePath, content)
 
-	provider, ok := NewProvider(AgentDeepSeekTUI, ProviderConfig{
+	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
 		Machine: "devbox",
 	})

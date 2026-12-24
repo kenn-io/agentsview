@@ -39,7 +39,7 @@ func TestDevinProviderDiscoverFindParse(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 
 	plan, err := provider.WatchPlan(t.Context())
@@ -117,7 +117,7 @@ func TestDevinProviderDBEventsFanOutAndPreserveTombstones(t *testing.T) {
 	dbPath := fixture.DBPath
 	execDevinTestSQL(t, dbPath, `DELETE FROM sessions WHERE id = 'session-deleted'`)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, changedPath := range []string{dbPath, dbPath + "-wal"} {
@@ -150,7 +150,7 @@ func TestDevinProviderTranscriptEventsTargetLiveOrStoredSession(t *testing.T) {
 	dbPath := fixture.DBPath
 	execDevinTestSQL(t, dbPath, `DELETE FROM sessions WHERE id = 'session-deleted'`)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	liveChanged, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -179,7 +179,7 @@ func TestDevinProviderRejectsUnrelatedChangedPaths(t *testing.T) {
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, req := range []ChangedPathRequest{
@@ -228,7 +228,7 @@ func TestDevinProviderMissingTranscriptUsesMessageNodeFallback(t *testing.T) {
 		devinSyntheticMessageNodeRow{SessionID: sessionID, NodeID: 2, ChatMessage: `{"role":"assistant","content":"fallback assistant"}`, CreatedAt: 1704103205},
 	)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -262,7 +262,7 @@ func TestDevinProviderSkipsEmptyMessageNodeFallback(t *testing.T) {
 					SessionID: sessionID, NodeID: 1, ChatMessage: tc.chatMessage, CreatedAt: 1_704_103_201,
 				})
 			}
-			provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
+			provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
 			require.True(t, ok)
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
 			require.NoError(t, err)
@@ -286,7 +286,7 @@ func TestDevinProviderMessageNodeScanErrors(t *testing.T) {
 	execDevinTestSQL(t, fixture.DBPath, `
 		INSERT INTO message_nodes(session_id, node_id, chat_message, created_at)
 		VALUES ('private-session-id', 1, '{}', '`+sentinel+`')`)
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
 	require.NoError(t, err)
@@ -329,7 +329,7 @@ func TestDevinProviderCompositeFingerprintStableAndRedacted(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -356,7 +356,7 @@ func TestDevinProviderFingerprintChangesWhenTranscriptChangesWithoutDBMetadataCh
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Transcript change", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[{"step_id":"step-1","source":"user","message":"alpha"}]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -390,7 +390,7 @@ func TestDevinProviderFingerprintChangesWhenLastActivityChanges(t *testing.T) {
 	require.NoError(t, os.Chtimes(dbPath, fileTime, fileTime))
 	require.NoError(t, os.Chtimes(transcriptPath, fileTime, fileTime))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -418,7 +418,7 @@ func TestDevinProviderFingerprintChangesWhenWorkingDirectoryChanges(t *testing.T
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "CWD change", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -445,7 +445,7 @@ func TestDevinProviderFingerprintWithoutTranscriptUsesDBFreshnessOnly(t *testing
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 	require.NoError(t, os.Remove(transcriptPath))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -472,7 +472,7 @@ func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMessageNodesChange(
 		devinSyntheticMessageNodeRow{SessionID: sessionID, NodeID: 1, ChatMessage: `{"role":"user","content":"alpha"}`, CreatedAt: 1704103201},
 	)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -511,7 +511,7 @@ func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMainChainChanges(t 
 		devinSyntheticMessageNodeRow{SessionID: sessionID, NodeID: 3, ParentNodeID: new(int64(1)), ChatMessage: `{"role":"assistant","content":"second branch"}`, CreatedAt: 1704103205},
 	)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{fixture.Root}})
 	require.True(t, ok)
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
 	require.NoError(t, err)
@@ -541,7 +541,7 @@ func TestDevinProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 	otherPath := fixture.sessionVirtualPath("session-999")
 	dbPath := fixture.DBPath
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	for _, path := range []string{
@@ -574,7 +574,7 @@ func TestDevinProviderDedupesDuplicateRoots(t *testing.T) {
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root, root, filepath.Join(root, ".")}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root, root, filepath.Join(root, ".")}})
 	require.True(t, ok)
 
 	discovered, err := provider.Discover(t.Context())
@@ -589,7 +589,7 @@ func TestDevinProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -626,7 +626,7 @@ func TestDevinProviderHiddenRowFingerprintsTombstoneAndSkips(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -663,7 +663,7 @@ func TestDevinProviderCorruptTranscriptReturnsProviderError(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	require.NoError(t, os.WriteFile(transcriptPath, []byte(`{"secret":"token-123","steps":[`), 0o644))
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: sessionID})
@@ -696,7 +696,7 @@ func TestDevinProviderIgnoresCredentialPathsAndRedactsSecretBearingErrors(t *tes
 	require.NoError(t, os.Rename(fixture.Root, secretRoot))
 
 	dbPath := filepath.Join(secretRoot, "cli", devinDBFilename)
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{secretRoot}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{secretRoot}})
 	require.True(t, ok)
 
 	for _, req := range []ChangedPathRequest{
@@ -747,7 +747,7 @@ func TestDevinProviderMissingDBSkipsAndPreservesSessions(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(dbPath))
 	virtualPath := VirtualSourcePath(dbPath, sessionID)
 
-	provider, ok := NewProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentDevin, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
 	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: virtualPath})

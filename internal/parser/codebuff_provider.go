@@ -62,13 +62,13 @@ func CodebuffCompanionMtime(
 	return mtime
 }
 
-// newCodebuffProviderFactory creates a provider factory for Codebuff.
+// NewCodebuffProviderFactory creates a provider factory for Codebuff.
 // Freebuff sessions are handled through this same provider: they are
 // parsed with their own agent type (parseCodebuffSession sets Agent =
 // AgentFreebuff and emits freebuff:-prefixed IDs), but Freebuff has no
 // registry entry or factory of its own, and sync canonicalizes
 // freebuff: IDs onto the Codebuff def via AgentByPrefix.
-func newCodebuffProviderFactory(def AgentDef) ProviderFactory {
+func NewCodebuffProviderFactory(def AgentDef) ProviderFactory {
 	return NewSourceSetFactory(
 		def,
 		codebuffProviderCapabilities(),

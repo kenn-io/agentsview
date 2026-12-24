@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -24,7 +25,7 @@ UPDATE sessions SET parent_session_id='parent' WHERE id='child';
 INSERT INTO messages(session_id,role,content) VALUES('parent','user','parent content'),('child','user','original content');`)
 	require.NoError(t, err)
 	parse := func() rawderive.ParsedManifest {
-		p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
+		p, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
 		require.True(t, ok)
 		sources, err := p.Discover(t.Context())
 		require.NoError(t, err)
@@ -122,7 +123,7 @@ INSERT INTO messages(session_id,role,content) VALUES('child','user','child conte
 	}
 	parse := func(home string) rawderive.ParsedManifest {
 		t.Helper()
-		p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
+		p, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
 		require.True(t, ok)
 		sources, err := p.Discover(t.Context())
 		require.NoError(t, err)

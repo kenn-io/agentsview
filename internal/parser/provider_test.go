@@ -124,74 +124,10 @@ func TestCapabilitySupportTextAndJSON(t *testing.T) {
 	assert.Error(t, decoded.UnmarshalText([]byte("bogus")))
 }
 
-func TestProviderRegistryMirrorsAgentRegistry(t *testing.T) {
-	t.Parallel()
-	factories := ProviderFactories()
-	require.Len(t, factories, len(Registry))
-
-	seen := make(map[AgentType]bool, len(factories))
-	for _, factory := range factories {
-		def := factory.Definition()
-		require.Falsef(t, seen[def.Type], "duplicate provider factory for %s", def.Type)
-		seen[def.Type] = true
-
-		registryDef, ok := AgentByType(def.Type)
-		require.Truef(t, ok, "provider factory for unknown agent %s", def.Type)
-		assertAgentDefMetadataEqual(t, registryDef, def)
-
-		provider := factory.NewProvider(ProviderConfig{
-			Roots:   []string{"/tmp/root"},
-			Machine: "devbox",
-		})
-		require.NotNil(t, provider)
-		assertAgentDefMetadataEqual(t, def, provider.Definition())
-	}
-
-	for _, def := range Registry {
-		assert.Truef(t, seen[def.Type], "missing provider factory for %s", def.Type)
-	}
-}
-
-func TestStoredSourceHintCapabilitiesMatchConsumers(t *testing.T) {
-	t.Parallel()
-	wantSupported := map[AgentType]bool{
-		AgentOpenClaw:  true,
-		AgentCursorIDE: true,
-		AgentDevin:     true,
-		AgentForge:     true,
-		AgentKiro:      true,
-		AgentPiebald:   true,
-		AgentShelley:   true,
-		AgentTrae:      true,
-		AgentVSCopilot: true,
-		AgentWarp:      true,
-		AgentWindsurf:  true,
-		AgentZCode:     true,
-		AgentZed:       true,
-		AgentCline:     true,
-	}
-
-	for _, factory := range ProviderFactories() {
-		agent := factory.Definition().Type
-		got := factory.Capabilities().Source.StoredSourceHints
-		if wantSupported[agent] {
-			assert.Equalf(t, CapabilitySupported, got, "%s consumes stored path hints", agent)
-			provider := factory.NewProvider(ProviderConfig{})
-			assert.Equalf(t, CapabilitySupported,
-				provider.Capabilities().Source.StoredSourceHints,
-				"%s configured provider consumes stored path hints", agent)
-			assert.Implementsf(t, (*StoredSourceHintScopeProvider)(nil), provider,
-				"%s must scope stored hints before the engine queries them", agent)
-		} else {
-			assert.Equalf(t, CapabilityUnsupported, got, "%s must not schedule stored path hints", agent)
-		}
-	}
-}
-
 func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	forge, ok := NewProvider(AgentForge, ProviderConfig{Roots: []string{root}})
+	forge, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	forgeScopes := forge.(StoredSourceHintScopeProvider)
 	dbPath := filepath.Join(root, ForgeDBFilename)
@@ -206,7 +142,7 @@ func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.
 			Path: virtualPath, WatchRoot: root,
 		}))
 
-	visualStudio, ok := NewProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
+	visualStudio, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	visualStudioScopes := visualStudio.(StoredSourceHintScopeProvider)
 	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
@@ -220,37 +156,6 @@ func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.
 	member := VisualStudioCopilotVirtualPath(container, conversationID)
 	assert.Equal(t, []StoredSourceHintScope{{Path: member}},
 		visualStudioScopes.StoredSourceHintScopes(ChangedPathRequest{Path: member}))
-}
-
-func TestProviderFactoryLookupRejectsMissingAgent(t *testing.T) {
-	t.Parallel()
-	require.NotEmpty(t, Registry)
-	agent := Registry[0].Type
-
-	factory, ok := ProviderFactoryByType(agent)
-	require.True(t, ok)
-	assert.Equal(t, agent, factory.Definition().Type)
-
-	provider, ok := NewProvider(agent, ProviderConfig{
-		Roots:   []string{"/tmp/one", "/tmp/two"},
-		Machine: "devbox",
-	})
-	require.True(t, ok)
-	require.NotNil(t, provider)
-
-	_, ok = ProviderFactoryByType("missing")
-	assert.False(t, ok)
-	_, ok = NewProvider("missing", ProviderConfig{})
-	assert.False(t, ok)
-}
-
-func TestProviderMigrationModesCoverRegistry(t *testing.T) {
-	t.Parallel()
-	err := ValidateProviderMigrationModes(
-		ProviderFactories(),
-		ProviderMigrationModes(),
-	)
-	require.NoError(t, err)
 }
 
 func TestProviderMigrationModesRestrictImportOnlyMode(t *testing.T) {
@@ -277,7 +182,7 @@ type testProviderFactory struct {
 }
 
 func (f testProviderFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f testProviderFactory) Capabilities() Capabilities {
@@ -286,7 +191,7 @@ func (f testProviderFactory) Capabilities() Capabilities {
 
 func (f testProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	return &testProvider{
-		Def:    cloneAgentDef(f.def),
+		Def:    CloneAgentDef(f.def),
 		Caps:   f.caps,
 		Config: cfg.Clone(),
 	}
@@ -298,20 +203,4 @@ type testProvider struct {
 
 func (p *testProvider) Parse(context.Context, ParseRequest) (ParseOutcome, error) {
 	return ParseOutcome{}, nil
-}
-
-func assertAgentDefMetadataEqual(t *testing.T, want, got AgentDef) {
-	t.Helper()
-
-	assert.Equal(t, want.Type, got.Type)
-	assert.Equal(t, want.DisplayName, got.DisplayName)
-	assert.Equal(t, want.EnvVar, got.EnvVar)
-	assert.Equal(t, want.ConfigKey, got.ConfigKey)
-	assert.Equal(t, want.DefaultDirs, got.DefaultDirs)
-	assert.Equal(t, want.IDPrefix, got.IDPrefix)
-	assert.Equal(t, want.WatchSubdirs, got.WatchSubdirs)
-	assert.Equal(t, want.ShallowWatch, got.ShallowWatch)
-	assert.Equal(t, want.FileBased, got.FileBased)
-	assert.Equal(t, want.WatchRootsFunc == nil, got.WatchRootsFunc == nil)
-	assert.Equal(t, want.ShallowWatchRootsFunc == nil, got.ShallowWatchRootsFunc == nil)
 }

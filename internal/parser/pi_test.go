@@ -35,7 +35,7 @@ func parsePiTestSession(
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{filepath.Dir(filepath.Dir(path))},
 		Machine: machine,
 	})
@@ -484,7 +484,7 @@ func parsePiLikeTestSession(
 	t.Helper()
 
 	path := createTestFile(t, "pilike-session.jsonl", content)
-	provider, ok := NewProvider(agent, ProviderConfig{
+	provider, ok := newTestProvider(agent, ProviderConfig{
 		Roots:   []string{filepath.Dir(filepath.Dir(path))},
 		Machine: "local",
 	})
@@ -717,7 +717,7 @@ func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) 
 	writeSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
 	writeSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
 
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: childPath})
 	require.NoError(t, err)
