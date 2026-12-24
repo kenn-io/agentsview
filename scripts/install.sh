@@ -62,7 +62,7 @@ unverified() {
 }
 
 verify_checksum() {
-    if enabled "${AGENTSVIEW_SKIP_CHECKSUM:-}"; then
+    if [ "${AGENTSVIEW_SKIP_CHECKSUM:-}" = 1 ]; then
         printf 'Warning: skipping checksum verification\n' >&2
         return 0
     fi
@@ -114,7 +114,7 @@ install_release() {
         tar -xzf "$archive" -C "$tmpdir" "$binary" || return 1
     [ -f "$program" ] || return 1
     chmod +x "$program" || return 1
-    if ! mkdir -p "$install_dir" 2>/dev/null && ! sudo mkdir -p "$install_dir"; then
+    if ! mkdir -p "$install_dir" 2>/dev/null; then
         echo "Cannot create $install_dir" >&2
         return 1
     fi
@@ -218,14 +218,14 @@ Installation failed. See https://github.com/kenn-io/agentsview/releases for avai
 INSTALL_FAILURE
         exit 1
     fi
+    dest="$install_dir/$binary"
+    [ -f "$dest" ] && [ -x "$dest" ] || fail "Missing or not executable: $dest"
     printf 'Installed agentsview in %s\n' "$install_dir"
     configure_path
-    cat <<'INSTALL_NEXT'
-Get started:
-  agentsview serve    # Start the server and open browser
-  agentsview update   # Check for and install updates
-  To enable search by meaning, choose Settings -> Embeddings -> Turn on.
-INSTALL_NEXT
+    printf '%s\n' 'Get started:'
+    printf '%s\n' '  agentsview serve    # Start the server and open browser'
+    printf '%s\n' '  agentsview update   # Check for and install updates'
+    printf '%s\n' '  To enable search by meaning, choose Settings -> Embeddings -> Turn on.'
 }
 
 main "$@"
