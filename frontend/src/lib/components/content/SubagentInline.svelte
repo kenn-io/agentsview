@@ -52,10 +52,16 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   onDestroy(() => nestedRead.cancel());
 
   let subagentSession = $derived(sessions.childSessions.get(sessionId) ?? null);
-  let tokenSourceSession = $derived(sessionMeta ?? subagentSession);
+  // Collapsed, nothing refetches metadata, so the live child row is newer.
+  let tokenSourceSession = $derived(
+    expanded ? (sessionMeta ?? subagentSession) : (subagentSession ?? sessionMeta),
+  );
 
-  // A string, so reloading the child list refetches only if this child changed.
-  let childRevision = $derived(subagentSession?.transcript_revision);
+  // A direct child refetches only when its own revision changes. A subagent
+  // launched by another subagent is not in the list, so any reload refetches it.
+  let childRevision = $derived(
+    subagentSession?.transcript_revision ?? sessions.childSessions,
+  );
   $effect(() => {
     void childRevision;
     untrack(() => {
@@ -92,7 +98,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       ]);
       if (!nestedRead.isCurrent(signal)) return;
       messages = resp.messages;
-      sessionMeta = meta;
+      sessionMeta = meta ?? sessionMeta;
     } catch (e) {
       if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
       error = e instanceof Error
@@ -188,7 +194,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
-      {:else if error}
+      {:else if error && !messages}
         <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
       {:else if messages && messages.length > 0}
         {#each messages as message}

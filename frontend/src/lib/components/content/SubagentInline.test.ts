@@ -13,13 +13,15 @@ import { setLocale } from "../../i18n/index.js";
 // @ts-ignore
 import SubagentInline from "./SubagentInline.svelte";
 
-const { getMessages, getSession, childSessions } = await vi.hoisted(async () => {
+const { getMessages, getSession, childSessions, childReloads } = await vi.hoisted(async () => {
   // Reactive like the real store, so a changed child reaches the component.
   const { SvelteMap } = await import("svelte/reactivity");
   return {
     getMessages: vi.fn(),
     getSession: vi.fn(),
     childSessions: new SvelteMap<string, Session>(),
+    // The real store swaps in a new map on each child list reload.
+    childReloads: new SvelteMap<"current", Map<string, Session>>(),
   };
 });
 
@@ -40,7 +42,9 @@ vi.mock("../../api/generated/index", () => ({
 
 vi.mock("../../stores/sessions.svelte.js", () => ({
   sessions: {
-    childSessions,
+    get childSessions() {
+      return childReloads.get("current") ?? childSessions;
+    },
     pendingNavTarget: null,
     navigateToSession: vi.fn(),
   },
@@ -94,12 +98,35 @@ afterEach(() => {
   fileReferences.reset();
   setLocale("en");
   childSessions.clear();
+  childReloads.clear();
   getMessages.mockReset();
   getSession.mockReset();
   modelAliases.set(undefined);
 
   document.body.innerHTML = "";
 });
+
+// Parsed content is cached by message id, so each reply needs its own.
+function reply(content: string, id: number) {
+  return {
+    messages: [
+      msg({ id, session_id: "subagent-session-id", role: "assistant", content, model: "model-a" }),
+    ],
+    count: 1,
+  };
+}
+
+async function mountExpanded() {
+  const component = mount(SubagentInline, {
+    target: document.body,
+    props: { sessionId: "subagent-session-id" },
+  });
+  await tick();
+  const toggle = document.querySelector<HTMLButtonElement>(".subagent-toggle")!;
+  toggle.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("first step"));
+  return { component, toggle };
+}
 
 describe("SubagentInline", () => {
   it("routes child hooks to cards only when Hooks is visible", async () => {
@@ -296,25 +323,13 @@ describe("SubagentInline", () => {
   it.each(["expanding again", "the child session changes"])(
     "refreshes on %s, keeping the old rows until the new ones arrive",
     async (trigger) => {
-      // Parsed content is cached by message id, so each reply needs its own.
-      const reply = (content: string, id: number) => ({
-        messages: [msg({ id, session_id: "subagent-session-id", role: "assistant", content })],
-        count: 1,
-      });
       childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
       getMessages.mockResolvedValueOnce(reply("first step", 101));
       getSession.mockResolvedValue(makeSession());
-      const component = mount(SubagentInline, {
-        target: document.body,
-        props: { sessionId: "subagent-session-id" },
-      });
-      await tick();
-      const toggle = document.querySelector<HTMLButtonElement>(".subagent-toggle")!;
-      toggle.click();
-      await vi.waitFor(() => expect(document.body.textContent).toContain("first step"));
+      const { component, toggle } = await mountExpanded();
 
-      let arrive!: (value: ReturnType<typeof reply>) => void;
-      getMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+      const next = Promise.withResolvers<ReturnType<typeof reply>>();
+      getMessages.mockReturnValueOnce(next.promise);
       getSession.mockResolvedValue(makeSession({ message_count: 2 }));
       if (trigger === "expanding again") {
         toggle.click();
@@ -327,10 +342,75 @@ describe("SubagentInline", () => {
       await tick();
       expect(document.body.textContent).toContain("first step");
 
-      arrive(reply("final answer", 102));
+      next.resolve(reply("final answer", 102));
       await vi.waitFor(() => expect(document.body.textContent).toContain("final answer"));
       expect(document.querySelector(".subagent-toggle")?.textContent).toContain("2 messages");
       unmount(component);
     },
   );
+
+  it("keeps the rows on screen when a refresh fails", async () => {
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
+    getMessages.mockResolvedValueOnce(reply("first step", 201));
+    getSession.mockResolvedValue(makeSession());
+    const { component } = await mountExpanded();
+
+    getMessages.mockRejectedValueOnce(new Error("Messages failed"));
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "2" }));
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
+    // Lets the rejection reach the component.
+    await new Promise((resolve) => setTimeout(resolve));
+    await tick();
+
+    expect(document.body.textContent).toContain("first step");
+    expect(document.body.textContent).not.toContain("Messages failed");
+    unmount(component);
+  });
+
+  it("keeps the agent and model labels when a metadata refresh fails", async () => {
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
+    getMessages.mockResolvedValueOnce(reply("first step", 301));
+    getSession.mockResolvedValueOnce(makeSession());
+    const { component, toggle } = await mountExpanded();
+
+    getMessages.mockResolvedValueOnce(reply("final answer", 302));
+    getSession.mockRejectedValueOnce(new Error("Metadata failed"));
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "2" }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("final answer"));
+
+    expect(toggle.querySelector(".toggle-meta")?.textContent).toBe("claude");
+    expect(toggle.querySelector(".toggle-model")?.textContent).toBe("model-a");
+    unmount(component);
+  });
+
+  it("updates the header counts after collapsing", async () => {
+    childSessions.set("subagent-session-id", makeSession());
+    getMessages.mockResolvedValueOnce(reply("first step", 401));
+    getSession.mockResolvedValue(makeSession());
+    const { component, toggle } = await mountExpanded();
+    toggle.click();
+    await tick();
+
+    childSessions.set(
+      "subagent-session-id",
+      makeSession({ message_count: 3, total_output_tokens: 950 }),
+    );
+    await tick();
+
+    expect(toggle.textContent).toContain("3 messages");
+    expect(toggle.querySelector(".toggle-tokens")?.textContent).toContain("950 out");
+    unmount(component);
+  });
+
+  it("refreshes an expanded subagent that is not in the child list when the list reloads", async () => {
+    getMessages.mockResolvedValueOnce(reply("first step", 501));
+    getSession.mockResolvedValue(makeSession());
+    const { component } = await mountExpanded();
+
+    getMessages.mockResolvedValueOnce(reply("final answer", 502));
+    childReloads.set("current", new Map());
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("final answer"));
+    unmount(component);
+  });
 });
