@@ -602,6 +602,7 @@ func (s *Store) GetAnalyticsTools(
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	where, args := chBuildAnalyticsWhere(f, "COALESCE(s.started_at, s.created_at)", "s.", false, false)
 	direct, err := db.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
 	if err != nil {

@@ -1829,6 +1829,7 @@ func pgScanLocalDate(t *time.Time) string {
 // category, tool name, and local date; BuildToolsAnalytics forms the
 // weekly trend from those dates.
 func (s *Store) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	return keptAnalytics(ctx, s, "tools", f, s.loadAnalyticsTools)
 }
 
@@ -1904,6 +1905,7 @@ func pgSkillsTrendGranularity(granularity string) string {
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	direct := &paramBuilder{}
 	where := buildAnalyticsWhereWithoutDate(f, direct, s.sessionDialect())
 	skillRows, err := db.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
@@ -2636,6 +2638,7 @@ func (s *Store) GetAnalyticsSignalSessions(
 	limit int,
 ) (db.SignalSessionsResponse, error) {
 	if db.IsToolMetric(signal) {
+		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := s.analyticsToolRows(ctx, f)
 		if err != nil {
