@@ -243,6 +243,10 @@ Three histograms show how your sessions are distributed across three dimensions:
 1. **Session duration.** Time in minutes.
 1. **Session autonomy.** Ratio of tool calls to conversation turns.
 
+Click a session length bar to show only those sessions in the session list, which
+opens if it's hidden. Click the message count chip above the list to remove the
+filter.
+
 ![Session shape](/docs/assets/generated/screenshots/session-shape.png)
 
 ### Tool usage
@@ -643,7 +647,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
+| `exclude_project`              | comma-separated projects to hide from the session list; dashboard and Quality hide only `unknown`, unless it's selected   |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit
