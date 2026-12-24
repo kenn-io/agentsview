@@ -1096,11 +1096,11 @@ func (c InsightsConfig) Validate() error {
 type CustomModelRate struct {
 	InputMicrodollarsPerMTok         int64 `json:"input_microdollars_per_mtok" toml:"input_microdollars_per_mtok"`
 	OutputMicrodollarsPerMTok        int64 `json:"output_microdollars_per_mtok" toml:"output_microdollars_per_mtok"`
-	CacheCreationMicrodollarsPerMTok int64 `json:"cache_creation_microdollars_per_mtok,omitempty" toml:"cache_creation_microdollars_per_mtok,omitempty"`
+	CacheCreationMicrodollarsPerMTok int64 `json:"cache_creation_microdollars_per_mtok,omitempty" toml:"cache_creation_microdollars_per_mtok"`
 	// Zero means no separate 1h rate: 1h-TTL cache writes then bill at
 	// cache_creation_microdollars_per_mtok.
-	CacheCreation1hMicrodollarsPerMTok int64 `json:"cache_creation_1h_microdollars_per_mtok,omitempty" toml:"cache_creation_1h_microdollars_per_mtok,omitempty"`
-	CacheReadMicrodollarsPerMTok       int64 `json:"cache_read_microdollars_per_mtok,omitempty" toml:"cache_read_microdollars_per_mtok,omitempty"`
+	CacheCreation1hMicrodollarsPerMTok int64 `json:"cache_creation_1h_microdollars_per_mtok,omitempty" toml:"cache_creation_1h_microdollars_per_mtok"`
+	CacheReadMicrodollarsPerMTok       int64 `json:"cache_read_microdollars_per_mtok,omitempty" toml:"cache_read_microdollars_per_mtok"`
 	// PriceAs prices the model exactly like this catalog model, including
 	// its long-context tiers and later catalog updates. It excludes the
 	// rate fields.
@@ -3055,7 +3055,15 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 var ErrConfigEdit = errors.New("cannot edit config.toml")
 
 func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
-	edited, err := configedit.Edit(data, configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}, change)
+	var changeErr error
+	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
+	edited, err := configedit.Edit(data, rules, func(doc map[string]any) error {
+		changeErr = change(doc)
+		return changeErr
+	})
+	if changeErr != nil {
+		return nil, changeErr
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
@@ -4703,7 +4711,11 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 			// When require_auth is written, remove the legacy
 			// remote_access key so it cannot override on next load.
 			if _, ok := patch["require_auth"]; ok {
-				delete(existing, "remote_access")
+				for key := range existing {
+					if strings.EqualFold(key, "remote_access") {
+						delete(existing, key)
+					}
+				}
 			}
 
 			return nil

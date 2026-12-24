@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"testing"
 
@@ -13,13 +14,27 @@ func TestEditMalformedRecall(t *testing.T) {
 	require.ErrorIs(t, cfg.SaveRecallExtract(RecallExtractSetup{}), ErrConfigEdit)
 }
 
-func TestEditModelPrices(t *testing.T) {
+func TestEditRecallRejectsNonTables(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"recall", "recall.extract", "recall.extract.servers", "recall.extract.servers.settings"} {
+		t.Run(key, func(t *testing.T) {
+			original := key + " = 42\n"
+			cfg := recallSetupConfig(t, original)
+			err := cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true})
+			require.ErrorIs(t, err, ErrInvalidRecallSetup)
+			require.ErrorIs(t, err, ErrConfigEdit)
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, original, string(data))
+		})
+	}
+}
+
+func TestUpdateChatGPTReturnsProjectError(t *testing.T) {
+	t.Parallel()
 	cfg := Config{DataDir: t.TempDir()}
-	const original = "[custom_model_pricing.model]\ninput_microdollars_per_mtok = 1\noutput_microdollars_per_mtok = 2\n"
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
-	prices := map[string]CustomModelRate{"model": {InputMicrodollarsPerMTok: 1, OutputMicrodollarsPerMTok: 2}, "new": {InputMicrodollarsPerMTok: 3}}
-	require.NoError(t, cfg.SaveSettings(map[string]any{"custom_model_pricing": prices}))
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "cache_")
+	unknown := errors.New("unknown project")
+	err := cfg.UpdateChatGPT(func(*ChatGPTConfig) error { return unknown })
+	require.ErrorIs(t, err, unknown)
+	assert.NotErrorIs(t, err, ErrConfigEdit)
 }
