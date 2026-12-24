@@ -834,6 +834,7 @@ func (s *Analytics) GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter
 }
 
 func (s *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter) ([]string, map[string]AnalyticsSession, error) {
+	f.IncludeSubagents = true
 	pred, args := s.backend.ToolSessionWindow(f)
 	sessions, err := s.analyticsSessionsFiltered(ctx, f, false, false, pred, args)
 	if err != nil {

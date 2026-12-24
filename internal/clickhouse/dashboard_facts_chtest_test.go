@@ -77,6 +77,9 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 		msg("facts-late", 1, "assistant", "hello", "2026-03-03T06:00:00Z",
 			db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review", ToolUseID: "l2", InputJSON: `{}`}),
 	}
+	for _, id := range []string{"patch#0", "patch#1"} {
+		other[1].ToolCalls = append(other[1].ToolCalls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: id, InputJSON: "{}"})
+	}
 	session := func(id, agent, ts string, msgs []db.Message) db.SessionBatchWrite {
 		s := fixtureSession(id, "facts", msgs[0].Content, ts, len(msgs))
 		s.Agent = agent
@@ -144,6 +147,13 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 		return [2]dashboardPanels{readFrom(newTestStore(t, conn, target), filter), readFrom(newTestStore(t, conn, target), hourFilter)}
 	}
 
+	modelFilter := filter
+	modelFilter.Model = "claude-test"
+	modelActivity, err := newTestStore(t, conn, target).GetAnalyticsActivity(ctx, modelFilter, "day")
+	require.NoError(t, err)
+	expected, err := local.GetAnalyticsActivity(ctx, modelFilter, "day")
+	require.NoError(t, err)
+	assert.Equal(t, expected, modelActivity)
 	both := read()
 	withFacts := both[0]
 	assert.Equal(t, readFrom(local, filter), both[0], "ClickHouse matches the SQLite archive it mirrors")
@@ -161,8 +171,8 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 	assert.Equal(t, 12, day.Messages)
 	assert.Equal(t, 4, day.UserMessages)
 	assert.Equal(t, 1, day.ThinkingMessages)
-	assert.Equal(t, 7, day.ToolCalls)
-	assert.Equal(t, 7, withFacts.Tools.TotalCalls)
+	assert.Equal(t, 8, day.ToolCalls)
+	assert.Equal(t, 8, withFacts.Tools.TotalCalls)
 	assert.Equal(t, 4, withFacts.Skills.TotalSkillCalls)
 	skillDays := map[string]int{}
 	for _, entry := range withFacts.Skills.Trend {
