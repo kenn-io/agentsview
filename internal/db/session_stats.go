@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -349,7 +350,7 @@ func accumulateToolMix(
 		WHERE tc.session_id IN ` + ph + `
 			AND tc.message_id NOT IN (
 				SELECT id FROM messages
-				WHERE session_id IN ` + ph + ` AND source_subtype = 'withdrawn'
+				WHERE session_id IN ` + ph + ` AND source_subtype = '` + parser.SourceSubtypeWithdrawn + `'
 			)
 		GROUP BY tc.session_id, tc.category`
 	rows, err := reader.QueryContext(ctx, q, append(args, args...)...)
