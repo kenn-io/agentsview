@@ -328,8 +328,14 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 func (s *Server) messagesBeforeFork(
 	ctx context.Context, session *db.Session, msgs []db.Message,
 ) (before []db.Message, ok bool, err error) {
+	if session.RelationshipType != string(parser.RelFork) {
+		return nil, true, nil
+	}
 	seen := map[string]bool{session.ID: true}
-	for session.RelationshipType == string(parser.RelFork) {
+	// A parent that continues another session can also lack its start: the
+	// parser drops the history that a background run copied.
+	for session.RelationshipType == string(parser.RelFork) ||
+		session.RelationshipType == string(parser.RelContinuation) {
 		if len(msgs) == 0 || session.ParentSessionID == nil || seen[*session.ParentSessionID] {
 			return before, false, nil
 		}

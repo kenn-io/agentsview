@@ -155,6 +155,52 @@ func TestForkFromForkSessionKeepsTheSharedConversation(t *testing.T) {
 	assert.Contains(t, text, "messages before it could not be found")
 }
 
+func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
+	te := setup(t)
+	seed := func(id, relation, parent, firstParentUUID string) {
+		te.seedSession(t, id, "/tmp", 2, func(s *db.Session) {
+			s.Agent, s.RelationshipType = "claude", relation
+			if parent != "" {
+				s.ParentSessionID = &parent
+			}
+		})
+		te.seedMessages(t, id, 2, func(i int, m *db.Message) {
+			m.Content = fmt.Sprintf("text %s-%d", id, i)
+			m.SourceUUID = fmt.Sprintf("%s-%d", id, i)
+			m.SourceParentUUID = firstParentUUID
+			if i > 0 {
+				m.SourceParentUUID = id + "-0"
+			}
+		})
+	}
+	seed("origin", "", "", "")
+	seed("known", "continuation", "origin", "origin-0")
+	seed("known-fork", "fork", "known", "known-0")
+	seed("unknown", "continuation", "origin", "not-archived")
+	seed("unknown-fork", "fork", "unknown", "unknown-0")
+
+	for _, tt := range []struct {
+		id       string
+		texts    []string
+		complete bool
+	}{
+		{"known-fork", []string{"text origin-0", "text known-0", "text known-fork-0"}, true},
+		{"unknown-fork", []string{"text unknown-0", "text unknown-fork-0"}, false},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			removeMessagePointPrompts(t, tt.id, 0)
+			t.Cleanup(func() { removeMessagePointPrompts(t, tt.id, 0) })
+			assertStatus(t, te.post(t, "/api/v1/sessions/"+tt.id+"/resume",
+				`{"command_only":true,"from_ordinal":0,"fork_session":true}`,
+			), http.StatusOK)
+			data, err := os.ReadFile(findSingleMessagePointPrompt(t, tt.id, 0))
+			require.NoError(t, err)
+			assert.Equal(t, tt.texts, regexp.MustCompile(`text [a-z-]+-\d`).FindAllString(string(data), -1))
+			assert.Equal(t, tt.complete, strings.Contains(string(data), "full context"))
+		})
+	}
+}
+
 func removeMessagePointPrompts(t *testing.T, sessionID string, ordinal int) {
 	t.Helper()
 	matches, err := filepath.Glob(
