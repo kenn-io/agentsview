@@ -684,40 +684,39 @@ func TestResumeSession(t *testing.T) {
 		assert.Equal(t, "copilot --resume=model-bearing", resp.Command)
 	})
 
-	t.Run("gemini_command_only", func(t *testing.T) {
-		projectDir := t.TempDir()
-		te.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
-			s.Agent = "gemini"
-			s.Cwd = projectDir
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+	}{
+		{name: "gemini_command_only"},
+		{name: "gemini_read_only_without_host", readOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := te
+			cwd := t.TempDir()
+			if tc.readOnly {
+				env = setupPGMode(t)
+				cwd = filepath.Join(cwd, "remote project")
+			}
+			env.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
+				s.Agent = "gemini"
+				s.Cwd = cwd
+			})
+			w := env.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
+			assertStatus(t, w, http.StatusOK)
+			var resp struct {
+				Command string `json:"command"`
+				Cwd     string `json:"cwd"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			if tc.readOnly {
+				assert.Equal(t, cwd, resp.Cwd)
+			} else {
+				assertSamePath(t, "cwd", resp.Cwd, cwd)
+			}
+			assert.Equal(t, resumeInDir(resp.Cwd, "gemini --resume abc-123"), resp.Command)
 		})
-		w := te.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Command string `json:"command"`
-			Cwd     string `json:"cwd"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assertSamePath(t, "cwd", resp.Cwd, projectDir)
-		assert.Equal(t, resumeInDir(resp.Cwd, "gemini --resume abc-123"), resp.Command)
-	})
-
-	t.Run("gemini_read_only_without_host", func(t *testing.T) {
-		te := setupPGMode(t)
-		cwd := filepath.Join(t.TempDir(), "remote project")
-		te.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
-			s.Agent = "gemini"
-			s.Cwd = cwd
-		})
-		w := te.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Command string `json:"command"`
-			Cwd     string `json:"cwd"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, cwd, resp.Cwd)
-		assert.Equal(t, resumeInDir(cwd, "gemini --resume abc-123"), resp.Command)
-	})
+	}
 
 	t.Run("kiro current-store command only", func(t *testing.T) {
 		projectDir := t.TempDir()
