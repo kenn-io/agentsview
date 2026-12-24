@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -1402,7 +1403,7 @@ func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, va
 	}
 	return slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
 		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
-			return p.Unpriced && slices.Contains(values, p.Project)
+			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
 		})
 	})
 }

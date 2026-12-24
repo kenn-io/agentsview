@@ -1809,7 +1809,7 @@ func chPricedUsageGroupCost(
 			fmt.Errorf("pricing clickhouse usage for model %q: %w", r.Model, err)
 	}
 	computed := r.Kind == chUsagePriceKindRequest || r.Kind == chUsagePriceKindAggregate
-	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && db.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableReason, r.CacheCr, r.CacheRd), nil
+	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && db.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableOutput, r.CacheCr, r.CacheRd), nil
 }
 
 func chUsageGroupCost(

@@ -417,3 +417,13 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
 }
+
+func TestUnpricedReasoningOnlyGroup(t *testing.T) {
+	t.Parallel()
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1}
+	row.BillableOutput = 42
+	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
+	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
+	require.NoError(t, err)
+	assert.True(t, missing)
+}
