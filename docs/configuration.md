@@ -301,6 +301,12 @@ interval. Three things pull changes in sooner:
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
 
+A watch stream checks a local session's main file every half second and starts
+syncing when that file changes. It doesn't check other files that often. Cline
+and Roo Code write replies to a separate file, and some agents keep sessions in
+a shared database. Those replies sync at the usual interval, or after about
+seven seconds if the stream's slower check notices the change first.
+
 A session watch stream keeps its own session current without changing the
 interval for anything else. Polling of live agent activity and of roots that
 cannot be watched follows the same rule: its usual pace while someone is
