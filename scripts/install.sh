@@ -92,6 +92,7 @@ verify_checksum() {
 
 
 install_release() {
+    tmpdir=$(mktemp -d) || return 1
     version=
     if [ -z "$version" ]; then
         fetch "$releases/latest" /dev/null latest || return 1
@@ -183,9 +184,10 @@ configure_path() {
 
 resolve_install_dir() {
     install_dir="${AGENTSVIEW_INSTALL_DIR:-}"
+    if [ -z "$install_dir" ] && [ -w /usr/local/bin ]; then install_dir=/usr/local/bin; fi
     if [ -z "$install_dir" ]; then
+        [ -n "$HOME" ] || fail "Set HOME or AGENTSVIEW_INSTALL_DIR to choose an install directory."
         install_dir="$HOME/.local/bin"
-        if [ -w /usr/local/bin ]; then install_dir=/usr/local/bin; fi
     fi
     case "$install_dir" in /*) ;; *) install_dir="$PWD/$install_dir" ;; esac
     case "$install_dir" in *:*) fail "Install directory cannot contain ':': $install_dir" ;; esac
@@ -207,8 +209,7 @@ main() {
     dest="$install_dir/$binary"
     [ ! -d "$dest" ] || fail "Cannot install: $dest is a directory. Move or delete it, then try again."
     sudo=
-    pid= staged=
-    tmpdir=$(mktemp -d) || fail "Cannot create a temporary directory"
+    pid= staged= tmpdir=
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     if ! install_release; then
