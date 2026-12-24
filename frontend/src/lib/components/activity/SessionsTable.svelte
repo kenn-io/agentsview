@@ -94,11 +94,10 @@
     return row.primary_model || "—";
   }
 
-  // An untitled session's title is its ID, and the Agent column already
-  // names the agent.
+  // An untitled session shows its ID without the agent prefix, since the
+  // Agent column already names the agent.
   function rowTitle(row: SessionRow): string {
-    if (row.title && row.title !== row.session_id) return row.title;
-    return stripIdPrefix(row.session_id, row.agent);
+    return row.title || stripIdPrefix(row.session_id, row.agent);
   }
 
   // RFC3339 -> "HH:MM" in the viewer's local zone, matching the

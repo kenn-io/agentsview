@@ -437,12 +437,14 @@ func TestHostedActivityUntitledSession(t *testing.T) {
 	require.NoError(t, err)
 	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
 	require.NoError(t, err)
-	sessions, ids, err := h.physical.activityReportSessions(ctx, db.AnalyticsFilter{}, "2026-01-01", "2026-01-02", nil)
+	query, err := activity.ResolveQuery(activity.QueryInput{Date: "2026-01-01", Preset: "day", Timezone: "UTC"},
+		time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.Len(t, sessions, 1)
-	assert.Equal(t, []string{"raw-internal"}, ids)
-	assert.Equal(t, "raw-internal", sessions[0].SessionID)
-	assert.Equal(t, "codex:portable", sessions[0].Title)
+	artifacts, err := h.BuildActivityReportArtifacts(ctx, db.AnalyticsFilter{}, query, nil)
+	require.NoError(t, err)
+	require.Len(t, artifacts.Sessions, 1)
+	assert.Equal(t, "codex:portable", artifacts.Sessions[0].SessionID)
+	assert.Empty(t, artifacts.Sessions[0].Title)
 }
 
 func TestHostedUsageAndActivityReferences(t *testing.T) {

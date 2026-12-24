@@ -1689,9 +1689,8 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, r.BySession, len(ids))
 	for _, row := range r.BySession {
-		assert.Equal(t, row.SessionID, row.Title)
+		assert.Empty(t, row.Title)
 		assert.Equal(t, "safe-project", row.Project)
-		assert.NotContains(t, row.Title, "private prompt sentinel")
 	}
 }
 
