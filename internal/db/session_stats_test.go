@@ -2553,6 +2553,25 @@ func TestGetSessionStats_Temporal_HookRowsExcluded(t *testing.T) {
 	assert.Equal(t, 1, got.Sessions, "sessions want 1")
 }
 
+func TestGetSessionStats_Temporal_InterruptionsExcluded(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	now := time.Now()
+	insertSessionFixture(t, d, sessionFixture{
+		id: "s1", userMsgs: 1, startedAt: hoursAgo(6),
+	})
+	prompt := userMsgAt("s1", 0, "Explain this function", hoursAgoAt(now, 5, 5, 0))
+	stop := userMsgAt("s1", 1, "[Request interrupted by user]", hoursAgoAt(now, 5, 6, 0))
+	stop.SourceSubtype = "interrupted"
+	stop.IsSystem = true
+	insertMessages(t, d, prompt, stop)
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", IncludeOneShot: true})
+	require.NoError(t, err)
+	require.Len(t, stats.Temporal.HourlyUTC, 1)
+	assert.Equal(t, 1, stats.Temporal.HourlyUTC[0].UserMessages)
+}
+
 func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

@@ -1238,7 +1238,7 @@ func (db *DB) accumulateHourlyUTC(
 		WHERE m.session_id IN ` + ph + `
 			AND m.role = 'user'
 			AND ` + ExcludeClaudeHooksSQL("m.source_subtype") + `
-			AND m.source_subtype <> 'tool_result'
+			AND m.source_subtype NOT IN ('tool_result', 'interrupted')
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
 			AND m.timestamp >= ?
