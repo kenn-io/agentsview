@@ -925,6 +925,7 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 		{"chatgpt unchanged", chatGPT, "export.zip", chatGPTExport, chatGPTExport, http.StatusOK, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			mutations, recall := 0, 0
 			srv := testServer(t, 5*time.Second,
 				WithSessionMutationNotifier(func() { mutations++ }),
