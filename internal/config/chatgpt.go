@@ -120,7 +120,7 @@ func parseChatGPTTable(cfgPath string, agents any) ChatGPTConfig {
 	return cfg
 }
 
-func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
+func chatGPTProjectRows(raw any) ([]map[string]any, string) {
 	var entries []map[string]any
 	switch typed := raw.(type) {
 	case []map[string]any:
@@ -137,8 +137,13 @@ func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
 	default:
 		return nil, "expected [[agents.chatgpt.projects]] entries with an id"
 	}
+	return entries, ""
+}
+
+func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
+	entries, reason := chatGPTProjectRows(raw)
 	if len(entries) == 0 {
-		return nil, ""
+		return nil, reason
 	}
 	projects := make([]ChatGPTProject, 0, len(entries))
 	for i, entry := range entries {
@@ -210,9 +215,12 @@ func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 			if current.SkipRegular != skipRegular {
 				table["include_regular"] = !current.SkipRegular
 			}
+			if slices.Equal(before, current.Projects) {
+				return nil
+			}
 			// Keep the original ID for row matching, and leave implicit defaults
 			// and hand-written whitespace alone unless the field changed.
-			rows, _ := table["projects"].([]map[string]any)
+			rows, _ := chatGPTProjectRows(table["projects"])
 			projects := make([]map[string]any, len(current.Projects))
 			for i, project := range current.Projects {
 				index := slices.IndexFunc(before, func(p ChatGPTProject) bool { return p.ID == project.ID })
@@ -229,9 +237,7 @@ func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 				}
 				projects[i] = row
 			}
-			if len(before) != 0 || len(projects) != 0 {
-				table["projects"] = projects
-			}
+			table["projects"] = projects
 			return nil
 		}); err != nil {
 			return err

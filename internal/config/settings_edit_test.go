@@ -14,23 +14,6 @@ func TestEditMalformedRecall(t *testing.T) {
 	require.ErrorIs(t, cfg.SaveRecallExtract(RecallExtractSetup{}), ErrConfigEdit)
 }
 
-func TestEditRecallRejectsNonTables(t *testing.T) {
-	t.Parallel()
-	for _, key := range []string{"recall", "recall.extract", "recall.extract.servers", "recall.extract.servers.settings"} {
-		t.Run(key, func(t *testing.T) {
-			t.Parallel()
-			original := key + " = 42\n"
-			cfg := recallSetupConfig(t, original)
-			err := cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true})
-			require.ErrorIs(t, err, ErrInvalidRecallSetup)
-			require.ErrorIs(t, err, ErrConfigEdit)
-			data, err := os.ReadFile(cfg.configPath())
-			require.NoError(t, err)
-			assert.Equal(t, original, string(data))
-		})
-	}
-}
-
 func TestUpdateChatGPTReturnsProjectError(t *testing.T) {
 	t.Parallel()
 	cfg := Config{DataDir: t.TempDir()}

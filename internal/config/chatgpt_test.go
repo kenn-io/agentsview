@@ -168,3 +168,28 @@ func TestUpdateChatGPTKeepsHandwrittenRows(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateChatGPTInlineProjects(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const projects = "projects  = [{ id = ' G-P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ', name = ' Work ' }] # saved\n"
+	writeRawConfig(t, cfg.DataDir, "[agents.chatgpt]\ninclude_regular = true\n"+projects)
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.SkipRegular = true
+		return nil
+	}))
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Equal(t, "[agents.chatgpt]\ninclude_regular = false\n"+projects, string(data))
+
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.Projects[0].Selected = false
+		return nil
+	}))
+	raw, err := cfg.readConfigMap()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"agents": map[string]any{"chatgpt": map[string]any{
+		"include_regular": false,
+		"projects":        []any{map[string]any{"id": " G-P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ", "name": " Work ", "selected": false}},
+	}}}, raw)
+}

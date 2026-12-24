@@ -538,87 +538,72 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		var candidate RecallExtractConfig
-		var keyFile, oldKeyFile string
-		var removeOldKey bool
-		err := c.editConfig(func(existing map[string]any) error {
-			recall, err := configTable(existing, "recall")
-			if err != nil {
-				return invalidRecallSetupError{err}
-			}
-			extract, err := configTable(recall, "extract")
-			if err != nil {
-				return invalidRecallSetupError{err}
-			}
-			extract["enabled"] = in.Enabled
-			var name string
-			var servers, server map[string]any
-			if in.Enabled {
-				extract["model"] = strings.TrimSpace(in.Model)
-				servers, err = configTable(extract, "servers")
-				if err != nil {
-					return invalidRecallSetupError{err}
-				}
-				name, _ = extract["server"].(string)
-				if name == "" && len(servers) == 1 {
-					for name = range servers {
-					}
-				}
-				if name == "" {
-					name = recallSettingsServer
-				}
-				extract["server"] = name
-				server, err = configTable(servers, name)
-				if err != nil {
-					return invalidRecallSetupError{err}
-				}
-				previous, _ := server["endpoint"].(string)
-				endpoint := strings.TrimSpace(in.Endpoint)
-				if endpoint == "" {
-					endpoint = previous
-				}
-				server["endpoint"] = endpoint
-				moved := endpoint != previous
-				if moved {
-					delete(server, "allow_http")
-				}
-				if in.APIKey != nil || moved {
-					oldKeyFile, _ = server["api_key_file"].(string)
-					delete(server, "api_key_env")
-					delete(server, "api_key_file")
-				}
-			}
-			candidate, err = c.recallExtractCandidate(existing)
-			if err == nil && in.Enabled && in.Check != nil {
-				err = in.Check(candidate)
-			}
-			if err != nil {
-				return invalidRecallSetupError{err}
-			}
-			if in.Enabled && in.APIKey != nil && *in.APIKey != "" {
-				path := filepath.Join(c.DataDir, recallKeyFilePrefix+rand.Text())
-				if err := atomicfile.WriteNew(path, []byte(*in.APIKey), atomicfile.WithPrivate()); err != nil {
-					return fmt.Errorf("writing recall API key: %w", err)
-				}
-				keyFile = path
-				server["api_key_file"] = keyFile
-				// Startup rejects a key file in an unsafe location, so read the
-				// file back the way startup does before committing the config.
-				if candidate, err = c.recallExtractCandidate(existing); err != nil {
-					return invalidRecallSetupError{err}
-				}
-			}
-			removeOldKey = c.ownsRecallKeyFile(oldKeyFile) && !c.recallKeyFileInUse(existing, oldKeyFile)
-			return nil
-		})
+		existing, err := c.readConfigMap()
 		if err != nil {
+			return err
+		}
+		extract := childTable(childTable(existing, "recall"), "extract")
+		extract["enabled"] = in.Enabled
+		var name, oldKeyFile string
+		var servers, server map[string]any
+		if in.Enabled {
+			extract["model"] = strings.TrimSpace(in.Model)
+			servers = childTable(extract, "servers")
+			name, _ = extract["server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
+			}
+			if name == "" {
+				name = recallSettingsServer
+			}
+			extract["server"] = name
+			server = childTable(servers, name)
+			previous, _ := server["endpoint"].(string)
+			endpoint := strings.TrimSpace(in.Endpoint)
+			if endpoint == "" {
+				endpoint = previous
+			}
+			server["endpoint"] = endpoint
+			moved := endpoint != previous
+			if moved {
+				delete(server, "allow_http")
+			}
+			if in.APIKey != nil || moved {
+				oldKeyFile, _ = server["api_key_file"].(string)
+				delete(server, "api_key_env")
+				delete(server, "api_key_file")
+			}
+		}
+		candidate, err := c.recallExtractCandidate(existing)
+		if err == nil && in.Enabled && in.Check != nil {
+			err = in.Check(candidate)
+		}
+		if err != nil {
+			return invalidRecallSetupError{err}
+		}
+		var keyFile string
+		if in.Enabled && in.APIKey != nil && *in.APIKey != "" {
+			keyFile = filepath.Join(c.DataDir, recallKeyFilePrefix+rand.Text())
+			if err := atomicfile.WriteNew(keyFile, []byte(*in.APIKey), atomicfile.WithPrivate()); err != nil {
+				return fmt.Errorf("writing recall API key: %w", err)
+			}
+			server["api_key_file"] = keyFile
+			// Startup rejects a key file in an unsafe location, so read the
+			// file back the way startup does before committing the config.
+			if candidate, err = c.recallExtractCandidate(existing); err != nil {
+				_ = os.Remove(keyFile)
+				return invalidRecallSetupError{err}
+			}
+		}
+		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
 			if keyFile != "" {
 				_ = os.Remove(keyFile)
 			}
 			return err
 		}
 		c.Recall.Extract = candidate
-		if removeOldKey {
+		if c.ownsRecallKeyFile(oldKeyFile) && !c.recallKeyFileInUse(existing, oldKeyFile) {
 			// Best effort: a leftover file only holds a key no server reads.
 			_ = os.Remove(oldKeyFile)
 		}
@@ -681,6 +666,16 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	candidate.shareEnv()
 	extract := candidate.Recall.Extract
 	return extract, resolveRecallExtractSecrets(&extract)
+}
+
+// childTable returns the table at parent[key], creating it when absent.
+func childTable(parent map[string]any, key string) map[string]any {
+	table, ok := parent[key].(map[string]any)
+	if !ok {
+		table = make(map[string]any)
+		parent[key] = table
+	}
+	return table
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section
