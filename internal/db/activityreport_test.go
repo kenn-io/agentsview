@@ -1667,20 +1667,22 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "private-title", "safe-project", func(s *Session) {
-		s.Agent = "claude"
+	const id = "remote~codex:12345678-abcd"
+	insertSession(t, d, id, "safe-project", func(s *Session) {
+		s.Agent = "codex"
 		s.FirstMessage = Ptr("distinctive private prompt sentinel")
 		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
 		s.EndedAt = Ptr("2026-06-16T10:02:00Z")
 	})
-	seedMessage(t, d, "private-title", 1, "user", "2026-06-16T10:00:00Z", "")
-	seedMessage(t, d, "private-title", 2, "assistant", "2026-06-16T10:02:00Z", "opus")
+	seedMessage(t, d, id, 1, "user", "2026-06-16T10:00:00Z", "")
+	seedMessage(t, d, id, 2, "assistant", "2026-06-16T10:02:00Z", "opus")
 
 	r, err := d.GetActivityReport(ctx, AnalyticsFilter{Timezone: "UTC"},
 		dayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	require.Len(t, r.BySession, 1)
-	assert.Equal(t, "safe-project", r.BySession[0].Title)
+	assert.Equal(t, "12345678", r.BySession[0].Title)
+	assert.Equal(t, "safe-project", r.BySession[0].Project)
 	assert.NotContains(t, r.BySession[0].Title, "private prompt sentinel")
 }
 
