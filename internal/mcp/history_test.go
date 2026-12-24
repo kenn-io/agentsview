@@ -157,7 +157,7 @@ func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(h.Close)
-	backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 82})
+	backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 92})
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: backend}))
 	t.Cleanup(func() {
 		assert.NoError(t, ct.Close())
