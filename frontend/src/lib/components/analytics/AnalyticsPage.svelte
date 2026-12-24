@@ -881,17 +881,11 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    cursor: pointer;
     transition: background 0.1s, color 0.1s;
     margin-left: auto;
   }
 
-  .export-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .export-btn:hover:not(:disabled) {
+  .export-btn:hover {
     background: var(--bg-surface-hover);
     color: var(--text-secondary);
   }
