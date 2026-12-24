@@ -6437,6 +6437,11 @@ schemas keep their existing ordering behavior.
     and an isolated observed schema-version-15 database were also checked
     2026-08-03.
 
+- **Tool images:** The pinned message model stores successful tool responses as
+  MCP `CallToolResult` values. The serializer places their content under
+  `toolResult.value.content`. The shared decoder retains image blocks with
+  `data` and `mimeType`, as covered by `TestGooseToolResponseImage`.
+
 - **Usage and cost:** `usage_ledger` rows provide model, input, output,
   cache-read, cache-write, compaction, cost, and cost-source data without a
   stable message ordinal. Agentsview emits them as `goose-request`

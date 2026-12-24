@@ -341,8 +341,10 @@ func TestDecodeContent(t *testing.T) {
 	}
 }
 
+const toolImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+
 func TestDecodeContent_ToolResultImages(t *testing.T) {
-	const replayPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+
 	tests := []struct {
 		name string
 		raw  string
@@ -360,8 +362,8 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 		},
 		{
 			name: "pi and openclaw native image preserves order, text, and exact bytes",
-			raw:  `[{"type":"image","mimeType":"image/png","data":"` + replayPNG + `"},{"type":"text","text":"native tool image caption"}]`,
-			want: `[{"image_url":"data:image/png;base64,` + replayPNG + `","type":"input_image"},{"text":"native tool image caption","type":"text"}]`,
+			raw:  `[{"type":"image","mimeType":"image/png","data":"` + toolImagePNG + `"},{"type":"text","text":"native tool image caption"}]`,
+			want: `[{"image_url":"data:image/png;base64,` + toolImagePNG + `","type":"input_image"},{"text":"native tool image caption","type":"text"}]`,
 		},
 		{
 			name: "native image trims mime type parameters and data padding",
@@ -381,6 +383,11 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 		{
 			name: "native image rejects non-image mime type",
 			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"text/plain","data":"AAEC"}]`,
+			want: "caption",
+		},
+		{
+			name: "unpadded payload cannot bypass drop or offload",
+			raw:  `[{"type":"text","text":"caption"},{"type":"image","mimeType":"image/png","data":"aGVsbG8"}]`,
 			want: "caption",
 		},
 		{
@@ -429,7 +436,7 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 
 func TestNativeInlineToolResultImagePackageRegression(t *testing.T) {
 	const (
-		png     = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+		png     = toolImagePNG
 		caption = "native tool image caption"
 		want    = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"` + caption + `","type":"text"}]`
 	)

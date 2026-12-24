@@ -195,45 +195,17 @@ func TestParseOpenClawSession_RealToolCallFormat(t *testing.T) {
 	assert.Contains(t, argsOnly.ToolCalls[0].InputJSON, "/etc/hosts")
 }
 
-func TestOpenClawLegacyImageResultLengths(t *testing.T) {
+func TestOpenClawLegacyImageCaption(t *testing.T) {
 	t.Parallel()
-	const nested = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}`
-	const native = `{"type":"image","mimeType":"image/png","data":"AQID"}`
-	for _, tt := range []struct {
-		name       string
-		raw        string
-		transcript int
-		blocked    int
-	}{
-		{
-			name:       "sanitized caption versus original newline join",
-			raw:        `[{"type":"text","text":"a\u0000"},` + native + `,{"type":"toolResult","text":"b"}]`,
-			transcript: 2,
-			blocked:    4,
-		},
-		{
-			name:       "previously supported nested image still counted in archived body",
-			raw:        `[{"type":"text","text":"a"},` + nested + `,` + native + `]`,
-			transcript: len(`[{"text":"a","type":"text"},{"image_url":"data:image/png;base64,AQID","type":"input_image"}]`),
-			blocked:    1,
-		},
-		{
-			name: "text only has no image fallback",
-			raw:  `[{"type":"text","text":"a"},{"type":"text","text":"b"}]`,
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			transcript, blocked := OpenClawLegacyImageResultLengths(tt.raw)
-			assert.Equal(t, tt.transcript, transcript)
-			assert.Equal(t, tt.blocked, blocked)
-		})
-	}
+	caption, blocked, ok := OpenClawLegacyImageCaption(`[{"type":"text","text":"a\u0000"},{"type":"image","mimeType":"image/png","data":"AQID"},{"type":"toolResult","text":"b"}]`)
+	require.True(t, ok)
+	assert.Equal(t, "ab", caption)
+	assert.Equal(t, 4, blocked)
 }
 
 func TestOpenClawToolResultContentLengthConsistency(t *testing.T) {
 	const (
-		png       = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+		png       = toolImagePNG
 		wantImage = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"caption","type":"text"}]`
 	)
 	tests := []struct {

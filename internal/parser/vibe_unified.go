@@ -785,7 +785,7 @@ func vibeUnifiedToolResultContent(toolName string, content gjson.Result, structu
 	for _, block := range content.Array() {
 		if block.Get("type").Str == "image" {
 			blocks = append(blocks, map[string]string{
-				"type": "input_image", "image_url": "data:" + block.Get("mimeType").Str + ";base64," + block.Get("data").Str,
+				"type": "input_image", "image_url": base64ImageURL(block.Get("mimeType").Str, block.Get("data").Str),
 			})
 		} else {
 			text := vibeUnifiedContentText(gjson.Parse("["+block.Raw+"]"), "")

@@ -180,7 +180,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	267: {parser.AgentAider, parser.AgentCopilot, parser.AgentGemini},
 	268: {parser.AgentVSCodeCopilot, parser.AgentPositron},
 	269: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	270: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentOpenClaw, parser.AgentQClaw},
+	270: {parser.AgentGoose, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentOpenClaw, parser.AgentQClaw},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

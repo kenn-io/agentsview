@@ -2,8 +2,10 @@ package parser
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"mime"
 	"strings"
 
@@ -249,23 +251,26 @@ func toolResultBlockImageURL(block gjson.Result) (string, bool) {
 		return "", false
 	}
 	if source := block.Get("source"); source.Exists() {
-		return nestedToolResultBlockImageURL(block)
+		if source.Get("type").Str != "base64" {
+			return "", false
+		}
+		return inlineBase64ImageURL(source.Get("media_type").Str, source.Get("data").Str)
 	}
-	if block.Get("mimeType").Type != gjson.String ||
-		block.Get("data").Type != gjson.String {
-		return "", false
-	}
-	return inlineBase64ImageURL(
-		block.Get("mimeType").Str, block.Get("data").Str,
-	)
+	return nativeToolResultImageURL(block)
 }
 
-func nestedToolResultBlockImageURL(block gjson.Result) (string, bool) {
-	source := block.Get("source")
-	if block.Get("type").Str != "image" || source.Get("type").Str != "base64" {
+func nativeToolResultImageURL(block gjson.Result) (string, bool) {
+	media, data := block.Get("mimeType").Str, strings.TrimSpace(block.Get("data").Str)
+	if media == "" || data == "" {
 		return "", false
 	}
-	return inlineBase64ImageURL(source.Get("media_type").Str, source.Get("data").Str)
+	// Drop and offload use the same strict decoder. Never retain a native
+	// payload that those policies would leave inline.
+	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(data))
+	if _, err := io.Copy(io.Discard, decoder); err != nil {
+		return "", false
+	}
+	return inlineBase64ImageURL(media, data)
 }
 
 func inlineBase64ImageURL(mediaType, data string) (string, bool) {
@@ -277,20 +282,18 @@ func inlineBase64ImageURL(mediaType, data string) (string, bool) {
 	if data == "" {
 		return "", false
 	}
-	return "data:" + strings.ToLower(mediaType) + ";base64," + data, true
+	return base64ImageURL(strings.ToLower(mediaType), data), true
+}
+
+func base64ImageURL(mediaType, data string) string {
+	return "data:" + mediaType + ";base64," + data
 }
 
 func decodeImageBearingContentArray(content gjson.Result) (string, bool) {
-	return decodeToolResultImageArray(content, toolResultBlockImageURL)
-}
-
-func decodeToolResultImageArray(
-	content gjson.Result, imageURLForBlock func(gjson.Result) (string, bool),
-) (string, bool) {
 	hasImages := false
 	var blocks []map[string]string
 	content.ForEach(func(_, block gjson.Result) bool {
-		if imageURL, ok := imageURLForBlock(block); ok {
+		if imageURL, ok := toolResultBlockImageURL(block); ok {
 			hasImages = true
 			blocks = append(blocks, map[string]string{
 				"type":      "input_image",

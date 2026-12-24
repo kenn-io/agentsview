@@ -1,8 +1,10 @@
 package sync_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
+	pngcodec "image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,13 +142,15 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 	}
 }
 
+const toolImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+
 func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 	t.Parallel()
 	const (
 		id            = "image-upgrade"
 		sessionID     = "openclaw:main:" + id
 		legacyCaption = "Screenshot: workspace"
-		png           = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX8sAAAAASUVORK5CYII="
+		png           = toolImagePNG
 		resultStart   = `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[`
 	)
 	imageBytes, err := base64.StdEncoding.DecodeString(png)
@@ -160,8 +164,17 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		previousUser bool
 		replaceText  bool
 		stripResult  bool
+		switchToKeep bool
+		unblock      bool
+		control      bool
+		jsonText     bool
 	}{
 		{name: "keep", policy: config.ToolResultImagesKeep},
+		{name: "drop then keep", policy: config.ToolResultImagesDrop, switchToKeep: true},
+		{name: "offload then keep", policy: config.ToolResultImagesOffload, switchToKeep: true},
+		{name: "escaped control", control: true},
+		{name: "unblocked", blocked: []string{"Read"}, unblock: true},
+		{name: "image-like text", jsonText: true},
 		{name: "offload", policy: config.ToolResultImagesOffload},
 		{name: "missing archived message", policy: config.ToolResultImagesKeep, previousUser: true},
 		{name: "changed caption", policy: config.ToolResultImagesKeep, replaceText: true},
@@ -202,6 +215,16 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 					`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"previously archived prompt"}}`, id)
 			}
 
+			prefix := "Screenshot: "
+			if tc.control {
+				prefix += `\u0007`
+			}
+			imageResult := func(caption string) string {
+				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
+			}
+			if tc.switchToKeep {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult("workspace"))
+			}
 			database := dbtest.OpenTestDB(t)
 			assetsDir := t.TempDir()
 			database.SetAssetsDir(assetsDir)
@@ -215,7 +238,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				BlockedResultCategories: tc.blocked,
 			}
 			engine := sync.NewEngine(t.Context(), database, cfg)
-			t.Cleanup(engine.Close)
+			t.Cleanup(func() { engine.Close() })
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
 			const appended = "appended after screenshot"
@@ -249,10 +272,22 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 					legacyLength++ // The original parser joined caption blocks with a newline.
 				}
 				require.Equal(t, legacyLength, legacy.ResultContentLength)
+			} else if tc.switchToKeep {
+				require.Contains(t, legacy.ResultContent, "agentsview_image")
 			} else {
 				require.Equal(t, legacyCaption, legacy.ResultContent)
 			}
-			require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
+			if tc.switchToKeep || tc.unblock {
+				engine.Close()
+				cfg.ToolResultImages = config.ToolResultImagesKeep
+				cfg.BlockedResultCategories = nil
+				database.SetToolResultImages(cfg.ToolResultImages)
+				engine = sync.NewEngine(t.Context(), database, cfg)
+				redacted = false
+			}
+			if !tc.switchToKeep {
+				require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
+			}
 			if tc.previousUser {
 				execSQL(`UPDATE transcript_events SET event_json = NULL WHERE session_id = ? AND seq = 1`, id)
 			}
@@ -263,10 +298,11 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			if tc.stripResult {
 				execSQL(`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = ? AND seq = 3`,
 					`{"version":1,"model":`+resultStart+`]}}}`, id)
-			} else {
-				execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
-					resultStart+`{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"`+png+
-						`"},{"type":"text","text":"`+caption+`"}]}}`, id)
+			} else if tc.jsonText {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`,
+					resultStart+`{"type":"text","text":"[{\"type\":\"text\",\"text\":\"Screenshot: workspace\"},{\"type\":\"agentsview_image\",\"version\":99,\"media_type\":\"image/png\"}]"}]}}`)
+			} else if !tc.switchToKeep {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult(caption))
 			}
 			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
 				id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
@@ -275,7 +311,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
 
-			preserve := tc.previousUser || tc.replaceText || tc.stripResult
+			preserve := tc.previousUser || tc.replaceText || tc.stripResult || tc.jsonText
 			call := getCall(!preserve)
 			if preserve {
 				assert.Equal(t, legacy.ResultContent, call.ResultContent)
@@ -289,268 +325,16 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				return
 			}
 			result := call.ResultContent
-			assert.Contains(t, result, `"text":"Screenshot: "`)
+			assert.Contains(t, result, `"text":"`+prefix+`"`)
 			assert.Contains(t, result, `"text":"workspace"`)
 			require.Len(t, db.RetainedToolResultImages(result), 1)
 			got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
 			require.NoError(t, err)
 			assert.Equal(t, imageBytes, got)
+			_, err = pngcodec.Decode(bytes.NewReader(got))
+			require.NoError(t, err)
 		})
 	}
-}
-
-func TestOpenClawSQLiteInlineImageUpgradeKeepsEscapedControlCaption(t *testing.T) {
-	t.Parallel()
-	const (
-		id            = "control-caption"
-		sessionID     = "openclaw:main:" + id
-		legacyCaption = "Screenshot: workspace"
-		png           = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
-	)
-	imageBytes, err := base64.StdEncoding.DecodeString(png)
-	require.NoError(t, err)
-
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	source, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, source.Close()) })
-	execSQL := func(query string, args ...any) {
-		t.Helper()
-		_, err := source.ExecContext(t.Context(), query, args...)
-		require.NoError(t, err)
-	}
-	execSQL(`CREATE TABLE transcript_events (
-		session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
-		created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
-		PRIMARY KEY (session_id, seq)
-	) STRICT`)
-	// The caption carries a bell rune that OpenClaw stores as a JSON escape;
-	// the write path strips it from archived text, so the stored caption
-	// reads "Screenshot: workspace" while parsed blocks decode the escape.
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
-		(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
-		(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
-		id, `{"type":"session","version":3,"id":"control-caption","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
-		id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
-		id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
-		id, `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: \u0007"},{"type":"text","text":"workspace"}]}}`,
-	)
-
-	database := dbtest.OpenTestDB(t)
-	assetsDir := t.TempDir()
-	database.SetAssetsDir(assetsDir)
-	database.SetToolResultImages(config.ToolResultImagesKeep)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs:        map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
-		Machine:          "local",
-		ToolResultImages: config.ToolResultImagesKeep,
-		AssetsDir:        assetsDir,
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-
-	msgs := fetchMessages(t, database, sessionID)
-	calls := toolCallsOf(msgs)
-	require.Len(t, calls, 1)
-	require.Equal(t, legacyCaption, calls[0].ResultContent)
-
-	require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
-	execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 3`,
-		`{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: \u0007"},{"type":"image","mimeType":"image/png","data":"`+png+`"},{"type":"text","text":"workspace"}]}}`, id)
-	const appended = "appended after screenshot"
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
-		id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
-
-	stats := engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.Zero(t, stats.Failed)
-
-	msgs = fetchMessages(t, database, sessionID)
-	require.Len(t, msgs, 2)
-	require.Equal(t, appended, msgs[len(msgs)-1].Content)
-	calls = toolCallsOf(msgs)
-	require.Len(t, calls, 1)
-	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
-	result := calls[0].ResultContent
-	assert.Contains(t, result, `"text":"Screenshot: \u0007"`)
-	assert.Contains(t, result, `"text":"workspace"`)
-	require.Len(t, db.RetainedToolResultImages(result), 1)
-	got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
-	require.NoError(t, err)
-	assert.Equal(t, imageBytes, got)
-}
-
-func TestOpenClawSQLiteInlineImageUpgradeKeepsLegacyImageJSONArchive(t *testing.T) {
-	t.Parallel()
-	const (
-		id        = "legacy-image-json"
-		sessionID = "openclaw:main:" + id
-		png       = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
-	)
-	nested := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}`
-	native := `{"type":"image","mimeType":"image/png","data":"` + png + `"}`
-	// What a pre-normalization build stored: the nested image decoded and
-	// the native image omitted.
-	legacy := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,` + png +
-		`","type":"input_image"},{"text":"workspace","type":"text"}]`
-	// What the current parser stores: both images normalized.
-	full := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,` + png +
-		`","type":"input_image"},{"image_url":"data:image/png;base64,` + png +
-		`","type":"input_image"},{"text":"workspace","type":"text"}]`
-	imageBytes, err := base64.StdEncoding.DecodeString(png)
-	require.NoError(t, err)
-
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	source, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, source.Close()) })
-	execSQL := func(query string, args ...any) {
-		t.Helper()
-		_, err := source.ExecContext(t.Context(), query, args...)
-		require.NoError(t, err)
-	}
-	execSQL(`CREATE TABLE transcript_events (
-		session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
-		created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
-		PRIMARY KEY (session_id, seq)
-	) STRICT`)
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
-		(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
-		(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
-		id, `{"type":"session","version":3,"id":"legacy-image-json","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
-		id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
-		id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
-		id, `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: "},`+nested+","+native+`,{"type":"text","text":"workspace"}]}}`,
-	)
-
-	database := dbtest.OpenTestDB(t)
-	assetsDir := t.TempDir()
-	database.SetAssetsDir(assetsDir)
-	database.SetToolResultImages(config.ToolResultImagesKeep)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs:        map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
-		Machine:          "local",
-		ToolResultImages: config.ToolResultImagesKeep,
-		AssetsDir:        assetsDir,
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-
-	// Simulate an archive written before native image normalization: the
-	// stored body keeps the nested image and omits the native one.
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(),
-			`UPDATE tool_calls SET result_content = ?, result_content_length = ?
-			 WHERE session_id = ? AND tool_use_id = 'call_img'`,
-			legacy, len(legacy), sessionID)
-		return err
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 257))
-
-	const appended = "appended after screenshot"
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
-		id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
-
-	stats := engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.Zero(t, stats.Failed)
-
-	msgs := fetchMessages(t, database, sessionID)
-	require.Len(t, msgs, 2)
-	require.Equal(t, appended, msgs[len(msgs)-1].Content)
-	calls := toolCallsOf(msgs)
-	require.Len(t, calls, 1)
-	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
-	assert.Equal(t, full, calls[0].ResultContent)
-	require.Len(t, db.RetainedToolResultImages(calls[0].ResultContent), 2)
-	got, err := db.ReadRetainedImage(t.Context(), calls[0].ResultContent, 0, assetsDir, 1024)
-	require.NoError(t, err)
-	assert.Equal(t, imageBytes, got)
-}
-
-func TestOpenClawSQLiteInlineImageUpgradeRecoversUnblockedWithheldResult(t *testing.T) {
-	t.Parallel()
-	const (
-		id        = "unblocked-withheld"
-		sessionID = "openclaw:main:" + id
-		caption   = "Screenshot: workspace"
-		png       = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
-	)
-	// What the current parser stores with the category unblocked.
-	full := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,` + png +
-		`","type":"input_image"},{"text":"workspace","type":"text"}]`
-	imageBytes, err := base64.StdEncoding.DecodeString(png)
-	require.NoError(t, err)
-
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	source, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, source.Close()) })
-	execSQL := func(query string, args ...any) {
-		t.Helper()
-		_, err := source.ExecContext(t.Context(), query, args...)
-		require.NoError(t, err)
-	}
-	execSQL(`CREATE TABLE transcript_events (
-		session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
-		created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
-		PRIMARY KEY (session_id, seq)
-	) STRICT`)
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
-		(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
-		(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
-		id, `{"type":"session","version":3,"id":"unblocked-withheld","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
-		id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
-		id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
-		id, `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"`+png+`"},{"type":"text","text":"workspace"}]}}`,
-	)
-
-	database := dbtest.OpenTestDB(t)
-	assetsDir := t.TempDir()
-	database.SetAssetsDir(assetsDir)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
-		Machine:   "local",
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-
-	// Simulate an archive written by an older build with the category
-	// blocked: the body was withheld and only the caption length remained.
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(),
-			`UPDATE tool_calls SET result_content = '', result_content_length = ?
-			 WHERE session_id = ? AND tool_use_id = 'call_img'`,
-			len(caption), sessionID)
-		return err
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 257))
-
-	const appended = "appended after screenshot"
-	execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
-		id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
-
-	stats := engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.Zero(t, stats.Failed)
-
-	msgs := fetchMessages(t, database, sessionID)
-	require.Len(t, msgs, 2)
-	require.Equal(t, appended, msgs[len(msgs)-1].Content)
-	calls := toolCallsOf(msgs)
-	require.Len(t, calls, 1)
-	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
-	assert.Equal(t, full, calls[0].ResultContent)
-	require.Len(t, db.RetainedToolResultImages(calls[0].ResultContent), 1)
-	got, err := db.ReadRetainedImage(t.Context(), calls[0].ResultContent, 0, assetsDir, 1024)
-	require.NoError(t, err)
-	assert.Equal(t, imageBytes, got)
 }
 
 func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMixed(

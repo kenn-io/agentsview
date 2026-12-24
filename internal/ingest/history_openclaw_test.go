@@ -160,36 +160,6 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 			wantContents:         []string{"saved prompt", "saved reply"},
 		},
 		{
-			name:        "escaped control in unchanged caption still covers archived text",
-			hasStripped: true,
-			stored: []db.Message{
-				{
-					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
-					ToolCalls: []db.ToolCall{{
-						ToolUseID: "call_1", ToolName: "read", Category: "Read",
-						// The write path stripped the control rune when the caption
-						// was first archived.
-						ResultContent: "Screenshot: workspace", ResultContentLength: len("Screenshot: workspace"),
-					}},
-				},
-			},
-			parsed: []db.Message{
-				{
-					Ordinal: 0, Role: "assistant", Timestamp: t2, HasToolUse: true,
-					ToolCalls: []db.ToolCall{{
-						ToolUseID: "call_1", ToolName: "read", Category: "Read",
-						// JSON decoding restores the escaped control rune, which
-						// SanitizeUTF8 must strip again before comparing.
-						ResultContent:       `[{"type":"text","text":"Screenshot: \u0007"},{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="},{"type":"text","text":"workspace"}]`,
-						ResultContentLength: len(`[{"type":"text","text":"Screenshot: \u0007"},{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="},{"type":"text","text":"workspace"}]`),
-					}},
-				},
-			},
-			wantAction:           ingest.HistoryReplace,
-			wantPriorContributed: false,
-			wantContents:         []string{""},
-		},
-		{
 			name:        "longer earlier tool result does not overwrite shorter archived final result",
 			hasStripped: true,
 			stored: []db.Message{
@@ -257,61 +227,6 @@ func TestReconcileProviderHistoryOpenClawSQLiteCoversUnblockedWithheldResult(t *
 			ToolCalls: []db.ToolCall{{
 				ToolUseID: "call_1", ToolName: "read", Category: "Read",
 				ResultContent: "", ResultContentLength: withheldLength,
-			}},
-		}},
-	}
-	candidate := ingest.Candidate{
-		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
-		Messages: []db.Message{{
-			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
-			ToolCalls: []db.ToolCall{{
-				ToolUseID: "call_1", ToolName: "read", Category: "Read",
-				ResultContent: cur, ResultContentLength: len(cur),
-			}},
-		}},
-		Parsed: parser.ParseResult{
-			Session: parser.ParsedSession{
-				ID: "openclaw:main:s1", Agent: parser.AgentOpenClaw,
-				File:                          parser.FileInfo{Path: "/synthetic/main/agent/openclaw-agent.sqlite#main:s1"},
-				HasOpenClawStrippedNavigation: true,
-			},
-			Messages: []parser.ParsedMessage{{
-				ToolResults: []parser.ParsedToolResult{{
-					ToolUseID:  "call_1",
-					ContentRaw: raw,
-				}},
-			}},
-		},
-	}
-
-	got, err := ingest.ReconcileProviderHistory(
-		t.Context(), candidate, prior, ingest.ContentOptions{},
-	)
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryReplace, got.Action)
-	assert.False(t, got.PriorContributed)
-	require.Len(t, got.Candidate.Messages, 1)
-	require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
-	assert.Equal(t, cur, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
-}
-
-func TestReconcileProviderHistoryOpenClawSQLiteCoversLegacyImageJSON(t *testing.T) {
-	t.Parallel()
-	tCall := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))
-	// The raw result mixes a nested-source image and a native image block.
-	raw := `[{"type":"text","text":"Screenshot: "},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}},{"type":"image","mimeType":"image/png","data":"AQID"},{"type":"text","text":"workspace"}]`
-	// A pre-normalization build stored the nested image and omitted the native one.
-	legacy := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,aGVsbG8=","type":"input_image"},{"text":"workspace","type":"text"}]`
-	// The current parser normalizes both images.
-	cur := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,aGVsbG8=","type":"input_image"},{"image_url":"data:image/png;base64,AQID","type":"input_image"},{"text":"workspace","type":"text"}]`
-
-	prior := &ingest.PriorSession{
-		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
-		Messages: []db.Message{{
-			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
-			ToolCalls: []db.ToolCall{{
-				ToolUseID: "call_1", ToolName: "read", Category: "Read",
-				ResultContent: legacy, ResultContentLength: len(legacy),
 			}},
 		}},
 	}

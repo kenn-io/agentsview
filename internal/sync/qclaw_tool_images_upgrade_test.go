@@ -20,7 +20,7 @@ func TestQClawInlineToolImageUpgrade(t *testing.T) {
 		id        = "image-upgrade"
 		sessionID = "qclaw:main:" + id
 		caption   = "Workspace screenshot"
-		png       = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+		png       = toolImagePNG
 	)
 	const transcript = `{"type":"session","version":3,"id":"image-upgrade","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/example"}
 {"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Show a screenshot"}]}}

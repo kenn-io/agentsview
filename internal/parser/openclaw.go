@@ -374,42 +374,23 @@ func openClawToolResultCaption(content gjson.Result) string {
 	return strings.Join(parts, "\n")
 }
 
-// OpenClawLegacyImageResultContent reports the result body that builds before
-// native image normalization stored: nested-source images decoded into
-// input_image blocks, native image blocks omitted, and otherwise the joined
-// text. It returns an empty string when raw is not a JSON array.
-func OpenClawLegacyImageResultContent(raw string) string {
+// OpenClawLegacyImageCaption returns the archived text and blocked length
+// from before native images were retained. Text alone never qualifies.
+func OpenClawLegacyImageCaption(raw string) (caption string, blocked int, ok bool) {
 	content := gjson.Parse(raw)
 	if !content.IsArray() {
-		return ""
+		return "", 0, false
 	}
-	if normalized, ok := decodeToolResultImageArray(content, nestedToolResultBlockImageURL); ok {
-		return normalized
-	}
-	return decodeToolResultTextArray(content)
-}
-
-// OpenClawLegacyImageResultLengths reports the lengths saved by transcript-only
-// storage and category blocking before native image blocks were normalized.
-func OpenClawLegacyImageResultLengths(raw string) (transcript, blocked int) {
-	content := gjson.Parse(raw)
-	if !content.IsArray() {
-		return 0, 0
-	}
-	hasImage := false
 	content.ForEach(func(_, block gjson.Result) bool {
-		_, hasImage = toolResultBlockImageURL(block)
-		return !hasImage
+		if !block.Get("source").Exists() {
+			_, ok = toolResultBlockImageURL(block)
+		}
+		return !ok
 	})
-	if !hasImage {
-		return 0, 0
-	}
-	blocked = len(openClawToolResultCaption(content))
-	decoded, ok := decodeToolResultImageArray(content, nestedToolResultBlockImageURL)
 	if !ok {
-		decoded = decodeToolResultTextArray(content)
+		return "", 0, false
 	}
-	return len(stringutil.SanitizeUTF8(decoded)), blocked
+	return stringutil.SanitizeUTF8(decodeToolResultTextArray(content)), len(openClawToolResultCaption(content)), true
 }
 
 // IsOpenClawSessionFile reports whether a filename is an OpenClaw
