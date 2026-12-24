@@ -63,7 +63,7 @@ func githubHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-func CreateGist(
+func createGist(
 	ctx context.Context,
 	token, filename, description, content string,
 	public bool,
@@ -1333,7 +1333,7 @@ func HTMLGist(
 	token, filename, description, htmlContent string,
 	public bool,
 ) (*PublishResponse, error) {
-	gist, err := CreateGist(ctx, token, filename, description, htmlContent, public)
+	gist, err := createGist(ctx, token, filename, description, htmlContent, public)
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1269,26 +1268,11 @@ func (s *Server) humaPublishSession(
 	htmlContent := publish.SessionHTML(session, msgs)
 	filename := session.Project + "-" + publish.FormatDateShort(session.StartedAt) + ".html"
 	description := gistDescription(session.Project, session.FirstMessage, in.Reveal)
-	gist, err := publish.CreateGist(ctx, token, filename, description, htmlContent, !in.Secret)
+	resp, err := publish.HTMLGist(ctx, token, filename, description, htmlContent, !in.Secret)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	if gist.ID == "" || gist.HTMLURL == "" {
-		return nil, apiError(http.StatusBadGateway, "GitHub API returned incomplete gist data")
-	}
-	encoded := url.PathEscape(filename)
-	rawURL := fmt.Sprintf(
-		"https://gist.githubusercontent.com/%s/%s/raw/%s",
-		gist.Owner.Login, gist.ID, encoded,
-	)
-	return &jsonOutput[publish.PublishResponse]{
-		Body: publish.PublishResponse{
-			GistID:  gist.ID,
-			GistURL: gist.HTMLURL,
-			ViewURL: "https://htmlpreview.github.io/?" + rawURL,
-			RawURL:  rawURL,
-		},
-	}, nil
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaRenameSession(
