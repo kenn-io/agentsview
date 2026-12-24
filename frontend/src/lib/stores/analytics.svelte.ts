@@ -227,6 +227,7 @@ class AnalyticsStore {
       this.selectedDate !== null ||
       this.selectedActivityRange !== null ||
       this.project !== "" ||
+      this.hideUnknownProject ||
       this.machine !== "" ||
       this.branch !== "" ||
       this.agent !== "" ||
@@ -265,6 +266,7 @@ class AnalyticsStore {
     this.forgetSelectedDay();
     this.selectedActivityRange = null;
     this.project = "";
+    this.hideUnknownProject = false;
     this.machine = "";
     this.branch = "";
     this.agent = "";
@@ -278,6 +280,7 @@ class AnalyticsStore {
     this.selectedDow = null;
     this.selectedHour = null;
     sessions.filters.project = "";
+    sessions.filters.hideUnknownProject = false;
     sessions.setSelectedMachines([]);
     sessions.filters.branch = "";
     sessions.filters.agent = "";
