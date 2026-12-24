@@ -332,16 +332,13 @@ func (s *Server) messagesBeforeFork(
 		return nil, true, nil
 	}
 	seen := map[string]bool{session.ID: true}
-	// A parent that continues another session can also lack its start: the
-	// parser drops the history that a background run copied.
+	// A parent that continues another session can also lack its start. The
+	// parser drops the history that a background run copied and clears the
+	// link to it, so without a link the start counts as missing.
 	for session.RelationshipType == string(parser.RelFork) ||
 		session.RelationshipType == string(parser.RelContinuation) {
 		if len(msgs) == 0 || session.ParentSessionID == nil || seen[*session.ParentSessionID] {
 			return before, false, nil
-		}
-		if msgs[0].SourceUUID != "" && msgs[0].SourceParentUUID == "" {
-			// The rows start at the first entry of the transcript.
-			return before, true, nil
 		}
 		parentID := *session.ParentSessionID
 		seen[parentID] = true

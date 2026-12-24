@@ -178,6 +178,8 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	seed("known-fork", "fork", "known", "known-0")
 	seed("unknown", "continuation", "origin", "not-archived")
 	seed("unknown-fork", "fork", "unknown", "unknown-0")
+	seed("unlinked", "continuation", "origin", "")
+	seed("unlinked-fork", "fork", "unlinked", "unlinked-0")
 
 	for _, tt := range []struct {
 		id       string
@@ -186,6 +188,8 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	}{
 		{"known-fork", []string{"text origin-0", "text known-0", "text known-fork-0"}, true},
 		{"unknown-fork", []string{"text unknown-0", "text unknown-fork-0"}, false},
+		// The parser stores a background run's first own message like this.
+		{"unlinked-fork", []string{"text unlinked-0", "text unlinked-fork-0"}, false},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
 			removeMessagePointPrompts(t, tt.id, 0)
