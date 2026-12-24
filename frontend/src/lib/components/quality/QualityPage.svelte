@@ -437,7 +437,7 @@
     />
   </header>
 
-  <ActiveFilters showModel={false} />
+  <ActiveFilters showPageFilters={false} />
 
   <main
     class="content"

@@ -109,7 +109,6 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
     },
     projects: [],
     selectedMachines: [],
-    selectedBranches: [],
     refreshFilterOptions: mocks.refreshFilterOptions,
     navigateToSession: mocks.navigateToSession,
   },

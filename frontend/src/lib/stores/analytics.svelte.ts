@@ -223,26 +223,6 @@ class AnalyticsStore {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
-  get hasActiveFilters(): boolean {
-    return (
-      this.selectedDate !== null ||
-      this.selectedActivityRange !== null ||
-      this.project !== "" ||
-      this.hideUnknownProject ||
-      this.machine !== "" ||
-      this.branch !== "" ||
-      this.agent !== "" ||
-      this.model !== "" ||
-      this.termination !== "" ||
-      this.minUserMessages > 0 ||
-      !this.includeOneShot ||
-      this.automatedScope !== "human" ||
-      this.recentlyActive ||
-      this.selectedDow !== null ||
-      this.selectedHour !== null
-    );
-  }
-
   get isQuerying(): boolean {
     return Object.values(this.querying).some(Boolean);
   }
@@ -272,33 +252,36 @@ class AnalyticsStore {
     return this.automatedScope;
   }
 
-  clearAllFilters() {
+  /** A page that hides the model, project, agent, and scope chips keeps them. */
+  clearAllFilters(includePageFilters = true) {
     const hadActivityRange = this.selectedActivityRange !== null;
     this.forgetSelectedDay();
     this.selectedActivityRange = null;
-    this.project = "";
     this.hideUnknownProject = false;
     this.machine = "";
     this.branch = "";
-    this.agent = "";
-    this.model = "";
     this.termination = "";
     this.minUserMessages = 0;
     this.includeOneShot = true;
-    this.includeAutomated = false;
-    this.automatedScope = "human";
     this.recentlyActive = false;
     this.selectedDow = null;
     this.selectedHour = null;
-    sessions.filters.project = "";
+    if (includePageFilters) {
+      this.project = "";
+      this.agent = "";
+      this.model = "";
+      this.includeAutomated = false;
+      this.automatedScope = "human";
+      sessions.filters.project = "";
+      sessions.filters.agent = "";
+      sessions.filters.includeAutomated = false;
+    }
     sessions.filters.hideUnknownProject = false;
     sessions.setSelectedMachines([]);
     sessions.filters.branch = "";
-    sessions.filters.agent = "";
     sessions.filters.termination = "";
     sessions.filters.minUserMessages = 0;
     sessions.filters.includeOneShot = true;
-    sessions.filters.includeAutomated = false;
     sessions.filters.recentlyActive = false;
     if (hadActivityRange) this.applySessionsParentRange();
     sessions.activeSessionId = null;

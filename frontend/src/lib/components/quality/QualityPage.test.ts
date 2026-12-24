@@ -229,6 +229,68 @@ describe("QualityPage", () => {
     }
   });
 
+  it("keeps the Analytics model filter on Clear all", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    analytics.model = "opus";
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      analytics.termination = "unclean";
+      analytics.minUserMessages = 3;
+      await tick();
+      await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+      expect(analytics.termination).toBe("");
+      expect(analytics.minUserMessages).toBe(0);
+      expect(analytics.model).toBe("opus");
+    } finally {
+      analytics.model = "";
+      analytics.termination = "";
+      analytics.minUserMessages = 0;
+    }
+  });
+
+  it("leaves the toolbar's project, agent, and scope out of the chips and Clear all", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    sessions.filters = { ...savedFilters, project: "api", agent: "claude", includeAutomated: true };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      analytics.project = "shop";
+      analytics.agent = "codex";
+      analytics.automatedScope = "automated";
+      await tick();
+      expect(document.querySelector(".active-filters")).toBeNull();
+
+      analytics.termination = "unclean";
+      analytics.minUserMessages = 3;
+      await tick();
+      await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+      expect([analytics.project, analytics.agent, analytics.automatedScope]).toEqual([
+        "shop",
+        "codex",
+        "automated",
+      ]);
+      expect(sessions.filters).toMatchObject({
+        project: "api",
+        agent: "claude",
+        includeAutomated: true,
+      });
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.project = "";
+      analytics.agent = "";
+      analytics.automatedScope = "human";
+      analytics.includeAutomated = false;
+      analytics.termination = "";
+      analytics.minUserMessages = 0;
+    }
+  });
+
   it("reloads signals when only the branch filter changes", async () => {
     component = mount(QualityPage, { target: document.body });
     await tick();
