@@ -354,5 +354,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   .subagent-error {
     color: var(--accent-red);
+    /* Shares the left edge of the message rows shown under it. */
+    padding-inline: 16px;
   }
 </style>
