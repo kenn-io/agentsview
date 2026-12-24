@@ -334,7 +334,10 @@ func AssembleTiming(
 	patches := map[patchCall]int{}
 	for i, r := range calls {
 		preview := makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath)
-		msgCalls := callsByMsg[r.MessageID]
+		msgCalls, exists := callsByMsg[r.MessageID]
+		if !exists {
+			msgCalls = []CallTiming{}
+		}
 		pos := len(msgCalls)
 		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
 			key := patchCall{r.MessageID, id}
