@@ -4714,7 +4714,7 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				if interval, ok := value.(time.Duration); ok {
 					value = interval.String()
 				}
-				existing[key] = value
+				setConfigKey(existing, key, value)
 			}
 
 			// Remove legacy and mixed-case keys that could override require_auth on reload.

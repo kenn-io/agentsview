@@ -327,3 +327,13 @@ func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
 	assert.Equal(t, []string{"sessions/{seat}/*"}, fileCfg.Friction.SeatPatterns)
 	assert.True(t, fileCfg.Friction.Kata.AutoFile)
 }
+
+func TestSaveSettingsReplacesUppercaseZoom(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	writeRawConfig(t, cfg.DataDir, "ZOOM_LEVEL = 100\n")
+	require.NoError(t, cfg.SaveSettings(map[string]any{"zoom_level": ZoomLevel120}))
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "ZOOM_LEVEL")
+	assert.Equal(t, ZoomLevel120, *readConfigFile(t, cfg.DataDir).ZoomLevel)
+}
