@@ -253,7 +253,10 @@ func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
 }
 
 func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
-	t.Parallel()
+	local := time.Local                           //nolint:forbidigo // Aider headers use the process time zone.
+	t.Cleanup(func() { time.Local = local })      //nolint:forbidigo // Restore the process time zone.
+	time.Local = time.FixedZone("UTC+9", 9*60*60) //nolint:forbidigo // Distinguish local Aider headers from legacy UTC values.
+
 	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(269, 270))
 	database := openTestDB(t)
 	path := writeAiderHistory(t)
@@ -273,12 +276,13 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
-	for _, run := range before.results {
+	want := []string{"2026-06-09T05:01:00Z", "2026-06-09T06:30:00Z"}
+	for i, run := range before.results {
 		after, err := database.GetSessionFull(t.Context(), run.Session.ID)
 		require.NoError(t, err)
 		require.NotNil(t, after)
 		assert.Equal(t, run.Session.File.Path, *after.FilePath)
-		assert.Equal(t, run.Session.StartedAt.Format(time.RFC3339), *after.StartedAt)
+		assert.Equal(t, want[i], *after.StartedAt)
 		assert.Equal(t, after.StartedAt, after.EndedAt)
 		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), run.Session.ID))
 	}
