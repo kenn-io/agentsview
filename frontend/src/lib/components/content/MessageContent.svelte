@@ -443,9 +443,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     justify-content: center; font-size: 10px; font-weight: 700; color: white; flex-shrink: 0; line-height: 1;
   }
   .role-label { font-size: 12px; font-weight: 600; letter-spacing: 0; }
-  .timestamp { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .timestamp { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .header-meta { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 16px; min-width: 0; }
-  .message-tokens { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+  .message-tokens { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
   .message-model {
     font-size: 10px; color: var(--text-muted); padding: 1px 4px; border-radius: 3px;
     background: var(--bg-tertiary); min-width: 0; overflow-wrap: anywhere; opacity: 0.8;

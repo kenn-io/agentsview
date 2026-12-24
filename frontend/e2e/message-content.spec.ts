@@ -565,19 +565,30 @@ for (const width of [320, 390]) {
     await expect(header.locator(".message-tokens")).toBeVisible();
     await expect(header.locator(".turn-summary")).toBeVisible();
 
-    const offscreen = await header.evaluate((element) => {
-      const card = element.closest(".message")!.getBoundingClientRect();
-      return [...element.querySelectorAll<HTMLElement>("span, button")]
-        .filter((item) => {
-          const box = item.getBoundingClientRect();
-          return box.width > 0 && (box.left < card.left - 0.5 || box.right > card.right + 0.5);
-        })
-        .map((item) => item.textContent?.trim() || item.className);
-    });
-    expect(offscreen).toEqual([]);
+    const offscreen = () =>
+      header.evaluate((element) => {
+        const card = element.closest(".message")!.getBoundingClientRect();
+        return [...element.querySelectorAll<HTMLElement>("span, button")]
+          .filter((item) => {
+            const box = item.getBoundingClientRect();
+            return box.width > 0 && (box.left < card.left - 0.5 || box.right > card.right + 0.5);
+          })
+          .map((item) => item.textContent?.trim() || item.className);
+      });
+    expect(await offscreen()).toEqual([]);
     const icon = await header.locator(".role-icon").boundingBox();
     const meta = await header.locator(".header-meta").boundingBox();
     expect(meta!.x).toBeCloseTo(icon!.x, 0);
+
+    // A date with its year can be wider than the line at the largest zoom.
+    await page.evaluate(() => {
+      localStorage.setItem("agentsview-zoom-level", "200");
+      localStorage.setItem("agentsview-always-show-year", "true");
+    });
+    await page.reload();
+    await expect(header.locator(".timestamp")).toContainText(/\d{4}/);
+    await expect(header.locator(".turn-summary")).toBeVisible();
+    expect(await offscreen()).toEqual([]);
     await page.unrouteAll({ behavior: "wait" });
   });
 }
