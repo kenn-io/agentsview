@@ -3518,6 +3518,7 @@ func protectedFileSessionCount(ctx context.Context,
 		parser.AgentOpenCode,
 		parser.AgentKilo,
 		parser.AgentMiMoCode,
+		parser.AgentZed,
 	} {
 		count -= countRootSessionsForAgent(ctx,
 			database, agent, machine, idPrefix, scoped,
@@ -3548,7 +3549,7 @@ func protectedFileSessionCount(ctx context.Context,
 		}
 		def, ok := parser.AgentByType(providerAgent)
 		if !ok || (!def.FileBased && agent != parser.AgentDevin) ||
-			isOpenCodeFormatStorageAgent(agent) {
+			isOpenCodeFormatStorageAgent(agent) || agent == parser.AgentZed {
 			continue
 		}
 		count -= countRootSessionsForAgent(ctx,
