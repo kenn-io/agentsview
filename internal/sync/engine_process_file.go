@@ -1722,7 +1722,8 @@ func (e *Engine) processProviderFile(
 		forceReplace:         outcome.ForceReplace || incForceReplace,
 		// Splitting a previously flat Copilot transcript can move a pinned
 		// message out of the parent. Use the existing pin-loss recovery path.
-		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || (file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
+		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || file.Agent == parser.AgentVSCodeCopilot || file.Agent == parser.AgentPositron ||
+			(file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
 		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,
