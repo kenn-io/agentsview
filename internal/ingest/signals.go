@@ -92,9 +92,8 @@ func sessionContentBytes(messages []db.Message) int {
 func ComputeSignalsFromMessages(
 	session db.Session, messages []db.Message,
 ) db.SessionSignalUpdate {
-	return ComputeSignalsFromToolRows(
-		session, messages, db.AllToolCallRows(messages),
-	)
+	update, _ := ComputeSignalsFromToolRows(session, messages, db.AllToolCallRows(messages))
+	return update
 }
 
 // ComputeSignalsFromMessagesWithContentFailures derives signals using staged
@@ -104,7 +103,8 @@ func ComputeSignalsFromMessagesWithContentFailures(
 ) db.SessionSignalUpdate {
 	rows := db.AllToolCallRows(messages)
 	PatchToolCallRowsWithContentFailures(rows, messages, failures)
-	return ComputeSignalsFromToolRows(session, messages, rows)
+	update, _ := ComputeSignalsFromToolRows(session, messages, rows)
+	return update
 }
 
 // PatchToolCallRowsWithContentFailures applies staged verdicts to matching
@@ -135,10 +135,10 @@ func PatchToolCallRowsWithContentFailures(
 	}
 }
 
-// ComputeSignalsFromToolRows derives the complete aggregate signal update.
+// ComputeSignalsFromToolRows returns the aggregate update and the kept rows used to seed incremental state.
 func ComputeSignalsFromToolRows(
 	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
-) db.SessionSignalUpdate {
+) (db.SessionSignalUpdate, []signals.ToolCallRow) {
 	CacheContentFailures(rows)
 	allRows := rows
 	rows = db.KeptToolCallRows(rows)
@@ -192,7 +192,7 @@ func ComputeSignalsFromToolRows(
 		},
 	}
 	update.ToolObservations = computeToolObservations(session, rows, allRows)
-	return RefreshSignalRecencyAt(session, messages, update, time.Now())
+	return RefreshSignalRecencyAt(session, messages, update, time.Now()), rows
 }
 
 // CacheContentFailures classifies each row's result content once. The

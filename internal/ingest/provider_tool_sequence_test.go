@@ -102,7 +102,9 @@ func TestStagedVerdictAfterRewind(t *testing.T) {
 		db.StagedToolCallKey("shared", 0): {Failure: true},
 		db.StagedToolCallKey("shared", 1): {Failure: false},
 	})
-	update := ingest.ComputeSignalsFromToolRows(db.Session{}, messages, rows)
+	update, kept := ingest.ComputeSignalsFromToolRows(db.Session{}, messages, rows)
+	require.Len(t, kept, 1)
+	assert.False(t, kept[0].ContentFailure)
 	assert.Zero(t, update.ToolFailureSignalCount)
 	require.Len(t, update.ToolObservations, 2)
 	assert.Equal(t, "errored", update.ToolObservations[1].Outcome)
