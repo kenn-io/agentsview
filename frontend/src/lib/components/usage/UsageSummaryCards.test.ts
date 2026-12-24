@@ -351,7 +351,9 @@ describe("UsageSummaryCards", () => {
     await tick();
 
     expect(cardValue("Copilot AI Credits")).toBe("0");
-    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview in this date range");
+    expect(cardSub("Copilot AI Credits")).toBe(
+      "Partial: no rate for demo-preview in this date range",
+    );
   });
 
   it("labels uncached input and adds total input", async () => {
