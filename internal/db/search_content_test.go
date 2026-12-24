@@ -368,6 +368,37 @@ func TestSearchContentEmptyToolUseIDNotSuppressed(t *testing.T) {
 	assert.Len(t, ev.Matches, 1, "event content not found")
 }
 
+func TestSearchContentMissingCallIndexes(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSession(t, d, "legacy", "proj", func(s *Session) {
+		s.UserMessageCount = 2
+	})
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "legacy", []Message{{
+		SessionID: "legacy", Role: "assistant", Timestamp: "2026-05-20T12:00:00Z",
+		ToolCalls: []ToolCall{
+			{ToolName: "Bash", ResultEvents: []ToolResultEvent{{Source: "stdout", Status: "ok", Content: "eventoutput"}}},
+			{ToolName: "Read", ResultContent: "storedoutput"},
+		},
+	}}))
+	// Simulate an older message awaiting the call index backfill.
+	_, err := d.getWriter().Exec(t.Context(), "UPDATE tool_calls SET call_index = NULL WHERE session_id = 'legacy'")
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ pattern, tool string }{
+		{"eventoutput", ""},
+		{"storedoutput", "Read"},
+	} {
+		got, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: tc.pattern, Mode: "substring", Sources: []string{"tool_result"}, Limit: 10,
+		})
+		require.NoError(t, err)
+		if assert.Len(t, got.Matches, 1, tc.pattern) {
+			assert.Equal(t, tc.tool, got.Matches[0].ToolName, tc.pattern)
+		}
+	}
+}
+
 // TestSearchContentPaginationStableAcrossTies seeds one message ordinal that
 // produces three hits tying on (session, ordinal) — the message body, the tool
 // input, and the tool result. Without a stable tie-break, OFFSET paging over

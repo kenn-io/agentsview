@@ -550,7 +550,7 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 // A tool_use_id can be empty or reused. Match an event (tre) to its call
 // (tc) by the call's position in the session.
 const toolResultPositionSQL = `tre.session_id = tc.session_id
-	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = COALESCE(tc.call_index, 0)`
+	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = tc.call_index`
 
 // Only a content-bearing event replaces its call's stored result. A
 // timing-only event leaves the result as the sole searchable payload.
@@ -559,7 +559,7 @@ const noToolResultEventsSQL = `NOT EXISTS (SELECT 1 FROM tool_result_events tre
 
 // Keep events whose owning call is missing.
 const toolEventCallJoin = ` LEFT JOIN tool_calls tc ON tc.message_id = m.id
-	AND tc.session_id = tre.session_id AND COALESCE(tc.call_index, 0) = tre.call_index`
+	AND tc.session_id = tre.session_id AND tc.call_index = tre.call_index`
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre.
 func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
