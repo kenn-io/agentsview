@@ -849,9 +849,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (261: retain shell exit codes, typed skills, and prompt attachments.)
 // (262: interpret offset-free gptme timestamps as local time.)
 // (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
+// (264: retain Pi provider errors ahead of partial replies.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 263
+	dataVersion                         = 264
 )
 
 const archiveOnlyVersionBase = 1 << 20
