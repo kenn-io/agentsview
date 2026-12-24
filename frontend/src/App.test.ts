@@ -1695,6 +1695,79 @@ describe("App root Sessions landing", () => {
     },
   );
 
+  it("loads the session list once when the range changes with a heatmap day selected", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-25T12:00:00"));
+    stubAppDependencies();
+    for (const panel of [
+      "Summary",
+      "Projects",
+      "SessionShape",
+      "Velocity",
+      "Tools",
+      "Skills",
+      "TopSessions",
+      "Signals",
+    ] as const) {
+      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+    }
+    const index = { sessions: [], total: 1 };
+    const list = vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue(index);
+    window.history.replaceState(null, "", "/sessions?window_days=30");
+    router.route = "sessions";
+    router.params = { window_days: "30" };
+    router.isRootPath = false;
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-04-10");
+    await vi.waitFor(() => expect(sessions.loading).toBe(false));
+    expect(list.mock.lastCall?.[0]).toEqual(expect.objectContaining({ date_from: "2026-04-10" }));
+    let release!: () => void;
+    list.mockClear();
+    list.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve(index);
+      }),
+    );
+
+    await selectRelativeRange(7);
+
+    expect(list.mock.calls.map(([params]) => [params?.date_from, params?.date_to])).toEqual([
+      ["2026-04-19", "2026-04-25"],
+    ]);
+    release();
+    await vi.waitFor(() => expect(sessions.loading).toBe(false));
+  });
+
+  it("shows no filter bar on Usage after a heatmap day is selected", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    for (const panel of [
+      "Summary",
+      "Projects",
+      "SessionShape",
+      "Velocity",
+      "Tools",
+      "Skills",
+      "TopSessions",
+      "Signals",
+    ] as const) {
+      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+    }
+    setRootUrl();
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-04-10");
+    await flushEffects();
+
+    router.navigate("usage");
+    await flushEffects();
+
+    expect(sessions.listDay).toBe("2026-04-10");
+    expect(document.querySelector(".usage-page")).not.toBeNull();
+    expect(document.querySelector(".active-filters")).toBeNull();
+  });
+
   it("restores shared dates after Back returns a root detail to the landing", async () => {
     stubAppDependencies();
     vi.spyOn(sessions, "load").mockResolvedValue();

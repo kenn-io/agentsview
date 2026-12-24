@@ -225,19 +225,11 @@
 
   function applyAnalyticsPanelDate(state: PanelDateState): boolean {
     const before = analyticsPanelDateSignature();
-    const unchanged = state.mode === "rolling" && state.windowDays
-      ? !analytics.isPinned && analytics.windowDays === state.windowDays
-      : analytics.isPinned && analytics.from === state.from &&
-        analytics.to === state.to;
-    // Coming back to the page with the same range keeps the heatmap day.
-    const day = unchanged ? sessions.listDay : null;
-    if (day) analytics.selectedDate = null;
     if (state.mode === "rolling" && state.windowDays) {
       analytics.applyRollingWindow(state.windowDays);
     } else {
       analytics.applyDateRange(state.from, state.to);
     }
-    if (day) analytics.selectedDate = day;
     const after = analyticsPanelDateSignature();
     return before !== after;
   }

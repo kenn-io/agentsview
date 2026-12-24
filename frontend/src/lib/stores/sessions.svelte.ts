@@ -1361,11 +1361,15 @@ class SessionsStore {
     void this.load();
   }
 
-  /** Named exclusions, labels, and pull requests narrow only the session list; the
-   *  usage and analytics pages do not apply them. */
+  /** A heatmap day, named exclusions, labels, and pull requests narrow the
+   *  session list without being shared filters: the usage page applies none of
+   *  them, and analytics keeps its own day selection. */
   get hasSessionListOnlyFilters(): boolean {
     return (
-      this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr
+      !!this.listDay ||
+      this.filters.excludeProjects.length > 0 ||
+      this.filters.labels.length > 0 ||
+      !!this.filters.pr
     );
   }
 
@@ -1377,7 +1381,6 @@ class SessionsStore {
   get hasSharedFilters(): boolean {
     const f = this.filters;
     return !!(
-      this.listDay ||
       f.machine ||
       f.branch ||
       f.agent ||

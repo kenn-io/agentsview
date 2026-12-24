@@ -254,13 +254,16 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     expect(loadSessions).toHaveBeenCalledOnce();
   });
 
+  // A new range and the Quality page leave the load to whatever changes the
+  // list's dates or reopens it.
   it.each([
-    ["clicking the day again", () => analytics.selectDate("2024-01-15")],
-    ["the date chip", () => analytics.clearDate()],
-    ["Clear all", () => analytics.clearAllFilters()],
-    ["the Quality page", () => void analytics.fetchSignalsForQuality()],
-    ["a new page range", () => analytics.applyDateRange("2024-02-01", "2024-02-28")],
-  ])("shows the whole list again after %s", (_name, clear) => {
+    ["clicking the day again", () => analytics.selectDate("2024-01-15"), 1],
+    ["the date chip", () => analytics.clearDate(), 1],
+    ["Clear all", () => analytics.clearAllFilters(), 1],
+    ["the Quality page", () => void analytics.fetchSignalsForQuality(), 0],
+    ["a new page range", () => analytics.applyDateRange("2024-02-01", "2024-02-28"), 0],
+    ["a new rolling window", () => analytics.applyRollingWindow(7), 0],
+  ])("ends the day after %s", (_name, clear, loads) => {
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
     analytics.selectDate("2024-01-15");
     loadSessions.mockClear();
@@ -269,7 +272,21 @@ describe("AnalyticsStore heatmap date in the session list", () => {
 
     expect(analytics.selectedDate).toBeNull();
     expect(sessions.listDay).toBeNull();
-    expect(loadSessions).toHaveBeenCalledOnce();
+    expect(loadSessions).toHaveBeenCalledTimes(loads);
+  });
+
+  it.each([
+    ["page range", () => analytics.applyDateRange(analytics.from, analytics.to)],
+    ["rolling window", () => analytics.applyRollingWindow(30)],
+  ])("keeps the day when the same %s is applied again", (_name, apply) => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    analytics.applyRollingWindow(30);
+    analytics.selectDate("2024-01-15");
+
+    apply();
+
+    expect(analytics.selectedDate).toBe("2024-01-15");
+    expect(sessions.listDay).toBe("2024-01-15");
   });
 });
 

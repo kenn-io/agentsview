@@ -260,8 +260,7 @@ class AnalyticsStore {
 
   clearAllFilters() {
     const hadActivityRange = this.selectedActivityRange !== null;
-    this.selectedDate = null;
-    sessions.listDay = null;
+    this.forgetSelectedDay();
     this.selectedActivityRange = null;
     this.project = "";
     this.machine = "";
@@ -843,7 +842,7 @@ class AnalyticsStore {
 
   async fetchSignalsForQuality() {
     this.rollDates();
-    this.dropSelectedDay();
+    this.forgetSelectedDay();
     if (this.selectedActivityRange !== null) {
       this.selectedActivityRange = null;
       this.restoreSessionsParentRange();
@@ -882,17 +881,18 @@ class AnalyticsStore {
       this.selectedActivityRange = null;
     }
     this.isPinned = true;
+    if (this.from !== from || this.to !== to) this.forgetSelectedDay();
     this.from = from;
     this.to = to;
-    this.dropSelectedDay();
     this.selectedDow = null;
     this.selectedHour = null;
   }
 
   applyRollingWindow(days: number) {
+    const next = rollingRange(days);
+    if (this.from !== next.from || this.to !== next.to) this.forgetSelectedDay();
     this.windowDays = days;
     this.isPinned = false;
-    this.dropSelectedDay();
     this.selectedDow = null;
     this.selectedHour = null;
     this.selectedActivityRange = null;
@@ -900,8 +900,7 @@ class AnalyticsStore {
   }
 
   setActivitySelection(from: string, to: string) {
-    this.selectedDate = null;
-    sessions.listDay = null;
+    this.forgetSelectedDay();
     this.selectedActivityRange = { from, to };
     sessions.applyPanelDateFilters({ date_from: from, date_to: to }, null);
     sessions.activeSessionId = null;
@@ -978,11 +977,9 @@ class AnalyticsStore {
     void sessions.load();
   }
 
-  private dropSelectedDay() {
-    if (this.selectedDate === null) return;
+  private forgetSelectedDay() {
     this.selectedDate = null;
     sessions.listDay = null;
-    void sessions.load();
   }
 
   setGranularity(g: Granularity) {
