@@ -12713,7 +12713,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude {
+		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude || revisesEarlierMessages(pw.sess.Agent) {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -13903,6 +13903,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,

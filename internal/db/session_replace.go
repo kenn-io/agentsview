@@ -216,39 +216,7 @@ func (db *DB) trashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePat
 
 // copyStoredSessionToTrashTx writes the session as stored in old to Trash in tx.
 func (db *DB) copyStoredSessionToTrashTx(ctx context.Context, tx *sql.Tx, old *DB, id string) error {
-	src, err := old.GetArtifactExportSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if src == nil {
-		return fmt.Errorf("session %s not found", id)
-	}
-	oldTx, err := old.reader.Load().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = oldTx.Rollback() }()
-	stored, err := sessionMessagesTx(ctx, oldTx, id)
-	if err != nil {
-		return err
-	}
-	events, err := usageEventsWithQuerier(ctx, oldTx, id, 0)
-	if err != nil {
-		return err
-	}
-	planUsage, err := sessionPlanUsageWithQuerier(ctx, oldTx, id)
-	if err != nil {
-		return err
-	}
-	externalParent, err := loadSessionExternalParent(ctx, oldTx, id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	pins, err := savePinsFromTx(contextTransaction{ctx: ctx, tx: oldTx}, id, 0)
-	if err != nil {
-		return err
-	}
-	_, err = db.writeTrashedSessionCopyTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, *src, stored, events, planUsage, pins, externalParent, &recallEvidenceRevocationEvents{})
+	_, err := db.copyPriorSessionTx(ctx, tx, old, id, &recallEvidenceRevocationEvents{})
 	return err
 }
 

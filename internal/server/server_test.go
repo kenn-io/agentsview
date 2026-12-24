@@ -5301,6 +5301,7 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 
 // Editing a message without a UUID moves its pin to Trash with the old copy.
 func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	initial := testjsonl.NewSessionBuilder().
