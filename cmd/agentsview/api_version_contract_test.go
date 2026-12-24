@@ -96,14 +96,14 @@ func checkAPIVersionContract(apiVersion int, digest string, records []apiVersion
 	}
 	nextVersion := func() string {
 		next := highest + 1
-		return fmt.Sprintf("generated OpenAPI contract changed under API version %d; in %s add %s with a one-line summary and its SHA-256 digest in the filename, set server.APIVersion to %d, and move any feature minimum this PR introduced to %d (see docs/internal/huma-api-routes.md)", apiVersion, apiVersionRecordDir, path(next), next, next)
+		return fmt.Sprintf("in %s add %s with a one-line summary and its SHA-256 digest in the filename, set server.APIVersion to %d, and move any feature minimum this PR introduced to %d (see docs/internal/huma-api-routes.md)", apiVersionRecordDir, path(next), next, next)
 	}
 	byVersion := map[int]apiVersionRecord{}
 	paths := map[string]bool{}
 	for _, r := range records {
 		paths[r.name()] = true
 		if previous, ok := byVersion[r.version]; ok && previous.digest != r.digest {
-			return fmt.Errorf("API version %d has different contract digests (%s, %s); remove the conflicting record this PR added, rebase after the earlier PR merges, and rerun make test-api-version; %s", r.version, previous.name(), r.name(), nextVersion())
+			return fmt.Errorf("API version %d has different contract digests (%s, %s); remove the conflicting record this PR added, rebase after the earlier PR merges, and rerun make test-api-version; if this PR needs its own API version, %s", r.version, previous.name(), r.name(), nextVersion())
 		}
 		byVersion[r.version] = r
 	}
