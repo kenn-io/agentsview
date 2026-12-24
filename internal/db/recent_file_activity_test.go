@@ -29,6 +29,29 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 	}
 }
 
+func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	// Before importing many folders with shared filenames, most names were unique.
+	_, err := d.getWriter().Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE idx = 'idx_tool_calls_category_file_path';
+		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+			('tool_calls', 'idx_tool_calls_category_file_path', '400000 80000 2 1 1 1 1 1'),
+			('sessions', 'idx_sessions_project', '16000 4000');
+		ANALYZE sqlite_schema;`)
+	require.NoError(t, err)
+	reader, err := OpenReadOnly(ctx, d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
+	plan := queryPlanOf(t, reader, query, b.Args()...)
+	assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan)
+}
+
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
 // timestamp), and one Edit tool_call (filePath, callIndex) using the real
 // insert paths.

@@ -293,13 +293,13 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
 	messageJoin, callKey, callJoin := "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key"
-	prefix := "WITH "
+	prefix, filePath := "WITH ", "tc.file_path"
 	if b.dialect.name == "sqlite" {
-		// Materialize once so SQLite can index the join instead of walking JSON per edit.
+		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
 		prefix = `WITH paths(project, cwd, recorded, resolved, display) AS MATERIALIZED (
   SELECT value ->> 0, value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
 ), `
-		paths = "paths"
+		paths, filePath = "paths", "+tc.file_path"
 	} else {
 		messageJoin, callKey = "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
@@ -313,7 +313,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
-  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path
+  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + `
   ` + filters + `
 ),
 ranked AS (
