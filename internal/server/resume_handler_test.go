@@ -207,18 +207,19 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	seed("trimmed-fork", "fork", "trimmed", "trimmed-0")
 	// A branch of a launched run is a subagent as well. Its first entry can be
 	// hidden, so its ID names no stored message.
-	branch := func(id, parent string) {
+	branch := func(id, parent, path string) {
 		seed(id, "subagent", parent, "origin-0")
 		row, err := te.db.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, row)
-		row.FilePath = new("/transcripts/origin.jsonl")
+		row.FilePath = &path
 		require.NoError(t, te.db.UpsertSession(t.Context(), *row))
 	}
-	branch("origin-hidden", "origin")
-	branch("origin-orphan", "agent-launcher")
+	branch("origin-hidden", "origin", "/transcripts/origin.jsonl")
+	branch("origin-windows", "origin", `C:\transcripts\origin.jsonl`)
+	branch("origin-orphan", "agent-launcher", "/transcripts/origin.jsonl")
 	seed("trashed-parent", "", "", "")
-	branch("origin-restored", "trashed-parent")
+	branch("origin-restored", "trashed-parent", "/transcripts/origin.jsonl")
 	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "trashed-parent"))
 	_, err := te.db.RestoreSession(t.Context(), "origin-restored")
 	require.NoError(t, err)
@@ -237,6 +238,7 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 		{"launched-fork", []string{"text origin-0", "text launched-0", "text launched-fork-0"}, true},
 		{"trimmed-fork", []string{"text trimmed-0", "text trimmed-fork-0"}, false},
 		{"origin-hidden", []string{"text origin-0", "text origin-hidden-0"}, true},
+		{"origin-windows", []string{"text origin-0", "text origin-windows-0"}, true},
 		{"origin-orphan", []string{"text origin-orphan-0"}, false},
 		{"origin-restored", []string{"text origin-restored-0"}, false},
 		{"agent-helper", []string{"text agent-helper-0"}, true},

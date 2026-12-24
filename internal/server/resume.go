@@ -384,8 +384,9 @@ func startsAtBranch(session *db.Session) bool {
 		return false
 	}
 	_, rawID := parser.StripHostPrefix(session.ID)
-	fileID := strings.TrimSuffix(filepath.Base(*session.FilePath), ".jsonl")
-	return strings.HasPrefix(rawID, fileID+"-")
+	// A hub also serves sessions that were recorded on Windows.
+	name := (*session.FilePath)[strings.LastIndexAny(*session.FilePath, `/\`)+1:]
+	return strings.HasPrefix(rawID, strings.TrimSuffix(name, ".jsonl")+"-")
 }
 
 // forkPointIndex returns how many of the parent's messages come before the
