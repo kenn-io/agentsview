@@ -494,7 +494,7 @@ func TestAssembleTimingPatchPaths(t *testing.T) {
 	turns := []TurnRow{{MessageID: 1, HasToolUse: true}}
 	calls := make([]CallRow, 6)
 	for i := range calls {
-		calls[i] = CallRow{MessageID: 1, ToolName: "apply_patch", Category: "Edit", ToolUseID: fmt.Sprintf("patch#%d", i)}
+		calls[i] = CallRow{MessageID: 1, ToolName: "apply_patch", Category: "Edit", ToolUseID: fmt.Sprintf("patch#%d", i), FilePath: fmt.Sprintf("file%d.go", i)}
 	}
 	got := AssembleTiming(&Session{}, turns, calls, time.Now())
 	assert.Equal(t, 1, got.ToolCallCount)
@@ -503,4 +503,5 @@ func TestAssembleTimingPatchPaths(t *testing.T) {
 	require.Len(t, got.Turns, 1)
 	require.Len(t, got.Turns[0].Calls, 1)
 	assert.False(t, got.Turns[0].Calls[0].IsParallel)
+	assert.Equal(t, "file0.go, file1.go, file2.go, file3.go, file4.go, file5.go", got.Turns[0].Calls[0].InputPreview)
 }
