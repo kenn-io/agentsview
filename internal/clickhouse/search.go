@@ -167,7 +167,6 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	firstTerm := terms[0]
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
 	project := ""
-	nameProject := ""
 	args := []any{firstTerm, plainTerm, firstTerm, plainTerm, firstTerm, plainTerm}
 
 	termClauses := make([]string, len(terms))
@@ -181,36 +180,18 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, termArgs...)
 	msgTermPredicate := strings.Join(termClauses, "\n\t\t\t\tAND ")
 	imageTermPredicate := strings.Join(imageClauses, " AND ")
-	if f.Project != "" {
-		project = "AND s.project = ?"
-		args = append(args, f.Project)
-		nameProject = "AND s.project = ?"
+	builder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		project += " AND " + strings.Join(predicates, " AND ")
 	}
-	dateBuilder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	var nameProjectDates strings.Builder
-	var projectDates strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(
-		f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col },
-	) {
-		projectDates.WriteString(" AND " + pred)
-		nameProjectDates.WriteString(" AND " + pred)
-	}
-	nameProject += nameProjectDates.String()
-	project += projectDates.String()
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.
 	args = append(args, termArgs...)
 	args = append(args, firstTerm)
 	args = append(args, termArgs...)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
 	if f.Sort == "recency" {
@@ -285,7 +266,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE ?
 				OR s.first_message ILIKE ?)
 				AND s.deleted_at IS NULL
-				`+nameProject+`
+				`+project+`
 		),
 		name_matches AS (
 			SELECT s.id AS session_id, s.project AS project, s.agent AS agent, s.machine AS machine,

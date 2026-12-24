@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -227,11 +227,11 @@ func doctorReadOnlyDSN(path string) string {
 }
 
 func listDoctorResyncTempFiles(dbPath string) []string {
-	matches, err := filepath.Glob(dbPath + "-resync*")
-	if err != nil {
-		return nil
+	dir := filepath.Dir(dbPath)
+	matches, _ := fs.Glob(os.DirFS(dir), filepath.Base(dbPath)+"-resync*")
+	for i, name := range matches {
+		matches[i] = filepath.Join(dir, name)
 	}
-	sort.Strings(matches)
 	return matches
 }
 

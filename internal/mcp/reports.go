@@ -24,7 +24,7 @@ const (
 // analyticsIn is the shared filter for archive analytics tools.
 type analyticsIn struct {
 	Timezone         string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
-	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 30 days before to."`
+	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 29 days before to."`
 	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today in timezone."`
 	Project          string `json:"project,omitempty" jsonschema:"Filter by project."`
 	Agent            string `json:"agent,omitempty" jsonschema:"Filter by agent."`

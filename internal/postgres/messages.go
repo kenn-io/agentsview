@@ -404,31 +404,17 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 		return strings.Join(clauses, "\n\t\t\t\t\tAND ")
 	}
 
-	msgProjectClause := ""
-	nameProjectClause := ""
-	if f.Project != "" {
-		msgProjectClause = fmt.Sprintf("AND s.project = $%d", argIdx)
-		nameProjectClause = fmt.Sprintf("AND s.project = $%d", argIdx)
-		args = append(args, f.Project)
-		argIdx++
+	builder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
+	sessionClause := ""
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		sessionClause = " AND " + strings.Join(predicates, " AND ")
 	}
-
-	dateBuilder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
-	var msgProjectClauseSb402 strings.Builder
-	var nameProjectClauseSb402 strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
-		msgProjectClauseSb402.WriteString(" AND " + pred)
-		nameProjectClauseSb402.WriteString(" AND " + pred)
-	}
-	msgProjectClause += msgProjectClauseSb402.String()
-	nameProjectClause += nameProjectClauseSb402.String()
-	args = append(args, dateBuilder.Args()...)
-	argIdx += len(dateBuilder.Args())
+	args = append(args, builder.Args()...)
+	argIdx += len(builder.Args())
 
 	if ids != nil {
 		clause := fmt.Sprintf(" AND s.id = ANY($%d)", argIdx)
-		msgProjectClause += clause
-		nameProjectClause += clause
+		sessionClause += clause
 		args = append(args, ids)
 		argIdx++
 	}
@@ -521,8 +507,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 		%s
 		)
 		%s`,
-		termPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"), msgProjectClause,
-		termPredicate("it.text"), nameProjectClause, nameProjectClause,
+		termPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"), sessionClause,
+		termPredicate("it.text"), sessionClause, sessionClause,
 		outerOrderBy, limit, tail)
 	return query, args
 }

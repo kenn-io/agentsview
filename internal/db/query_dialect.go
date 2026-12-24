@@ -993,12 +993,11 @@ func sessionFilterPredicates(
 	if f.ProjectLabels != nil {
 		preds = append(preds,
 			inPredicate(q("project"), f.ProjectLabels, b))
-	} else if f.Project != "" {
-		preds = append(preds, q("project")+" = "+b.Add(f.Project))
+	} else if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
+		preds = append(preds, pred)
 	}
-	if f.ExcludeProject != "" {
-		preds = append(preds,
-			q("project")+" != "+b.Add(f.ExcludeProject))
+	if pred := b.ProjectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
+		preds = append(preds, pred)
 	}
 	if f.Machine != "" {
 		preds = append(preds,
@@ -1264,6 +1263,24 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 		return "1 = 0"
 	}
 	return b.ValuesPredicate(col, values, true)
+}
+
+// ProjectPredicate prefers an existing project name to a comma-separated list.
+func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
+	if !strings.Contains(raw, ",") {
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		return b.ValuesPredicate(col, []string{raw}, include)
+	}
+	values := CSVFilterValues(raw)
+	exact := col + " = " + b.Add(raw)
+	members := inPredicate(col, values, b)
+	pred := "(" + exact + " OR (" + members + " AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = " + b.Add(raw) + " AND deleted_at IS NULL)))"
+	if !include {
+		return "NOT " + pred
+	}
+	return pred
 }
 
 // ValuesPredicate renders membership and ignores empty optional filters.

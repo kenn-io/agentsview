@@ -480,6 +480,7 @@
   "sidebar_filters_include_automated": "包含自動對話",
   "sidebar_filters_project": "專案",
   "sidebar_filters_hide_unknown": "隱藏未知專案",
+  "sidebar_filters_hide_project": "隱藏 {project}",
   "sidebar_filters_agent": "Agent",
   "sidebar_filters_search_agents": "搜尋 agents...",
   "sidebar_filters_all_agents": "所有 agents",
