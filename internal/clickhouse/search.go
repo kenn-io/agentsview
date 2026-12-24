@@ -80,7 +80,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 // toolCallWithoutEvents excludes tool calls whose result events are stored
 // separately, so a result is not reported twice.
 const toolCallWithoutEvents = `(tc.session_id, tc.message_ordinal, tc.call_index) NOT IN (
-				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events WHERE content <> '')`
+				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events WHERE content.size > 0)`
 
 // chImageTextSearched mirrors SQLite: image text records no result status.
 // Tool filters apply through the owning call or event.
