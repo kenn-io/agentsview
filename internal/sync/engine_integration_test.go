@@ -3574,6 +3574,13 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
+	t.Helper()
+	gitDir := filepath.Join(mainRepo, ".git", "worktrees", name)
+	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+}
+
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3581,15 +3588,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
 	worktree := filepath.Join(root, "agentsview-worktree-tool-call-arguments")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
-
-	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"),
-		[]byte("gitdir: "+worktreeGitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(worktreeGitDir, "commondir"),
-		[]byte("../..\n"))
-
-	// Create a standard main repository marker.
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755), "mkdir main .git")
+	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Main repo", mainRepo).
@@ -3730,6 +3729,29 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, "mapped-worktree", snapshots[0].SessionID)
 	assert.Equal(t, "feature_login", snapshots[0].Project)
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
+}
+
+func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	root := t.TempDir()
+	cwd := filepath.Join(root, "scratch-notes")
+	billing := filepath.Join(root, "billing-service")
+	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
+	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
+
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "take notes", cwd).
+		AddClaudeAssistant(tsEarlyS5, "ok").
+		String()
+	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+
+	require.NoError(t, os.RemoveAll(billing))
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
 }
 
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
