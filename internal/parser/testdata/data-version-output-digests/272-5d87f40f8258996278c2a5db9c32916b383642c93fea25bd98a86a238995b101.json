@@ -1,7 +1,7 @@
 {
   "version": 272,
   "bump": true,
-  "digest": "4b598a65fdb151ca9f8c18d8956498c3336178eff5e960d222ac2774d4b461bb",
+  "digest": "5d87f40f8258996278c2a5db9c32916b383642c93fea25bd98a86a238995b101",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -111,7 +111,6 @@
       "session-state/compact.jsonl": "2807892e42a90634b986f5d2f908b1f7256b300675f76c63628523ebf7403ae0",
       "session-state/cwd.jsonl": "b6396f3d6c9f04044e17370d33f8688303b023fbc95ddf3a307063cf3e4d3aca",
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
       "session-state/skills.jsonl": "2cb5d4b3e9348b86da6c8a6ed054b1d29fe994984c6bfda8d8feba26b23be8b0",
@@ -167,7 +166,7 @@
     },
     "gemini": {
       "tmp/mapped/chats/session-2026-06-19T12-00-mapped.json": "63b3cbe857257c2c3df241524d1b1d77c7b1d5964bd26bb3953c8bf5e9e31fd8",
-      "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
+      "tmp/project/chats/session-2026-06-19T12-00-session.json": "e98184c1d3d9d7ce424c18859e6701e5e2daccd9ec53abc35bb9124d8b92372d",
       "tmp/project/chats/session-2026-06-19T12-01-typed.json": "b52fcffcd7aff6a7be7235d94f7a9a6a89fae87c668f24044ebd787b57891550",
       "tmp/project/chats/session-2026-06-20T12-00-errors.json": "12c8a084dea48be2bf34e773ffc989ea5980113a6117131bc0a00c48d86627d4",
       "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl": "7369398b7750b82f7b23debbb6dabd960b1dab139f2fdedc3ed5676f7e6d23ff",
@@ -325,7 +324,7 @@
       "project/chats/session-error.jsonl": "b0950b0ca570b1c443321fd8b79aeb432672051512d800856325385e0803c90a",
       "project/chats/session-images.jsonl": "af7ed4b1aac96f74d34ba357f14110f53b6ea575b6ad99789c88b79e98173414",
       "project/chats/session-rewind.jsonl": "381578092b3947706b6a09b8f4f381f70a40bcf3020d5cc3906626b40ae0ef1b",
-      "project/chats/session-tools.jsonl": "8d3a58397a930a3ef7a819b300d51d098607efd63a05d5f7ff8003fa806f0d9f",
+      "project/chats/session-tools.jsonl": "9714a2a8599f1ce6cd180bc2067de98bb2a309317454588d16780629ec5157b3",
       "project/chats/session-typed.jsonl": "3893184d11f7e65b7ced50c220e771cd7a4a2abfc2cd7475e58e1f1b164acf03"
     },
     "qwenpaw": {
@@ -365,7 +364,6 @@
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
       "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
     "warp": {

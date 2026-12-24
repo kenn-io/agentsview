@@ -5,11 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const sanitizedGeminiAppsImportHTML = `<!doctype html>
@@ -186,6 +189,109 @@ func TestImportGeminiAppsReimportAfterPrependKeepsExistingSessions(t *testing.T)
 	finalIDs := geminiAppsSessionIDs(t, d)
 	for id := range initialIDs {
 		assert.True(t, finalIDs[id])
+	}
+}
+
+// Same-second activities share a timestamp and differ only by rank, so
+// deleting the first upstream hands the second its ID. The re-import must
+// refuse that ID rather than overwrite the archived first activity.
+func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *testing.T) {
+	t.Parallel()
+	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
+	prompt := geminiAppsImportPromptedCell(timestamp, "same")
+	answer := func(value string) string {
+		return strings.Replace(prompt, "<br></div>", "<br><pre><code>"+value+"</code></pre></div>", 1)
+	}
+	const indented, unindented = "if ok:\n    run()", "if ok:\nrun()"
+	for _, tc := range []struct {
+		name, first, second string
+		want                []string
+	}{
+		{"different prompts", geminiAppsImportPromptedCell(timestamp, "alpha"), geminiAppsImportPromptedCell(timestamp, "beta"), []string{"alpha", "beta"}},
+		{"same prompt", answer("alpha"), answer("beta"), []string{"alpha", "beta"}},
+		{"added answer", prompt, answer("beta"), []string{"same", "beta"}},
+		{"code indentation", answer(indented), answer(unindented), []string{indented, unindented}},
+		{"prompt indentation", geminiAppsImportPromptedCell(timestamp, "<pre>"+indented+"</pre>"), geminiAppsImportPromptedCell(timestamp, "<pre>"+unindented+"</pre>"), []string{indented, unindented}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := filepath.Join(root, "activity.html")
+			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.first, tc.second)), 0o644))
+
+			d := testDB(t)
+			initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+			require.Equal(t, 2, initial.Imported)
+
+			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.second)), 0o644))
+			reimport, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+			assert.Zero(t, reimport.Imported)
+			assert.Zero(t, reimport.Updated)
+			assert.Equal(t, 1, reimport.Errors)
+			require.Len(t, reimport.Refusals, 1)
+			assert.Equal(t, RefusalDiverged, reimport.Refusals[0].Reason)
+
+			page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
+			require.NoError(t, err)
+			var contents []string
+			for _, session := range page.Sessions {
+				messages, err := d.GetAllMessages(t.Context(), session.ID)
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				contents = append(contents, messages[len(messages)-1].Content)
+			}
+			assert.ElementsMatch(t, tc.want, contents)
+		})
+	}
+}
+
+// Changing the storage setting removes or restores text, which is not
+// evidence that a record is a different activity.
+func TestImportGeminiAppsReimportAfterStorageSettingChange(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second config.ArchiveContent
+		want          []string
+	}{
+		{"full to usage", config.ArchiveContentFull, config.ArchiveContentUsage, []string{""}},
+		{"usage to full", config.ArchiveContentUsage, config.ArchiveContentFull, []string{"first prompt", "first answer"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644))
+			// A handle only tightens its setting, so each import opens the
+			// archive again, as a restart would.
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			open := func(policy config.ArchiveContent) *db.DB {
+				d, err := db.Open(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, d.Close()) })
+				d.SetArchiveContent(policy)
+				return d
+			}
+			d := open(tc.first)
+			_, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+
+			d = open(tc.second)
+			stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+			assert.Zero(t, stats.Errors)
+			assert.Equal(t, 1, stats.Updated)
+
+			page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
+			require.NoError(t, err)
+			require.Len(t, page.Sessions, 1)
+			messages, err := d.GetAllMessages(t.Context(), page.Sessions[0].ID)
+			require.NoError(t, err)
+			var contents []string
+			for _, message := range messages {
+				contents = append(contents, strings.TrimSpace(message.Content))
+			}
+			assert.Equal(t, tc.want, contents)
+		})
 	}
 }
 
@@ -414,6 +520,36 @@ func geminiAppsSinglePromptHTML() string {
 	return fixture
 }
 
+func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
+	prompt := geminiAppsImportPromptedCell(timestamp, "same")
+	first := strings.Replace(prompt, "<br></div>", "<br><p>first answer</p></div>", 1)
+	const lastPosition = 100
+	middle := strings.Repeat(geminiAppsImportPromptedCell(timestamp, "middle"), lastPosition-1)
+	last := strings.Replace(prompt, "<br></div>", "<br><p>last answer</p></div>", 1)
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, last)), 0o644))
+	initial, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	require.Equal(t, lastPosition+1, initial.Imported)
+	at := time.Date(2025, time.January, 2, 19, 4, 5, 0, time.UTC)
+	require.NoError(t, d.DeleteSession(ctx, parser.GeminiAppsTakeoutID(at, lastPosition)))
+
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
+	reimport, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	firstID := parser.GeminiAppsTakeoutID(at, 0)
+	assert.Equal(t, []ImportRefusal{{SessionID: firstID, Reason: RefusalDiverged}}, reimport.Refusals)
+	messages, err := d.GetAllMessages(ctx, firstID)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "first answer", messages[1].Content)
+}
+
 func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "activity.html")
@@ -556,4 +692,32 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 		assert.Equal(t, messages[0].Timestamp, messages[1].Timestamp)
 	}
 	check()
+}
+
+func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
+	d := testDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	write := func(prompt, answer string) ImportStats {
+		t.Helper()
+		cell := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", prompt)
+		cell = strings.Replace(cell, "<br></div>", "<br><p>"+answer+"</p></div>", 1)
+		require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(cell)), 0o644))
+		stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+		require.NoError(t, err)
+		require.Zero(t, stats.Errors)
+		return stats
+	}
+	// Earlier versions separated cells and list items with blank lines.
+	require.Equal(t, 1, write("A<br><br>B<br><br>one<br><br>two", "old").Imported)
+	prompt := "<table><tr><td></td><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>"
+	require.Equal(t, 1, write(prompt, "new").Updated)
+	require.Equal(t, 1, write(prompt, "new").Skipped)
+	ids := geminiAppsSessionIDs(t, d)
+	require.Len(t, ids, 1)
+	for id := range ids {
+		msgs, err := d.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"\u200b\tA\tB\none\ntwo", "new"}, messageContents(msgs))
+	}
 }

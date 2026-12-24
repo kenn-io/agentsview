@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Session Format Source Inventory
@@ -2386,7 +2386,7 @@ fixtures retain this field; missing identities remain source-local.
   ([#4383](https://github.com/kenn-io/agentsview/issues/4383)). Agentsview
   decodes the file as YAML and turns line breaks in the name into spaces. If
   the YAML is unreadable or the name is blank, the session has no name. Data
-  version 272 reparses available Copilot CLI sources in place.
+  version 273 reparses available Copilot CLI sources in place.
 
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
@@ -2483,6 +2483,11 @@ fixtures retain this field; missing identities remain source-local.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
   `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
+- **Skills (checked 2026-12-23 at `v0.74.1`):** An `activate_skill` tool call
+  names the skill in `args.name`; see
+  [activate-skill.ts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/tools/activate-skill.ts#L29-L34).
+  Agentsview records it as the call's skill name. Data version 271 reparses
+  Gemini sources (`TestGeminiSkillName`).
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -4205,7 +4210,7 @@ schemas keep their existing ordering behavior.
   `terminalCommandOutput.truncated`. It stores one result event per call that has
   output or an exit code: `completed` for exit code 0, `errored` for any
   other code, and no status when the code is missing. Positron and Windsurf
-  share this decoding. Data version 272 reparses all three in place.
+  share this decoding. Data version 273 reparses all three in place.
 - **Shared tool call IDs (2026-10-26):** One tool call can persist as two
   `toolInvocationSerialized` items with the same `toolCallId`. A web fetch
   stores a `presentation: "hidden"` `copilot_fetchWebPage` placeholder and the
@@ -4855,6 +4860,12 @@ schemas keep their existing ordering behavior.
   message falls back to that title only when the session has no user message.
   Managed sessions keep their title in a resource-store `session_metadata`
   record, which Agentsview does not read.
+- **Skills (checked 2026-12-23):** A `skill` tool call names the skill in
+  `args.skill`; see
+  [skill.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/tools/skill.ts#L36-L41).
+  Agentsview records it as the call's skill name. A call with `args.query`
+  instead only reads skill descriptions, so it has no skill name and isn't
+  counted. Data version 271 reparses Qwen sources (`TestQwenSkillName`).
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
