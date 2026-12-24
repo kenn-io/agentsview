@@ -856,10 +856,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (268: discard rewound turns in VS Code Copilot and Positron chats.)
 // (269: distinguish Codex shell commands from unanswered prompts.)
 // (270: record interrupted Codex turns as system messages.)
-// (271: retain Copilot terminal results and decode CLI workspace titles.)
+// (271: interpret Aider history headers as local time.)
+// (272: retain Copilot terminal results and decode CLI workspace titles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 271
+	dataVersion                         = 272
 )
 
 const archiveOnlyVersionBase = 1 << 20
