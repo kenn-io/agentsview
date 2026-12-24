@@ -237,11 +237,7 @@ func TestReconcileWatchRootsZedDeletedMemberTombstonesSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, beforeDelete)
 
-	zedDB, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = zedDB.ExecContext(t.Context(), "DELETE FROM threads WHERE id = ?", "deleted-thread")
-	require.NoError(t, err)
-	require.NoError(t, zedDB.Close())
+	deleteZedThread(t, dbPath, "deleted-thread")
 
 	require.NoError(t, engine.ReconcileWatchRoots(
 		t.Context(), []string{zedDir}, false,
@@ -336,5 +332,69 @@ func createZedThreadsDB(
 			thread.data,
 		)
 		require.NoError(t, err)
+	}
+}
+
+func deleteZedThread(t *testing.T, path, id string) {
+	t.Helper()
+	zedDB, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = zedDB.ExecContext(t.Context(), "DELETE FROM threads WHERE id = ?", id)
+	require.NoError(t, err)
+	require.NoError(t, zedDB.Close())
+}
+
+func zedTestThread(id string) zedThreadFixture {
+	return zedThreadFixture{
+		id: id, summary: id, updatedAt: "2026-06-09T02:30:00Z",
+		dataType: "json", data: []byte(`{"messages":[{"User":{"content":[{"Text":"hello"}]}}]}`),
+	}
+}
+
+func TestZedEmptyDBPreservesSessions(t *testing.T) {
+	t.Parallel()
+	for _, reset := range []string{"cleared", "recreated"} {
+		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
+			t.Run(reset+"/"+method, func(t *testing.T) {
+				t.Parallel()
+				dir, liveDir := t.TempDir(), t.TempDir()
+				path := filepath.Join(dir, "threads", "threads.db")
+				createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
+				// A rebuild needs a live session to swap archives.
+				createZedThreadsDB(t, filepath.Join(liveDir, "threads", "threads.db"), []zedThreadFixture{zedTestThread("live")})
+				database := dbtest.OpenTestDB(t)
+				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir, liveDir}},
+					Machine:   "local",
+				})
+				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+				deleteZedThread(t, path, "first")
+				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				assertSessionMessageCount(t, database, "zed:first", 1)
+				if reset == "cleared" {
+					deleteZedThread(t, path, "last")
+				} else {
+					require.NoError(t, os.Remove(path))
+					createZedThreadsDB(t, path, nil)
+				}
+				switch method {
+				case "SyncAll":
+					require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				case "SyncPaths":
+					engine.SyncPaths([]string{path})
+				case "ResyncAll":
+					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+				}
+				for _, id := range []string{"zed:first", "zed:last"} {
+					sess, err := database.GetSessionFull(t.Context(), id)
+					require.NoError(t, err)
+					require.NotNil(t, sess)
+					assertSessionMessageCount(t, database, id, 1)
+					if method != "ResyncAll" {
+						assertSourceMissingState(t, sess)
+					}
+				}
+			})
+		}
 	}
 }
