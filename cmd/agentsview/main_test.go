@@ -3386,6 +3386,27 @@ var staleArchiveExportCommands = [][]string{
 	{"export", "conversations", "changes"},
 }
 
+func TestConversationExportDuringFullRebuild(t *testing.T) {
+	dataDir, path := staleExportArchive(t)
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 1")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	// The daemon has released its start lock but still owns the archive.
+	lockPath := daemonOwnerLockPath(dataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(lockPath), 0o700))
+	owner := flock.New(lockPath)
+	require.NoError(t, owner.Lock())
+	t.Cleanup(func() { require.NoError(t, owner.Close()) })
+
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.ErrorContains(t, err, "Try again once the archive rebuild finishes.")
+	assert.NotContains(t, err.Error(), "daemon restart")
+	assert.Empty(t, stdout)
+}
+
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
 	dataDir, _ := staleExportArchive(t)
 	holdExternalDaemonStartLock(t, dataDir)
