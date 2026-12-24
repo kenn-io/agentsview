@@ -3008,6 +3008,12 @@ fixtures retain this field; missing identities remain source-local.
   release from v0.1.1 through v0.1.16 (where the file moved to `packages/cli`)
   and the 2026-11-09 default branch do the same. Stored output adds reasoning
   back; see the shared rule in the `opencode` entry.
+- MiMo's [task tool](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/tool/task.ts)
+  manages a to-do list. Actors in subagent mode share the parent's session,
+  but [peer actors](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/actor/spawn.ts#L670-L676)
+  create a session with `parentID`. AgentsView counts these sessions and
+  [checkpoint-writer, ask-tool fork, and workflow children](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/session/session.ts#L528-L533)
+  as subagents based on their recorded parent.
 - **Agentsview:** `internal/parser/mimocode.go` delegates to
   `internal/parser/opencode.go`; compare MiMo's pinned schema with OpenCode
   whenever their shared parser changes.
@@ -3064,6 +3070,15 @@ fixtures retain this field; missing identities remain source-local.
 ## OpenCode (`opencode`)
 
 - [Message conversion](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/message-v2.ts) reads a user file part’s `mime` and optional `filename`. Images need no filename to identify them.
+
+The [task tool](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/tool/task.ts#L159-L187)
+sets the child's `parentID` and reports `metadata.sessionId`. A
+[fork](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/session.ts#L693-L705)
+copies messages without setting a parent. Use the session parent for cost
+attribution and the tool metadata for navigation. The
+[v2 subagent tool](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/tool/plugin/subagent.ts#L176-L222)
+reports `metadata.sessionID`.
+The child's recorded parent gets the cost, and forks keep their copied links.
 
 **Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
 mark text the program wrote with

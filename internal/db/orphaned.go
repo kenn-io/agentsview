@@ -375,7 +375,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 				}
 			}
 		}
-		if err := clearCopiedSelfParents(ctx, tx, "_orphaned_ids"); err != nil {
+		if err := repairCopiedSessionLinks(ctx, tx, "_orphaned_ids"); err != nil {
 			return nil, err
 		}
 	}
@@ -810,24 +810,16 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 	return nil
 }
 
-// clearCopiedSelfParents applies the self-parent repair to the sessions just
-// copied from the source archive. The fresh archive's one-time
-// repairLegacySelfParentedSessions pass usually runs before orphans are
-// copied, so a self-parented row from an older source would otherwise
-// survive the rebuild.
-func clearCopiedSelfParents(
+// The fresh archive can finish its one-time link repairs before orphans arrive.
+func repairCopiedSessionLinks(
 	ctx context.Context,
 	tx *sql.Tx,
 	tempIDsTable string,
 ) error {
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE main.sessions
-		SET parent_session_id = NULLIF(parser_parent_session_id, id),
-		friction_rules_version = '',
-		local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id IN (SELECT id FROM `+tempIDsTable+`)
-		  AND parent_session_id IS id`); err != nil {
-		return fmt.Errorf("clearing copied self-parented sessions: %w", err)
+	for _, repair := range []string{clearSelfParentedSessionsSQL, repairOpenCodeSubagentsSQL} {
+		if _, err := tx.ExecContext(ctx, repair+" AND id IN (SELECT id FROM "+tempIDsTable+")"); err != nil {
+			return fmt.Errorf("repairing copied session links: %w", err)
+		}
 	}
 	return nil
 }
