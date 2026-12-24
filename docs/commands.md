@@ -1002,6 +1002,18 @@ exchange; see [Artifact Folder Sync](/docs/artifact-sync/) for the trust model,
 first-use requirements, and exclusions. You cannot combine `--target` with
 `--host`.
 
+If AgentsView refuses a `--full` rebuild, for example because the session files
+are gone, it keeps the existing archive, prints the reason, and exits non-zero.
+A local-only rebuild falls back to an incremental sync. With remote hosts
+configured, the combined rebuild stops without an incremental sync.
+Without a daemon, `agentsview source sync` also
+exits non-zero if AgentsView refuses an automatic rebuild after a data version
+change. After a refusal, `--target` exchanges artifacts with the folder only
+if the fallback sync succeeds.
+
+If a sync can't read a session file, the error names the first one that failed,
+and `GET /api/v1/sync/status` lists it under `stats.warnings`.
+
 When you pass `--host`, AgentsView syncs only the matching `[[remote_hosts]]`
 entry from your config and fails fast on error. That works in offline mode with
 `AGENTSVIEW_NO_DAEMON=1` too, where the local command contacts the configured
@@ -1112,6 +1124,9 @@ agentsview session prune [flags]
 | `--first-message` |         | Sessions whose first message starts with this text  |
 | `--dry-run`       | `false` | Show what would be pruned without deleting          |
 | `--yes`           | `false` | Skip confirmation prompt                            |
+
+Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
+from an unset shell variable.
 
 Filters combine with AND, and a single prune removes matching parents along with
 their descendants. Any descendant that fails a filter keeps all of its
@@ -2448,9 +2463,9 @@ user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
 These exports can read an initialized index during a scoped parser upgrade.
-The daemon initializes a cold index before handing the archive to the upgrade
-worker; a large archive can delay the reparse. A first export without a daemon
-still needs writable access.
+If the daemon is running that upgrade, an archive's first export fails with a
+message to retry after it finishes. A first export without a daemon still needs
+writable access.
 
 ```bash
 agentsview export conversations changes
@@ -2729,9 +2744,9 @@ Use `session search --literal` to match exact, case-sensitive text, including te
 
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
-default multi-word search puts exact-text matches first from every selected
-source, followed by messages containing every word, then messages containing
-fewer words; `matched_words` in JSON counts those words, excluding unquoted
+default multi-word search without Chinese, Japanese, or Korean text puts
+exact-text matches first from every selected source, followed by messages
+containing every word, then messages containing fewer words; `matched_words` in JSON counts those words, excluding unquoted
 stop words. Regular word forms match, so `invoice` also finds `invoices`. A
 single word, a fully quoted query such as `'"rounding of invoices"'`, or a
 search whose `--in` leaves out `messages` matches exact text only, and a
@@ -2739,8 +2754,11 @@ quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
-`'"fix" OR "missing"'`, keeps its FTS5 meaning. Pass repeatable
-`--exclude-session <id>` to drop matches from those sessions before `--limit`.
+`'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
+search containing Chinese, Japanese, or Korean text lists exact text first, then
+only messages containing every word and, exactly as written, every quoted phrase;
+`matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
+text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude

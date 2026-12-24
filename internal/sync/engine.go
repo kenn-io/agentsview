@@ -1793,7 +1793,7 @@ func (e *Engine) syncChangedPathsLocked(
 	summary := e.beginChangedPathPass(paths)
 	prepared := e.prepareChangedPathSync(ctx, paths)
 	summary.sources = len(prepared.files)
-	defer func() { log.Print(summary.finish(e, stats)) }()
+	defer summary.log(ctx, e, &stats)
 	if len(prepared.missingPaths) > 0 && ctx.Value(pollScanSyncContextKey{}) != nil {
 		return SyncStats{}, 0, errPollScanPathMissing
 	}
@@ -1942,10 +1942,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		return stats, tombstoned, err
 	}
 	if !complete {
-		incompleteErr := fmt.Errorf(
-			"changed-path sync incomplete: %d source or archive failures",
-			stats.Failed,
-		)
+		incompleteErr := stats.sourceFailureError("changed-path sync incomplete")
 		if stats.Deferred > 0 {
 			incompleteErr = &incompleteReconciliationError{
 				deferred:    stats.Deferred,
@@ -3518,6 +3515,7 @@ func protectedFileSessionCount(ctx context.Context,
 		parser.AgentOpenCode,
 		parser.AgentKilo,
 		parser.AgentMiMoCode,
+		parser.AgentZed,
 	} {
 		count -= countRootSessionsForAgent(ctx,
 			database, agent, machine, idPrefix, scoped,
@@ -3548,7 +3546,7 @@ func protectedFileSessionCount(ctx context.Context,
 		}
 		def, ok := parser.AgentByType(providerAgent)
 		if !ok || (!def.FileBased && agent != parser.AgentDevin) ||
-			isOpenCodeFormatStorageAgent(agent) {
+			isOpenCodeFormatStorageAgent(agent) || agent == parser.AgentZed {
 			continue
 		}
 		count -= countRootSessionsForAgent(ctx,
@@ -3671,10 +3669,9 @@ func (e *Engine) syncThenRunLocked(
 			return stats, resyncErr
 		}
 		if stats.Aborted && ctx.Err() == nil {
-			stats = e.syncAllLocked(
-				ctx, onProgress, time.Time{}, nil,
-				writeMode, true, false,
-			)
+			reason := withFileFailure(stats.FileFailure, passAbortCause(ctx, stats))
+			stats = e.syncAllLocked(ctx, onProgress, time.Time{}, nil, writeMode, true, false)
+			stats.RebuildRefused = reason
 		}
 	} else {
 		stats = e.syncAllLocked(
@@ -5310,6 +5307,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
+			fileFailure: stats.FileFailure,
 			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
@@ -5996,23 +5994,24 @@ type reconciliationProviderScope struct {
 }
 
 type incompleteReconciliationError struct {
-	failures  int
-	deferred  int
-	roots     []string
-	paths     []string
-	overflow  bool
-	completed []reconciliationProviderScope
-	cause     error
-	deferOnly bool
-	yieldOnly bool
-	fileOnly  bool
+	failures    int
+	deferred    int
+	roots       []string
+	paths       []string
+	overflow    bool
+	completed   []reconciliationProviderScope
+	cause       error
+	deferOnly   bool
+	yieldOnly   bool
+	fileOnly    bool
+	fileFailure string
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
 
 func (e *incompleteReconciliationError) Error() string {
 	if e.fileOnly {
-		return "watch root reconciliation could not read session files"
+		return withFileFailure(e.fileFailure, "watch root reconciliation could not read session files")
 	}
 	if e.failures == 0 {
 		msg := fmt.Sprintf(
@@ -6789,6 +6788,9 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Synced += src.Synced
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	if dst.FileFailure == "" {
+		dst.FileFailure = src.FileFailure
+	}
 	dst.fileFailures += src.fileFailures
 	if src.fileRetryOverflow {
 		dst.fileRetryOverflow = true
@@ -12486,7 +12488,7 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		return batch, nil
 	}
 
-	snapshots, err := e.db.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := e.historyDB().ListSessionProjectIdentitySnapshotsByID(
 		ctx, ids,
 	)
 	if err != nil {
@@ -12500,17 +12502,21 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		}
 	}
 	for id, snapshot := range snapshots {
-		if snapshot.Project == "" ||
-			snapshot.RemoteResolution != export.ProjectResolutionResolved ||
-			snapshot.GitRemote == "" {
+		hasRemote := snapshot.RemoteResolution == export.ProjectResolutionResolved && snapshot.GitRemote != ""
+		hasCheckout := snapshot.WorktreeRelationship == export.WorktreeMain || snapshot.WorktreeRelationship == export.WorktreeLinked
+		if snapshot.Project == "" {
 			continue
 		}
 		for _, i := range indexes[id] {
 			sess := &batch[i].sess
+			cwd := sourceProjectPreservationCwd(batch[i])
 			if !e.sameLocalMachineAttribution(snapshot.Machine, sess.Machine) ||
-				!e.snapshotRootContainsCwd(
-					snapshot.RootPath, sourceProjectPreservationCwd(batch[i]),
-				) {
+				!e.snapshotRootContainsCwd(snapshot.RootPath, cwd) {
+				continue
+			}
+			if !hasRemote && !hasCheckout && snapshot.Project != parser.ExtractProjectFromCwdWithBranchContext(
+				parser.WithoutFilesystemProjectDiscovery(ctx), cwd, sess.GitBranch,
+			) {
 				continue
 			}
 			sess.Project = snapshot.Project
@@ -13327,6 +13333,13 @@ func (e *Engine) keepCodexCloudUsage(
 		log.Printf("codex-cloud: kept saved usage figures of %s that the mirror file no longer holds", prepared.Session.ID)
 	}
 	return nil
+}
+
+func (e *Engine) historyDB() *db.DB {
+	if archive, ok := e.archiveStore.(*db.DB); ok {
+		return archive
+	}
+	return e.db
 }
 
 func (e *Engine) historyStore() db.Store {

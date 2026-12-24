@@ -154,7 +154,9 @@ Keep these limits in mind when you use the narrower policies:
     boundaries. The semantic search mirror keeps previously embedded text until
     the next embedding pass refreshes it. With `[vector.embed] run_after_sync`
     enabled (the default), that pass starts right after the rebuild; otherwise
-    let the scheduled pass run before you push vectors to PostgreSQL.
+    let the scheduled pass run before you push vectors to PostgreSQL. A rebuild
+    also copies saved insights and Friction Log digests unchanged, so ones made
+    under `"full"` can still quote tool input or output.
 - **What `"usage"` disables.** `"usage"` supports usage reports such as
     `agentsview report usage daily`, while session search, transcript viewing,
     tool analytics, and content-derived quality metrics require a fuller
@@ -300,6 +302,12 @@ interval. Three things pull changes in sooner:
   requests within those two minutes start no sync of their own and can miss up
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
+
+A watch stream checks a local session's main file every half second and starts
+syncing when that file changes. It doesn't check other files that often. Cline
+and Roo Code write replies to a separate file, and some agents keep sessions in
+a shared database. Those replies sync at the usual interval, or after about
+seven seconds if the stream's slower check notices the change first.
 
 A session watch stream keeps its own session current without changing the
 interval for anything else. Polling of live agent activity and of roots that
@@ -679,6 +687,9 @@ transport = "ssh"
 destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
+
+Both transports skip some agents. See
+[Unsupported agents](/docs/remote-access/#unsupported-agents).
 
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Each scheduled remote pull (in both the daemon
@@ -2460,6 +2471,12 @@ AgentsView looks for each word you type anywhere in the same message, without
 Chinese word segmentation. For example, `검색 기능` finds messages containing both
 `검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
 use the standard FTS5 index, which can miss words inside unspaced text.
+
+With or without the index, a default `session search` for several words that
+include CJK text lists exact text first, then messages containing every word you
+type. A quoted phrase inside a longer query must appear exactly as written:
+`修复 "login page"` finds messages containing both `修复` and `login page`.
+
 When every word is under three characters, a search may read every message, which
 can take several seconds or longer on a large archive.
 
@@ -2471,8 +2488,8 @@ because ASCII-only queries continue to use the Porter index.
 
 CJK full-text search applies only to SQLite message search, including the HTTP,
 CLI, and MCP search paths. PostgreSQL/CockroachDB and ClickHouse do not load
-this SQLite extension and keep their existing search behavior, and substring and
-regular-expression searches are unchanged. Session search result snippets
+this SQLite extension and keep their existing search behavior. Regular-expression
+searches don't use the CJK index or the per-word rule. Session search snippets
 highlight the segmented matches, while highlighting inside an opened transcript
 uses the original query and may miss separated Chinese words.
 
@@ -2562,15 +2579,24 @@ directory = "/mnt/archives/restored"
 machine_name = "Previous workstation" # Optional; defaults to the captured name.
 ```
 
-That directory can be an original AgentsView archive, the output of
-`agentsview archive restore`, or a Docbank-restored vault that still has its
-`application/sessions.db`. A vault with only blobs is not enough because the
-application database records accepted sources and their machine identities. Stop
-the source archive's AgentsView or Docbank process before attaching it. The
-directory must be writable for Docbank's catalog, locks, and maintenance, and
-AgentsView holds it exclusively during each import pass (opening it may apply
-Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
-and writes parsed results to the receiving installation.
+You can't attach an ordinary data directory, such as a copied `.agentsview`
+folder, because it doesn't hold the original session files. Those files are
+required: if they're gone, `sessions.db` alone can't replace them. On the
+machine that has them, run `archive capture`, then `archive import --seed` with
+`AGENTSVIEW_DATA_DIR` set to a new directory, as
+[`agentsview archive`](/docs/commands/#agentsview-archive) shows, and set
+`directory` to that new directory. AgentsView reads only the Claude and Codex
+sessions whose original files were captured.
+
+You can also attach the output of `agentsview archive restore` or a
+Docbank-restored vault that still has its `application/sessions.db`. A vault
+with only blobs is not enough because the application database records accepted
+sources and their machine identities. Stop the source archive's AgentsView or
+Docbank process before attaching it. The directory must be writable for
+Docbank's catalog, locks, and maintenance, and AgentsView holds it exclusively
+during each import pass (opening it may apply Docbank catalog upgrades).
+AgentsView opens the source `sessions.db` read-only and writes parsed results to
+the receiving installation.
 
 After editing `config.toml`, restart any running daemon and run
 `agentsview source sync`. The first sync reads the supported sources and reports
@@ -2967,11 +2993,13 @@ working directory matches one of the prefixes or sits beneath one. Prefixes and
 session directories are lexically cleaned before matching: trailing separators
 are ignored and `..` components are resolved, so `/home/me/oss/../other` does
 not match `/home/me/oss`. Matching is path-boundary aware (`/home/me/oss` matches
-`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive, and uses your
+`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive except on Windows, and uses your
 operating system's path separator (on Linux and macOS, a backslash is an
 ordinary filename character rather than a directory boundary). Use absolute
 paths or `~/` paths in the config file. AgentsView expands `~/` to the home
 directory when it loads the config or saves a folder in Settings.
+
+Data version 267 reparses Aider, Copilot, and Gemini sessions to save their working directories.
 
 Keep these details in mind:
 

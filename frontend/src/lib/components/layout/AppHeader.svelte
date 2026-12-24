@@ -307,7 +307,10 @@
           <MenuItem onselect={exportActiveSession} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
             {#snippet trailing()}<span class="menu-key">E</span>{/snippet}
-            {m.header_actions_download_html()}
+            <span class="menu-label">
+              {m.header_actions_download_html()}
+              <span class="menu-hint">{m.header_actions_download_html_hint()}</span>
+            </span>
           </MenuItem>
           <MenuItem onselect={handleCopyMarkdownExportLink}>
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
@@ -635,6 +638,16 @@
   :global(:root .header-menu .kit-menu__trailing) {
     flex-shrink: 0;
     margin-left: auto;
+  }
+
+  .menu-label {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .menu-hint {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
   }
 
   .menu-key {

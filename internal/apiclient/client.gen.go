@@ -26668,6 +26668,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26781,6 +26784,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26874,6 +26880,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -26978,6 +26987,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -27882,6 +27894,9 @@ type GetAPIV1TrendsTermsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -32861,7 +32876,7 @@ type DBContentMatch struct {
 	Location string `json:"location" validate:"required"`
 	Machine  string `json:"machine" validate:"required"`
 
-	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches.
 	MatchedWords    int64    `json:"matched_words"`
 	Ordinal         int64    `json:"ordinal"`
 	OrdinalRange    []int64  `json:"ordinal_range" validate:"required"`
@@ -35594,6 +35609,7 @@ type RemotesyncArchiveRequest struct {
 	InstallationID          *string                 `json:"installation_id,omitempty"`
 	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
 	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
+	UnsupportedAgents       []string                `json:"unsupported_agents,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
@@ -35695,6 +35711,7 @@ type RemotesyncTargetSet struct {
 	InstallationID          *string             `json:"installation_id,omitempty"`
 	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
 	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
+	UnsupportedAgents       []string            `json:"unsupported_agents,omitempty"`
 }
 
 type ResolveSessionIDsResponse struct {
@@ -36673,6 +36690,7 @@ type SyncSyncStats struct {
 	LinksUpdated   *int64                  `json:"links_updated,omitempty"`
 	OrphanedCopied *int64                  `json:"orphaned_copied,omitempty"`
 	RebuildPhases  []SyncRebuildPhaseStats `json:"rebuild_phases,omitempty"`
+	RebuildRefused *string                 `json:"rebuild_refused,omitempty"`
 	Skipped        int64                   `json:"skipped"`
 	Synced         int64                   `json:"synced"`
 	TitlesUpdated  *int64                  `json:"titles_updated,omitempty"`

@@ -194,7 +194,7 @@ With Docbank and all optional tools, the full tool list is about 112.9 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
-workflow. The guide includes one-shot sessions in hybrid searches and leaves out
+workflow. The guide includes one-shot sessions in its searches and leaves out
 automated sessions unless you ask for them. The tool serves fixed shipped text
 without reading paths, querying the archive, or executing the guide. It is
 available in both profiles.
@@ -364,20 +364,27 @@ similarity with keyword matching, and you can pass `context` to include
 surrounding messages. If search by meaning is unavailable, hybrid falls back to
 its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
 `note` next to `coverage` explaining why. On SQLite, PostgreSQL, and ClickHouse,
-keyword matches rank messages containing every query word first, followed by
-messages with fewer matches. Preserve `scope`, inclusion, and current-session
-filters. Disclose keyword-only results once. For exact errors, identifiers, or
-code fragments, use fully quoted substring text or a regex instead. The default
-mode remains substring.
+keyword matches for queries without Chinese, Japanese, or Korean text rank
+messages containing every query word first, followed by messages with fewer
+matches. Preserve `scope`, inclusion, and current-session filters. Disclose
+keyword-only results once. For exact errors, identifiers, or code fragments, use
+fully quoted substring text or a regex instead. The default mode remains
+substring.
 
-On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search lists
-exact-text matches from every selected source first, then messages containing
-every query word, then messages containing fewer words. Each match reports
-`matched_words`, which counts the query words it contains excluding unquoted
-stop words (other searches report `0`, and hybrid keyword matches report their
-word count too). A single word, a fully quoted pattern, or a search that omits
-the `messages` source matches exact text only, and a quoted phrase inside a
-longer query requires those words together in order.
+On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search without
+Chinese, Japanese, or Korean text lists exact-text matches from every selected
+source first, then messages containing every query word, then messages
+containing fewer words. Each match reports `matched_words`, which counts the
+query words it contains excluding unquoted stop words (other searches report
+`0`, and hybrid keyword matches report their word count too). A single word, a
+fully quoted pattern, or a search that omits the `messages` source matches exact
+text only, and a quoted phrase inside a longer query requires those words
+together in order.
+
+On SQLite, a multi-word substring search containing Chinese, Japanese, or Korean
+text lists exact-text matches first, then only messages containing every word,
+and `matched_words` counts every word, stop words included. On PostgreSQL and
+ClickHouse, it matches exact text only.
 
 `search_content` also accepts `query` as an alias for `pattern`. A call that
 sets both to different text is rejected.

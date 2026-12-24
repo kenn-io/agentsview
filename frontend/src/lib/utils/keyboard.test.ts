@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { m } from "../i18n/index.js";
 import * as kit from "@kenn-io/kit-ui";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
@@ -1280,8 +1281,12 @@ describe("export shortcut", () => {
     );
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
     fireKey("e");
-    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(flash).toHaveBeenCalledExactlyOnceWith(m.export_html_includes_output()),
+    );
+    expect(click).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledExactlyOnceWith(
       "/api/v1/sessions/deepseek-harness%3Achild%257E%2F%2525%3F%23/export",
       expect.anything(),

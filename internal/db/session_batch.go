@@ -55,7 +55,7 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows preserves message IDs while completing text, model, and source identity.
+	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -706,7 +706,7 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd,
+				queries, &write.Session, msgs, maxOrd,
 			)
 			if err != nil {
 				return 0, err
@@ -981,8 +981,11 @@ func fillEmptyToolResultsTx(
 
 // Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
+	tx transactionQueries, session *Session, msgs []Message, maxOrd int,
 ) (int, error) {
+	sessionID := session.ID
+	geminiOrQwen := session.Agent == "gemini" || session.Agent == "qwen"
+	subagent := session.RelationshipType == "subagent" && (geminiOrQwen || session.Agent == "kimi")
 	completed := 0
 	for _, m := range msgs {
 		if m.Ordinal > maxOrd {
@@ -993,14 +996,19 @@ func completeStoredMessagesTx(
 		var dialogue *string
 		var dialogueIsContent, isSystem, hasToolUse bool
 		var contentLength int
+		var usage string
+		var contextTokens, outputTokens int
+		var hasContext, hasOutput bool
 		err := tx.QueryRow(
 			`SELECT id, role, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content, is_system, has_tool_use, source_subtype
+			        dialogue_text, dialogue_is_content, is_system, has_tool_use, source_subtype,
+			        token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
 		).Scan(&id, &role, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse, &subtype)
+			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse, &subtype,
+			&usage, &contextTokens, &outputTokens, &hasContext, &hasOutput)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1013,8 +1021,23 @@ func completeStoredMessagesTx(
 			isSystem, subtype = true, m.SourceSubtype
 		}
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
-		if role != m.Role || (!sameSource && stored != "" && stored != m.Content && !replaceText) {
+		matches := role == m.Role && (sameSource || stored == "" || stored == m.Content || replaceText)
+		if !matches {
 			m.ToolCalls, m.HasToolUse = nil, false
+		}
+		usageChanged := false
+		fillThinking := false
+		completeUsage := matches && (geminiOrQwen || subagent)
+		if completeUsage && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+			fillThinking = subagent && m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
+			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
+			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
+				usage = string(m.TokenUsage)
+				usageChanged = true
+			}
+			usageChanged = usageChanged || grows || m.HasContextTokens && !hasContext || m.HasOutputTokens && !hasOutput
+			contextTokens, outputTokens = max(contextTokens, m.ContextTokens), max(outputTokens, m.OutputTokens)
+			hasContext, hasOutput = hasContext || m.HasContextTokens, hasOutput || m.HasOutputTokens
 		}
 		added, err := completeStoredCallsTx(tx, id, m)
 		if err != nil {
@@ -1023,27 +1046,40 @@ func completeStoredMessagesTx(
 		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !withdraw && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !withdraw && !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			if added {
 				completed++
 			}
 			continue
 		}
+		if subtype != parser.SourceSubtypeWithdrawn && stored == "" && (replaceText || subagent && matches) {
+			isSystem = m.IsSystem
+		}
+		if fillThinking {
+			thinking = m.ThinkingText
+		}
 		if replaceText {
-			if stored == "" {
-				isSystem = m.IsSystem
-			}
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
-		if _, err := tx.Exec(
-			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
+		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
 			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?,
-			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END
-			 WHERE id = ?`,
+			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END`
+		args := []any{
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw, id,
-		); err != nil {
+			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw,
+		}
+		if usageChanged {
+			usageOutput, searches := storedMessageUsageCounters(usage)
+			update += `, token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
+			             usage_output_tokens = ?, usage_web_search_requests = ?`
+			args = append(args, usage, contextTokens, outputTokens, hasContext, hasOutput, usageOutput, searches)
+		}
+		if fillThinking {
+			update += `, thinking_text = ?, has_thinking = 1`
+			args = append(args, thinking)
+		}
+		if _, err := tx.Exec(update+" WHERE id = ?", append(args, id)...); err != nil {
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		completed++

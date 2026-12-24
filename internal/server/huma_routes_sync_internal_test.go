@@ -928,16 +928,17 @@ func TestRunRemoteSyncRequestAbortedUnifiedRebuildReturnsTopLevelError(t *testin
 }
 
 func TestRemoteSyncTopLevelErrorDoesNotMislabelLocalFailure(t *testing.T) {
-	localErr := errors.New("private local FTS failure")
-	cleanupErr := &remotesync.HostError{
-		Host: "alpha", Operation: "cleanup", Err: errors.New("mirror unlock failed"),
+	stats := syncpkg.SyncStats{Failed: 1, FileFailure: "session.jsonl: permission denied"}
+	cleanupErr := &remotesync.HostError{Host: "alpha", Operation: "cleanup", Err: errors.New("mirror unlock failed")}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("private local FTS failure"), "local sync failed"},
+		{stats.ProcessingError(), "local sync processing incomplete (first failed file: session.jsonl: permission denied)"},
+	} {
+		assert.Equal(t, tc.want, remoteSyncTopLevelError(errors.Join(tc.err, cleanupErr)))
 	}
-
-	got := remoteSyncTopLevelError(errors.Join(localErr, cleanupErr))
-
-	assert.Equal(t, "local sync failed", got)
-	assert.NotContains(t, got, localErr.Error())
-	assert.NotContains(t, got, "alpha")
 }
 
 func TestRemoteSyncTopLevelErrorReportsPendingCleanupBeforeWrappedCause(t *testing.T) {
@@ -1281,6 +1282,26 @@ func TestRunRemoteSyncRequestRebuildContinuesAfterDNSFailure(t *testing.T) {
 	}
 }
 
+func TestRunRemoteSyncRequestMissingArchiveVault(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	dir := t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(dir, "sessions.db"), nil)
+	f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "retired", Directory: dir}}
+	stubRunRemoteHostSync(t, func(context.Context, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		return remotesync.SyncStats{}, &remotesync.StatusError{Code: http.StatusForbidden, Detail: "private response body"}
+	})
+
+	response := f.srv.runRemoteSyncRequest(
+		t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db),
+		remoteSyncRequest{IncludeLocal: true, Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP}}}, nil,
+	)
+
+	assert.Contains(t, response.Error, `archive source "retired"`)
+	assert.Contains(t, response.Error, "agentsview archive capture")
+	assert.NotContains(t, response.Error, "private response body")
+	require.Len(t, response.Failures, 1)
+}
+
 func TestRunRemoteSyncRequestIncrementalKeepsActiveHTTPPath(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	prepareCalls := 0
@@ -1621,6 +1642,23 @@ func TestSyncEngineForLocalCarriesUsageOnlyStoragePolicy(t *testing.T) {
 	}
 }
 
+func TestChangedPathFailureInSyncStatus(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+	path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+	err := engine.SyncPathsContext(t.Context(), []string{path})
+	require.ErrorContains(t, err, path)
+	require.ErrorContains(t, err, "invalid Gemini session")
+	require.ErrorContains(t, err, "1 source or archive failure (first failed file: ")
+	out, err := f.srv.humaSyncStatus(t.Context(), &emptyInput{})
+	require.NoError(t, err)
+	require.NotNil(t, out.Body.Stats)
+	require.Contains(t, out.Body.Stats.Warnings, "first failed file: "+engine.LastSyncStats().FileFailure)
+}
+
 func TestHumaSyncStatusUsesExistingOnDemandEngine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1734,6 +1772,20 @@ func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "true", w.Header().Get(apiclient.ArchiveStaleHeader))
 	assert.Contains(t, w.Body.String(), "new-session")
+}
+
+func TestSessionSyncUnreadableFile(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() <= 0 {
+		t.Skip("requires an unprivileged Unix reader")
+	}
+	f := newSyncRouteFixture(t)
+	path := f.writeClaudeSession(t, "demo/example.jsonl", "hello")
+	require.NoError(t, os.Chmod(path, 0))
+	w := postSessionSync(t, f.handler, path)
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "open "+path+": permission denied")
+	require.Equal(t, 1, strings.Count(w.Body.String(), path))
 }
 
 func TestScopedUpgradeSessionSyncRejectsWriterHandoff(t *testing.T) {
@@ -3186,7 +3238,14 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 			requests := []struct {
 				method, path string
 				body         any
-			}{{http.MethodGet, "/api/v1/sessions", nil}}
+			}{
+				{http.MethodGet, "/api/v1/sessions", nil},
+				{http.MethodGet, "/api/v1/usage/summary", nil},
+				{http.MethodGet, "/api/v1/usage/summary/stream", nil},
+				{http.MethodGet, "/api/v1/usage/pairwise-comparison?from=2024-06-01&to=2024-06-03&left_dimension=model&left_value=sonnet&right_dimension=model&right_value=opus", nil},
+				{http.MethodGet, "/api/v1/activity/report", nil},
+				{http.MethodGet, "/api/v1/activity/report/example/sessions", nil},
+			}
 			if off {
 				requests = append(requests,
 					struct {
@@ -3375,4 +3434,15 @@ func TestHumaSyncSessionUnknownPath(t *testing.T) {
 	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "configured agent folder")
+}
+
+func TestResyncRouteReportsRefusalAndFallbackFailure(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	f.srv.localResyncRunner = func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
+		return syncpkg.SyncStats{RebuildRefused: "missing originals"}, errors.New("attachment unavailable")
+	}
+	_, err := f.srv.runResyncRoute(t.Context(), nil, nil)
+	require.ErrorContains(t, err, "full rebuild refused: missing originals")
+	require.ErrorContains(t, err, "attachment unavailable")
 }

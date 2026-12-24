@@ -1616,7 +1616,7 @@ components:
         machine:
           type: string
         matched_words:
-          description: Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+          description: Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches.
           format: int64
           type: integer
         ordinal:
@@ -7664,6 +7664,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -7776,6 +7780,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -9691,6 +9699,8 @@ components:
           items:
             $ref: "#/components/schemas/SyncRebuildPhaseStats"
           type: array
+        rebuild_refused:
+          type: string
         skipped:
           format: int64
           type: integer
@@ -10875,6 +10885,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -11093,6 +11110,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
@@ -11313,6 +11337,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -11520,6 +11551,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -11726,6 +11764,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
@@ -11958,6 +12003,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -12184,6 +12236,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -12390,6 +12449,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
@@ -12610,6 +12676,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -12824,6 +12897,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
@@ -13030,6 +13110,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
@@ -13249,6 +13336,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
@@ -28615,6 +28709,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
             type: string
         - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false

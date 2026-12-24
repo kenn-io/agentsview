@@ -333,8 +333,8 @@ func accumulateToolMix(
 	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT session_id, category, COUNT(*)
-		FROM tool_calls
+	q := `SELECT session_id, category, ` + sqliteToolCallCount + `
+		FROM tool_calls tc
 		WHERE session_id IN ` + ph + `
 		GROUP BY session_id, category`
 	rows, err := reader.QueryContext(ctx, q, args...)
@@ -1208,7 +1208,7 @@ func (db *DB) computeTemporal(
 // empty strings, and we ignore the resulting row rather than bucketing
 // it into the epoch.
 //
-// Hook rows do not count as prompts or create hourly activity buckets.
+// System messages, hooks, tool results, and harness deliveries don't count as prompts.
 //
 // from/to bound the message timestamps so that long-running sessions
 // don't drag pre-window or post-window activity into hourly_utc. The
@@ -1237,8 +1237,8 @@ func (db *DB) accumulateHourlyUTC(
 		FROM messages m
 		WHERE m.session_id IN ` + ph + `
 			AND m.role = 'user'
-			AND ` + ExcludeClaudeHooksSQL("m.source_subtype") + `
-			AND m.source_subtype <> 'tool_result'
+			AND m.is_system = 0
+			AND ` + CountsAsPromptSQL("m.source_subtype") + `
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
 			AND m.timestamp >= ?

@@ -116,13 +116,18 @@ func TestPruneCommandFilters(t *testing.T) {
 	}}, got)
 }
 
-func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
+func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
+		want string
 	}{
-		{"agent only", []string{"--agent="}},
-		{"with project", []string{"--agent=", "--project", "project-a"}},
+		{"agent only", []string{"--agent="}, "--agent must not be empty"},
+		{"agent with project", []string{"--agent=", "--project", "project-a"}, "--agent must not be empty"},
+		{"project only", []string{"--project="}, "--project must not be empty"},
+		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "--project must not be empty"},
+		{"first message only", []string{"--first-message="}, "--first-message must not be empty"},
+		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "--first-message must not be empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
@@ -130,7 +135,7 @@ func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
 				called = true
 			})
 			_, err := executeCommand(cmd, tt.args...)
-			require.EqualError(t, err, "--agent must not be empty")
+			require.EqualError(t, err, tt.want)
 			assert.False(t, called, "runner must not be called")
 		})
 	}

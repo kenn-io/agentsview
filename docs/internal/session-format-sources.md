@@ -2272,6 +2272,9 @@ fixtures retain this field; missing identities remain source-local.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/copilot.ts).
 
+- **Working directory:** `data.context.cwd` on `session.start`; subagent
+  sessions inherit the parent's.
+
 - **Subagents:** Reverified 2026-12-14 against local Copilot CLI 1.0.81-9
   through 1.0.125-2 recordings and the read-only session store. A
   `subagent.started` event precedes the child's messages. Its top-level
@@ -2452,6 +2455,14 @@ fixtures retain this field; missing identities remain source-local.
   [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts)
   and
   [session management](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/docs/cli/session-management.md).
+- **Subagents:** Gemini CLI writes each subagent's recording to
+  `tmp/<project>/chats/<parent>/<id>.jsonl`; see
+  [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts).
+  Agentsview takes the subagent's session ID from the recording and its
+  parent's ID from the `<parent>` directory name.
+- **Working directory:** The path in `projects.json` whose name or SHA-256 hash
+  matches the recording's `tmp/<project>/` folder. When no mapping exists, the
+  last stored path is kept, or the field is empty if none was stored.
 - **Usage and cost:** Message usage stores input, output, cached, thoughts,
   tool, and total tokens derived from Gemini API usage metadata. Some records
   are cumulative or streamed, so Agentsview normalizes deltas. Model IDs are
@@ -4783,6 +4794,18 @@ schemas keep their existing ordering behavior.
   [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/chatRecordingService.ts)
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
+- **Subagents:** Qwen Code writes each background subagent's transcript to
+  `<project>/subagents/<parent>/agent-<id>.jsonl`; see
+  [agent-transcript.ts](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts).
+  Its records carry the parent's session ID, so Agentsview builds a separate
+  ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
+  `qwen:<parent>` unless the sidecar names a `parentAgentId`. In that case,
+  the parent is `qwen:<parent>:subagent:agent-<parentAgentId>`, with characters outside `[A-Za-z0-9_-]` replaced by underscores as in Qwen’s filenames.
+  When an assistant message has no model, Agentsview uses
+  `model` from the `agent-<id>.meta.json` beside the transcript, or
+  `persistedCliFlags.model` if that is empty. Token usage from a record with
+  no text, thought, or tool call counts toward the assistant turn around it. A
+  turn made only of such records becomes a hidden usage-only row.
 - **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
   writes failures and cancellations to `functionResponse.response.error`.
   Agentsview reads that text when `response.output` is absent.
@@ -4793,9 +4816,10 @@ schemas keep their existing ordering behavior.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3906-L3931)
   throws before recording a reply with no text, thought, or function call,
-  so no usage-only assistant record reaches the file. Thought-only replies
-  with `usageMetadata` are recorded, and Agentsview already keeps them. No
-  change was needed.
+  so that version doesn’t write usage-only replies to main chats. Older versions
+  such as v0.12.0 did. AgentsView skips those records in main chats to preserve
+  archived message positions, keeps their token counts in subagent transcripts,
+  and keeps thought-only replies in both.
 - **Session names (2026-09-30):** `/rename` and the title generator append
   `{"type":"system","subtype":"custom_title","systemPayload":{"customTitle":"<name>","titleSource":"manual"|"auto"}}`
   to the same chat JSONL, and the last record wins. Records written before
@@ -4959,6 +4983,11 @@ schemas keep their existing ordering behavior.
     validates those rules without allocating an unused expanded list. Version 0
     retains `assistant/chunk` and `tool/code-dispatch*`, allows assistant
     provenance, and uses `start`/`end` for surface replacements.
+
+    In `dsh-v0.4.0-alpha.1`, the [session header](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/core/session/src/types.ts#L114-L145)
+    allows three origins. AgentsView links `side` and `rewind` sessions to
+    `parentSession` as forks. Only `subagent` marks a delegated session.
+    A rewind replaces its source and names the archived session as its parent.
 
     The original format evidence remains pinned at
     `47f943859bef60e4160492346772ded9b24f765a` for the
@@ -5216,6 +5245,13 @@ schemas keep their existing ordering behavior.
     [wire-mode.md](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/docs/en/customization/wire-mode.md),
     and the
     [Kimi provider usage mapping](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/chat_provider/kimi.py).
+
+- **Subagents:** Kimi CLI writes each subagent's transcript to
+  `<workspace>/<session>/subagents/<agent>/wire.jsonl`; see
+  [store.py](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py).
+  Agentsview stores it as `kimi:<workspace>:subagents:<session>:<agent>` and
+  links it to `kimi:<workspace>:<session>`. Transcripts under
+  `<session>/agents/<agent>/` are also read, but get no parent link.
 
 - **Usage and cost:** When no message carries its own usage, Agentsview sums
   [StatusUpdate.token_usage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
@@ -5569,7 +5605,10 @@ schemas keep their existing ordering behavior.
   take a model from other replies (`TestImportChatGPTUnknownModels`,
   2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
-  display and the importer does not claim billing completeness.
+  display and the importer does not claim billing completeness. Imports are
+  untrusted input, so a parent chain that revisits a node stops at the repeat
+  and keeps the nodes reached before it
+  (`TestParseChatGPTConversation_ParentCycle`).
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
   `internal/importer/browser_requests/chatgpt.txt` and
   `frontend/chrome-extension/chatgpt_fetch.js`. The contributor reports live
@@ -7315,6 +7354,8 @@ schemas keep their existing ordering behavior.
   per-message tokens, cache, reasoning, credits, or USD cost. Aider may
   display runtime cost elsewhere, but Agentsview does not infer it from this
   history.
+- **Working directory:** The folder containing `.aider.chat.history.md`; the
+  parser does not read one from the Markdown.
 - **Agentsview:** `internal/parser/aider.go` and
   `internal/parser/aider_provider.go`; roles and run boundaries are
   reconstructed from Markdown.

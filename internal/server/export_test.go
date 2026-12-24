@@ -444,6 +444,193 @@ func TestGenerateExportHTML_Structure(t *testing.T) {
 	})
 }
 
+func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
+	t.Parallel()
+	msgs := []db.Message{{
+		Role:       "assistant",
+		Content:    "Fixing it.\n[Edit: cart.py]\n[Bash]\n$ pytest -q",
+		HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{
+				ToolName: "Edit", Category: "Edit",
+				InputJSON: `{"file_path":"cart.py","old_string":"discount=None","new_string":"discount=<0>","replace_all":true}`,
+			},
+			{
+				ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"pytest -q"}`,
+				ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "2 failed"}},
+			},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assertContainsAll(t, out, []string{
+		"Fixing it.",
+		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>` +
+			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre>" +
+			`<div class="tool-section">Arguments</div>` +
+			"<pre><code>{\n\t&#34;replace_all&#34;: true\n}</code></pre></details>",
+		`<summary>[Bash]<span class="tool-preview"> $ pytest -q</span></summary><pre><code>$ pytest -q</code></pre>` +
+			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
+	})
+}
+
+func TestGenerateExportHTML_TranscriptOnlyCall(t *testing.T) {
+	t.Parallel()
+	out := generateExportHTML(testSession(), []db.Message{{
+		Role: "assistant", Content: "[Read: cart.py]", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read"}},
+	}})
+	assert.Contains(t, out, "[Read: cart.py]")
+	assert.Zero(t, strings.Count(out, "[Read]"))
+}
+
+func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
+	t.Parallel()
+	content := "Checking.\n[Read: cart.py]\n[Bash: Run tests]\n$ pytest -q\n" +
+		"```\n[Read: cart.py]\n```\n" +
+		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
+	msgs := []db.Message{{
+		Role: "assistant", Content: content, HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"cart.py"}`},
+			{
+				ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"pytest -q","description":"Run tests"}`,
+			},
+			{ToolName: "Grep", Category: "Grep", InputJSON: `{"pattern":"total"}`},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	kept := "Checking.\n```\n[Read: cart.py]\n```\n" +
+		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
+		`<div class="tool-block tool-call">[Read] cart.py</div>`+
+		`<details class="tool-block tool-call"><summary>[Bash: Run tests]<span class="tool-preview"> $ pytest -q</span></summary>`+
+		`<pre><code>$ pytest -q</code></pre></details>`+
+		`<details class="tool-block tool-call"><summary>[Grep]<span class="tool-preview"> pattern: total</span></summary>`+
+		"<pre><code>{\n\t&#34;pattern&#34;: &#34;total&#34;\n}</code></pre></details></div>")
+}
+
+func TestExportCodeModeOutput(t *testing.T) {
+	t.Parallel()
+	const blocks = `[{"type":"input_text","text":"first\nsecond"},{"type":"text","text":"<third>"}]`
+	const mixed = `[{"type":"text","text":"ok"},{"type":"image"}]`
+	out := formatToolCallsForExport([]db.ToolCall{
+		{ToolName: "exec", ResultContent: blocks},
+		{ToolName: "wait", ResultEvents: []db.ToolResultEvent{{Content: blocks}, {Content: mixed}}},
+		{ToolName: "Bash", ResultContent: blocks},
+	})
+	assert.Equal(t, 2, strings.Count(out, "<pre><code>first\nsecond\n&lt;third&gt;</code></pre>"))
+	assert.Contains(t, out, escapeXMLText(mixed))
+	assert.Equal(t, 1, strings.Count(out, escapeXMLText(blocks)))
+}
+
+func TestGenerateExportHTML_MessageTextNeverPlacesToolOutput(t *testing.T) {
+	t.Parallel()
+	content := "[Read the docs](https://example.com) first:\n```\n[Bash]\n$ rm x\n```\n" +
+		"[Find: foo]\n[Bash]\n$ ls"
+	msgs := []db.Message{{
+		Role: "assistant", Content: content, HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "find", Category: "Read", ResultContent: "found foo"},
+			{ToolName: "Bash", Category: "Bash", ResultContent: "listing"},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content)+
+		`<details class="tool-block tool-call"><summary>[find]</summary>`+
+		`<div class="tool-section">Output</div><pre><code>found foo</code></pre></details>`+
+		`<details class="tool-block tool-call"><summary>[Bash]</summary>`+
+		`<div class="tool-section">Output</div><pre><code>listing</code></pre></details></div>`)
+}
+
+func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
+	t.Parallel()
+	lines := strings.Repeat("line\\n", 300)
+	long := strings.Repeat("x", 500)
+	msgs := []db.Message{{
+		Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{
+				ToolName: "Write", Category: "Write",
+				InputJSON: `{"file_path":"a.txt","content":"` + lines + `last-written-line"}`,
+			},
+			{
+				ToolName: "Edit", Category: "Edit",
+				InputJSON: `{"file_path":"b.txt","old_string":"` + lines + `","new_string":"replacement-line"}`,
+			},
+			{
+				ToolName: "apply_patch", Category: "Edit",
+				InputJSON: `{"path":"c.txt","diff":"` + lines + `last-diff-line"}`,
+			},
+			{
+				ToolName: "apply_patch", Category: "Edit",
+				InputJSON: "*** Begin Patch\n*** Add File: d.txt\n" +
+					strings.Repeat("+line\n", 300) + "+last-patch-line\n*** End Patch",
+			},
+			{
+				ToolName: "mcp__notes__save", Category: "Other",
+				InputJSON: `{"body":"` + long + `end-of-body"}`,
+			},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assert.NotContains(t, out, `<div class="tool-section">Arguments</div>`)
+	assertContainsAll(t, out, []string{
+		"+last-written-line", "+replacement-line",
+		long + "end-of-body",
+	})
+	for summary, ending := range map[string]string{
+		"c.txt":           "\nlast-diff-line",
+		"*** Begin Patch": "\n+last-patch-line",
+	} {
+		_, body, found := strings.Cut(out, "<summary>[apply_patch] "+summary+"</summary><pre><code>")
+		if summary == "*** Begin Patch" {
+			_, body, found = strings.Cut(out,
+				`<summary>[apply_patch]<span class="tool-preview"> `+summary+"</span></summary><pre><code>")
+		}
+		require.True(t, found, "missing patch for %s", summary)
+		patch, _, found := strings.Cut(body, "</code>")
+		require.True(t, found)
+		assert.Contains(t, patch, ending)
+	}
+}
+
+func TestGenerateExportHTML_ShowsEachCallsPatchSection(t *testing.T) {
+	t.Parallel()
+	patch := "*** Begin Patch\n*** Update File: a.go\n+only a\n" +
+		"*** Update File: b.go\n+only b\n*** End Patch"
+	wrapped, err := json.Marshal(map[string]string{"patch": patch})
+	require.NoError(t, err)
+	for name, input := range map[string]string{"raw": patch, "JSON argument": string(wrapped)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			msgs := []db.Message{{
+				Role: "assistant", HasToolUse: true,
+				ToolCalls: []db.ToolCall{
+					{ToolName: "apply_patch", Category: "Edit", InputJSON: input, FilePath: "a.go"},
+					{ToolName: "apply_patch", Category: "Edit", InputJSON: input, FilePath: "b.go"},
+				},
+			}}
+
+			out := generateExportHTML(testSession(), msgs)
+
+			for _, file := range []string{"a", "b"} {
+				header := "*** Update File: " + file + ".go"
+				assert.Contains(t, out, `<summary>[apply_patch]<span class="tool-preview"> `+header+"</span></summary>"+
+					"<pre><code>"+header+"\n+only "+file+"</code></pre></details>")
+			}
+		})
+	}
+}
+
 func TestGenerateExportHTML_ThinkingOnlyClass(t *testing.T) {
 	t.Parallel()
 	session := testSession(func(s *db.Session) {
@@ -1819,6 +2006,66 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
+	}
+}
+
+func TestExportKeepsFencedToolLabels(t *testing.T) {
+	t.Parallel()
+	calls := []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: "await run()"}}
+	const label = "[Bash]\nawait run()"
+	for _, example := range []string{"~~~\n" + label + "\n~~~", "```\n" + label, "~\x00~~\n" + label} {
+		assert.Equal(t, strings.ReplaceAll(example, "\x00", ""), hideExportToolLabels(label+"\n"+example, "codex", calls))
+	}
+}
+
+func TestExportCodexCalls(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, label, input string }{
+		{"apply_patch", "[Edit: cart.py]", "*** Begin Patch\n*** Update File: cart.py\n@@\n+total\n*** End Patch"},
+		{"exec", "[Bash]\nawait run()", "await run()"},
+		{"apply_patch", "[Edit: cart.py]", `{"path":"cart.py","kind":{"type":"update","move_path":null},"diff":"+total"}`},
+	} {
+		tc := db.ToolCall{ToolName: c.name, Category: "Edit", InputJSON: c.input}
+		assert.Empty(t, hideExportToolLabels(c.label, "codex", []db.ToolCall{tc}))
+		assert.NotContains(t, formatToolCallsForExport([]db.ToolCall{tc}), "Arguments")
+	}
+}
+
+func TestExportResultEvents(t *testing.T) {
+	t.Parallel()
+	out := formatToolCallsForExport([]db.ToolCall{
+		{ToolName: "wait", ResultContent: "one\ntwo", ResultEvents: []db.ToolResultEvent{
+			{AgentID: "a", Content: "one"}, {AgentID: "b", Content: "two"},
+		}},
+		{ToolName: "wait", ResultContent: "fallback", ResultEvents: []db.ToolResultEvent{{Status: "started"}}},
+	})
+	assert.Equal(t, 1, strings.Count(out, "one"))
+	assert.Equal(t, 1, strings.Count(out, "two"))
+	assertContainsAll(t, out, []string{"Output a", "Output b", "fallback"})
+}
+
+func TestExportMovedFile(t *testing.T) {
+	t.Parallel()
+	tc := db.ToolCall{
+		ToolName: "apply_patch", Category: "Edit", ToolUseID: "move", FilePath: "a",
+		InputJSON: "*** Begin Patch\n*** Update File: a\n*** Move to: b\n@@\n+renamed-line\n*** Update File: c\n@@\n+other-line\n*** End Patch",
+	}
+	dest, other := tc, tc
+	dest.FilePath, dest.ResultContent = "b", "moved"
+	other.FilePath = "c"
+	out := formatToolCallsForExport([]db.ToolCall{tc, dest, other})
+	assert.Equal(t, 1, strings.Count(out, "+renamed-line"))
+	assertContainsAll(t, out, []string{"moved", "+other-line"})
+}
+
+func TestExportSharedInputs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []db.ToolCall{
+		{ToolName: "Read", InputJSON: `{"path":"a","file_path":"b"}`},
+		{ToolName: "Bash", InputJSON: `{"command":"pwd","cmd":"ls"}`},
+	} {
+		view, _ := exportToolView(tc)
+		assert.Equal(t, markdownToolFallback(&tc), view)
 	}
 }
 

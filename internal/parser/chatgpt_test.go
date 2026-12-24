@@ -549,6 +549,50 @@ func TestLinearizeDAG(t *testing.T) {
 	assert.Equal(t, "b", nodes[2].ID)
 }
 
+// A parent chain that loops must not hang the import; the walk keeps
+// every node it reached before the repeat.
+func TestParseChatGPTConversation_ParentCycle(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		roles   []RoleType
+		content []string
+	}{
+		{
+			name: "root parent points back to the current node",
+			data: `{"conversation_id": "cycle", "current_node": "n2", "mapping": {
+				"root": {"id": "root", "parent": "n2", "children": ["n1"]},
+				"n1": {"id": "n1", "parent": "root", "children": ["n2"], "message": {"id": "m1",
+					"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Question"]}}},
+				"n2": {"id": "n2", "parent": "n1", "children": [], "message": {"id": "m2",
+					"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Answer"]}}}
+			}}`,
+			roles:   []RoleType{RoleUser, RoleAssistant},
+			content: []string{"Question", "Answer"},
+		},
+		{
+			name: "node is its own parent",
+			data: `{"conversation_id": "self", "current_node": "n1", "mapping": {
+				"n1": {"id": "n1", "parent": "n1", "children": [], "message": {"id": "m1",
+					"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Only"]}}}
+			}}`,
+			roles:   []RoleType{RoleUser},
+			content: []string{"Only"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := ParseChatGPTConversation([]byte(tt.data))
+			require.NoError(t, err)
+			require.Len(t, result.Messages, len(tt.roles))
+			for i, m := range result.Messages {
+				assert.Equal(t, tt.roles[i], m.Role)
+				assert.Equal(t, tt.content[i], m.Content)
+			}
+		})
+	}
+}
+
 func TestLinearizeDAG_EmptyCurrentNode(t *testing.T) {
 	t.Parallel()
 	nodes := linearizeDAG(map[string]chatGPTNode{}, "")

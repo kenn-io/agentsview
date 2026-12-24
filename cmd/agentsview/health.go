@@ -138,13 +138,7 @@ func resolveHealthSessionID(
 	if err != nil {
 		return "", err
 	}
-	switch len(matches) {
-	case 0:
-		return "", nil
-	case 1:
-		return matches[0], nil
-	}
-	return "", ambiguousMatchErr(partial, matches)
+	return resolveSessionMatches(ctx, partial, matches, svc.FindSessionIDsByRawSuffix)
 }
 
 // resolveLookupLimit caps the partial-match query for
@@ -178,6 +172,13 @@ func resolveSessionID(
 	if err != nil {
 		return "", err
 	}
+	return resolveSessionMatches(ctx, partial, matches, database.FindSessionIDsByRawSuffix)
+}
+
+func resolveSessionMatches(
+	ctx context.Context, partial string, matches []string,
+	findSuffix func(context.Context, string, int) ([]string, error),
+) (string, error) {
 	switch len(matches) {
 	case 0:
 		return "", nil
@@ -199,6 +200,13 @@ func resolveSessionID(
 			}
 		}
 		return exact, nil
+	}
+	ids, err := findSuffix(ctx, partial, 2)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 1 {
+		return ids[0], nil
 	}
 	return "", ambiguousMatchErr(partial, matches)
 }

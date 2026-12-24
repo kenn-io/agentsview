@@ -367,6 +367,26 @@ describe("SessionList filter dropdown", () => {
 
     expect(clear).toHaveBeenCalledWith("manual-session");
   });
+
+  it.each([
+    [1, 5, "1-5 messages"],
+    [51, 0, "51+ messages"],
+    [0, 5, "≤5 messages"],
+  ])("shows a removable chip for the message range %i to %i", async (min, max, label) => {
+    sessions.filters.minMessages = min;
+    sessions.filters.maxMessages = max;
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const chip = document.querySelector<HTMLButtonElement>(".list-filters button");
+    expect(chip?.textContent?.trim()).toBe(label);
+    chip!.click();
+    await tick();
+
+    expect(sessions.filters.minMessages).toBe(0);
+    expect(sessions.filters.maxMessages).toBe(0);
+    expect(document.querySelector(".list-filters button")).toBeNull();
+  });
 });
 
 describe("SessionList visible hydration", () => {

@@ -2585,6 +2585,38 @@ func TestParseCodexSessionFrom_SubagentReplaySpansOffset(t *testing.T) {
 	assert.Equal(t, 500, newMsgs[1].OutputTokens)
 }
 
+func TestCodexDirectSkill(t *testing.T) {
+	read := func(id string) string {
+		return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "cd /r && cat skills/deploy-it/SKILL.md"}, tsEarlyS5)
+	}
+	prompt := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "$deploy-it please", tsEarlyS1),
+	)
+	expansion := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<skill>\n<name>deploy-it</name>\n<path>/r/skills/deploy-it/SKILL.md</path>\nInstructions</skill>", tsEarlyS1))
+	content := prompt + expansion + testjsonl.JoinJSONL(
+		read("first"),
+		testjsonl.CodexMsgJSON("user", "Check again", tsEarlyS5),
+		read("second"),
+	)
+	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "$deploy-it please", msgs[0].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "deploy-it", msgs[3].ToolCalls[0].SkillName)
+
+	path := createTestFile(t, "tail.jsonl", content)
+	for _, prefix := range []string{prompt, prompt + expansion} {
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	}
+}
+
 func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
@@ -4681,6 +4713,94 @@ func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
 	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
 }
 
+func TestCodexDirectSkillDeduplication(t *testing.T) {
+	meta := testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly)
+	prompt := testjsonl.CodexMsgJSON("user", "$review", tsEarlyS1)
+	expansion := testjsonl.CodexMsgJSON("user", "<skill>\n<name>review</name>\n<path>/skills/review/SKILL.md</path>\nInstructions</skill>", tsEarlyS1)
+	read := testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/review/SKILL.md"}, tsEarlyS5)
+
+	t.Run("plugin name", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta,
+			testjsonl.CodexMsgJSON("user", "$pr:pr", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "<skill><name>pr:pr</name><path>/skills/pr/SKILL.md</path></skill>", tsEarlyS1),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/pr/SKILL.md"}, tsEarlyS5))
+		_, msgs := runCodexParserTest(t, "plugin.jsonl", content, false)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, []SkillInvocation{{SkillName: "pr"}}, msgs[0].DirectSkills)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	})
+
+	t.Run("same name from two plugins", func(t *testing.T) {
+		typed := func(plugin string) string {
+			return testjsonl.CodexMsgJSON("user", "<skill><name>"+plugin+":review</name><path>/plugins/"+plugin+"/skills/review/SKILL.md</path></skill>", tsEarlyS1)
+		}
+		both := testjsonl.JoinJSONL(meta,
+			testjsonl.CodexMsgJSON("user", "$alpha:review $beta:review", tsEarlyS1),
+			typed("alpha"), typed("beta"), typed("alpha"))
+		_, msgs := runCodexParserTest(t, "both.jsonl", both, false)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+	})
+
+	t.Run("interrupted replay", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta, prompt, expansion,
+			testjsonl.CodexMsgJSON("user", "<turn_aborted>\ninterrupted", tsEarlyS5), prompt, expansion)
+		_, msgs := runCodexParserTest(t, "replay.jsonl", content, false)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+	})
+
+	t.Run("another prompt in the same turn", func(t *testing.T) {
+		prefix := testjsonl.JoinJSONL(meta, `{"type":"turn_context","payload":{"turn_id":"first"}}`, prompt, expansion)
+		content := prefix + testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "Focus on tests", tsEarlyS5), read,
+			`{"type":"turn_context","payload":{"turn_id":"second"}}`, read)
+		_, msgs := runCodexParserTest(t, "turn.jsonl", content, false)
+		require.Len(t, msgs, 4)
+		require.Len(t, msgs[2].ToolCalls, 1)
+		require.Len(t, msgs[3].ToolCalls, 1)
+		assert.Empty(t, msgs[2].ToolCalls[0].SkillName)
+		assert.Equal(t, "review", msgs[3].ToolCalls[0].SkillName)
+
+		path := createTestFile(t, "tail.jsonl", content)
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	})
+}
+
+func TestCodexTypedSkillName(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "review-folder", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+	require.NoError(t, os.WriteFile(file, []byte("---\nname: from-file\n---\n"), 0o600))
+	for _, tc := range []struct{ name, path, recorded, want string }{
+		{"file name field", file, "recorded", "from-file"},
+		{"recorded name", "SKILL.md", "recorded", "recorded"},
+		{"folder name", "/missing/folder/SKILL.md", "$bad", "folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			got := b.typedSkill(t.Context(), "<skill><name>"+tc.recorded+"</name><path>"+tc.path+"</path></skill>")
+			assert.Equal(t, tc.want, got.SkillName)
+		})
+	}
+}
+
+func TestCodexTypedSkillNeedsCompleteBlock(t *testing.T) {
+	for name, text := range map[string]string{
+		"unclosed":      "<skill><name>review</name><path>/skills/review/SKILL.md</path>",
+		"trailing text": "<skill><name>review</name><path>/skills/review/SKILL.md</path></skill> why?",
+		"not SKILL.md":  "<skill><name>review</name><path>/skills/review/notes.md</path></skill>",
+		"SKILL.md tail": "<skill><name>review</name><path>/skills/review/MYSKILL.md</path></skill>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			assert.Empty(t, b.typedSkill(t.Context(), text).SkillName)
+		})
+	}
+}
+
 func TestCodexRewindTurns(t *testing.T) {
 	const ts = "2026-12-13T11:00:00Z"
 	const event = `{"type":"event_msg","payload":{"type":"user_message"}}`
@@ -4734,4 +4854,52 @@ func codexRewindItems(user func(string) string, event, completed string) map[str
 		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),
 		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
 	}
+}
+
+func TestCodexInterruptedTurn(t *testing.T) {
+	t.Parallel()
+	const path = "testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl"
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	offset := strings.Index(string(data), `{"timestamp":"2026-12-21T12:00:06Z"`)
+	require.Positive(t, offset)
+	before, prior := runCodexParserTest(t, "before.jsonl", string(data[:offset]), false)
+	require.Len(t, prior, 2)
+
+	session, msgs, err := parseCodexTestSession(t, path, "local", false)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, before.ID, session.ID)
+	assert.Equal(t, 1, session.UserMessageCount)
+	mark := msgs[2]
+	assert.Equal(t, RoleSystem, mark.Role)
+	assert.True(t, mark.IsSystem)
+	assert.Equal(t, "system", mark.SourceType)
+	assert.Equal(t, "interrupted", mark.SourceSubtype)
+	assert.Equal(t, "[Request interrupted by user]", mark.Content)
+	assert.Equal(t, "2026-12-21T12:00:06Z", mark.Timestamp.UTC().Format(time.RFC3339))
+
+	added, _, _, err := parseCodexTestSessionFrom(t, path, int64(offset), len(prior), false)
+	require.NoError(t, err)
+	require.Len(t, added, 1)
+	assert.Equal(t, mark.Ordinal, added[0].Ordinal)
+	assert.Equal(t, RoleSystem, added[0].Role)
+	assert.Equal(t, mark.SourceSubtype, added[0].SourceSubtype)
+	assert.True(t, added[0].IsSystem)
+	other := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"replaced"`, 1)
+	_, msgs = runCodexParserTest(t, "replaced.jsonl", other, false)
+	assert.Len(t, msgs, 2, "a replaced turn is not a user interruption")
+
+	denials := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"interrupted","error":{"codex_error_info":"too_many_denials"}`, 1)
+	_, msgs = runCodexParserTest(t, "denials.jsonl", denials, false)
+	assert.Len(t, msgs, 2, "a safety stop is not a user interruption")
+
+	child := strings.Replace(string(data), `"cwd"`, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}},"cwd"`, 1)
+	_, msgs = runCodexParserTest(t, "subagent.jsonl", child, false)
+	assert.Len(t, msgs, 2, "a parent can interrupt its own subagent")
+
+	lateUsage := string(data) + `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}}`
+	_, msgs = runCodexParserTest(t, "late-usage.jsonl", lateUsage, false)
+	require.Len(t, msgs, 3)
+	assert.NotEmpty(t, msgs[1].TokenUsage)
 }

@@ -1595,12 +1595,13 @@ type machineListResponse struct {
 }
 
 type syncResultResponse struct {
-	TotalSessions int      `json:"total_sessions"`
-	Synced        int      `json:"synced"`
-	Skipped       int      `json:"skipped"`
-	Failed        int      `json:"failed"`
-	Aborted       bool     `json:"aborted,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+	RebuildRefused string   `json:"rebuild_refused,omitempty"`
+	TotalSessions  int      `json:"total_sessions"`
+	Synced         int      `json:"synced"`
+	Skipped        int      `json:"skipped"`
+	Failed         int      `json:"failed"`
+	Aborted        bool     `json:"aborted,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
 }
 
 // --- Tests ---
@@ -5727,6 +5728,7 @@ func TestResyncEndpointFallsBackToIncrementalWhenResyncAborts(t *testing.T) {
 
 	require.NoError(t, os.Remove(sessionPath), "remove session file")
 	resyncStats := te.resyncSSE(t)
+	assert.Contains(t, resyncStats.RebuildRefused, "kept the existing archive")
 	assert.False(t, resyncStats.Aborted,
 		"route should return the incremental fallback result")
 	assert.Empty(t, resyncStats.Warnings,
@@ -6178,15 +6180,12 @@ func TestEvents_StreamsDataChangedAfterSync(t *testing.T) {
 }
 
 func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
-	t.Cleanup(sessionwatch.SetTimingsForTest(25*time.Millisecond, 50*time.Millisecond))
+	t.Cleanup(sessionwatch.SetTimingsForTest(time.Hour, time.Hour))
 	te := setup(t)
 	builder := testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "initial")
 	path := te.writeSessionFile(t, "watch-proj", "watch-a.jsonl", builder)
 	te.writeSessionFile(t, "watch-proj", "watch-b.jsonl", builder)
-	engine := sync.NewEngine(t.Context(), te.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {te.claudeDir}}, Machine: "test",
-	})
-	engine.SyncAll(t.Context(), nil)
+	te.engine.SyncAll(t.Context(), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/events?session=watch-a&session=watch-b&session=missing", nil)
@@ -6201,7 +6200,6 @@ func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
 	assert.Contains(t, w.BodyString(), "event: session_missing\ndata: missing\n")
 	updated := builder.String() + testjsonl.NewSessionBuilder().AddClaudeAssistant(tsZeroS5, "response").String()
 	require.NoError(t, os.WriteFile(path, []byte(updated), 0o644))
-	engine.SyncPaths([]string{path})
 	te.waitForSSEEvent(t, w, "session_updated", 5*time.Second)
 	assert.Contains(t, w.BodyString(), "event: session_updated\ndata: watch-a\n")
 	te.broadcaster.Emit("messages")

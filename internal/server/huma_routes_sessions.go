@@ -1503,8 +1503,16 @@ func requireLocalReveal(ctx context.Context, reveal bool) error {
 }
 
 // exportMessages masks detected secrets in messages that leave the archive
-// through a session export, unless the caller asked to reveal them.
+// through a session export, unless the caller asked to reveal them. It also
+// drops a result summary that repeats its sole result event.
 func exportMessages(msgs []db.Message, reveal bool) []db.Message {
+	// The caller owns msgs; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	if reveal {
 		return msgs
 	}
@@ -1922,6 +1930,9 @@ func (s *Server) humaResumeSession(
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
+	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,
@@ -2090,7 +2101,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
@@ -2121,7 +2132,7 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {

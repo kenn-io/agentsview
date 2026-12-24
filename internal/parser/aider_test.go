@@ -753,3 +753,21 @@ func TestParseAiderPromptLines(t *testing.T) {
 	assert.Equal(t, RoleAssistant, msgs[3].Role)
 	assert.Equal(t, reply, msgs[3].Content)
 }
+
+func TestAiderHistoryCwd(t *testing.T) {
+	t.Parallel()
+	path, err := filepath.Abs(fixtureAider())
+	require.NoError(t, err)
+	for _, tc := range []struct{ identity, want string }{
+		{"", filepath.Dir(path)},
+		{"host:/home/user/repo/.aider.chat.history.md", "/home/user/repo"},
+		{`host:C:\repo\.aider.chat.history.md`, `C:\repo`},
+		{"/.aider.chat.history.md", "/"},
+		{`C:\.aider.chat.history.md`, `C:\`},
+	} {
+		sess, _, err := parseAiderRunWithID(path, tc.identity, 0, "host")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, tc.want, sess.Cwd, tc.identity)
+	}
+}

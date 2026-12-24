@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -325,8 +326,29 @@ func AssembleTiming(
 
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
+	// A patch has one row per file but is one call that lists every file.
+	type patchCall struct {
+		message int64
+		id      string
+	}
+	patches := map[patchCall]int{}
 	for i, r := range calls {
-		pos := len(callsByMsg[r.MessageID])
+		preview := makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath)
+		msgCalls, exists := callsByMsg[r.MessageID]
+		if !exists {
+			msgCalls = []CallTiming{}
+		}
+		pos := len(msgCalls)
+		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
+			key := patchCall{r.MessageID, id}
+			if first, ok := patches[key]; ok {
+				if preview != "" {
+					msgCalls[first].InputPreview += ", " + preview
+				}
+				continue
+			}
+			patches[key] = pos
+		}
 		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
 			CallIndex:         callIndex,
@@ -335,13 +357,13 @@ func AssembleTiming(
 			Category:          r.Category,
 			SkillName:         r.SkillName,
 			SubagentSessionID: r.SubagentSessionID,
-			InputPreview:      makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath),
+			InputPreview:      preview,
 		}
 		if interval := intervals[i]; interval != nil {
 			v := interval.end - interval.start
 			c.DurationMs = &v
 		}
-		callsByMsg[r.MessageID] = append(callsByMsg[r.MessageID], c)
+		callsByMsg[r.MessageID] = append(msgCalls, c)
 	}
 
 	out.PromptSkills = promptSkills(turns, callsByMsg)
