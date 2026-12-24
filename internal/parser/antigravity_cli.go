@@ -353,7 +353,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 				continue
 			}
 			input := gjson.Parse(call.InputJSON)
-			call.FilePath = firstNonEmptyJSONLString(resolveFilePath(input), input.Get("Path").Str, input.Get("TargetFile").Str)
+			call.FilePath = resolveFilePath(input)
+			if call.FilePath != "" {
+				continue
+			}
+			call.FilePath = firstNonEmptyJSONLString(input.Get("Path").Str, input.Get("TargetFile").Str)
 			var path string
 			if strings.HasPrefix(call.FilePath, `"`) && json.Unmarshal([]byte(call.FilePath), &path) == nil {
 				call.FilePath = path

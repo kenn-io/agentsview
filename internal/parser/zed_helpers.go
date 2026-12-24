@@ -87,7 +87,7 @@ func zedMentionName(uri map[string]any) string {
 		switch kind {
 		case "File", "Directory":
 			return filename("abs_path")
-		case "Symbol", "Thread", "Rule", "Skill", "PastedImage":
+		case "Symbol", "Thread", "TextThread", "Rule", "Skill", "PastedImage":
 			name, _ := fields["name"].(string)
 			return name
 		case "Diagnostics":
