@@ -62,7 +62,7 @@ func (s *Store) searchContentHybrid(
 			return db.ContentSearchPage{}, err
 		}
 	}
-	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, words, ranked, k)
+	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, words, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -113,11 +113,11 @@ func (s *Store) hybridVectorLeg(
 // k with OFFSET continuation until the leg holds k entries, the stream is
 // exhausted, or maxHybridKeywordBatches is reached.
 func (s *Store) hybridKeywordLeg(
-	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, words db.ContentWords, ranked bool, k int,
+	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, words db.ContentWords, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
 	for batch := range maxHybridKeywordBatches {
-		hits, err := s.fetchHybridKeywordBatch(ctx, f, words, ranked, k, batch*k)
+		hits, err := s.fetchHybridKeywordBatch(ctx, f, words, k, batch*k)
 		if err != nil {
 			return hybridLeg{}, err
 		}
@@ -135,14 +135,25 @@ func (s *Store) hybridKeywordLeg(
 // keyword message rows starting at offset. (session_id, ordinal) is the
 // deterministic tiebreak so OFFSET continuation is stable across batches.
 func (s *Store) fetchHybridKeywordBatch(
-	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, k, offset int,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, k, offset int,
 ) ([]hybridDisplay, error) {
 	scopeWhere, scopeArgs := db.BuildSessionBaseFilterSQL(db.SemanticContentSessionFilter(f), db.ClickHouseQueryDialect())
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
-	kf := f
-	kf.Mode = "fts"
+	f.Mode, f.Sources, f.Cursor, f.Limit = "fts", []string{"messages"}, offset, k-1
+	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLookup(f), words,
+		func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]hybridDisplay, error) {
+			return s.queryHybridKeywords(ctx, f, scopeWhere, scopeArgs, words, lookup, matched)
+		})
+}
+
+// queryHybridKeywords lists the messages holding every term of kf or, when
+// matched is set, the messages whose count n of query words passes it.
+func (s *Store) queryHybridKeywords(
+	ctx context.Context, kf db.ContentSearchFilter, scopeWhere string, scopeArgs []any, words db.ContentWords, lookup, matched string,
+) ([]hybridDisplay, error) {
+	k, offset := kf.Limit+1, kf.Cursor
 	var args []any
-	contentPred := contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
+	contentPred := couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 	query := `
@@ -156,7 +167,7 @@ func (s *Store) fetchHybridKeywordBatch(
 		ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC NULLS LAST,
 			m.session_id ASC, m.ordinal ASC
 		LIMIT ? OFFSET ?` + systemPrefixSettings
-	if ranked {
+	if matched != "" {
 		// Natural queries rank by matched words, counted once per candidate.
 		column := "COALESCE(m.dialogue_text, m.content)"
 		filter := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
@@ -166,14 +177,14 @@ func (s *Store) fetchHybridKeywordBatch(
 				COALESCE(s.ended_at, s.started_at, s.created_at) AS activity
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
-			WHERE ` + db.WordFilterSQL(filter, column, kf, words, false) + `
+			WHERE ` + couldHold(lookup, column) + ` AND ` + db.WordFilterSQL(filter, column, kf, words, false) + `
 				AND m.role IN ('user', 'assistant')
 				AND ` + embeddableMessagePredicate("m") + `
 				AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `)
 		), ranked AS MATERIALIZED (
-			SELECT candidates.*, ` + db.WordCountSQL(count, "body", words) + ` AS n FROM candidates
+			SELECT candidates.*, ` + db.WordCountSQL(count, "body", words) + ` AS n, 1 AS tier FROM candidates
 		)
-		SELECT session_id, ordinal, body, n FROM ranked WHERE n >= 1
+		SELECT session_id, ordinal, body, n FROM ranked WHERE ` + matched + `
 		ORDER BY n DESC, activity DESC NULLS LAST, session_id ASC, ordinal ASC
 		LIMIT ? OFFSET ?` + systemPrefixSettings + ", enable_materialized_cte = 1"
 		args = append(append(append(filter.Args(), scopeArgs...), count.Args()...), k, offset)

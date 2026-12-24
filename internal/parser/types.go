@@ -1578,6 +1578,36 @@ const (
 	RoleTool   RoleType = "tool"
 )
 
+// SourceTypeInherited marks transcript rows copied from a fork's parent.
+const SourceTypeInherited = "inherited"
+
+func (m *ParsedMessage) markInherited() {
+	m.SourceType = SourceTypeInherited
+	m.TokenUsage = nil
+	m.ContextTokens, m.OutputTokens = 0, 0
+	m.HasContextTokens, m.HasOutputTokens = false, false
+}
+
+// SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
+const SourceSubtypeWithdrawn = "withdrawn"
+
+func (m *ParsedMessage) withdraw() {
+	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
+	m.IsCompactBoundary = false
+}
+
+// attachedText keeps expanded text searchable without copying prompt usage.
+func attachedText(prompt ParsedMessage, text string) ParsedMessage {
+	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
+	if prompt.SourceUUID != "" {
+		row.SourceUUID = prompt.SourceUUID + ":attached"
+	}
+	return row
+}
+
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+const SourceSubtypeLocalCommand = "local_command"
+
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
 // output rather than something a person or model wrote. Providers that have
 // no separate tool role set it on fallback rows so storage policies that drop
@@ -2373,4 +2403,17 @@ func (s *ParsedSession) AggregateTokenPresenceKnown() bool { return s.aggregateT
 // RestoreAggregateTokenPresenceKnown restores the session transport metadata.
 func (s *ParsedSession) RestoreAggregateTokenPresenceKnown(known bool) {
 	s.aggregateTokenPresenceKnown = known
+}
+
+func compactBoundary(summary string, timestamp time.Time) ParsedMessage {
+	return ParsedMessage{
+		Role:              RoleAssistant,
+		Content:           summary,
+		ContentLength:     len(summary),
+		Timestamp:         timestamp,
+		IsSystem:          true,
+		SourceType:        "system",
+		SourceSubtype:     "compact_boundary",
+		IsCompactBoundary: true,
+	}
 }

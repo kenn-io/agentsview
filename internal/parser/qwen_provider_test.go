@@ -11,6 +11,7 @@ import (
 )
 
 func TestQwenProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "-Users-alice-code-sample-project")
 	sourcePath := filepath.Join(projectDir, "chats", "session-123.jsonl")
@@ -71,6 +72,7 @@ func TestQwenProviderSourceMethods(t *testing.T) {
 }
 
 func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
@@ -100,6 +102,7 @@ func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestQwenProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
@@ -129,6 +132,7 @@ func TestQwenProviderParse(t *testing.T) {
 }
 
 func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
@@ -161,6 +165,7 @@ func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
 // recover the project as ProjectHint, so a reparse keeps the canonical
 // qwen:<stem> ID instead of failing with "provider source not found".
 func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
+	t.Parallel()
 	storedRoot := t.TempDir()
 	sourcePath := filepath.Join(
 		storedRoot, "-Users-alice-code-sample-project", "chats", "session-123.jsonl",

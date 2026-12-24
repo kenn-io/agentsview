@@ -301,6 +301,7 @@ func TestValidateScopeFlag(t *testing.T) {
 }
 
 func TestPrintContentMatchesHumanShowsScoreForScoredMatches(t *testing.T) {
+	t.Parallel()
 	score := 0.834
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -332,6 +333,7 @@ func TestPrintContentMatchesHumanShowsScoreForScoredMatches(t *testing.T) {
 }
 
 func TestPrintContentMatchesHumanShowsContext(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -357,6 +359,7 @@ func TestPrintContentMatchesHumanShowsContext(t *testing.T) {
 }
 
 func TestPrintContentMatchesHumanTruncatesContextLine(t *testing.T) {
+	t.Parallel()
 	longContent := strings.Repeat("a", 250)
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -381,6 +384,7 @@ func TestPrintContentMatchesHumanTruncatesContextLine(t *testing.T) {
 // renders "#<start>-<end> @<anchor>", a subordinate hit gains a "sub"
 // marker, and a single-ordinal hit keeps today's plain "#<ordinal>" form.
 func TestPrintContentMatchesHumanRendersUnitRangeAndSubMarker(t *testing.T) {
+	t.Parallel()
 	score := 0.91
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -415,6 +419,7 @@ func TestPrintContentMatchesHumanRendersUnitRangeAndSubMarker(t *testing.T) {
 // the fused location:tool column, and an untruncated snippet when no
 // terminal width is known (termWidth 0 — pipes, files, tests).
 func TestPrintContentMatchesTableBasic(t *testing.T) {
+	t.Parallel()
 	longSnippet := strings.Repeat("s", 300)
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -465,6 +470,7 @@ func TestPrintContentMatchesTableBasic(t *testing.T) {
 // column: present when any match carries a score, with an em dash for
 // unscored rows.
 func TestPrintContentMatchesTableScoreColumn(t *testing.T) {
+	t.Parallel()
 	score := 0.834
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -491,6 +497,7 @@ func TestPrintContentMatchesTableScoreColumn(t *testing.T) {
 // run-grouped hits: "#<start>-<end> @<anchor>" plus a "sub" marker for
 // subordinate units.
 func TestPrintContentMatchesTableRangeAndSub(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -509,6 +516,7 @@ func TestPrintContentMatchesTableRangeAndSub(t *testing.T) {
 // snippet expands to the remaining terminal width and is ellipsized there,
 // so no row exceeds the terminal width.
 func TestPrintContentMatchesTableSnippetFillsWidth(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -532,6 +540,7 @@ func TestPrintContentMatchesTableSnippetFillsWidth(t *testing.T) {
 // output (termWidth 0) keeps the full value, matching the untruncated
 // snippet policy for pipes.
 func TestPrintContentMatchesTableLocationCap(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -560,6 +569,7 @@ func TestPrintContentMatchesTableLocationCap(t *testing.T) {
 // TestPrintContentMatchesTableEmptyAndCursor pins the unchanged empty
 // message and pagination footer around the table.
 func TestPrintContentMatchesTableEmptyAndCursor(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	require.NoError(t, printContentMatchesTable(
 		&buf, &service.ContentSearchResult{}, 0, renderNow))
@@ -604,6 +614,7 @@ func TestContentSnippetBudget(t *testing.T) {
 // requests keep the record-style output (context lines cannot live in
 // table rows), while flat results render as a table.
 func TestPrintContentSearchResultPicksRenderer(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -628,6 +639,7 @@ func TestPrintContentSearchResultPicksRenderer(t *testing.T) {
 // a snippet that exactly fits the remaining width prints unmodified, with
 // no rune dropped and no ellipsis.
 func TestPrintContentMatchesTableSnippetExactFit(t *testing.T) {
+	t.Parallel()
 	const width = 100
 	// Fixed columns for this row: ID "s1" (header "ID" wins, 2) + MATCH
 	// "#1"/"MATCH" (5) + AGE "—"/"AGE" (3) + PROJECT "p"/"PROJECT" (7) +
@@ -656,6 +668,7 @@ func TestPrintContentMatchesTableSnippetExactFit(t *testing.T) {
 // it cannot starve the snippet column, while non-TTY output keeps the
 // full (whitespace-collapsed) value.
 func TestPrintContentMatchesTableProjectCap(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -688,6 +701,7 @@ func TestPrintContentMatchesTableProjectCap(t *testing.T) {
 // rune count, and the following column must still start at the same
 // display column in every row.
 func TestPrintContentMatchesTableWideRunesAlign(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -717,6 +731,7 @@ func TestPrintContentMatchesTableWideRunesAlign(t *testing.T) {
 // truncation: a snippet of full-width runes must be cut so the whole row
 // fits the terminal in display cells, not rune count.
 func TestPrintContentMatchesTableWideSnippetBudget(t *testing.T) {
+	t.Parallel()
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
 			{
@@ -740,6 +755,7 @@ func TestPrintContentMatchesTableWideSnippetBudget(t *testing.T) {
 // relative bucket for recent matches and a year-disambiguated absolute date
 // for older ones. Matches with no timestamp render an em dash.
 func TestPrintContentMatchesTableAgeColumn(t *testing.T) {
+	t.Parallel()
 	score := 0.83
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -784,6 +800,7 @@ func TestPrintContentMatchesTableAgeColumn(t *testing.T) {
 // age token sits on the match line between the ordinal/score markers and the
 // project, e.g. "s1  #14 score=0.83  3h  proj  message".
 func TestPrintContentMatchesHumanAgeToken(t *testing.T) {
+	t.Parallel()
 	score := 0.83
 	res := &service.ContentSearchResult{
 		Matches: []db.ContentMatch{
@@ -881,6 +898,32 @@ func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 	fts, err := executeCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--fts", "--json")
 	require.NoError(t, err)
 	require.Len(t, decodeCLIJSON[service.ContentSearchResult](t, fts).Matches, 1)
+}
+
+func TestSessionSearchRebuilding(t *testing.T) {
+	newAgentDataDir(t)
+	const rebuilding = "AgentsView is rebuilding its search index, which can take several minutes"
+	const embeddingsHint = "check the embeddings server, or use --fts for keyword search (without --scope)"
+	refused := db.ErrSemanticTransient.Error() + ": dial tcp: connection refused"
+	starting := db.ErrSemanticTransient.Error() + ": search by meaning is still starting; try again in a few seconds"
+	for _, tc := range []struct{ mode, message, display, hint string }{
+		{"--fts", rebuilding + ". Try again when it finishes", rebuilding, "try again when it finishes"},
+		{"--semantic", refused, refused, embeddingsHint},
+		{"--hybrid", starting, starting, embeddingsHint},
+	} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"` + tc.message + `"}`))
+		}))
+		t.Cleanup(ts.Close)
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
+		require.Error(t, err)
+		assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
+		assert.Contains(t, stderr.String(), tc.display+"\n")
+		assert.Contains(t, stderr.String(), "hint: "+tc.hint+"\n")
+	}
 }
 
 func TestSessionSearchRemoteFTSHints(t *testing.T) {
@@ -987,6 +1030,7 @@ func (unavailableStatusSearch) SearchContent(_ context.Context, req service.Cont
 }
 
 func TestSessionSearchUnavailableStatusKeepsFTSHint(t *testing.T) {
+	t.Parallel()
 	cmd := newSessionSearchCommand()
 	req := service.ContentSearchRequest{Pattern: "missing words", Mode: "substring", IncludeOneShot: true, IncludeAutomated: true, IncludeChildren: true}
 	hints := contentSearchHints(t.Context(), cmd, unavailableStatusSearch{}, req, &service.ContentSearchResult{})

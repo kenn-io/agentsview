@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "root-other", "proj")
 	insertSession(t, d, "root-match", "proj")
@@ -70,6 +71,7 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 }
 
 func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "answered", "p")
 	insertSession(t, d, "interrupted", "p")
@@ -127,6 +129,7 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 }
 
 func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := range 30 {
 		id := fmt.Sprintf("s%02d", i)
@@ -152,6 +155,7 @@ func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
 }
 
 func TestSessionModelFilterSelectsSessionsByDateActivity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "spans-range", "proj", func(s *Session) {
 		s.StartedAt = new("2026-01-01T09:00:00Z")

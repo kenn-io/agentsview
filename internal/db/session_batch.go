@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SessionBatchWrite is one full session rewrite for a bulk
@@ -84,7 +85,7 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 }
 
 // SetBlockedResultFilter sets the startup policy and imported-session signal calculation.
-func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) SessionSignalUpdate) {
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) (SessionSignalUpdate, []SecretFinding)) {
 	db.blockedResultFilter = filter
 	db.importedSignals = signals
 }
@@ -119,8 +120,13 @@ func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
-	} else if !db.usageOnlyStorage() && db.importedSignals != nil {
-		write.Signals = db.importedSignals(write.Session, write.Messages)
+	}
+	if !db.usageOnlyStorage() && db.importedSignals != nil {
+		signals, findings := db.importedSignals(write.Session, write.Messages)
+		if db.ArchiveContent().OmitsToolContent() {
+			signals = SessionSignalUpdate{SecretLeakCount: signals.SecretLeakCount, SecretsRulesVersion: signals.SecretsRulesVersion}
+		}
+		write.Signals, write.Findings = signals, findings
 	}
 	return write
 }
@@ -986,7 +992,7 @@ func completeStoredMessagesTx(
 			continue
 		}
 		var id int64
-		var role, stored, thinking, model, sourceUUID, sourceParentUUID string
+		var role, stored, thinking, model, sourceUUID, sourceParentUUID, subtype string
 		var dialogue *string
 		var dialogueIsContent, isSystem, hasToolUse bool
 		var contentLength int
@@ -995,13 +1001,13 @@ func completeStoredMessagesTx(
 		var hasContext, hasOutput bool
 		err := tx.QueryRow(
 			`SELECT id, role, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content, is_system, has_tool_use,
+			        dialogue_text, dialogue_is_content, is_system, has_tool_use, source_subtype,
 			        token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
 		).Scan(&id, &role, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse,
+			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse, &subtype,
 			&usage, &contextTokens, &outputTokens, &hasContext, &hasOutput)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -1010,6 +1016,10 @@ func completeStoredMessagesTx(
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
+		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
+		if withdraw {
+			isSystem, subtype = true, m.SourceSubtype
+		}
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
 		matches := role == m.Role && (sameSource || stored == "" || stored == m.Content || replaceText)
 		if !matches {
@@ -1036,13 +1046,13 @@ func completeStoredMessagesTx(
 		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !withdraw && !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			if added {
 				completed++
 			}
 			continue
 		}
-		if stored == "" && (replaceText || subagent && matches) {
+		if subtype != parser.SourceSubtypeWithdrawn && stored == "" && (replaceText || subagent && matches) {
 			isSystem = m.IsSystem
 		}
 		if fillThinking {
@@ -1053,10 +1063,11 @@ func completeStoredMessagesTx(
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
 		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?`
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?,
+			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END`
 		args := []any{
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse,
+			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw,
 		}
 		if usageChanged {
 			usageOutput, searches := storedMessageUsageCounters(usage)
@@ -1156,12 +1167,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	upsertResult, err := upsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
@@ -1208,17 +1214,8 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return err
 		}
 	}
-	if !upsertResult.inserted &&
-		upsertResult.previousProject != upsertResult.currentProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, write.Session.ID,
-			[]string{
-				upsertResult.previousProject,
-				upsertResult.currentProject,
-			},
-		); err != nil {
-			return err
-		}
+	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
 		return err

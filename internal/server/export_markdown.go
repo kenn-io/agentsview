@@ -80,13 +80,6 @@ func (s *Server) loadExportSessionTree(
 	if err != nil {
 		return nil, err
 	}
-	// GetAllMessages returns owned data; compare before secrets are masked.
-	for i := range msgs {
-		for j := range msgs[i].ToolCalls {
-			tc := &msgs[i].ToolCalls[j]
-			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
-		}
-	}
 	tree := &exportSessionTree{
 		Session:          sess,
 		Messages:         exportMessages(msgs, reveal),
@@ -141,8 +134,9 @@ func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 }
 
 var (
-	mdThinkingMarkedRe = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
-	mdSkillRe          = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
+	mdThinkingMarkedRe  = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
+	mdSkillInvocationRe = regexp.MustCompile(`(?s)^\[Skill: ([^\n]*?)\]\n(.*)\n\[/Skill\]$`)
+	mdSkillRe           = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
 )
 
 const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
@@ -175,7 +169,8 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
+	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
+	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
 )
 
 func generateExportMarkdown(
@@ -281,7 +276,7 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
-	if opts.filtering() && markdownHiddenRow(*msg) {
+	if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || opts.filtering() && markdownHiddenRow(*msg) {
 		return
 	}
 	segments := parseMarkdownSegments(*msg, opts.filtering())
@@ -509,19 +504,12 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		return ""
 	}
 	if toolName == "Edit" || toolName == "Write" || stringValue(params["command"]) == "strReplace" {
-		if diff := EditDiff(toolName, tc.InputJSON, "", nil); diff != "" {
+		if diff := EditDiff(toolName, tc.InputJSON, "", nil, 200); diff != "" {
 			return diff
 		}
 	}
-	if toolName == "Read" {
-		if path := firstString(params, "path", "file_path"); path != "" {
-			return path
-		}
-	}
-	if toolName == "Bash" {
-		if cmd := firstString(params, "command", "cmd"); cmd != "" {
-			return "$ " + cmd
-		}
+	if view, _ := readOrBashInput(toolName, params); view != "" {
+		return view
 	}
 	lines := []string{}
 	for _, key := range sortedJSONKeys(params) {
@@ -545,8 +533,32 @@ func markdownToolFallback(tc *db.ToolCall) string {
 	return strings.Join(lines, "\n")
 }
 
+func readOrBashInput(name string, params map[string]any) (string, []string) {
+	switch name {
+	case "Read":
+		if key, path := firstField(params, "path", "file_path"); path != "" {
+			return path, []string{key}
+		}
+	case "Bash":
+		if key, command := firstField(params, "command", "cmd"); command != "" {
+			return "$ " + command, []string{key}
+		}
+	}
+	return "", nil
+}
+
 // EditDiff renders an archived edit or write. Redaction precedes truncation.
-func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
+func EditDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) string {
+	diff, _ := editDiff(toolName, inputJSON, filePath, redact, maxLines)
+	return diff
+}
+
+// editDiff is EditDiff plus the input fields the diff shows.
+func editDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) (string, []string) {
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
 	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
@@ -554,16 +566,16 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			if redact != nil {
 				diff = redact(diff)
 			}
-			return capLines(diff, 200)
+			return capLines(diff, maxLines), []string{"diff"}
 		}
 	}
-	patch := ""
+	patch, patchKey := "", ""
 	if err != nil {
 		if strings.Contains(inputJSON, "*** Begin Patch") {
 			patch = inputJSON
 		}
 	} else if toolName != "Write" {
-		patch = firstString(params, "patch", "patch_text", "patchText", "input")
+		patchKey, patch = firstField(params, "patch", "patch_text", "patchText", "input")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
@@ -572,23 +584,23 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		if redact != nil {
 			patch = redact(patch)
 		}
-		return capLines(patch, 200)
+		return capLines(patch, maxLines), []string{patchKey}
 	}
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	finish := func(text string) string {
 		if redact != nil {
 			text = redact(text)
 		}
-		return capLines(text, 200)
+		return capLines(text, maxLines)
 	}
 	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
 		if patch != "" {
-			return finish(patch)
+			return finish(patch), []string{patchKey}
 		}
-		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
-		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
+		oldKey, oldText := firstField(params, "old_string", "old_str", "oldString", "oldStr")
+		newKey, newText := firstField(params, "new_string", "new_str", "newString", "newStr")
 		if oldText != "" || newText != "" {
 			var oldLines, newLines []string
 			for line := range strings.Lines(oldText) {
@@ -611,7 +623,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			for _, line := range newLines {
 				lines = append(lines, "+"+line)
 			}
-			return finish(strings.Join(lines, "\n"))
+			return finish(strings.Join(lines, "\n")), []string{oldKey, newKey}
 		}
 	}
 	if toolName == "Write" {
@@ -621,8 +633,8 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			}
 			allLines := strings.Split(text, "\n")
 			show := allLines
-			if len(show) > 200 {
-				show = show[:200]
+			if len(show) > maxLines {
+				show = show[:maxLines]
 			}
 			body := []string{fmt.Sprintf("@@ -0,0 +1,%d @@", len(allLines))}
 			for _, line := range show {
@@ -631,10 +643,10 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			if len(show) != len(allLines) {
 				body = append(body, fmt.Sprintf("... (%d lines total)", len(allLines)))
 			}
-			return strings.Join(body, "\n")
+			return strings.Join(body, "\n"), []string{"content"}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func stringValue(v any) string {
@@ -643,12 +655,18 @@ func stringValue(v any) string {
 }
 
 func firstString(params map[string]any, keys ...string) string {
+	_, s := firstField(params, keys...)
+	return s
+}
+
+// firstField returns the first of keys that holds a non-empty string.
+func firstField(params map[string]any, keys ...string) (string, string) {
 	for _, key := range keys {
 		if s := stringValue(params[key]); s != "" {
-			return s
+			return key, s
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func truncateMarkdownFallback(s string, maximum int) string {
@@ -729,6 +747,11 @@ func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
 	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
+	}
+	if msg.IsSystem && msg.SourceSubtype == "skill_invocation" {
+		if m := mdSkillInvocationRe.FindStringSubmatch(strings.TrimSpace(msg.Content)); m != nil {
+			return []markdownSegment{{Type: markdownSegmentSkill, Label: m[1], Content: m[2]}}
+		}
 	}
 	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, filtering, filtering && msg.Role == "user"), msg.ToolCalls)
 }
@@ -826,23 +849,34 @@ func extractLegacyToolMatches(
 			search = start + 1
 			continue
 		}
-		loc := mdToolStartRe.FindStringSubmatchIndex(text[start:])
-		if loc == nil || loc[0] != 0 {
+		match := mdToolStartRe.FindStringSubmatch(text[start:])
+		headerOnly := match == nil && (start == 0 || text[start-1] == '\n')
+		if headerOnly {
+			match = mdHeaderOnlyRe.FindStringSubmatch(text[start:])
+		}
+		if match == nil {
 			search = start + 1
 			continue
 		}
-		name := text[start+loc[2] : start+loc[3]]
-		args := strings.TrimSpace(text[start+loc[4] : start+loc[5]])
-		contentStart := start + loc[1]
+		name := match[1]
+		args := strings.TrimSpace(match[2])
+		contentStart := start + len(match[0])
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
-		end := findLegacyBlockEnd(text, contentStart, filtering)
+		end := contentStart
+		if !headerOnly {
+			end = findLegacyBlockEnd(text, contentStart, filtering)
+		}
 		if overlapsMarkdownMatch(start, end, matches) {
 			search = start + 1
 			continue
 		}
 		normalized := normalizeMarkdownToolName(name)
+		content := strings.TrimSpace(text[contentStart:end])
+		if headerOnly {
+			content = strings.TrimPrefix(match[2], ": ")
+		}
 		label := normalized
 		if args != "" {
 			label += " " + args
@@ -854,7 +888,7 @@ func extractLegacyToolMatches(
 				Type:     markdownSegmentTool,
 				Label:    label,
 				ToolName: normalized,
-				Content:  strings.TrimSpace(text[contentStart:end]),
+				Content:  content,
 			},
 		})
 		search = end
@@ -959,12 +993,14 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 			if tc.Category == "Bash" && tc.InputJSON != "" {
 				var input map[string]any
 				if json.Unmarshal([]byte(tc.InputJSON), &input) == nil {
-					cmd, ok := input["command"].(string)
-					if !ok {
-						cmd, ok = input["cmd"].(string)
-					}
-					if ok && strings.Contains(cmd, "\n") {
+					if cmd := firstString(input, "command", "cmd"); strings.Contains(cmd, "\n") {
 						rendered := "$ " + cmd
+						prefix := strings.TrimSpace(seg.Content)
+						if tail, ok := strings.CutPrefix(prefix, rendered+"\n"); ok {
+							seg.Content = rendered
+							result = append(result, seg, markdownSegment{Type: markdownSegmentText, Content: strings.TrimSpace(tail)})
+							continue
+						}
 						pos := consumedBashPrefix(rendered, seg.Content)
 						for i+1 < len(segments) {
 							next, ok := absorbBashSegment(rendered, pos, &segments[i+1])
@@ -1018,6 +1054,12 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
+	case markdownSegmentTool:
+		m := mdHeaderOnlyRe.FindStringSubmatch(rest)
+		if m == nil || m[1] != seg.ToolName || strings.TrimPrefix(m[2], ": ") != seg.Content {
+			return pos, false
+		}
+		src = m[0]
 	case markdownSegmentCode:
 		if src, ok = codeSegmentSource(seg, rest); !ok {
 			return pos, false

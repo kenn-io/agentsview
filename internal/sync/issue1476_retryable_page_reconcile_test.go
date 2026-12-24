@@ -649,6 +649,7 @@ func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliatio
 }
 
 func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
+	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
 	deferred.Results[0].DataVersion = parser.DataVersionCurrent
@@ -682,6 +683,7 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
 }
 
 func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
+	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, deferredFixtureIndex+1)
 	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
 	deferred.Results[0].DataVersion = parser.DataVersionCurrent
@@ -710,6 +712,7 @@ func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
 }
 
 func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
+	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	failed := fixture.sources[0].DisplayPath
 	outcome := fixture.provider.parseOutcomes[failed]
@@ -736,6 +739,7 @@ func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
 }
 
 func TestIssue1476FailedAndDeferredRetriesUsePaths(t *testing.T) {
+	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	failed := fixture.sources[0].DisplayPath
 	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}

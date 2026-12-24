@@ -25,6 +25,7 @@ func openCodeUnitProvider(t *testing.T, root string) Provider {
 // was spent registered no native watch at all and the live container went
 // uncovered. A shallow unit never draws on it.
 func TestOpenCodeWatchPlanKeepsTheContainerOffTheRecursiveBudget(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("db"), 0o600,
@@ -60,6 +61,7 @@ func TestOpenCodeWatchPlanKeepsTheContainerOffTheRecursiveBudget(t *testing.T) {
 // recursive unit costs one native watch and still covers a storage tree
 // created later.
 func TestOpenCodeWatchPlanStaysWholeWhileStorageIsAbsent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("db"), 0o600,
@@ -78,6 +80,7 @@ func TestOpenCodeWatchPlanStaysWholeWhileStorageIsAbsent(t *testing.T) {
 // exactly one probe, on the dir, rather than a deeper path that appears only
 // afterwards.
 func TestOpenCodeWatchPlanNamesNoAbsentRootForAnUninstalledAgent(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "not-installed")
 	require.NoDirExists(t, root)
 
@@ -94,6 +97,7 @@ func TestOpenCodeWatchPlanNamesNoAbsentRootForAnUninstalledAgent(t *testing.T) {
 // slip past it while the storage unit walked the link's target anyway, leaving
 // the dir recursively watched through the link with no availability probe.
 func TestOpenCodeWatchPlanKeepsASymlinkedRootRecursive(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	target := filepath.Join(base, "target")
 	require.NoError(t, os.MkdirAll(filepath.Join(target, "storage"), 0o755))
@@ -125,6 +129,7 @@ func TestOpenCodeWatchPlanKeepsASymlinkedRootRecursive(t *testing.T) {
 // that nest. Every containing root's units would otherwise claim the path, so
 // the deepest root owns it and the ancestor's units stand down.
 func TestOpenCodeNestedConfiguredRootsClaimEachPathOnce(t *testing.T) {
+	t.Parallel()
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "nested")
 	require.NoError(t, os.MkdirAll(filepath.Join(inner, "storage"), 0o755))
@@ -156,6 +161,7 @@ func TestOpenCodeNestedConfiguredRootsClaimEachPathOnce(t *testing.T) {
 // container's session listing twice for one change. Storage paths are not
 // scoped this way; see TestOpenCodeStorageSessionSurvivesAStaleDispatchSet.
 func TestOpenCodeChangedPathClaimedByExactlyOneUnit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	seedHybridSQLiteDB(t, dbPath, "ses_container")
@@ -200,6 +206,7 @@ func TestOpenCodeChangedPathClaimedByExactlyOneUnit(t *testing.T) {
 // storage unit would leave them claimed by no unit at all until the next
 // daemon start.
 func TestOpenCodeStorageSessionSurvivesAStaleDispatchSet(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("db"), 0o600,
@@ -238,6 +245,7 @@ func TestOpenCodeStorageSessionSurvivesAStaleDispatchSet(t *testing.T) {
 // classification both send an empty WatchRoot, and gating them would drop
 // every source they resolve.
 func TestOpenCodeUnscopedChangedPathStaysUnfiltered(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("db"), 0o600,
@@ -263,6 +271,7 @@ func TestOpenCodeUnscopedChangedPathStaysUnfiltered(t *testing.T) {
 // written, so the scope check must resolve it to the physical container first
 // or the container unit would drop every member event it owns.
 func TestOpenCodeVirtualMemberScopesToItsContainerUnit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	require.NoError(t, os.WriteFile(dbPath, []byte("db"), 0o600))

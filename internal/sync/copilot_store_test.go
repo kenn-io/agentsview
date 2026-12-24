@@ -133,7 +133,7 @@ func TestCopilotStoreStatErrorsSurviveIncrementalCutoff(t *testing.T) {
 }
 
 func TestCopilotStoreReadFailurePreservesUsageAndRetries(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(parser.SetLiveStoreBusyTimeoutForTest(20))
 	root := t.TempDir()
 	path := filepath.Join(root, "session-state", "locked.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

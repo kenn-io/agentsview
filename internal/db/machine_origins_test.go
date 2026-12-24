@@ -64,6 +64,7 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 // host's origin publishes that host's sessions again. An unchanged record
 // publishes nothing.
 func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -95,6 +96,7 @@ func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
 // Readers page the change stream by revision. Republishing more sessions
 // than one page holds must still deliver each of them exactly once.
 func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -375,6 +377,7 @@ func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) 
 // Schema 7 reserves the account prefix, so a machine whose own ID starts
 // with it cannot report under a Codex cloud account's key.
 func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -400,6 +403,7 @@ func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
 }
 
 func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
+	t.Parallel()
 	const local = "codex-cloud:thread-1"
 	const imported = testRemoteInstallation + "~" + local
 	const account = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
@@ -467,6 +471,7 @@ func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
 }
 
 func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
+	t.Parallel()
 	const imported = testRemoteInstallation + "~codex-cloud:thread-1"
 	d := testDB(t)
 	ctx := t.Context()

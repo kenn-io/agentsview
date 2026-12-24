@@ -11,6 +11,7 @@ import (
 )
 
 func TestImportOnlyProviderExportCapabilitiesAreAgentSpecific(t *testing.T) {
+	t.Parallel()
 	chatGPTProvider, ok := NewProvider(AgentChatGPT, ProviderConfig{})
 	require.True(t, ok)
 	assert.Implements(t, (*ChatGPTExportParser)(nil), chatGPTProvider)

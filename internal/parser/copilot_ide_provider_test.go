@@ -12,6 +12,7 @@ import (
 )
 
 func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "vscode-provider"
 	hashDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
@@ -94,6 +95,7 @@ func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
 }
 
 func TestVSCodeCopilotProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	hashDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	chatDir := filepath.Join(hashDir, "chatSessions")
@@ -152,6 +154,7 @@ func TestVSCodeCopilotProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 }
 
 func TestVisualStudioCopilotProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	tracePath := filepath.Join(

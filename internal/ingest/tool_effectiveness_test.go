@@ -30,3 +30,23 @@ func TestToolObservationsUseCallCoordinatesAndCompletion(t *testing.T) {
 		assert.Equal(t, new(tc.ending), update.ToolObservations[4].SequenceEnding)
 	}
 }
+
+func TestMultiFilePatchAttempts(t *testing.T) {
+	var messages []db.Message
+	for i, id := range []string{"first", "second", "third"} {
+		msg := db.Message{Ordinal: i, Role: "assistant"}
+		for _, path := range []string{"a", "b", "c", "d", "e", "f"} {
+			msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: id, InputJSON: "patch", FilePath: path})
+		}
+		messages = append(messages, msg)
+	}
+	one := ingest.ComputeSignalsFromMessages(db.Session{}, messages[:1])
+	assert.Zero(t, one.ToolRetryCount)
+	require.Len(t, one.ToolObservations, 1)
+	all := ingest.ComputeSignalsFromMessages(db.Session{}, messages)
+	assert.Equal(t, 2, all.ToolRetryCount)
+	require.Len(t, all.ToolObservations, 3)
+	for _, obs := range all.ToolObservations[1:] {
+		assert.Equal(t, "identical", obs.Repeat)
+	}
+}

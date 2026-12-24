@@ -23,6 +23,7 @@ func writeFile(tb testing.TB, path, contents string) {
 }
 
 func TestJSONLSourceSetCompanionFingerprintReflectsCompanionChange(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
@@ -57,6 +58,7 @@ func TestJSONLSourceSetCompanionFingerprintReflectsCompanionChange(t *testing.T)
 }
 
 func TestJSONLSourceSetCompanionFingerprintHashChanges(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
@@ -88,6 +90,7 @@ func TestJSONLSourceSetCompanionFingerprintHashChanges(t *testing.T) {
 }
 
 func TestJSONLSourceSetOptionalCompanionUnreadable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
 	usage := filepath.Join(root, "usage-v2.json")
@@ -174,6 +177,7 @@ func TestJSONLSourceSetCompanionSymlinkPolicy(t *testing.T) {
 }
 
 func TestJSONLSourceSetCompanionChangedPathMapsToTranscript(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
@@ -245,6 +249,7 @@ func BenchmarkJSONLSourceSetCompanionWatchRoots(b *testing.B) {
 }
 
 func TestJSONLSourceSetCompanionWatchPlanIncludesCompanionGlob(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
@@ -265,6 +270,7 @@ func TestJSONLSourceSetCompanionWatchPlanIncludesCompanionGlob(t *testing.T) {
 }
 
 func TestJSONLSourceSetWithoutCompanionsUnaffected(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "session.jsonl")
@@ -289,6 +295,7 @@ func TestJSONLSourceSetWithoutCompanionsUnaffected(t *testing.T) {
 // derivation, not by scanning every discovered transcript's companion list —
 // per-event work must stay bounded by the changed batch, not archive size.
 func TestJSONLSourceSetCompanionChangedPathSkipsForwardScan(t *testing.T) {
+	t.Parallel()
 	measure := func(t *testing.T, transcriptCount int) int {
 		t.Helper()
 
@@ -339,6 +346,7 @@ func TestJSONLSourceSetCompanionChangedPathSkipsForwardScan(t *testing.T) {
 // for a candidate, so per-event work stays bounded by the changed path for
 // both transcript and companion events.
 func TestJSONLSourceSetChangedPathSkipsArchiveDiscovery(t *testing.T) {
+	t.Parallel()
 	measure := func(t *testing.T, transcriptCount int) (int, int) {
 		t.Helper()
 		root := t.TempDir()

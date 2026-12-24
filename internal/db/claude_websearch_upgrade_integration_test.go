@@ -19,6 +19,7 @@ import (
 // with only its own web searches. The scoped upgrade reparses Claude-format
 // sources so every record carries the response's total.
 func TestClaudeSplitResponseWebSearchUpgradeRestoresTotal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()

@@ -1,0 +1,5 @@
+{"type":"session.start","data":{"sessionId":"tools"},"timestamp":"2026-01-01T00:00:00Z"}
+{"type":"user.message","data":{"content":"Create and run a script"}}
+{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"a","name":"create","arguments":{"path":"test.py","file_text":"print(1)"}},{"toolCallId":"b","name":"bash","arguments":{"command":"python test.py"}}]}}
+{"type":"tool.execution_complete","data":{"toolCallId":"a","success":true,"result":{"content":"written","detailedContent":"created\ntest.py"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"b","success":false,"error":{"message":"Execution denied"}}}

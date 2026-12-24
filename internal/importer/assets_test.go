@@ -12,7 +12,8 @@ import (
 )
 
 func TestBuildAssetIndex(t *testing.T) {
-	dir := t.TempDir()
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "ChatGPT [December]")
 
 	dalleDir := filepath.Join(dir, "dalle-generations")
 	require.NoError(t, os.MkdirAll(dalleDir, 0o755))

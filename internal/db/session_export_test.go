@@ -25,6 +25,7 @@ import (
 )
 
 func TestAllSessionExportKeepsTerminationCutoffAcrossPages(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testSessionExportDB(t)
 		// Keep the older activity timestamps within the valid 2000..2100 range.
@@ -57,6 +58,7 @@ func TestAllSessionExportKeepsTerminationCutoffAcrossPages(t *testing.T) {
 }
 
 func TestSessionSummaryExportRowsAreContentFreeAndMetadataScoped(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -265,6 +267,7 @@ func TestSessionSummaryExportRowsAreContentFreeAndMetadataScoped(t *testing.T) {
 }
 
 func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	insertExportSession(t, d, Session{
@@ -383,6 +386,7 @@ func TestSessionSummaryExportCatalogMarksConflictingSessionIdentitiesAmbiguous(
 }
 
 func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	insertExportSession(t, d, Session{
@@ -436,6 +440,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 }
 
 func TestSessionSummaryExportWithoutSnapshotDoesNotDeriveFromCWD(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	insertExportSession(t, d, Session{
 		ID: "no-snapshot", Project: "app", Machine: "laptop",
@@ -455,6 +460,7 @@ func TestSessionSummaryExportWithoutSnapshotDoesNotDeriveFromCWD(t *testing.T) {
 }
 
 func TestSessionSummaryExportIncludesReasoningOnlyUsageRows(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -502,6 +508,7 @@ func TestSessionSummaryExportIncludesReasoningOnlyUsageRows(t *testing.T) {
 }
 
 func TestSessionSummaryExportIncludesMessageReasoningTokens(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -545,6 +552,7 @@ func TestSessionSummaryExportIncludesMessageReasoningTokens(t *testing.T) {
 }
 
 func TestSessionSummaryExportRequiresExistingDatabaseID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertExportSession(t, d, Session{
 		ID:               "missing-db-id",
@@ -569,6 +577,7 @@ func TestSessionSummaryExportRequiresExistingDatabaseID(t *testing.T) {
 }
 
 func TestSessionSummaryExportIdentitySurvivesRebuild(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	require.NoError(t, source.SetArchiveIdentityForTest(ctx, "archive-a", strings.Repeat("a", 64)))
@@ -601,6 +610,7 @@ func TestSessionSummaryExportIdentitySurvivesRebuild(t *testing.T) {
 }
 
 func TestSessionSummaryExportEmptyArchiveRequiresIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.rawWriter().ExecContext(t.Context(), `DELETE FROM archive_metadata WHERE key = ?`, archiveMetadataArchiveIDKey)
 	require.NoError(t, err)
@@ -613,6 +623,7 @@ func TestSessionSummaryExportEmptyArchiveRequiresIdentity(t *testing.T) {
 }
 
 func TestAllSessionExportIdentityUsesRowSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetArchiveIdentityForTest(ctx, "archive-before", strings.Repeat("a", 64)))
@@ -661,6 +672,7 @@ func TestAllSessionExportIdentityUsesRowSnapshot(t *testing.T) {
 }
 
 func TestAllSessionExportMaterializesActivitySort(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	d.rawReader().SetMaxOpenConns(1)
@@ -1006,6 +1018,7 @@ func TestAllSessionExportMaterializesActivitySort(t *testing.T) {
 }
 
 func TestSessionSummaryExportUsesMessageActivityForOpenSessions(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1069,6 +1082,7 @@ func TestSessionSummaryExportUsesMessageActivityForOpenSessions(t *testing.T) {
 }
 
 func TestSessionSummaryExportOrdersLastActivityByParsedInstant(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1113,6 +1127,7 @@ func TestSessionSummaryExportOrdersLastActivityByParsedInstant(t *testing.T) {
 }
 
 func TestSessionSummaryExportClosedSessionActivityPrefersEndedAt(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1154,6 +1169,7 @@ func TestSessionSummaryExportClosedSessionActivityPrefersEndedAt(t *testing.T) {
 }
 
 func TestSessionSummaryExportActiveSinceUsesMessageAwareActivity(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1203,6 +1219,7 @@ func TestSessionSummaryExportActiveSinceUsesMessageAwareActivity(t *testing.T) {
 }
 
 func TestSessionSummaryExportActiveSinceIncludeChildrenKeepsOlderChildrenOfActiveRoot(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1256,6 +1273,7 @@ func TestSessionSummaryExportActiveSinceIncludeChildrenKeepsOlderChildrenOfActiv
 }
 
 func TestSessionSummaryExportActiveSinceIncludeChildrenDoesNotPromoteActiveChildOfInactiveRoot(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1307,6 +1325,7 @@ func TestSessionSummaryExportActiveSinceIncludeChildrenDoesNotPromoteActiveChild
 }
 
 func TestSessionSummaryExportDoesNotFallbackWorktreeWithoutPathMatch(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx,
@@ -1342,6 +1361,7 @@ func TestSessionSummaryExportDoesNotFallbackWorktreeWithoutPathMatch(t *testing.
 }
 
 func TestSessionSummaryExportDefaultLimitIsMaxSessionLimit(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	for i := range MaxSessionLimit + 1 {
 		insertExportSession(t, d, Session{
@@ -1363,6 +1383,7 @@ func TestSessionSummaryExportDefaultLimitIsMaxSessionLimit(t *testing.T) {
 }
 
 func TestSessionExportCursorEmbedsSnapshotAndPaginatesStably(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "cursor-db"),
@@ -1462,6 +1483,7 @@ func TestSessionExportCursorEmbedsSnapshotAndPaginatesStably(t *testing.T) {
 }
 
 func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -1536,6 +1558,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 }
 
 func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
@@ -1686,6 +1709,7 @@ func (c *sessionExportQueryCapture) QueryRowContext(
 }
 
 func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	const pairCount = maxSQLVars/2 + 1
@@ -1789,6 +1813,7 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 }
 
 func TestSessionExportCopilotReportedCostReplacesSessionEstimates(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
@@ -1845,6 +1870,7 @@ func TestSessionExportCopilotReportedCostReplacesSessionEstimates(t *testing.T) 
 }
 
 func TestAllSessionExportKeepsOnePricingSnapshotAcrossPages(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
@@ -1896,6 +1922,7 @@ func TestAllSessionExportKeepsOnePricingSnapshotAcrossPages(t *testing.T) {
 }
 
 func TestAllSessionExportHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -1906,6 +1933,7 @@ func TestAllSessionExportHonorsCancellation(t *testing.T) {
 }
 
 func TestSessionExportIDOrderEmpty(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion}
 	result, err := d.ExportSessionSummaries(t.Context(), opts)
@@ -1915,6 +1943,7 @@ func TestSessionExportIDOrderEmpty(t *testing.T) {
 }
 
 func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: 9})
@@ -1933,6 +1962,7 @@ func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
 }
 
 func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"a", "b", "c"} {
@@ -1958,6 +1988,7 @@ func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 }
 
 func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
@@ -2014,6 +2045,7 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 }
 
 func TestSessionExportCursorResetsWhenRowMovesBeforeCursor(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "cursor-db"),
@@ -2068,6 +2100,7 @@ func TestSessionExportCursorResetsWhenRowMovesBeforeCursor(t *testing.T) {
 }
 
 func TestSessionExportCursorResetsWhenUnemittedRowMovesAboveWatermark(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "cursor-db"),
@@ -2118,6 +2151,7 @@ func TestSessionExportCursorResetsWhenUnemittedRowMovesAboveWatermark(t *testing
 }
 
 func TestSessionExportCursorRejectsWrongDatabaseAndChangedFilters(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d1 := testDB(t)
 	d2 := testDB(t)
@@ -2190,6 +2224,7 @@ func TestSessionExportCursorRejectsWrongDatabaseAndChangedFilters(t *testing.T) 
 }
 
 func TestSessionExportCursorAllowsEquivalentFilters(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	for _, row := range []struct {
@@ -2321,6 +2356,7 @@ func TestSessionExportCursorPreservesTimezoneFilter(t *testing.T) {
 }
 
 func TestSessionExportCursorTreatsDefaultAndExplicitUTCAsEquivalent(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	for _, row := range []struct {
@@ -2356,6 +2392,7 @@ func TestSessionExportCursorTreatsDefaultAndExplicitUTCAsEquivalent(t *testing.T
 }
 
 func TestSessionExportCursorTamperingReturnsInvalidCursor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testSessionExportDB(t)
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "tamper-db"), "set database id")
@@ -2395,6 +2432,7 @@ func TestSessionExportCursorTamperingReturnsInvalidCursor(t *testing.T) {
 }
 
 func TestSessionExportCursorRejectsForgeryWithKnownKey(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testSessionExportDB(t)
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "forge-db"), "set database id")
@@ -2588,6 +2626,7 @@ func sortableInt(v int) string {
 }
 
 func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 
@@ -2725,6 +2764,7 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 }
 
 func TestSessionExportStartFolders(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
@@ -2881,6 +2921,7 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 }
 
 func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	_, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{Filter: SessionFilter{StartFolders: []string{string([]byte{0xff})}}})
 	require.ErrorContains(t, err, "valid UTF-8")

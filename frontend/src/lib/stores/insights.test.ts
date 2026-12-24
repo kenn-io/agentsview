@@ -386,6 +386,7 @@ describe("generate (multi-task)", () => {
         kind: "tool_reliability_review",
         llm_opt_in: true,
         prompt: "Focus on retries",
+        filters: { include_one_shot: true },
         automated_scope: "human",
       }),
       expect.any(Function),
@@ -457,7 +458,7 @@ describe("generate (multi-task)", () => {
       done: Promise.resolve(makeInsight({ id: 31 })),
     });
 
-    insights.generate();
+    insights.generate(false);
 
     expect(api.generateInsight).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -465,6 +466,7 @@ describe("generate (multi-task)", () => {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         automated_scope: "all",
         filters: {
+          include_one_shot: false,
           agent: "codex",
         },
       }),
@@ -577,6 +579,7 @@ describe("generate (multi-task)", () => {
         llm_opt_in: true,
         automated_scope: "automated",
         filters: {
+          include_one_shot: true,
           agent: "codex",
         },
       },

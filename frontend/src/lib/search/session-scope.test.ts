@@ -54,6 +54,26 @@ function filtered(visible: BlockType[]) {
 }
 
 describe("session search scope", () => {
+  it("shows and searches attached output by the tool filter, not the assistant filter", () => {
+    const prompt = message(0, "review @notes.txt", { role: "user" });
+    const output = message(1, "rotate the signing key\n\n```\nkey\n```", { role: "tool" });
+    const answer = message(2, "answer");
+    const messages = [prompt, output, answer];
+
+    const hidden = scope(messages, filtered(["user", "assistant", "code"]));
+    expect(hidden.items.flatMap((item) => item.ordinals)).toEqual([0, 2]);
+    expect(hidden.allowsBlock(output, "text")).toBe(false);
+    expect(hidden.allowsBlock(output, "code")).toBe(false);
+
+    const shown = scope(messages, filtered(["user", "tool"]));
+    expect(shown.items.flatMap((item) => item.ordinals)).toEqual([0, 1]);
+    expect(shown.allowsBlock(output, "text")).toBe(true);
+
+    const linked = scope(messages, { ...filtered(["user", "assistant"]), revealOrdinal: 1 });
+    expect(linked.revealedOrdinal).toBe(1);
+    expect(linked.allowsBlock(output, "text")).toBe(true);
+  });
+
   it("reveals a linked system message without revealing other system messages", () => {
     const prompt = message(0, "prompt", { role: "user" });
     const target = message(1, "linked system message", { is_system: true, role: "user" });

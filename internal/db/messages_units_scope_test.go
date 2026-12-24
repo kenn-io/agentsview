@@ -161,6 +161,7 @@ func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
 // stream contract unitReducer depends on still holds for a since-filtered
 // scan, where the query now drives from sessions instead of messages.
 func TestScanEmbeddableUnitsSinceOrdering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"sess-c", "sess-a", "sess-b"} {
 		insertSession(t, d, id, "proj", func(s *Session) {

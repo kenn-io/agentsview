@@ -1113,11 +1113,16 @@ agentsview session prune [flags]
 | `--dry-run`       | `false` | Show what would be pruned without deleting          |
 | `--yes`           | `false` | Skip confirmation prompt                            |
 
-Filters combine with AND, and a single prune removes matching parents along
-with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
-descendant keeps its ancestors; with either flag, prune includes matching
-sessions in trash and shows in the summary how many matches came from trash.
+Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
+from an unset shell variable.
+
+Filters combine with AND, and a single prune removes matching parents along with
+their descendants. Any descendant that fails a filter keeps all of its
+ancestors. A session that prune keeps also keeps its subagents, even when they
+match, unless you name them with `--id`. Without `--agent` or `--id`, prune
+skips trash, so a trashed descendant keeps its ancestors; with either flag,
+prune includes matching sessions in trash and shows in the summary how many
+matches came from trash.
 
 With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
@@ -1563,7 +1568,7 @@ agentsview report usage daily [flags]
 | --------------------- | ------------- | ------------------------------------------------------------------------ |
 | `--format`            | `human`       | Output format: `human` or `json`                                         |
 | `--json`              | `false`       | Alias for `--format json`                                                |
-| `--since`             | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
+| `--since`             | `29 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
 | `--until`             |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
 | `--all`               | `false`       | Scan all history; overrides the default 30-day window                    |
 | `--agent`             |               | Filter by agent name                                                     |
@@ -1651,7 +1656,7 @@ agentsview source cursor sync-usage [flags]
 
 | Flag          | Default       | Description                          |
 | ------------- | ------------- | ------------------------------------ |
-| `--since`     | `30 days ago` | Start date (`YYYY-MM-DD`), inclusive |
+| `--since`     | `29 days ago` | Start date (`YYYY-MM-DD`), inclusive |
 | `--until`     | today         | End date (`YYYY-MM-DD`), inclusive   |
 | `--all`       | `false`       | Include all history                  |
 | `--page-size` | `100`         | Events requested per Cursor API page |
@@ -2691,6 +2696,9 @@ Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
 [pull request links](/docs/session-api/#pull-request-links), exact model name,
 and Git branch (`session search` also accepts `--branch` with `--project`).
 
+`session list` and `session search` count `--date`, `--date-from`, and
+`--date-to` days in your computer's local time zone.
+
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports
 progress. The wait ends after 30 seconds without progress. For
@@ -2713,9 +2721,9 @@ Use `session search --literal` to match exact, case-sensitive text, including te
 
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
-default multi-word search puts exact-text matches first from every selected
-source, followed by messages containing every word, then messages containing
-fewer words; `matched_words` in JSON counts those words, excluding unquoted
+default multi-word search without Chinese, Japanese, or Korean text puts
+exact-text matches first from every selected source, followed by messages
+containing every word, then messages containing fewer words; `matched_words` in JSON counts those words, excluding unquoted
 stop words. Regular word forms match, so `invoice` also finds `invoices`. A
 single word, a fully quoted query such as `'"rounding of invoices"'`, or a
 search whose `--in` leaves out `messages` matches exact text only, and a
@@ -2723,8 +2731,11 @@ quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
-`'"fix" OR "missing"'`, keeps its FTS5 meaning. Pass repeatable
-`--exclude-session <id>` to drop matches from those sessions before `--limit`.
+`'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
+search containing Chinese, Japanese, or Korean text lists exact text first, then
+only messages containing every word and, exactly as written, every quoted phrase;
+`matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
+text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude

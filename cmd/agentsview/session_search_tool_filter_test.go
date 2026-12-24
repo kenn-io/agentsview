@@ -48,6 +48,7 @@ func TestSessionSearchFailedToolFilter(t *testing.T) {
 }
 
 func TestSessionSearchToolFilterOldServer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		version int
@@ -57,6 +58,7 @@ func TestSessionSearchToolFilterOldServer(t *testing.T) {
 		{"operation", service.OperationSearchFilterAPIVersion - 1, []string{"--operation", "write"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var searches atomic.Int32
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/v1/version" {

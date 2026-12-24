@@ -262,26 +262,7 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
-	rows := make([]signals.ToolCallRow, 0)
-	for _, message := range messages {
-		for callIndex, call := range message.ToolCalls {
-			db.RestoreToolCallResultContent(&call)
-			status := ""
-			if count := len(call.ResultEvents); count > 0 {
-				status = call.ResultEvents[count-1].Status
-			}
-			rows = append(rows, signals.ToolCallRow{
-				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
-				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
-				FilePath:       call.FilePath,
-				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),
-				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
-				EventStatus:          status,
-				ResultContentUnknown: ToolResultContentUnknown(call),
-			})
-		}
-	}
-	return rows
+	return db.ExtractToolCallRows(messages)
 }
 
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.
@@ -327,7 +308,7 @@ func ScanSecretsFromMessages(
 	}
 	matches := make([][]secrets.Match, len(items))
 	forEachLarge(len(items), func(i int) int { return len(items[i].content) }, func(i int) {
-		matches[i] = scan(items[i].content)
+		matches[i] = secrets.ScanField(items[i].location, items[i].content, scan)
 	})
 	findings = make([]db.SecretFinding, 0)
 	for i, item := range items {
@@ -413,10 +394,10 @@ func ExtractMostCommonModel(messages []db.Message) string {
 	return best
 }
 
-// ExtractLastMessageRole returns the final visible transcript row.
+// ExtractLastMessageRole returns the last message that counts toward the outcome.
 func ExtractLastMessageRole(messages []db.Message) (role, content string) {
 	for _, message := range slices.Backward(messages) {
-		if !message.IsSystem && message.SourceSubtype != "tool_result" {
+		if !message.IsSystem && message.SourceSubtype != parser.SourceSubtypeToolResult && message.SourceSubtype != parser.SourceSubtypeLocalCommand {
 			return message.Role, message.Content
 		}
 	}

@@ -35,6 +35,7 @@ const (
 )
 
 func TestGrokProviderGoldenCompactedTranscript(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "compacted")
 	msgs := result.Messages
 
@@ -211,6 +212,7 @@ func TestGrokProviderGoldenCompactedToolCalls(t *testing.T) {
 }
 
 func TestGrokCompactionWithoutCheckpointFileKeepsBoundary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("testdata", "grok-build", "compacted"))))
 	sessionDir := filepath.Join(root, filepath.FromSlash(grokCompactedDir))
@@ -231,6 +233,7 @@ func TestGrokCompactionWithoutCheckpointFileKeepsBoundary(t *testing.T) {
 }
 
 func TestGrokCompactionMetaRowsWithoutUpdates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "019f6000-0000-7000-8000-000000000021")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"),
@@ -255,6 +258,7 @@ func TestGrokCompactionMetaRowsWithoutUpdates(t *testing.T) {
 }
 
 func TestGrokChatHistoryToolCallsRender(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "019f6000-0000-7000-8000-000000000022")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"),
@@ -283,6 +287,7 @@ func grokUpdateLine(ts int64, update string) string {
 }
 
 func TestGrokCompactedPrefixKeepsResultTheStreamNeverFinished(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "019f6000-0000-7000-8000-000000000024")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"),
@@ -317,6 +322,7 @@ func TestGrokCompactedPrefixKeepsResultTheStreamNeverFinished(t *testing.T) {
 }
 
 func TestGrokCompactedSessionWithoutChatHistoryStaysSummaryOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("testdata", "grok-build", "compacted"))))
 	sessionDir := filepath.Join(root, filepath.FromSlash(grokCompactedDir))
@@ -331,6 +337,7 @@ func TestGrokCompactedSessionWithoutChatHistoryStaysSummaryOnly(t *testing.T) {
 }
 
 func TestGrokLateToolInputRefreshesRendering(t *testing.T) {
+	t.Parallel()
 	r := newGrokSegmentReducer(t.Context())
 	for _, line := range []string{
 		`{"sessionUpdate":"tool_call","toolCallId":"a","title":"read_file"}`,
@@ -367,6 +374,7 @@ func TestGrokNativeToolRenderingsAreRedactionCandidates(t *testing.T) {
 }
 
 func TestGrokEarlierCheckpointKeepsResultLaterCompactionDropped(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "019f6000-0000-7000-8000-000000000025")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"),
@@ -409,6 +417,7 @@ func TestGrokEarlierCheckpointKeepsResultLaterCompactionDropped(t *testing.T) {
 }
 
 func TestGrokRebuiltRowsCarryTheirTurnModel(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "compacted")
 	var models []string
 	for _, msg := range result.Messages {
@@ -465,6 +474,7 @@ func TestGrokRebuiltTurnModel(t *testing.T) {
 }
 
 func TestGrokRebuiltWebSearchKeepsItsQuery(t *testing.T) {
+	t.Parallel()
 	r := newGrokSegmentReducer(t.Context())
 	at := time.Unix(grokCompactedBase, 0)
 	// Grok Build records a backend web search this way: a "Web search:"

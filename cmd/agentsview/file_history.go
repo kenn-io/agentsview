@@ -67,6 +67,16 @@ func newFileCommand() *cobra.Command {
 			return err
 		}
 		base := browserURL(cfg)
+		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		}
+		if rt != nil {
+			base = rt.BrowserURL
+			if base == "" {
+				base = urlFromDaemonRuntime(rt)
+			}
+		}
 		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)
@@ -83,7 +93,7 @@ func newFileCommand() *cobra.Command {
 		out := fileHistoryOutput{Path: resolvedPath, Total: total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
 		for _, c := range result.Calls {
 			item := fileHistoryOutputCall{FileHistoryCall: c, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
-			item.Diff = server.EditDiff(c.Category, c.InputJSON, c.FilePath, secrets.Redact)
+			item.Diff = server.EditDiff(c.Category, c.InputJSON, c.FilePath, secrets.Redact, 200)
 			out.Calls = append(out.Calls, item)
 		}
 		w := cmd.OutOrStdout()

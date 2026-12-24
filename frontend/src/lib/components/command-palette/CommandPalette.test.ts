@@ -497,9 +497,16 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  function pressOnInput(key: string) {
+  function pressOnInput(key: string, init: KeyboardEventInit = {}) {
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
-    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    input.dispatchEvent(event);
+    return event;
   }
 
   function activeCell(): HTMLElement | null {
@@ -585,6 +592,50 @@ describe("CommandPalette", () => {
     pressOnInput("Enter");
     await tick();
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("s2");
+    expect(mockUi.activeModal).toBeNull();
+
+    unmount(component);
+  });
+
+  it.each([
+    { name: "isComposing", init: { isComposing: true }, start: false },
+    { name: "keyCode 229", init: { keyCode: 229 }, start: false },
+    { name: "compositionstart", init: {}, start: true },
+  ])("leaves keys to the input method while composing ($name)", async ({ init, start }) => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    if (start) input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+    for (const key of ["ArrowDown", "Enter", "Escape"]) {
+      expect(pressOnInput(key, init).defaultPrevented).toBe(false);
+    }
+    await tick();
+    const items = document.querySelectorAll(".palette-item");
+    expect(items[0]?.classList.contains("selected")).toBe(true);
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    pressOnInput("Enter");
+    expect(mockRouter.navigateToSession).toHaveBeenCalledExactlyOnceWith("s1");
+
+    unmount(component);
+  });
+
+  it("leaves a composing Escape on window to the input method", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    const escape = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event;
+    };
+
+    expect(escape({ isComposing: true }).defaultPrevented).toBe(false);
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    escape({});
     expect(mockUi.activeModal).toBeNull();
 
     unmount(component);
@@ -909,6 +960,10 @@ describe("CommandPalette", () => {
     { query: "消融", searches: true },
     { query: "検索", searches: true },
     { query: "검색", searches: true },
+    { query: "ดี", searches: true },
+    { query: "ດີ", searches: true },
+    { query: "ជា", searches: true },
+    { query: "မိ", searches: true },
     { query: "a消", searches: true },
     { query: "abc", searches: true },
     { query: "消", searches: false },

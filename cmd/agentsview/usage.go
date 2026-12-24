@@ -36,33 +36,6 @@ import (
 // missing recent writes; 10s is a safe default.
 const quickSyncMargin = 10 * time.Second
 
-// defaultUsageDays is the default lookback window for
-// `agentsview usage daily` when neither --since nor --all is
-// given. Matches ccusage's default and avoids scanning the
-// full history when users usually want recent spend.
-const defaultUsageDays = 30
-
-// defaultUsageDateRange mirrors the HTTP usage route's default range:
-// fill a missing upper bound with today, then fill a missing lower
-// bound relative to that upper bound. Callers that intentionally want
-// an open-ended range must set NoDefaultRange instead of calling this.
-func defaultUsageDateRange(
-	from, to string, now time.Time,
-) (string, string) {
-	now = now.UTC()
-	if to == "" {
-		to = now.Format("2006-01-02")
-	}
-	if from == "" {
-		t, err := time.Parse("2006-01-02", to)
-		if err != nil {
-			t = now
-		}
-		from = t.AddDate(0, 0, -defaultUsageDays).Format("2006-01-02")
-	}
-	return from, to
-}
-
 type UsageDailyConfig struct {
 	cmd          *cobra.Command
 	JSON         bool

@@ -363,8 +363,8 @@ func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
 	copies = replacedCopies(t, d, "chatgpt:"+chatGPTSyncID)
 	require.Len(t, copies, 2, "each replacement keeps its previous version")
 	var savedContents [][]string
-	for _, copy := range copies {
-		saved, err := d.GetAllMessages(t.Context(), copy.ID)
+	for _, replaced := range copies {
+		saved, err := d.GetAllMessages(t.Context(), replaced.ID)
 		require.NoError(t, err)
 		savedContents = append(savedContents, messageContents(saved))
 	}
@@ -1335,7 +1335,7 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 
 func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
 	d := testDB(t)
-	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsFromMessages)
+	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsAndSecrets)
 	body := strings.ReplaceAll(chatGPTToolRunConv("private output", false), "cg-tool", chatGPTSyncID)
 	body = strings.TrimSuffix(strings.TrimPrefix(body, "["), "]")
 	details := 0

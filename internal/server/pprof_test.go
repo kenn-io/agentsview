@@ -13,6 +13,7 @@ import (
 )
 
 func TestPprofDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/debug/pprof/cmdline")
@@ -25,6 +26,7 @@ func TestPprofDisabledByDefault(t *testing.T) {
 }
 
 func TestPprofEnabledServesProfiles(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(
 		t, []server.Option{server.WithPprof(true)},
 	)
@@ -41,6 +43,7 @@ func TestPprofEnabledServesProfiles(t *testing.T) {
 }
 
 func TestPprofRequiresBearerAuthWhenAuthEnabled(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithPprof(true)},
 		func(cfg *config.Config) {
@@ -66,6 +69,7 @@ func TestPprofRequiresBearerAuthWhenAuthEnabled(t *testing.T) {
 }
 
 func TestPprofRejectsUnexpectedHost(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(
 		t, []server.Option{server.WithPprof(true)},
 	)
@@ -81,6 +85,7 @@ func TestPprofRejectsUnexpectedHost(t *testing.T) {
 }
 
 func TestPprofPathStaysUngatedWhenDisabled(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(cfg *config.Config) {
 		cfg.RequireAuth = true
 		cfg.AuthToken = "pprof-secret"

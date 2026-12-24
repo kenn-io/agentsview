@@ -11,6 +11,7 @@ import (
 )
 
 func TestDiagnosticAppendAndDaySelection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	when := time.Date(2026, 1, 1, 23, 55, 0, 123, time.UTC)
 	e := DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when}
@@ -50,6 +51,7 @@ func TestDiagnosticAppendAndDaySelection(t *testing.T) {
 }
 
 func TestDiagnosticRejectsUnreplicableValues(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	badTime, err := time.Parse(time.RFC3339, "0000-01-01T00:00:00+01:00")
 	require.NoError(t, err)
@@ -69,6 +71,7 @@ func TestDiagnosticRejectsUnreplicableValues(t *testing.T) {
 }
 
 func TestDiagnosticResync(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	target := testDB(t)
 	e := DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: time.Date(2026, 1, 1, 23, 55, 0, 0, time.UTC)}

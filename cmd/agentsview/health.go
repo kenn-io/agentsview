@@ -129,19 +129,14 @@ func resolveHealthSessionID(
 	if err != nil {
 		return "", err
 	}
+	if exactDetail != nil {
+		return partial, nil
+	}
 	matches, err := svc.FindSessionIDsByPartial(
 		ctx, partial, resolveLookupLimit,
 	)
 	if err != nil {
 		return "", err
-	}
-	if exactDetail != nil {
-		for _, m := range matches {
-			if m != partial && shortID(m) == partial {
-				return "", ambiguousMatchErr(partial, matches)
-			}
-		}
-		return partial, nil
 	}
 	return resolveSessionMatches(ctx, partial, matches, svc.FindSessionIDsByRawSuffix)
 }
@@ -158,8 +153,7 @@ const resolveLookupLimit = 1000
 
 // resolveSessionID returns the unique session id matching the
 // input (full ID or substring against id), or "" when no row
-// matches. Substring matching covers the short IDs shown in
-// `health` list output.
+// matches. Substring matching covers short IDs.
 //
 // When the input matches multiple rows, an exact full-ID match
 // wins as long as no other matching row's displayed short ID
@@ -238,9 +232,9 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
 			s.MessageCount,
-			s.FinalFailureStreak,
+			s.ToolFailureSignalCount,
 			truncate(sanitizeTerminal(s.Project), 30),
-			shortID(sanitizeTerminal(s.ID)),
+			sanitizeTerminal(s.ID),
 		)
 	}
 	_ = tw.Flush()

@@ -136,7 +136,12 @@ func restrictedOperation(grant, method, path string) bool {
 		return false
 	}
 	if method == http.MethodPost {
-		return path == "/api/v1/recall/query"
+		if path == "/api/v1/recall/query" {
+			return true
+		}
+		rest, session := strings.CutPrefix(path, "/api/v1/sessions/")
+		id, changes := strings.CutSuffix(rest, "/messages/changes")
+		return session && changes && id != "" && !strings.Contains(id, "/")
 	}
 	if method != http.MethodGet {
 		return false

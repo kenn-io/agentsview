@@ -74,7 +74,7 @@ runs:
         install: mingw-w64-x86_64-gcc
         path-type: inherit
 
-    - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+    - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
     - name: Install Linux system dependencies
       if: runner.os == 'Linux'
