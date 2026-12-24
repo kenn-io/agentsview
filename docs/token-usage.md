@@ -921,9 +921,9 @@ Until the next reported charge, in sessions with an added estimate:
   the unpriced model, while daily usage still shows the billed amount. This
   lasts until the next reported charge or until the model is priced.
 
-If the latest charge came without per-model token usage, AgentsView can't tie it
-to specific work. It shows that charge as the session's cost and adds nothing
-for later usage until the next reported charge.
+If Copilot repeats the same charge without per-model token usage, AgentsView
+keeps the earlier breakdown. Without a breakdown for that total, AgentsView
+shows only the reported charge until Copilot reports another charge.
 
 When a session has per-call usage from `session-store.db` or receipts, a later
 reply alone doesn't change the reported charge. The reply's cost is added when

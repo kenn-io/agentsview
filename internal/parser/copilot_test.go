@@ -1461,11 +1461,11 @@ func TestCopilotResumedCharges(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000}}`, reply)
 		_, _, rows := parseCopilotFull(t, path, "local")
 		require.Len(t, rows, 3)
-		assert.Nil(t, rows[0].Cost)
-		assert.Nil(t, rows[1].Cost)
-		require.NotNil(t, rows[2].Cost)
-		assert.Equal(t, int64(80000), rows[2].Cost.Microdollars)
-		assert.Equal(t, copilotReportedCostSource, rows[2].CostSource)
+		for i, want := range []int64{60000, 20000, 0} {
+			require.NotNil(t, rows[i].Cost)
+			assert.Equal(t, want, rows[i].Cost.Microdollars)
+			assert.Equal(t, "copilot-settled", rows[i].CostSource)
+		}
 	})
 	t.Run("partial model charges", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000,"modelMetrics":{"a":{"totalNanoAiu":5000000000,"usage":{"outputTokens":3}},"z":{"usage":{"outputTokens":1}}}}}`, reply)
