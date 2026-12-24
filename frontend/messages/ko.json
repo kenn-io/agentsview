@@ -316,6 +316,7 @@
   "message_content_pin_message": "메시지 고정",
   "message_content_unpinned": "고정 해제됨",
   "message_content_pinned": "고정됨",
+  "message_content_prompt_mode": "프롬프트 형식",
   "message_content_running_duration": "실행 중 {duration}+",
   "message_content_turn_summary": [
     {
