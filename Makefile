@@ -42,7 +42,7 @@ DESKTOP_DIST_DIR := dist/desktop
 # fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins and
 # a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
 # fastgcl release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 # Isolate each checkout from stale sibling-worktree fixes and issue positions.
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
