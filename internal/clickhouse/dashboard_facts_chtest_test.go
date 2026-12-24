@@ -66,7 +66,7 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 	rich[4].IsSystem = true
 	other := []db.Message{
 		msg("facts-other", 0, "user", "run the linter", "2026-03-02T16:00:00Z"),
-		msg("facts-other", 1, "assistant", "running it", "2026-03-02T16:00:45Z",
+		msg("facts-other", 1, "assistant", "実行中", "2026-03-02T16:00:45Z",
 			db.ToolCall{ToolName: "Grep", Category: "Grep", ToolUseID: "g1", InputJSON: `{"pattern":"x"}`}),
 	}
 	// Both calls fall on March 3 in UTC but on March 2 and March 3 in New

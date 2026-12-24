@@ -284,7 +284,8 @@ lets you switch between day, week, and month buckets or hide individual series.
 Both views follow your active Analytics date and session filters.
 
 AgentsView counts explicit skill tool calls, inferred loads such as a Codex
-read of `SKILL.md`, and direct uses such as Copilot slash commands and Pi skill
+read of `SKILL.md`, and direct uses such as Copilot slash commands, Claude Code
+skills started by typing their name (for example, `/deploy-it`), and Pi skill
 expansions. A tool call and its matching invocation event count once. Direct
 uses have no associated model, so selecting a model excludes them. They do
 not add to tool execution counts.
@@ -449,6 +450,10 @@ tooltip explaining the current state.
 | Stale   | Amber             | 10–60 minutes idle and last assistant message has an unresolved tool call (or the session file was truncated mid-write) |
 | Unclean | Red               | Same flagged state as Stale, but idle for more than an hour                                                             |
 | Quiet   | Hidden            | Cleanly-ended sessions older than 10 minutes; no dot is rendered                                                        |
+
+When you filter the session list by **Status**, recent activity in a subagent
+counts as activity in the session that started it. The same filter on the
+dashboard looks only at each session's own activity.
 
 The flagged tier (**Stale** and **Unclean**) highlights sessions where an agent
 looks like it crashed mid-tool-call or had its session file truncated, so you

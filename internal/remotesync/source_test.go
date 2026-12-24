@@ -210,6 +210,12 @@ func (s paddedSource) Archive(ctx context.Context, request ArchiveRequest) (*Arc
 }
 
 func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
+	batchBytes, journalEntries, memoryBytes := mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes
+	// The change needs two batches, and its path list moves to disk.
+	mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes = 4<<10, 8, 1<<10
+	t.Cleanup(func() {
+		mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes = batchBytes, journalEntries, memoryBytes
+	})
 	tests := []struct {
 		name        string
 		deltaStatus int

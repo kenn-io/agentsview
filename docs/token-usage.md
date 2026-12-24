@@ -41,7 +41,19 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
     Code**, and **Factory Droid**, and reads **DeepSeek Harness** formats
     through version 3.
 
-    Command Code forks count only usage produced after the fork.
+    A reply that a Command Code or Pi fork copied from its original counts
+    toward the original session and its project; the fork counts only its own
+    replies. Moving the original to Trash removes the copied replies' spend from
+    Usage, even if you keep its forks; restoring it brings the spend back.
+
+    If a Pi fork's original is readable but outside the configured Pi folders,
+    the copied replies aren't counted until you add that folder. If AgentsView
+    can't read the original when it first reads the fork, the copied replies
+    keep their usage in the fork, and ordinary syncs don't change that after the
+    original arrives. If the original's file is gone when a full resync rereads
+    the fork, they count in the fork too, even while AgentsView still holds the
+    original. Command Code forks never count copied usage, but a reply without a
+    timestamp counts as the fork's own.
 
     What you see depends on what each agent records. AgentsView uses recorded
     costs when available; otherwise it estimates cost from usable token counts
@@ -338,9 +350,11 @@ uncached input, cache writes, and cache reads to show the full prompt volume the
 models read. **Uncached Input** counts input not reported as a cache read or
 cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
-active days. When Copilot-family sessions have priced usage, an extra
-**Copilot AI Credits** card shows the same spend converted at 100 credits per
-dollar.
+active days. **Daily Burn** divides the total cost, or total tokens in **Tokens**
+mode, by every calendar day in the selected range, including days without usage.
+A range that ends in the future counts only the days through today. When
+Copilot-family sessions have priced usage, an extra **Copilot AI Credits** card
+shows the same spend converted at 100 credits per dollar.
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -872,6 +886,24 @@ model.
 Comma-separated usage filters trim spaces and ignore blank entries, and blank
 model filters keep the reported session total.
 
+### Cline reported costs
+
+When Cline reports a total cost for a session, including `$0`, AgentsView shows
+that total instead of its own estimate.
+
+As with Copilot, some filtered views differ from the session total:
+
+- A model filter shows catalog estimates for sessions with per-message token
+  counts, because Cline's total covers the whole session.
+- AgentsView dates the total at the end of the session. A date range that stops
+  before then shows catalog estimates.
+- A date range that holds only the end of a session shows its whole total. Costs
+  for separate days can therefore add up to more than the cost of the combined
+  range.
+
+Sessions whose Cline files were deleted before you upgraded can't be re-read, so
+they keep their old cost.
+
 ### Copilot AI Credits
 
 Usage reports compute **Copilot AI Credits** for Copilot-family agents
@@ -1105,7 +1137,7 @@ everything up to that date.
       "outputTokens": 142805,
       "cacheCreationTokens": 301223,
       "cacheReadTokens": 2984511,
-      "totalCost": 9.6052,
+      "totalCost": {"microdollars": 9605200},
       "modelsUsed": ["claude-opus-4-6", "gpt-5.1"],
       "modelBreakdowns": [
         {
@@ -1114,7 +1146,7 @@ everything up to that date.
           "outputTokens": 124901,
           "cacheCreationTokens": 287441,
           "cacheReadTokens": 2812004,
-          "cost": 8.4123
+          "cost": {"microdollars": 8412300}
         }
       ],
       "projectBreakdowns": [],
@@ -1126,7 +1158,7 @@ everything up to that date.
           "outputTokens": 142805,
           "cacheCreationTokens": 301223,
           "cacheReadTokens": 2984511,
-          "cost": 9.6052
+          "cost": {"microdollars": 9605200}
         }
       ]
     }
@@ -1136,7 +1168,7 @@ everything up to that date.
     "outputTokens": 528375,
     "cacheCreationTokens": 1172133,
     "cacheReadTokens": 10908442,
-    "totalCost": 36.4700
+    "totalCost": {"microdollars": 36470000}
   },
   "machine_labels": {
     "build-host": "Build Host"

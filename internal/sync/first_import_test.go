@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -463,12 +464,22 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitExcept}
 }
 
+// useSmallImportWave lets a few sessions cross a wave. The test must not run in
+// parallel, because other tests read the size.
+func useSmallImportWave(t *testing.T) {
+	t.Helper()
+	wave := firstImportWaveSize
+	firstImportWaveSize = 16
+	t.Cleanup(func() { firstImportWaveSize = wave })
+}
+
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
-	t.Parallel()
+	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
-	const count = 250
+	// Each provider alone has more sessions than one wave.
+	const count, forgeCount = 40, 40
 	for i := range count {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
@@ -478,7 +489,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NoError(t, err)
 	forgeTx, err := forge.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	for i := 2; i <= 502; i++ {
+	for i := 2; i <= forgeCount; i++ {
 		id := fmt.Sprintf("conv-%03d", i)
 		_, err = forgeTx.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
 		require.NoError(t, err)
@@ -498,7 +509,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, count+502, initial.Synced)
+	require.Equal(t, count+forgeCount, initial.Synced)
 	forge, err = sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
 	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id IN ('conv-001', 'conv-002')`)
@@ -512,7 +523,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-020') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -524,7 +535,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	firstCollected := make(chan struct{})
 	engine = NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-249.jsonl"}, forgeFactory},
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-039.jsonl"}, forgeFactory},
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {
@@ -577,12 +588,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	err = archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content IN ('Refreshed database.', 'refreshed')`).Scan(&refreshed)
 	require.NoError(t, err)
 	assert.Equal(t, 10, refreshed)
-	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-249"} {
+	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-039"} {
 		session, err := archive.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		require.NotNil(t, session.FirstMessage)
-		if id == "session-249" {
+		if id == "session-039" {
 			assert.Equal(t, "refreshed", *session.FirstMessage)
 		} else {
 			assert.Equal(t, "Refreshed database.", *session.FirstMessage)
@@ -600,7 +611,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 			finalProgress = p
 		}
 	})
-	assert.Equal(t, count+502, finalProgress.SessionsTotal)
+	assert.Equal(t, count+forgeCount, finalProgress.SessionsTotal)
 	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
@@ -874,4 +885,111 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	require.GreaterOrEqual(t, len(commits), 2)
 	assert.LessOrEqual(t, commits[1]-commits[0], firstImportWaveSize)
 	assert.LessOrEqual(t, len(commits), 3)
+}
+
+const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`
+
+func TestFirstImportToolIndex(t *testing.T) {
+	useSmallImportWave(t)
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0o700))
+	count := firstImportWaveSize + 1
+	session := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-01-01T00:00:00Z", "run pwd").
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "tool-1", "name": "Bash", "input": map[string]string{"command": "pwd"},
+		}}, "2026-01-01T00:00:01Z")).
+		AddRaw(testjsonl.ClaudeToolResultUserJSON("tool-1", "findoutput", "2026-01-01T00:00:03Z")).String()
+	for i := range count {
+		require.NoError(t, os.WriteFile(filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i)), []byte(session), 0o600))
+	}
+
+	for _, tc := range []struct {
+		name             string
+		interrupt, built bool
+	}{
+		{"complete", false, false}, {"resume", true, true}, {"resume before the index is built", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			open := func() *db.DB {
+				archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				return archive
+			}
+			archive := open()
+			defer func() { require.NoError(t, archive.Close()) }()
+			raw, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			defer raw.Close()
+			run := func(c context.Context, progress ProgressFunc) error {
+				engine := NewEngine(c, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
+				defer engine.Close()
+				engine.workerCountOverride = 1
+				_, _, err := engine.RunFirstImport(c, progress)
+				return err
+			}
+			require.NoError(t, archive.RepairMessageFTS(ctx))
+			select {
+			case <-archive.SearchRepairQueued():
+			default:
+			}
+			c, cancel := context.WithCancel(ctx)
+			defer cancel()
+			paused := false
+			checkProgress := func(p Progress) {
+				if paused || p.Phase != PhaseSyncing || p.SessionsTotal != count || p.SessionsDone != 0 {
+					return
+				}
+				paused = true
+				var tables int
+				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+				assert.Zero(t, tables)
+				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{"tool_result"}, Pattern: "findoutput", Limit: count, IncludeOneShot: true})
+				require.NoError(t, err)
+				assert.Len(t, page.Matches, firstImportWaveSize)
+				if tc.interrupt {
+					cancel()
+				}
+			}
+			err = run(c, checkProgress)
+			require.True(t, paused)
+			select {
+			case <-archive.SearchRepairQueued():
+			default:
+				require.FailNow(t, "first import didn't signal the search repair loop")
+			}
+			if tc.interrupt {
+				require.ErrorIs(t, err, context.Canceled)
+				require.NoError(t, archive.Close())
+				archive = open()
+				if tc.built {
+					require.NoError(t, archive.RepairMessageFTS(ctx))
+				}
+				marker, err := archive.GetSyncState(ctx, FirstImportPendingKey)
+				require.NoError(t, err)
+				require.Equal(t, "1", marker)
+				deferred := false
+				require.NoError(t, run(ctx, func(p Progress) {
+					if p.Phase != PhaseSyncing {
+						return
+					}
+					var tables int
+					require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+					deferred = deferred || tables == 0
+				}))
+				assert.Equal(t, !tc.built, deferred)
+				assert.Equal(t, !tc.built, archive.SearchRepairPending())
+			} else {
+				require.NoError(t, err)
+				assert.True(t, archive.SearchRepairPending())
+			}
+			require.NoError(t, archive.RepairMessageFTS(ctx))
+			var objects int
+			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
+			assert.Equal(t, 12, objects)
+		})
+	}
 }

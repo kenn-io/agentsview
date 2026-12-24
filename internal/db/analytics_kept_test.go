@@ -128,14 +128,20 @@ func TestAnalyticsKeptToolFactsAfterDialogueRepair(t *testing.T) {
 	assert.Equal(t, 1, after.ByTool[0].MissingCalls)
 }
 
-func TestAnalyticsKeptSelectionAndArchiveIdentity(t *testing.T) {
+func analyticsReadToolDB(t *testing.T) *DB {
+	t.Helper()
 	d := testDB(t)
-	ctx := t.Context()
 	insertSession(t, d, "session", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
 	message := asstMsgAt("session", 0, "read", "2024-06-01T09:00:00Z")
 	message.Model = "model-a"
 	message.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, message)
+	return d
+}
+
+func TestAnalyticsKeptSelectionAndArchiveIdentity(t *testing.T) {
+	d := analyticsReadToolDB(t)
+	ctx := t.Context()
 	var calls atomic.Int32
 	previous := analyticsQueryObserver
 	analyticsQueryObserver = func(query string) {
@@ -307,7 +313,7 @@ func TestAnalyticsKeptSourceEvents(t *testing.T) {
 		{"score", `UPDATE sessions SET health_score=60`, [3]int{0, 0, 1}, "Read", 1, 10, 0, 60, nil},
 		{"length", `UPDATE messages SET content_length=20 WHERE ordinal=1`, [3]int{0, 1, 0}, "Read", 1, 20, 0, 0, nil},
 		{"tool name", `UPDATE tool_calls SET tool_name='Grep'`, [3]int{1, 0, 0}, "Grep", 1, 10, 0, 0, nil},
-		{"prompt", `UPDATE messages SET content='this is broken' WHERE ordinal=0; UPDATE sessions SET transcript_revision=CAST(transcript_revision AS INTEGER)+1`, [3]int{0, 0, 1}, "Read", 1, 10, 1, 0, nil},
+		{"prompt", `UPDATE messages SET content='this is broken' WHERE ordinal=0; UPDATE sessions SET transcript_revision=CAST(transcript_revision AS INTEGER)+1`, [3]int{0, 1, 1}, "Read", 1, 10, 1, 0, nil},
 		{"tool insert", `INSERT INTO tool_calls(message_id,session_id,tool_name,category) SELECT id,session_id,'Bash','Bash' FROM messages WHERE ordinal=1`, [3]int{1, 1, 0}, "Read", 2, 10, 0, 0, nil},
 		{"tool delete", `DELETE FROM tool_calls`, [3]int{1, 1, 0}, "", 0, 10, 0, 0, nil},
 		{"message insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('session',2,'assistant','answer',20,'2026-06-14T10:02:00Z')`, [3]int{1, 1, 1}, "Read", 1, 15, 0, 0, nil},

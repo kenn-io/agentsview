@@ -1053,7 +1053,7 @@ func sessionFilterPredicates(
 		preds = append(preds,
 			q("user_message_count")+" >= "+b.Add(f.MinUserMessages))
 	}
-	if pred := terminationPredicate(f.Termination, b, q); pred != "" {
+	if pred := terminationPredicate(f, b, q); pred != "" {
 		preds = append(preds, pred)
 	}
 
@@ -1167,10 +1167,14 @@ func annotationTreePredicate(
 	if len(preds) == 0 {
 		return ""
 	}
+	return matchingAncestorPredicate(f, b, idExpr, strings.Join(preds, " AND "))
+}
+
+func matchingAncestorPredicate(f SessionFilter, b *QueryBuilder, idExpr, match string) string {
 	return idExpr + " IN (WITH RECURSIVE annotated(id) AS (" +
 		"SELECT annotated_session.id FROM sessions annotated_session" +
 		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "annotated_session") +
-		" AND " + strings.Join(preds, " AND ") +
+		" AND " + match +
 		" " + b.dialect.RecursiveUnionSQL() + " " +
 		"SELECT annotated_parent.id FROM sessions annotated_parent" +
 		" JOIN sessions annotated_child ON " +
@@ -1518,10 +1522,14 @@ func nonEmpty(values []string) []string {
 	return out
 }
 
-func terminationPredicate(
-	status string, b *QueryBuilder, q func(string) string,
-) string {
-	return renderTerminationPredicate(status, b.dialect.terminationExpr, q("termination_status"), b.terminationParam)
+func terminationPredicate(f SessionFilter, b *QueryBuilder, q func(string) string) string {
+	activeSince := func(cutoff time.Time) string {
+		activity := b.dialect.terminationExpr + " > "
+		own := activity + b.terminationParam(cutoff)
+		tree := matchingAncestorPredicate(f, b, q("id"), activity+b.terminationParam(cutoff))
+		return "(" + own + " OR " + tree + ")"
+	}
+	return renderTerminationPredicate(f.Termination, q("termination_status"), activeSince)
 }
 
 // TerminationUsesTime reports whether a termination filter compares
@@ -1536,7 +1544,7 @@ func TerminationUsesTime(status string) bool {
 	return false
 }
 
-func renderTerminationPredicate(status, activityExpr, statusExpr string, param func(time.Time) string) string {
+func renderTerminationPredicate(status, statusExpr string, activeSince func(time.Time) string) string {
 	if status == "" || status == "all" {
 		return ""
 	}
@@ -1551,12 +1559,12 @@ func renderTerminationPredicate(status, activityExpr, statusExpr string, param f
 	for _, p := range parts {
 		switch strings.TrimSpace(p) {
 		case "active":
-			preds = append(preds, activityExpr+" > "+param(activeCutoff))
+			preds = append(preds, activeSince(activeCutoff))
 		case "stale":
-			pred := activityExpr + " > " + param(staleCutoff) + " AND " + activityExpr + " <= " + param(activeCutoff)
+			pred := activeSince(staleCutoff) + " AND NOT (" + activeSince(activeCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "unclean":
-			pred := activityExpr + " <= " + param(staleCutoff)
+			pred := "NOT (" + activeSince(staleCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "clean":
 			preds = append(preds,

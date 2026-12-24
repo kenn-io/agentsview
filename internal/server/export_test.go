@@ -13,8 +13,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // testSession returns a *db.Session with sensible defaults.
@@ -109,17 +111,17 @@ func TestFormatTimestamp(t *testing.T) {
 		{
 			"RFC3339",
 			"2025-01-15T10:30:00Z",
-			"2025-01-15 10:30:00",
+			"2025-01-15 10:30:00 +00:00",
 		},
 		{
 			"RFC3339Nano",
 			"2025-06-01T08:15:30.123456789Z",
-			"2025-06-01 08:15:30",
+			"2025-06-01 08:15:30 +00:00",
 		},
 		{
 			"RFC3339_WithOffset",
 			"2025-03-20T14:00:00+05:00",
-			"2025-03-20 14:00:00",
+			"2025-03-20 14:00:00 +05:00",
 		},
 		{
 			"Empty",
@@ -134,7 +136,7 @@ func TestFormatTimestamp(t *testing.T) {
 		{
 			"Midnight",
 			"2025-12-31T00:00:00Z",
-			"2025-12-31 00:00:00",
+			"2025-12-31 00:00:00 +00:00",
 		},
 	}
 	for _, tt := range tests {
@@ -1233,29 +1235,6 @@ func TestGenerateExportMarkdown_SeparatesAdjacentLegacyBlocks(t *testing.T) {
 	})
 }
 
-func TestGenerateExportMarkdown_PreservesFollowingTextAfterMultilineBash(t *testing.T) {
-	t.Parallel()
-	session := testSession()
-	cmd := "for x in a; do\n  echo done\ndone"
-	msgs := []db.Message{{
-		SessionID:  "test-id",
-		Ordinal:    0,
-		Role:       "assistant",
-		Content:    "[Bash]\n$ " + cmd + "\n\ndone",
-		HasToolUse: true,
-		ToolCalls: []db.ToolCall{{
-			ToolName:  "Bash",
-			Category:  "Bash",
-			InputJSON: `{"command":"` + "for x in a; do\\n  echo done\\ndone" + `"}`,
-		}},
-	}}
-	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
-	assertContainsAll(t, out, []string{
-		`<tool_body><![CDATA[` + "\n$ " + cmd + "\n" + `]]></tool_body>`,
-		"\ndone\n</message>",
-	})
-}
-
 func TestGenerateExportMarkdown_SeparatesEmptyLegacyBlocks(t *testing.T) {
 	t.Parallel()
 	session := testSession()
@@ -1782,4 +1761,52 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
 	}
+}
+
+func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ cmd, text string }{
+		{"echo Here\npwd", "The second line shows the current directory."},
+		{"for x in a; do\n  echo done\ndone", "done"},
+	} {
+		encoded, err := json.Marshal(tc.cmd)
+		require.NoError(t, err)
+		blocks := gjson.Parse(`[
+ {"type":"tool_use","id":"demo","name":"Bash","input":{"command":` + string(encoded) + `}},
+ {"type":"text","text":"` + tc.text + `"}
+ ]`)
+		content, _, _, _, tools, calls, _ := parser.ExtractTextContent(t.Context(), blocks)
+		require.Len(t, calls, 1)
+		for _, key := range []string{"command", "cmd"} {
+			call := calls[0]
+			msgs := []db.Message{{Role: "assistant", Content: content, HasToolUse: tools, ToolCalls: []db.ToolCall{{
+				ToolName: call.ToolName, Category: call.Category, InputJSON: strings.Replace(call.InputJSON, "command", key, 1),
+			}}}}
+			out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
+			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			if tc.text != "done" {
+				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
+				assert.Equal(t, 1, strings.Count(out, tc.text))
+			}
+		}
+	}
+}
+
+func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
+	t.Parallel()
+	const body = "Check `[/Skill]` handling.\nList the results."
+	msgs := []db.Message{
+		{Role: "user", IsSystem: true, SourceSubtype: "skill_invocation", Content: "[Skill: example]\n" + body + "\n[/Skill]"},
+		{Role: "user", IsSystem: true, Ordinal: 1, Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]"},
+	}
+	out := generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
+	assert.Contains(t, out, `<skill name="example"><![CDATA[`+"\n"+body+"\n]]></skill>")
+	assert.Contains(t, out, `<skill name="review"><![CDATA[
+Review changes.
+]]></skill>
+Remember the deadline.
+<skill name="check"><![CDATA[
+Check results.
+]]></skill>`)
 }

@@ -383,14 +383,18 @@ func TestPiProviderParsesUserMessageCount(t *testing.T) {
 func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
 	t.Parallel()
 	fixture := `{"type":"session","id":"sess-1","cwd":"/tmp","timestamp":"2025-01-01T10:00:00Z"}
-{"type":"message","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]},"id":"1"}
-{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"image","source":{"data":"abc"}}]},"id":"2"}
+{"type":"message","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"image","source":{"data":"abc"}}]},"id":"1"}
+{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]},"id":"2"}
 {"type":"message","timestamp":"2025-01-01T10:00:02Z","message":{"role":"user","content":""},"id":"3"}
 {"type":"message","timestamp":"2025-01-01T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"response"}]},"id":"4"}`
 
 	fixturePath := createTestFile(t, "pi-empty-content.jsonl", fixture)
-	sess, _, err := parsePiTestSession(t, fixturePath, "", "local")
+	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
+
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, "[image]", sess.FirstMessage)
 
 	// All 3 user messages should be counted, even those without text content.
 	assert.Equal(t, 3, sess.UserMessageCount,
@@ -1727,6 +1731,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 		want          []piWantMessage
 		wantFirst     string
 		wantUserCount int
+		wantSkills    []SkillInvocation
 	}{
 		{
 			name: "string content with args",
@@ -1783,6 +1788,21 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 			},
 			wantFirst:     "/skill:review",
 			wantUserCount: 1,
+		},
+		{
+			name: "bare skill with an image",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"` + skillTag + `"},{"type":"image"}]}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review\n[image]", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "/skill:review [image]",
+			wantUserCount: 1,
+			wantSkills:    []SkillInvocation{{SkillName: "review"}},
 		},
 		{
 			name: "whitespace-only args are treated as bare",
@@ -1926,6 +1946,9 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 			sess, msgs := runPiParserTest(t, content)
 
 			require.Len(t, msgs, len(tt.want))
+			if tt.wantSkills != nil {
+				assert.Equal(t, tt.wantSkills, msgs[1].DirectSkills)
+			}
 			for i, want := range tt.want {
 				got := msgs[i]
 				assert.Equal(t, i, got.Ordinal, "ordinal %d", i)
@@ -1970,6 +1993,54 @@ func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
 		assert.Empty(t, m.SourceSubtype)
 	}
 	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
+}
+
+func TestPiInheritedMessages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, field, parent string
+		truncated           bool
+	}{
+		{"parent header", "parentSession", "pi:parent-id", false},
+		{"legacy filename", "branchedFrom", "pi:parent", false},
+		{"truncated parent", "parentSession", "pi:parent-id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
+{"type":"message","id":"a","timestamp":"2026-10-13T10:00:00Z","message":{"role":"assistant","content":"answer","model":"custom","usage":{"input":10,"output":5}}}
+{"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
+{"type":"message","id":"e","timestamp":"2026-10-15T10:00:05Z","message":{"role":"user","content":"continue"}}
+`, tc.field))
+			if tc.truncated {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id"`), 0o600))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(`{"type":"session","id":"parent-id","parentSession":"grandparent.jsonl","timestamp":"2026-10-14T10:00:00Z"}`+"\n"), 0o600))
+			}
+			sess, rows, err := parsePiTestSession(t, path, "project", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.parent, sess.ParentSessionID)
+			require.Len(t, rows, 3)
+			if tc.truncated {
+				assert.NotEmpty(t, rows[0].TokenUsage)
+				assert.NotEmpty(t, rows[1].TokenUsage)
+				for _, row := range rows {
+					assert.NotEqual(t, SourceTypeInherited, row.SourceType)
+				}
+				return
+			}
+			for _, row := range rows[:2] {
+				assert.Equal(t, SourceTypeInherited, row.SourceType)
+				assert.Empty(t, row.TokenUsage)
+				assert.False(t, row.HasOutputTokens)
+				assert.False(t, row.HasContextTokens)
+			}
+			assert.NotEqual(t, SourceTypeInherited, rows[2].SourceType)
+			assert.Equal(t, rows[2].Timestamp, sess.StartedAt)
+			assert.Equal(t, sess.StartedAt, sess.EndedAt)
+		})
+	}
 }
 
 func TestParsePiSession_BashExecution(t *testing.T) {

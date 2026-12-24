@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-const pgActivityDiskVersion = "pg-activity-inputs-3|"
+const pgActivityDiskVersion = "pg-activity-inputs-4|"
 
 type pgActivityDiskRow struct {
 	SessionID, UsageSource, Model, ProviderID, Agent                          string

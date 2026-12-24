@@ -2065,8 +2065,8 @@ func TestSearchExactPhraseTieBeforePagination(t *testing.T) {
 	origMaxSessions := searchRankWalkMaxSessions
 	t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
 	d.readOnly = true
-	for _, max := range []int{origMaxSessions, 0} {
-		searchRankWalkMaxSessions = max
+	for _, limit := range []int{origMaxSessions, 0} {
+		searchRankWalkMaxSessions = limit
 		page, err := d.Search(t.Context(), SearchFilter{Query: "Replace amber with violet", Limit: 30})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 30)
@@ -2092,8 +2092,8 @@ func TestSearchExactPhraseUnicodeTie(t *testing.T) {
 	original := searchRankWalkMaxSessions
 	t.Cleanup(func() { searchRankWalkMaxSessions = original })
 	d.readOnly = true
-	for _, max := range []int{original, 0} {
-		searchRankWalkMaxSessions = max
+	for _, limit := range []int{original, 0} {
+		searchRankWalkMaxSessions = limit
 		page, err := d.Search(t.Context(), SearchFilter{Query: "été amber violet", Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)

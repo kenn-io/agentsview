@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -248,6 +249,18 @@ func assistantUsageMsg(
 		seed.read,
 	)
 	return msg
+}
+
+func TestBuildUsageFilter_DefaultDatesInReportTimezone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// The clock starts at midnight UTC on January 1, 2000.
+		time.Sleep(20 * time.Hour)
+		f, err := service.BuildUsageFilter(service.UsageRequest{Timezone: "Asia/Tokyo"}, service.ModelGroups{})
+		require.NoError(t, err)
+		assert.Equal(t, "2000-01-02", f.To)
+		assert.Equal(t, "1999-12-04", f.From)
+	})
 }
 
 func TestBuildUsageFilter_ValidMapping(t *testing.T) {

@@ -28,12 +28,12 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 		{"tool output", 243, `{"role":"user","content":"/shell ls"}
 {"role":"system","content":"hello.py"}
 `},
-		{"timestamp", 251, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
+		{"timestamp", 261, `{"role":"user","content":"hi","timestamp":"2026-10-19T10:00:00"}
 {"role":"assistant","content":"hello","timestamp":"2026-10-19T10:00:01"}
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.version == 251 {
+			if tc.version == 261 {
 				local := time.Local                            //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
 				t.Cleanup(func() { time.Local = local })       //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
 				time.Local = time.FixedZone("UTC-4", -4*60*60) //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
@@ -71,7 +71,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 				_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND source_subtype = ?", sessionID, parser.SourceSubtypeToolResult)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET message_count = 1 WHERE id = ?", sessionID)
-			case 251:
+			case 261:
 				// The old parser stored local wall times as UTC.
 				_, err = conn.ExecContext(t.Context(), "UPDATE sessions SET started_at = ?, ended_at = ? WHERE id = ?", "2026-10-19T10:00:00Z", "2026-10-19T10:00:01Z", sessionID)
 				require.NoError(t, err)
@@ -110,7 +110,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 				assert.Equal(t, "openrouter/z-ai/glm-5.3-flash", messages[1].Model)
 			case 243:
 				assert.Equal(t, "hello.py", messages[1].Content)
-			case 251:
+			case 261:
 				require.NotNil(t, after.StartedAt)
 				require.NotNil(t, after.EndedAt)
 				assert.Equal(t, "2026-10-19T14:00:00Z", *after.StartedAt)

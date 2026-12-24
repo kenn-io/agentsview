@@ -1478,6 +1478,33 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 	}})
 }
 
+func TestParseOpenCodeDB_ToolResults(t *testing.T) {
+	sessions, err := parseOpenCodeAll("testdata/data-version-corpus/opencode/opencode-tools.db", "m")
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	require.Len(t, sessions[0].Messages, 2)
+	calls := sessions[0].Messages[1].ToolCalls
+	require.Len(t, calls, 2)
+	for i, want := range []string{"QUOKKA 12 passed", "WOMBAT permission denied"} {
+		events := calls[i].ResultEvents
+		require.Len(t, events, 2)
+		assert.Empty(t, events[0].Content)
+		assert.Equal(t, want, events[1].Content)
+	}
+}
+
+func TestOpenCodeStructuredToolResult(t *testing.T) {
+	for _, field := range []string{`"output":{}`, `"error":{"message":"failed"}`} {
+		data := `{"tool":"bash","state":{"status":"completed","input":{"command":"build"},"metadata":{"exit":1},"time":{"start":1000,"end":2000},` + field + `}}`
+		call := extractOpenCodeToolCall(t.Context(), data, "")
+		assert.JSONEq(t, `{"command":"build"}`, call.InputJSON)
+		require.Len(t, call.ResultEvents, 2)
+		assert.Equal(t, time.UnixMilli(1000), call.ResultEvents[0].Timestamp)
+		assert.Equal(t, time.UnixMilli(2000), call.ResultEvents[1].Timestamp)
+		assert.Equal(t, "errored", call.ResultEvents[1].Status)
+	}
+}
+
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
@@ -1500,6 +1527,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 		wantEvents         int
 		wantStatus         string
 		wantStart, wantEnd int64
+		wantContent        string
 	}{
 		{
 			name:       "completed",
@@ -1517,7 +1545,27 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 			name:       "interrupted-equal-bounds",
 			tool:       "read",
 			state:      `{"status":"error","input":{"path":"b-aborted"},"error":"interrupted","metadata":{"interrupted":true},"time":{"start":45000,"end":45000}}`,
-			wantEvents: 0,
+			wantEvents: 1, wantStatus: "errored", wantContent: "interrupted",
+		},
+		{
+			name:       "interrupted-with-output",
+			tool:       "bash",
+			state:      `{"status":"error","error":"aborted","metadata":{"interrupted":true,"output":"building"},"time":{"start":41000,"end":44000}}`,
+			wantEvents: 2, wantStatus: "errored", wantStart: 41000, wantEnd: 44000,
+			wantContent: "building\naborted",
+		},
+		{
+			name:       "failed-with-streamed-output",
+			tool:       "bash",
+			state:      `{"status":"error","error":"failed","metadata":{"output":"building"},"time":{"start":41000,"end":44000}}`,
+			wantEvents: 2, wantStatus: "errored", wantStart: 41000, wantEnd: 44000,
+			wantContent: "building\nfailed",
+		},
+		{
+			name:       "interrupted-with-structured-output",
+			tool:       "read",
+			state:      `{"status":"error","error":"aborted","metadata":{"interrupted":true,"output":{}},"time":{"start":45000,"end":45000}}`,
+			wantEvents: 1, wantStatus: "errored", wantContent: "aborted",
 		},
 		{
 			name:       "completed-equal-bounds",
@@ -1528,7 +1576,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 		{
 			name:       "bash-nonzero-exit",
 			tool:       "bash",
-			state:      `{"status":"completed","input":{"command":"false"},"metadata":{"exit":1},"time":{"start":46000,"end":47000}}`,
+			state:      `{"status":"completed","input":{"command":"false"},"metadata":{"exit":1,"output":{}},"time":{"start":46000,"end":47000}}`,
 			wantEvents: 2, wantStatus: "errored", wantStart: 46000, wantEnd: 47000,
 		},
 		{
@@ -1581,12 +1629,19 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 			if tc.wantEvents == 0 {
 				return
 			}
+			result := call.ResultEvents[tc.wantEvents-1]
+			assert.Equal(t, tc.wantStatus, result.Status)
+			assert.Equal(t, tc.wantContent, result.Content)
+			if tc.wantEvents == 1 {
+				assert.True(t, result.Timestamp.IsZero())
+				assert.Empty(t, result.Source)
+				return
+			}
 			assert.Equal(t, "tool_execution", call.ResultEvents[0].Source)
 			assert.Equal(t, "started", call.ResultEvents[0].Status)
 			assert.Equal(t, time.UnixMilli(tc.wantStart), call.ResultEvents[0].Timestamp)
-			assert.Equal(t, "tool_execution", call.ResultEvents[1].Source)
-			assert.Equal(t, tc.wantStatus, call.ResultEvents[1].Status)
-			assert.Equal(t, time.UnixMilli(tc.wantEnd), call.ResultEvents[1].Timestamp)
+			assert.Equal(t, "tool_execution", result.Source)
+			assert.Equal(t, time.UnixMilli(tc.wantEnd), result.Timestamp)
 		})
 	}
 }
@@ -1664,12 +1719,14 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 		tool        string
 		state       string
 		wantErrored bool
+		wantContent string
 	}{
 		{
 			name:        "non-zero exit without exit-status text",
 			tool:        "bash",
 			state:       `{"input":{"command":"build"},"output":"error: command failed","metadata":{"exit":1}}`,
 			wantErrored: true,
+			wantContent: "error: command failed",
 		},
 		{
 			name:        "non-zero exit with empty output",
@@ -1733,6 +1790,7 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 			}
 			require.Len(t, ast.ToolCalls[0].ResultEvents, 1, "result events len")
 			assertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
+			assert.Equal(t, tt.wantContent, ast.ToolCalls[0].ResultEvents[0].Content)
 		})
 	}
 }
@@ -2879,4 +2937,24 @@ func TestParseOpenCodeDBPreservesDistinctSessionDirectories(t *testing.T) {
 		dirs = append(dirs, session.Session.Cwd)
 	}
 	assert.ElementsMatch(t, []string{"/work/repo", "/work/repo ", "/work/project "}, dirs)
+}
+
+func TestOpenCodeImagePrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	data, err := os.ReadFile("testdata/data-version-corpus/opencode/opencode-images.db")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	sessions, err := parseOpenCodeAll(path, "local")
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	s := sessions[0]
+	require.Len(t, s.Messages, 1)
+	assert.Equal(t, "[image]\n[Attachment: shot.png]", s.Messages[0].Content)
+	assert.Equal(t, 1, s.Session.UserMessageCount)
+	assert.Equal(t, "[image] [Attachment: shot.png]", s.Session.FirstMessage)
+	msg, _ := buildOpenCodeMessage(t.Context(), 0, "file", RoleUser, 0, []openCodePartRow{
+		{data: `{"type":"file","mime":"application/pdf","filename":"report.pdf"}`},
+		{data: `{"type":"file","mime":"text/plain"}`},
+	}, "")
+	assert.Equal(t, "[Attachment: report.pdf]\n[Attachment: text/plain]", msg.Content)
 }

@@ -511,6 +511,18 @@ func assertCatalogGolden(t *testing.T, name string, got []byte) {
 	assert.Equal(t, wantReport, gotReport, "golden mismatch for %s", name)
 }
 
+func TestLocalDailyUsageFilterDefaultsToReportDate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(16 * time.Hour) // 16:00 UTC is 01:00 tomorrow in Tokyo.
+		filter := localDailyUsageFilter(dailyUsageQuery{
+			Filter: db.UsageFilter{Timezone: "Asia/Tokyo"},
+		})
+		assert.Equal(t, "1999-12-04", filter.From)
+		assert.Equal(t, "2000-01-02", filter.To)
+	})
+}
+
 func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
 	t.Parallel()
 	stream := apiclient.GetAPIV1UsageSummaryStreamQuery{
@@ -1943,6 +1955,19 @@ func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolveCursorUsageWindowDefaultsToLocalDate(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		// At midnight UTC on January 1, it's still December 31 in Los Angeles.
+		start, end, err := resolveCursorUsageWindow(UsageCursorConfig{}, loc)
+		require.NoError(t, err)
+		assert.Equal(t, "1999-12-02", start.In(loc).Format(time.DateOnly))
+		assert.Equal(t, "1999-12-31", end.In(loc).Format(time.DateOnly))
+	})
 }
 
 func TestResolveCursorUsageWindowUntilOnlyUsesDefaultLookback(t *testing.T) {

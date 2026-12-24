@@ -81,5 +81,7 @@ func (b *QueryBuilder) reportTerminationPredicate(status, prefix string) string 
 	if b.dialect.terminationKind == timestampUnixSeconds {
 		activity = "CAST(strftime('%s', " + activity + ") AS INTEGER)"
 	}
-	return renderTerminationPredicate(status, activity, prefix+"termination_status", b.terminationParam)
+	return renderTerminationPredicate(status, prefix+"termination_status", func(cutoff time.Time) string {
+		return activity + " > " + b.terminationParam(cutoff)
+	})
 }

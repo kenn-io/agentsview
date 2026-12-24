@@ -250,7 +250,7 @@ func readAntigravitySummaries(ctx context.Context, path string) antigravitySumma
 		return summaries
 	}
 	observeSharedContainerScan(ctx)
-	db, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 3000})
+	db, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: liveStoreBusyTimeoutMS})
 	if err != nil {
 		return antigravitySummaries{err: err}
 	}
