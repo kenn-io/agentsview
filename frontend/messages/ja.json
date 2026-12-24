@@ -497,6 +497,7 @@
   "sidebar_filters_include_automated": "自動セッションを含める",
   "sidebar_filters_project": "プロジェクト",
   "sidebar_filters_hide_unknown": "不明を隠す",
+  "sidebar_filters_hide_project": "{project}を隠す",
   "sidebar_filters_agent": "エージェント",
   "sidebar_filters_search_agents": "エージェントを検索...",
   "sidebar_filters_all_agents": "すべてのエージェント",

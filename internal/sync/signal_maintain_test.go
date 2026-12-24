@@ -352,6 +352,29 @@ func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
 		"only the targeted reused-ID occurrence should become a failure")
 }
 
+func TestIncrementalMaintainerSkipsZeroUsage(t *testing.T) {
+	state := signals.SeedIncrementalState(nil, nil, "", "", nil, nil, 0, 1000, 3)
+	blob, err := state.MarshalBinary()
+	require.NoError(t, err)
+	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), []db.Message{
+		{Ordinal: 5, Role: "assistant", HasContextTokens: true},
+	})
+	m.messageUsageUpdates = []db.MessageTokenUsageUpdate{{Ordinal: 4, HasContextTokens: true}}
+	q := &fakeSignalQuery{
+		sess:     &db.Session{QualitySignalVersion: db.CurrentQualitySignalVersion},
+		state:    db.SessionSignalState{State: blob, TranscriptRevision: "rev", SignalVersion: db.CurrentQualitySignalVersion},
+		hasState: true, revision: "rev", updatedUsageOrdinal: map[int]bool{4: true},
+	}
+	delta, err := m.MaintainTx(t.Context(), q)
+	require.NoError(t, err)
+	require.NotNil(t, delta)
+	assert.Zero(t, delta.Update.CompactionCount)
+	var next signals.IncrementalState
+	require.NoError(t, next.UnmarshalBinary(delta.State.State))
+	assert.Equal(t, 1000, next.LastValidTokens)
+	assert.Equal(t, 3, next.LastValidTokensOrdinal)
+}
+
 // TestIncrementalMaintainerCompactionExplicitBoundaryParity pins parity
 // between the full compute and the incremental fold for compaction count:
 // an explicit compact boundary suppresses token-drop compactions, so a

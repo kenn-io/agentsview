@@ -31,6 +31,14 @@ func NewCodexCollectingSink(startOrdinal int) *CodexCollectingSink {
 	}
 }
 
+func (s *CodexCollectingSink) NextOrdinal() int { return s.nextOrdinal }
+
+func (s *CodexCollectingSink) WithdrawFrom(ordinal int) {
+	for i := len(s.messages) - 1; i >= 0 && s.messages[i].Ordinal >= ordinal; i-- {
+		s.messages[i].withdraw()
+	}
+}
+
 func (s *CodexCollectingSink) AppendMessage(m ParsedMessage) int {
 	m.Ordinal = s.nextOrdinal
 	s.nextOrdinal++

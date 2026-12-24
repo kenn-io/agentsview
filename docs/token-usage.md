@@ -1046,7 +1046,7 @@ agentsview report usage daily [flags]
 | --------------------- | ------------- | ------------------------------------------------------------------------ |
 | `--format`            | `human`       | Output format: `human` or `json`                                         |
 | `--json`              | `false`       | Alias for `--format json`                                                |
-| `--since`             | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
+| `--since`             | `29 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
 | `--until`             |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
 | `--all`               | `false`       | Include all history; overrides the default 30-day window                 |
 | `--agent`             |               | Filter by agent name (e.g. `claude`, `codex`)                            |
@@ -1409,7 +1409,7 @@ agentsview source cursor sync-usage [flags]
 
 | Flag          | Default       | Description                                              |
 | ------------- | ------------- | -------------------------------------------------------- |
-| `--since`     | `30 days ago` | Start date (`YYYY-MM-DD`), inclusive                     |
+| `--since`     | `29 days ago` | Start date (`YYYY-MM-DD`), inclusive                     |
 | `--until`     | today         | End date (`YYYY-MM-DD`), inclusive                       |
 | `--all`       | `false`       | Include all history; overrides the default 30-day window |
 | `--page-size` | `100`         | Cursor Admin API events requested per page               |

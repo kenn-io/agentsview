@@ -482,6 +482,7 @@
   "sidebar_filters_include_automated": "자동화된 세션 포함",
   "sidebar_filters_project": "프로젝트",
   "sidebar_filters_hide_unknown": "알 수 없음 숨기기",
+  "sidebar_filters_hide_project": "{project} 숨기기",
   "sidebar_filters_agent": "에이전트",
   "sidebar_filters_search_agents": "에이전트 검색...",
   "sidebar_filters_all_agents": "모든 에이전트",

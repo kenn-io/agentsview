@@ -404,7 +404,7 @@ class UsageStore {
   } {
     const excluded = this.excludedProjectNames();
     return {
-      projects: sessions.filters.project ? [sessions.filters.project] : [],
+      projects: sessions.selectedProjects,
       projectKey: this.selectedProjectKey,
       excludeProjects: excluded ? excluded.split(",") : [],
       excludeProjectKey: this.excludedProjectKeys,
