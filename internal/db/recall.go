@@ -816,9 +816,6 @@ func (db *DB) ListRecallEntryTextCandidates(
 func (db *DB) listRecallMetadataCandidates(
 	ctx context.Context, q RecallQuery, terms []string,
 ) ([]RecallEntry, error) {
-	if len(terms) == 0 {
-		return nil, nil
-	}
 	where, args := buildRecallEntryWhere(q, false)
 	metadataWhere, metadataArgs := buildRecallMetadataWhere(terms)
 	query := "SELECT " + recallBaseCols +
