@@ -321,46 +321,61 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 	return f.Name(), nil
 }
 
-// messagesBeforeFork returns the conversation that a Claude fork shares with
-// the session it branched from. The fork's own rows start after the branch, so
-// they do not hold it. ok is false when the archive cannot place the branch in
-// the parent, such as for a parent that was deleted.
+// messagesBeforeFork returns the conversation that a session cut from the middle
+// of a Claude transcript shares with the sessions it branched from. Its own rows
+// start after the branch, so they do not hold it. complete is false when the
+// archive cannot show where a session joins its parent, such as for a parent
+// that was deleted.
 func (s *Server) messagesBeforeFork(
 	ctx context.Context, session *db.Session, msgs []db.Message,
-) (before []db.Message, ok bool, err error) {
-	if session.RelationshipType != string(parser.RelFork) {
-		return nil, true, nil
-	}
-	seen := map[string]bool{session.ID: true}
-	// A parent that continues another session can also lack its start. The
-	// parser drops the history that a background run copied and clears the
-	// link to it, so without a link the start counts as missing.
-	for session.RelationshipType == string(parser.RelFork) ||
-		session.RelationshipType == string(parser.RelContinuation) {
-		if len(msgs) == 0 || session.ParentSessionID == nil || seen[*session.ParentSessionID] {
-			return before, false, nil
+) (before []db.Message, complete bool, err error) {
+	seen := map[string]bool{}
+	for first := true; ; first = false {
+		var parent *db.Session
+		if id := session.ParentSessionID; id != nil && !seen[*id] {
+			seen[*id] = true
+			if parent, err = s.db.GetSession(ctx, *id); err != nil {
+				return nil, false, err
+			}
 		}
-		parentID := *session.ParentSessionID
-		seen[parentID] = true
-		parent, err := s.db.GetSession(ctx, parentID)
-		if err != nil {
-			return nil, false, err
+		startsLate := startsAtBranch(session, parent, msgs)
+		if first && !startsLate {
+			return nil, true, nil
 		}
-		if parent == nil {
-			return before, false, nil
+		// A session that continues another one can lack its start too. The
+		// parser drops the history that a background run copied and clears the
+		// link to it.
+		startsLate = startsLate || session.RelationshipType == string(parser.RelContinuation)
+		if parent == nil || len(msgs) == 0 {
+			return before, !startsLate, nil
 		}
-		parentMsgs, err := s.db.GetAllMessages(ctx, parentID)
+		parentMsgs, err := s.db.GetAllMessages(ctx, parent.ID)
 		if err != nil {
 			return nil, false, err
 		}
 		end := forkPointIndex(parentMsgs, msgs[0].SourceParentUUID)
 		if end < 0 {
-			return before, false, nil
+			return before, !startsLate, nil
 		}
 		before = append(slices.Clone(parentMsgs[:end]), before...)
 		session, msgs = parent, parentMsgs
 	}
-	return before, true, nil
+}
+
+// startsAtBranch reports whether a session was cut from the middle of its
+// transcript file. A branch inside a run that another session launched is
+// stored as a subagent, so the relationship alone does not tell: a branch also
+// shares its parent's file, and its ID ends with its first entry's ID.
+func startsAtBranch(session, parent *db.Session, msgs []db.Message) bool {
+	if session.RelationshipType == string(parser.RelFork) {
+		return true
+	}
+	if parent != nil && parent.FilePath != nil && session.FilePath != nil &&
+		*parent.FilePath == *session.FilePath {
+		return true
+	}
+	return len(msgs) > 0 && msgs[0].SourceUUID != "" &&
+		strings.HasSuffix(session.ID, "-"+msgs[0].SourceUUID)
 }
 
 // forkPointIndex returns how many of the parent's messages come before the

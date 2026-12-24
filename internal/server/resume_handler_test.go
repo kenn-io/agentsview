@@ -146,8 +146,19 @@ func TestForkFromForkSessionKeepsTheSharedConversation(t *testing.T) {
 	text = prompt(t, "fork-ctx-u-nested", 1)
 	assert.Equal(t, []string{"ask shared", "ask fork1", "ask nested"}, asks.FindAllString(text, -1))
 
+	// A branch inside a run that another session launched is stored as a
+	// subagent of the session it branched from.
+	fork, err := te.db.GetSessionFull(t.Context(), "fork-ctx-u-fork1")
+	require.NoError(t, err)
+	require.NotNil(t, fork)
+	fork.RelationshipType = "subagent"
+	require.NoError(t, te.db.UpsertSession(t.Context(), *fork))
+	text = prompt(t, "fork-ctx-u-fork1", 1)
+	assert.Equal(t, []string{"ask shared", "ask fork1"}, asks.FindAllString(text, -1))
+	assert.Contains(t, text, "full context")
+
 	// Without the parent, the prompt must not claim to be complete.
-	_, err := te.db.DeleteSessions(t.Context(), []string{"fork-ctx"})
+	_, err = te.db.DeleteSessions(t.Context(), []string{"fork-ctx"})
 	require.NoError(t, err)
 	text = prompt(t, "fork-ctx-u-fork1", 1)
 	assert.Equal(t, []string{"ask fork1"}, asks.FindAllString(text, -1))
@@ -180,6 +191,8 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	seed("unknown-fork", "fork", "unknown", "unknown-0")
 	seed("unlinked", "continuation", "origin", "")
 	seed("unlinked-fork", "fork", "unlinked", "unlinked-0")
+	// An ordinary subagent is a conversation of its own.
+	seed("agent-helper", "subagent", "origin", "")
 
 	for _, tt := range []struct {
 		id       string
@@ -190,6 +203,7 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 		{"unknown-fork", []string{"text unknown-0", "text unknown-fork-0"}, false},
 		// The parser stores a background run's first own message like this.
 		{"unlinked-fork", []string{"text unlinked-0", "text unlinked-fork-0"}, false},
+		{"agent-helper", []string{"text agent-helper-0"}, true},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
 			removeMessagePointPrompts(t, tt.id, 0)
