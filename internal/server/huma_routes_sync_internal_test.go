@@ -3502,3 +3502,21 @@ func TestWatcherFlushWithS3(t *testing.T) {
 	body := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sync?changes_only=true", nil).Body.String()
 	require.Contains(t, body, S3ListingFailedCode)
 }
+
+func TestHumaSyncSessionUnknownPath(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "configured agent folder")
+}
+
+func TestResyncRouteReportsRefusalAndFallbackFailure(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	f.srv.localResyncRunner = func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
+		return syncpkg.SyncStats{RebuildRefused: "missing originals"}, errors.New("attachment unavailable")
+	}
+	_, err := f.srv.runResyncRoute(t.Context(), nil, nil)
+	require.ErrorContains(t, err, "full rebuild refused: missing originals")
+	require.ErrorContains(t, err, "attachment unavailable")
+}

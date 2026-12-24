@@ -234,15 +234,23 @@ func runLocalAndArtifactFolderSync(
 	database *db.DB,
 	cfg SyncConfig,
 ) (artifact.SyncResult, error) {
-	_, stats, err := runLocalSyncResult(ctx, appCfg, database, cfg.Full)
+	_, stats, err := runLocalSyncResult(
+		ctx,
+		appCfg,
+		database,
+		cfg.Full,
+	)
 	if err != nil {
-		return artifact.SyncResult{}, errors.Join(err, stats.S3ListingError())
+		return artifact.SyncResult{}, errors.Join(
+			fmt.Errorf("local sync before artifact exchange: %w", errors.Join(stats.RebuildError(), err)),
+			stats.S3ListingError(),
+		)
 	}
 	result, err := runArtifactFolderSync(ctx, appCfg, database, cfg)
-	if err != nil {
-		return result, errors.Join(err, stats.S3ListingError())
+	if err == nil {
+		printArtifactSyncSummary(os.Stdout, result)
 	}
-	return result, stats.S3ListingError()
+	return result, errors.Join(err, stats.RebuildError(), stats.S3ListingError())
 }
 
 func artifactSyncForbiddenRoots(appCfg config.Config) []string {

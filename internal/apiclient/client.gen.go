@@ -36685,6 +36685,7 @@ type SyncSyncStats struct {
 	LinksUpdated   *int64                  `json:"links_updated,omitempty"`
 	OrphanedCopied *int64                  `json:"orphaned_copied,omitempty"`
 	RebuildPhases  []SyncRebuildPhaseStats `json:"rebuild_phases,omitempty"`
+	RebuildRefused *string                 `json:"rebuild_refused,omitempty"`
 	Skipped        int64                   `json:"skipped"`
 	Synced         int64                   `json:"synced"`
 	TitlesUpdated  *int64                  `json:"titles_updated,omitempty"`

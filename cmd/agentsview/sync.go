@@ -215,6 +215,9 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 					}
 					printArtifactSyncSummary(os.Stdout, result)
 				}
+				if err := stats.RebuildError(); err != nil {
+					fatal("%v", err)
+				}
 				return err != nil
 			}
 			// Read-only mirror daemons do not own the local SQLite
@@ -251,12 +254,12 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			}
 			return false
 		}
-		result, err := runLocalAndArtifactFolderSync(ctx, appCfg, database, cfg)
-		if _, skipped := sync.AsListingError(err); err == nil || skipped {
-			printArtifactSyncSummary(os.Stdout, result)
-		}
-		if err != nil {
+		_, err := runLocalAndArtifactFolderSync(ctx, appCfg, database, cfg)
+		_, skipped := sync.AsListingError(err)
+		if skipped {
 			fatal("local sync: %v", err)
+		} else if err != nil {
+			fatal("%v", err)
 		}
 		return false
 	}
@@ -903,7 +906,7 @@ func runLocalSync(
 		fmt.Fprintf(os.Stderr, "warning: attachment ingestion unfinished: %v\n", err)
 		err = nil
 	}
-	return didResync, errors.Join(err, stats.S3ListingError())
+	return didResync, errors.Join(err, stats.RebuildError(), stats.S3ListingError())
 }
 
 // runLocalSyncAuthoritative requires complete local ingestion before a direct
@@ -1053,10 +1056,10 @@ func coordinateLocalSync(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return didResync, stats, ctxErr
 		}
-		return didResync, stats, errUnifiedRebuildAborted
+		return didResync, stats, unifiedRebuildAbortError(stats.Warnings)
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, errors.New("local sync processing incomplete")
+		return didResync, stats, stats.ProcessingError()
 	}
 	archiveStats, err := attached.Drain(ctx, progress)
 	stats.Merge(archiveStats)
@@ -1245,7 +1248,14 @@ func daemonRemoteSyncResult(
 	if out.ErrorData != nil && *out.ErrorData != "" {
 		if (out.ErrorCode != nil && *out.ErrorCode == "unified_rebuild_aborted") ||
 			(out.LocalStats != nil && out.LocalStats.Aborted != nil && *out.LocalStats.Aborted) {
-			return failures, fmt.Errorf("%w%s", sync.ErrUnifiedRebuildAborted, strings.TrimPrefix(*out.ErrorData, sync.ErrUnifiedRebuildAborted.Error()))
+			if reason, ok := strings.CutPrefix(*out.ErrorData, sync.ErrUnifiedRebuildAborted.Error()); ok && reason != "" {
+				return failures, fmt.Errorf("%w%s", sync.ErrUnifiedRebuildAborted, reason)
+			}
+			var warnings []string
+			if out.LocalStats != nil {
+				warnings = out.LocalStats.Warnings
+			}
+			return failures, unifiedRebuildAbortError(warnings)
 		}
 		if out.ErrorCode != nil && *out.ErrorCode == server.S3ListingFailedCode {
 			return failures, sync.ListingError(*out.ErrorData)

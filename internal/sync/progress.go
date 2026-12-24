@@ -746,7 +746,7 @@ func (s *SyncStats) AbortCause() string {
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
 	if s.Failed > 0 {
-		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
+		parts = append(parts, withFileFailure(s.FileFailure, countNoun(s.Failed, "session file", "session files")+" could not be read"))
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
