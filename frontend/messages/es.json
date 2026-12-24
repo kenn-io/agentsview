@@ -906,7 +906,7 @@
   "usage_summary_total_cost": "Costo total",
   "usage_summary_total_tokens": "Total de tokens",
   "usage_summary_copilot_ai_credits": "Créditos de IA de Copilot",
-  "usage_summary_copilot_ai_credits_partial": "Parcial: sin tarifa para {models} en este rango de fechas",
+  "usage_summary_copilot_ai_credits_partial": "Parcial: sin tarifa para {models} en el rango de fechas completo",
   "usage_summary_unsupported_copilot_no_token_data": "Hay sesiones de Copilot en este rango, pero Copilot no registra el uso de tokens por mensaje.",
   "usage_summary_unsupported_generic": "Las sesiones coincidentes no exponen datos de uso de tokens.",
   "usage_summary_total_input": "Entrada total",

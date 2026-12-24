@@ -920,17 +920,17 @@ this as an optional summary card, `agentsview session usage` prints an
 expose the `copilotAICredits` field.
 
 When a selected Copilot model has no known rate, the credit total leaves out its
-usage. The dashboard card then names the model, for example
-`Partial: no rate for demo-preview in this date range`, and usage report totals
-list every such model in `copilotUnpricedModels`. To include that usage, add a
-[custom model price](#custom-model-pricing). A model priced at zero counts as
-priced, and a session is never partial when its Copilot-reported total sets the
-cost. Model-filtered reports, and date ranges that end before the reported
-total, use catalog prices instead, so they can be partial for that session. The
-card appears when Copilot usage in the date range costs more than zero, or when
-the date range or current selection has a Copilot model with no known rate. If
-the selected Copilot usage has no known rate and nothing else selected has a
-cost, the card shows `0` with the note.
+usage. The dashboard card then names the model, for example `Partial: no rate
+for demo-preview in the full date range`, and usage report totals list every
+such model in `copilotUnpricedModels`. To include that usage, add a [custom
+model price](#custom-model-pricing). A model priced at zero counts as priced,
+and a session is never partial when its Copilot-reported total sets the cost.
+Model-filtered reports, and date ranges that end before the reported total, use
+catalog prices instead, so they can be partial for that session. The card
+appears when Copilot usage in the date range costs more than zero, or when the
+date range or current selection has a Copilot model with no known rate. If the
+selected Copilot usage has no known rate and nothing else selected has a cost,
+the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 

@@ -335,26 +335,37 @@ describe("UsageSummaryCards", () => {
 
       expect(cardValue("Copilot AI Credits")).toBe(String(credits));
       expect(cardSub("Copilot AI Credits")).toBe(
-        models ? `Partial: no rate for ${models.join(", ")} in this date range` : undefined,
+        models ? `Partial: no rate for ${models.join(", ")} in the full date range` : undefined,
       );
     },
   );
 
-  it("keeps the range's partial credits note when a free project is selected", async () => {
-    const range = summary();
-    range.totals.copilotUnpricedModels = ["demo-preview"];
-    usage.referenceSummary = range;
-    usage.selectedProjectKey = "pl1:sha256:free";
-    usage.summary = summary();
-    usage.summary.totals.copilotUnpricedModels = [];
-    component = mount(UsageSummaryCards, { target: document.body });
-    await tick();
+  it.each(["a free project is selected", "the selected days lack the unpriced model"])(
+    "keeps the range's partial credits note when %s",
+    async (situation) => {
+      const range = summary();
+      range.to = "2026-07-03";
+      range.totals.copilotUnpricedModels = ["demo-preview"];
+      const selection = summary();
+      selection.totals.copilotUnpricedModels = [];
+      if (situation === "a free project is selected") {
+        usage.referenceSummary = range;
+        usage.selectedProjectKey = "pl1:sha256:free";
+      } else {
+        usage.summary = range;
+        usage.setTimeRange("2026-07-01", "2026-07-02");
+        usage.cancelInFlightReads();
+      }
+      usage.summary = selection;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
 
-    expect(cardValue("Copilot AI Credits")).toBe("0");
-    expect(cardSub("Copilot AI Credits")).toBe(
-      "Partial: no rate for demo-preview in this date range",
-    );
-  });
+      expect(cardValue("Copilot AI Credits")).toBe("0");
+      expect(cardSub("Copilot AI Credits")).toBe(
+        "Partial: no rate for demo-preview in the full date range",
+      );
+    },
+  );
 
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();
