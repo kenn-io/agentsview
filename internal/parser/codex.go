@@ -80,15 +80,18 @@ type codexSessionBuilder struct {
 	// sink receives every normalized operation; the collecting
 	// implementation keeps the slice-based behavior, the streaming one
 	// batches into a scratch store.
-	sink                        CodexSessionSink
-	resolveParentTurns          codexParentTurnResolver
-	parentHistory               codexParentHistory
-	usageHistory                codexParentHistory
-	usageThread                 string
-	inheritedUsage              *ParsedMessage
-	historyEndByte              int64
-	historyEndOrdinal           int
-	firstMessage                string
+	sink               CodexSessionSink
+	resolveParentTurns codexParentTurnResolver
+	parentHistory      codexParentHistory
+	usageHistory       codexParentHistory
+	usageThread        string
+	inheritedUsage     *ParsedMessage
+	historyEndByte     int64
+	historyEndOrdinal  int
+	firstMessage       string
+	previewOrdinal     int
+	turnStarts         []int
+
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
@@ -989,7 +992,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		}
 	case "token_count":
 		b.handleTokenCountEvent(payload)
-	case "item_completed", "patch_apply_end":
+	case "patch_apply_end", "item_completed":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)
