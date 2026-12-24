@@ -1096,11 +1096,11 @@ func (c InsightsConfig) Validate() error {
 type CustomModelRate struct {
 	InputMicrodollarsPerMTok         int64 `json:"input_microdollars_per_mtok" toml:"input_microdollars_per_mtok"`
 	OutputMicrodollarsPerMTok        int64 `json:"output_microdollars_per_mtok" toml:"output_microdollars_per_mtok"`
-	CacheCreationMicrodollarsPerMTok int64 `json:"cache_creation_microdollars_per_mtok,omitempty" toml:"cache_creation_microdollars_per_mtok"`
+	CacheCreationMicrodollarsPerMTok int64 `json:"cache_creation_microdollars_per_mtok,omitempty" toml:"cache_creation_microdollars_per_mtok,omitempty"`
 	// Zero means no separate 1h rate: 1h-TTL cache writes then bill at
 	// cache_creation_microdollars_per_mtok.
-	CacheCreation1hMicrodollarsPerMTok int64 `json:"cache_creation_1h_microdollars_per_mtok,omitempty" toml:"cache_creation_1h_microdollars_per_mtok"`
-	CacheReadMicrodollarsPerMTok       int64 `json:"cache_read_microdollars_per_mtok,omitempty" toml:"cache_read_microdollars_per_mtok"`
+	CacheCreation1hMicrodollarsPerMTok int64 `json:"cache_creation_1h_microdollars_per_mtok,omitempty" toml:"cache_creation_1h_microdollars_per_mtok,omitempty"`
+	CacheReadMicrodollarsPerMTok       int64 `json:"cache_read_microdollars_per_mtok,omitempty" toml:"cache_read_microdollars_per_mtok,omitempty"`
 	// PriceAs prices the model exactly like this catalog model, including
 	// its long-context tiers and later catalog updates. It excludes the
 	// rate fields.
@@ -2978,7 +2978,7 @@ func (c *Config) ensureCursorSecret() error {
 		if err != nil {
 			return err
 		}
-		if secret, ok := existing["cursor_secret"].(string); ok && secret != "" {
+		if secret, ok := configField(existing, "cursor_secret").(string); ok && secret != "" {
 			c.CursorSecret = secret
 			return nil
 		}
@@ -3006,10 +3006,19 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 	}
 	if err == nil {
 		if _, err := toml.Decode(string(data), &existing); err != nil {
-			return nil, fmt.Errorf("existing config invalid: %w", err)
+			return nil, fmt.Errorf("%w: existing config invalid: %w", ErrConfigEdit, err)
 		}
 	}
 	return existing, nil
+}
+
+func splitConfigBOM(data []byte) (string, []byte) {
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			return mark, rest
+		}
+	}
+	return "", data
 }
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
@@ -3024,13 +3033,8 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 		return fmt.Errorf("reading config: %w", err)
 	}
 	var buf bytes.Buffer
-	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
-		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
-			buf.WriteString(mark)
-			data = rest
-			break
-		}
-	}
+	mark, data := splitConfigBOM(data)
+	buf.WriteString(mark)
 
 	// Insert before any table, keeping the original TOML and its comments intact.
 	fmt.Fprintf(&buf, "%s = %q\n", key, value)
@@ -3102,12 +3106,12 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 var ErrConfigEdit = errors.New("cannot edit config.toml")
 
 func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
-	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
-	edited, err := configedit.Edit(data, rules, change)
+	mark, data := splitConfigBOM(data)
+	edited, err := configedit.Edit(data, configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}, change)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
-	return edited, nil
+	return append([]byte(mark), edited...), nil
 }
 
 // writeConfigFileAtomically replaces the config so a failed write leaves the
@@ -4902,7 +4906,7 @@ func (c *Config) EnsureAuthToken() error {
 		if err != nil {
 			return err
 		}
-		if token, ok := existing["auth_token"].(string); ok && token != "" {
+		if token, ok := configField(existing, "auth_token").(string); ok && token != "" {
 			c.AuthToken = token
 			return nil
 		}
