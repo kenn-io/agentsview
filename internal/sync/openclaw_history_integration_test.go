@@ -1,7 +1,11 @@
 package sync_test
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/base64"
+	"image/color"
+	pngcodec "image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,9 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestOpenClawShortenedLegacySourcePreservesArchive(t *testing.T) {
@@ -138,6 +144,255 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 	}
 }
 
+// newOpenClawTranscriptDB creates an OpenClaw agent database holding an empty
+// transcript table and returns a function that runs statements against it.
+func newOpenClawTranscriptDB(t *testing.T, dbPath string) func(query string, args ...any) {
+	t.Helper()
+	source, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, source.Close()) })
+	execSQL := func(query string, args ...any) {
+		t.Helper()
+		_, err := source.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+	execSQL(`
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			event_zstd BLOB,
+			navigation_json TEXT,
+			PRIMARY KEY (session_id, seq)
+		) STRICT
+	`)
+	return execSQL
+}
+
+var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
+
+func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
+	t.Parallel()
+	var (
+		id            = "image-upgrade"
+		sessionID     = "openclaw:main:" + id
+		legacyCaption = "Screenshot: workspace"
+		png           = toolImagePNG
+		resultStart   = `{"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"call_img","content":[`
+	)
+	imageBytes, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name         string
+		policy       config.ToolResultImages
+		archive      config.ArchiveContent
+		blocked      []string
+		previousUser bool
+		replaceText  bool
+		stripResult  bool
+		switchToKeep bool
+		switchToDrop bool
+		blockRead    bool
+		unblock      bool
+		imageOnly    bool
+		control      bool
+		jsonText     bool
+		omitTools    bool
+	}{
+		{name: "keep", policy: config.ToolResultImagesKeep},
+		{name: "drop then keep", policy: config.ToolResultImagesDrop, switchToKeep: true},
+		{name: "offload then keep", policy: config.ToolResultImagesOffload, switchToKeep: true},
+		{name: "offload then drop", policy: config.ToolResultImagesOffload, switchToDrop: true},
+		{name: "drop then block", policy: config.ToolResultImagesDrop, blockRead: true},
+		{name: "offload then block", policy: config.ToolResultImagesOffload, blockRead: true},
+		{name: "drop then transcripts", policy: config.ToolResultImagesDrop, omitTools: true},
+		{name: "escaped control", control: true},
+		{name: "unblocked", blocked: []string{"Read"}, unblock: true},
+		{name: "unblock image and keep", blocked: []string{"Read"}, imageOnly: true, switchToKeep: true},
+		{name: "unblock image and drop", blocked: []string{"Read"}, imageOnly: true, switchToDrop: true},
+		{name: "unblock image and offload", blocked: []string{"Read"}, imageOnly: true},
+		{name: "image-like text", jsonText: true},
+		{name: "offload", policy: config.ToolResultImagesOffload},
+		{name: "missing archived message", policy: config.ToolResultImagesKeep, previousUser: true},
+		{name: "changed caption", policy: config.ToolResultImagesKeep, replaceText: true},
+		{name: "transcripts", archive: config.ArchiveContentTranscripts},
+		{name: "blocked read", blocked: []string{"Read"}},
+		{name: "transcripts changed caption length", archive: config.ArchiveContentTranscripts, replaceText: true},
+		{name: "blocked read missing result", blocked: []string{"Read"}, stripResult: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
+			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
+				(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
+				(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
+				id, `{"type":"session","version":3,"id":"image-upgrade","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
+				id, `{"version":1,"model":{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[]}}}`,
+				id, `{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_img","name":"read","arguments":{"path":"img.png"}}]}}`,
+				id, resultStart+`{"type":"text","text":"Screenshot: "},{"type":"text","text":"workspace"}]}}`,
+			)
+			if tc.previousUser {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE session_id = ? AND seq = 1`,
+					`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"previously archived prompt"}}`, id)
+			}
+
+			prefix := "Screenshot: "
+			if tc.control {
+				prefix += `\u0007`
+			}
+			imageResult := func(caption string) string {
+				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
+			}
+			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead || tc.imageOnly || tc.omitTools
+			if tc.imageOnly {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, resultStart+`{"type":"image","mimeType":"image/png","data":"`+png+`"}]}}`)
+			} else if projected {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult("workspace"))
+			}
+			database := dbtest.OpenTestDB(t)
+			assetsDir := t.TempDir()
+			database.SetAssetsDir(assetsDir)
+			database.SetToolResultImages(tc.policy)
+			cfg := sync.EngineConfig{
+				AgentDirs:               map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
+				Machine:                 "local",
+				ToolResultImages:        tc.policy,
+				AssetsDir:               assetsDir,
+				ArchiveContent:          tc.archive,
+				BlockedResultCategories: tc.blocked,
+			}
+			engine := sync.NewEngine(t.Context(), database, cfg)
+			t.Cleanup(func() { engine.Close() })
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			const appended = "appended after screenshot"
+			getCall := func(wantAppended bool) db.ToolCall {
+				t.Helper()
+				msgs := fetchMessages(t, database, sessionID)
+				wantCount := 1
+				if tc.previousUser {
+					wantCount++
+				}
+				if wantAppended {
+					wantCount++
+				}
+				require.Len(t, msgs, wantCount)
+				if tc.previousUser {
+					assert.Equal(t, "previously archived prompt", msgs[0].Content)
+				}
+				if wantAppended {
+					assert.Equal(t, appended, msgs[len(msgs)-1].Content)
+				}
+				calls := toolCallsOf(msgs)
+				require.Len(t, calls, 1)
+				return calls[0]
+			}
+			redacted := tc.archive.OmitsToolContent() || len(tc.blocked) > 0
+			legacy := getCall(false)
+			if tc.imageOnly {
+				require.Empty(t, legacy.ResultContent)
+				require.Greater(t, legacy.ResultContentLength, len(png))
+			} else if redacted {
+				require.Empty(t, legacy.ResultContent)
+				legacyLength := len(legacyCaption)
+				if len(tc.blocked) > 0 {
+					legacyLength++ // The original parser joined caption blocks with a newline.
+				}
+				require.Equal(t, legacyLength, legacy.ResultContentLength)
+			} else if projected {
+				require.Contains(t, legacy.ResultContent, "agentsview_image")
+			} else {
+				require.Equal(t, legacyCaption, legacy.ResultContent)
+			}
+			if projected || tc.unblock {
+				engine.Close()
+				if tc.blockRead {
+					cfg.BlockedResultCategories = []string{"Read"}
+				} else if tc.omitTools {
+					cfg.ArchiveContent = config.ArchiveContentTranscripts
+					database.SetArchiveContent(cfg.ArchiveContent)
+				} else {
+					cfg.ToolResultImages = config.ToolResultImagesKeep
+					if tc.switchToDrop {
+						cfg.ToolResultImages = config.ToolResultImagesDrop
+					} else if tc.imageOnly && !tc.switchToKeep {
+						cfg.ToolResultImages = config.ToolResultImagesOffload
+					}
+					cfg.BlockedResultCategories = nil
+				}
+				database.SetToolResultImages(cfg.ToolResultImages)
+				engine = sync.NewEngine(t.Context(), database, cfg)
+				redacted = tc.blockRead || tc.omitTools
+			}
+			if !projected {
+				require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
+			}
+			if tc.previousUser {
+				execSQL(`UPDATE transcript_events SET event_json = NULL WHERE session_id = ? AND seq = 1`, id)
+			}
+			caption := "workspace"
+			if tc.replaceText {
+				caption = "other workspace"
+			}
+			if tc.stripResult {
+				execSQL(`UPDATE transcript_events SET event_json = NULL, navigation_json = ? WHERE session_id = ? AND seq = 3`,
+					`{"version":1,"model":`+resultStart+`]}}}`, id)
+			} else if tc.jsonText {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`,
+					resultStart+`{"type":"text","text":"[{\"type\":\"text\",\"text\":\"Screenshot: workspace\"},{\"type\":\"agentsview_image\",\"version\":99,\"media_type\":\"image/png\"}]"}]}}`)
+			} else if !projected {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult(caption))
+			}
+			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
+				id, `{"type":"message","id":"m4","timestamp":"2026-09-22T10:00:04Z","message":{"role":"user","content":"`+appended+`"}}`)
+
+			stats := engine.SyncAll(t.Context(), nil)
+			require.False(t, stats.Aborted)
+			require.Zero(t, stats.Failed)
+
+			preserve := tc.previousUser || tc.replaceText || tc.stripResult || tc.jsonText
+			call := getCall(!preserve)
+			if preserve {
+				assert.Equal(t, legacy.ResultContent, call.ResultContent)
+				assert.Equal(t, legacy.ResultContentLength, call.ResultContentLength)
+				return
+			}
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
+			if redacted {
+				assert.Empty(t, call.ResultContent)
+				if tc.blockRead || tc.omitTools {
+					assert.Positive(t, call.ResultContentLength)
+				} else {
+					assert.Greater(t, call.ResultContentLength, legacy.ResultContentLength)
+				}
+				return
+			}
+			result := call.ResultContent
+			if !tc.imageOnly {
+				assert.Contains(t, result, `"text":"`+prefix+`"`)
+				assert.Contains(t, result, `"text":"workspace"`)
+			}
+			if tc.switchToDrop {
+				assert.Contains(t, result, "agentsview_image")
+				assert.NotContains(t, result, png)
+				assert.NotContains(t, result, "image_ref")
+				return
+			}
+			require.Len(t, db.RetainedToolResultImages(result), 1)
+			got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
+			require.NoError(t, err)
+			assert.Equal(t, imageBytes, got)
+			_, err = pngcodec.Decode(bytes.NewReader(got))
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMixed(
 	t *testing.T,
 ) {
@@ -176,25 +431,7 @@ func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMi
 			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-			execSQL := func(query string, args ...any) {
-				sqlDB, err := sql.Open("sqlite3", dbPath)
-				require.NoError(t, err)
-				defer sqlDB.Close()
-				_, err = sqlDB.ExecContext(t.Context(), query, args...)
-				require.NoError(t, err)
-			}
-
-			execSQL(`
-				CREATE TABLE transcript_events (
-					session_id TEXT NOT NULL,
-					seq INTEGER NOT NULL,
-					event_json TEXT,
-					created_at INTEGER NOT NULL,
-					event_zstd BLOB,
-					navigation_json TEXT,
-					PRIMARY KEY (session_id, seq)
-				) STRICT
-			`)
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
 			for seq, raw := range []string{
 				`{"type":"session","version":3,"id":"strip-test","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 				`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved question one","timestamp":"2026-09-22T10:00:01Z"}}`,
@@ -298,25 +535,7 @@ func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
 	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-	execSQL := func(query string, args ...any) {
-		sqlDB, err := sql.Open("sqlite3", dbPath)
-		require.NoError(t, err)
-		defer sqlDB.Close()
-		_, err = sqlDB.ExecContext(t.Context(), query, args...)
-		require.NoError(t, err)
-	}
-
-	execSQL(`
-		CREATE TABLE transcript_events (
-			session_id TEXT NOT NULL,
-			seq INTEGER NOT NULL,
-			event_json TEXT,
-			created_at INTEGER NOT NULL,
-			event_zstd BLOB,
-			navigation_json TEXT,
-			PRIMARY KEY (session_id, seq)
-		) STRICT
-	`)
+	execSQL := newOpenClawTranscriptDB(t, dbPath)
 	for seq, raw := range []string{
 		`{"type":"session","version":3,"id":"same-ts","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"prompt"}}`,
@@ -421,25 +640,7 @@ func TestOpenClawSQLiteStrippedRestorationEnforcesBlockedResultCategories(
 			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-			execSQL := func(query string, args ...any) {
-				sqlDB, err := sql.Open("sqlite3", dbPath)
-				require.NoError(t, err)
-				defer sqlDB.Close()
-				_, err = sqlDB.ExecContext(t.Context(), query, args...)
-				require.NoError(t, err)
-			}
-
-			execSQL(`
-				CREATE TABLE transcript_events (
-					session_id TEXT NOT NULL,
-					seq INTEGER NOT NULL,
-					event_json TEXT,
-					created_at INTEGER NOT NULL,
-					event_zstd BLOB,
-					navigation_json TEXT,
-					PRIMARY KEY (session_id, seq)
-				) STRICT
-			`)
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
 			const (
 				wholeBashOut = "secret whole-message bash output"
 				wholeReadOut = "allowed whole-message read output"
@@ -534,24 +735,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		for seq, raw := range []string{
 			`{"type":"session","version":3,"id":"only-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 			`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved prompt"}}`,
@@ -604,24 +788,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		execSQL(
 			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
 				('offload-mixed', 0, ?, 1700000000000, NULL),
@@ -672,24 +839,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		// Seed one pre-stripped session with no usable message rows alongside
 		// one normal session. Initial import must skip the pre-stripped session
 		// instead of inserting an empty 0-message session row.
@@ -774,24 +924,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		execSQL(
 			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
 				('empty-args-nav', 0, ?, 1700000000000, NULL),

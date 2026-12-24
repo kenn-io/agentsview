@@ -699,6 +699,21 @@ func TestGooseParsesSessionsSchemaWithoutOptionalColumns(t *testing.T) {
 	assert.Equal(t, "Old schema prompt.", result.Messages[0].Content)
 }
 
+func TestGooseToolResponseImage(t *testing.T) {
+	t.Parallel()
+	fixture := newGooseTestFixture(t)
+	fixture.insertSession(t, "session", "Screenshot", "user", "")
+	fixture.insertMessage(t, "session", "user", `[{"type":"toolResponse","id":"call-1","toolResult":{"status":"success","value":{"content":[{"type":"image","mimeType":"image/png","data":"`+toolImagePNG+`"}]}}}]`, 1_700_000_001)
+	result, err := parseGooseSession(t.Context(), fixture.dbPath, "session", "devbox", false)
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	require.Len(t, result.Messages[0].ToolResults, 1)
+	tool := result.Messages[0].ToolResults[0]
+	want := `[{"image_url":"data:image/png;base64,` + toolImagePNG + `","type":"input_image"}]`
+	assert.Equal(t, want, DecodeContent(tool.ContentRaw))
+	assert.Equal(t, len(want), tool.ContentLength)
+}
+
 func TestGooseUnknownToolResponseStatusIsNotAHumanMessage(t *testing.T) {
 	t.Parallel()
 	fixture := newGooseTestFixture(t)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // parseSession parses an OpenClaw JSONL session file.
@@ -338,8 +339,10 @@ func applyOpenClawAssistantUsage(
 	}
 }
 
-// extractToolResultText extracts plain text from an OpenClaw
-// tool result content field (which is an array of blocks).
+// extractToolResultText returns the content used to measure an OpenClaw
+// tool result. Image-bearing arrays normalize through the shared decoder so
+// their measured length matches the decoded result; text-only bodies keep
+// their newline-joined blocks.
 func extractToolResultText(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.Str
@@ -347,7 +350,13 @@ func extractToolResultText(content gjson.Result) string {
 	if !content.IsArray() {
 		return ""
 	}
+	if normalized, ok := decodeImageBearingContentArray(content); ok {
+		return normalized
+	}
+	return openClawToolResultCaption(content)
+}
 
+func openClawToolResultCaption(content gjson.Result) string {
 	var parts []string
 	content.ForEach(func(_, block gjson.Result) bool {
 		// OpenClaw tool-result content blocks (type "toolResult") carry
@@ -363,6 +372,25 @@ func extractToolResultText(content gjson.Result) string {
 		return true
 	})
 	return strings.Join(parts, "\n")
+}
+
+// OpenClawLegacyImageCaption returns the archived text and blocked length
+// from before native images were retained. Text alone never qualifies.
+func OpenClawLegacyImageCaption(raw string) (caption string, blocked int, ok bool) {
+	content := gjson.Parse(raw)
+	if !content.IsArray() {
+		return "", 0, false
+	}
+	content.ForEach(func(_, block gjson.Result) bool {
+		if !block.Get("source").Exists() {
+			_, ok = toolResultBlockImageURL(block)
+		}
+		return !ok
+	})
+	if !ok {
+		return "", 0, false
+	}
+	return stringutil.SanitizeUTF8(decodeToolResultTextArray(content)), len(openClawToolResultCaption(content)), true
 }
 
 // IsOpenClawSessionFile reports whether a filename is an OpenClaw

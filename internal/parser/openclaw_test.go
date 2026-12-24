@@ -195,6 +195,60 @@ func TestParseOpenClawSession_RealToolCallFormat(t *testing.T) {
 	assert.Contains(t, argsOnly.ToolCalls[0].InputJSON, "/etc/hosts")
 }
 
+func TestOpenClawLegacyImageCaption(t *testing.T) {
+	t.Parallel()
+	caption, blocked, ok := OpenClawLegacyImageCaption(`[{"type":"text","text":"a\u0000"},{"type":"image","mimeType":"image/png","data":"AQID"},{"type":"toolResult","text":"b"}]`)
+	require.True(t, ok)
+	assert.Equal(t, "ab", caption)
+	assert.Equal(t, 4, blocked)
+}
+
+func TestOpenClawToolResultContentLengthConsistency(t *testing.T) {
+	var (
+		png       = toolImagePNG
+		wantImage = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"caption","type":"text"}]`
+	)
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"string content", `"plain output"`, "plain output"},
+		{"text block", `[{"type":"text","text":"file1\nfile2"}]`, "file1\nfile2"},
+		{"legacy toolResult block", `[{"type":"toolResult","toolCallId":"call_1","text":"legacy output"}]`, "legacy output"},
+		{
+			"object is not an image array",
+			`{"value":{"type":"image","data":"` + png + `","mimeType":"image/png"}}`,
+			"",
+		},
+		{
+			"nested image and text",
+			`[{"type":"image","source":{"type":"base64","data":"` + png + `","media_type":"image/png"}},{"type":"text","text":"caption"}]`,
+			wantImage,
+		},
+		{
+			"native image and text",
+			`[{"type":"image","data":"` + png + `","mimeType":"image/png"},{"type":"text","text":"caption"}]`,
+			wantImage,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, _ := writeOpenClawTestFile(t, "main",
+				`{"type":"session","version":3,"id":"length-variants","timestamp":"2026-02-25T10:00:00Z","cwd":"/tmp"}`,
+				`{"type":"message","id":"m1","timestamp":"2026-02-25T10:00:01Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","isError":false,"content":`+tt.content+`,"timestamp":"2026-02-25T10:00:01Z"}}`,
+			)
+			_, messages, err := parseOpenClawSessionForTest(t, path, "", "test")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			require.Len(t, messages[0].ToolResults, 1)
+			result := messages[0].ToolResults[0]
+			assert.Equal(t, tt.want, result.DecodedContent())
+			assert.Equal(t, len(tt.want), result.ContentLength)
+		})
+	}
+}
+
 func TestParseOpenClawSession_OrphanToolResult(t *testing.T) {
 	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",

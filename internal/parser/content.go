@@ -2,8 +2,10 @@ package parser
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"mime"
 	"strings"
 
@@ -201,9 +203,10 @@ func toolResultContentLength(content gjson.Result) int {
 
 // DecodeContent extracts the display payload from a raw JSON tool result
 // content value (the ContentRaw field of ParsedToolResult). It handles plain
-// strings, text arrays, Anthropic base64 image-bearing arrays (normalizing
-// image blocks into canonical input_image blocks alongside text), and iFlow
-// nested response objects.
+// strings, text arrays, base64 image-bearing arrays (Anthropic nested source
+// blocks and Pi/OpenClaw native image blocks, normalizing images into
+// canonical input_image blocks alongside text), and iFlow nested response
+// objects.
 func DecodeContent(raw string) string {
 	if decoded, ok := decodeJSONString(raw); ok {
 		return decoded
@@ -219,16 +222,7 @@ func decodeContent(content gjson.Result) string {
 		if normalized, ok := decodeImageBearingContentArray(content); ok {
 			return normalized
 		}
-		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
-			if t := block.Get("text").Str; t != "" {
-				parts = append(parts, t)
-			} else if r := block.Get("result").Str; r != "" {
-				parts = append(parts, r)
-			}
-			return true
-		})
-		return strings.Join(parts, "")
+		return decodeToolResultTextArray(content)
 	}
 	// iFlow tool results use an object with nested output.
 	if content.IsObject() {
@@ -239,19 +233,52 @@ func decodeContent(content gjson.Result) string {
 	return ""
 }
 
+func decodeToolResultTextArray(content gjson.Result) string {
+	var parts []string
+	content.ForEach(func(_, block gjson.Result) bool {
+		if t := block.Get("text").Str; t != "" {
+			parts = append(parts, t)
+		} else if r := block.Get("result").Str; r != "" {
+			parts = append(parts, r)
+		}
+		return true
+	})
+	return strings.Join(parts, "")
+}
+
 func toolResultBlockImageURL(block gjson.Result) (string, bool) {
 	if block.Get("type").Str != "image" {
 		return "", false
 	}
-	source := block.Get("source")
-	if source.Get("type").Str != "base64" {
+	if source := block.Get("source"); source.Exists() {
+		if source.Get("type").Str != "base64" {
+			return "", false
+		}
+		return inlineBase64ImageURL(source.Get("media_type").Str, source.Get("data").Str)
+	}
+	return nativeToolResultImageURL(block)
+}
+
+func nativeToolResultImageURL(block gjson.Result) (string, bool) {
+	media, data := block.Get("mimeType").Str, strings.TrimSpace(block.Get("data").Str)
+	if media == "" || data == "" {
 		return "", false
 	}
-	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(source.Get("media_type").Str))
+	// Drop and offload use the same strict decoder. Never retain a native
+	// payload that those policies would leave inline.
+	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(data))
+	if _, err := io.Copy(io.Discard, decoder); err != nil {
+		return "", false
+	}
+	return inlineBase64ImageURL(media, data)
+}
+
+func inlineBase64ImageURL(mediaType, data string) (string, bool) {
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(mediaType))
 	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "image/") {
 		return "", false
 	}
-	data := strings.TrimSpace(source.Get("data").Str)
+	data = strings.TrimSpace(data)
 	if data == "" {
 		return "", false
 	}
