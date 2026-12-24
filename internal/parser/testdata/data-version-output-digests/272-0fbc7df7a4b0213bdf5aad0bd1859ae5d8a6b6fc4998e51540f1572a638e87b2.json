@@ -1,5 +1,6 @@
 {
-  "version": 271,
+  "version": 272,
+  "bump": true,
   "digest": "0fbc7df7a4b0213bdf5aad0bd1859ae5d8a6b6fc4998e51540f1572a638e87b2",
   "providers": {
     "aider": {
@@ -387,6 +388,5 @@
       "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",
       "abc-def-123.jsonl": "5546dbde1076455bd4b1e8a8ac96dcdec583dca4902d3e0acbf3460f0c577817"
     }
-  },
-  "bump": true
+  }
 }
