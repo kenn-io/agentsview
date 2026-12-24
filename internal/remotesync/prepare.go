@@ -686,16 +686,23 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	return stats, nil
 }
 
+func remoteCount(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
+
 func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
 	}
 	detail := fmt.Sprintf(
-		"Synced %d sessions from %s (%d unchanged, %d error-suppressed",
-		stats.SessionsSynced, p.sync.Host, stats.Skipped, stats.ErrorSuppressed,
+		"Synced %s from %s (%d unchanged, %d error-suppressed",
+		remoteCount(stats.SessionsSynced, "session"), p.sync.Host, stats.Skipped, stats.ErrorSuppressed,
 	)
 	if stats.Failed > 0 {
-		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+		detail += ", " + remoteCount(stats.Failed, "file") + " skipped"
 	}
 	p.sync.reportProgressDetail(detail + ")")
 	if stats.JournalOutcome != JournalRetired {
@@ -703,7 +710,7 @@ func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
 			"Pending import from %s %s", p.sync.Host, stats.JournalOutcome,
 		)
 		if stats.Failed > 0 {
-			detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+			detail += ", " + remoteCount(stats.Failed, "file") + " skipped"
 		}
 		p.sync.reportProgressDetail(detail)
 	}

@@ -2122,7 +2122,7 @@ func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
 	}
 	_, err = hs.Run(t.Context())
 	require.NoError(t, err)
-	assert.Contains(t, strings.Join(details, "\n"), "Synced 1 sessions from devbox (0 unchanged, 0 error-suppressed, 1 files skipped)")
+	assert.Contains(t, strings.Join(details, "\n"), "Synced 1 session from devbox (0 unchanged, 0 error-suppressed, 1 file skipped)")
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	lastSync, err := time.Parse(time.RFC3339, statuses[hs.Host].LastSync)
@@ -2593,7 +2593,7 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 		"Compared session manifest from devbox: 2 total, 1 changed, 1 deleted")
 	assert.Contains(t, joined, "Planning import from devbox: 2 pending paths")
 	assert.Contains(t, joined, "Planned import from devbox:")
-	assert.Contains(t, joined, "Synced 1 sessions from devbox")
+	assert.Contains(t, joined, "Synced 1 session from devbox")
 	assert.NotContains(t, joined, changed)
 	assert.NotContains(t, logs.String(), changed)
 	assert.Contains(t, logs.String(), "full parse claude remote source: source refresh")
