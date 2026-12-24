@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -55,7 +56,9 @@ func ImportGeminiApps(
 				err = fmt.Errorf("loading Gemini activity: %w", err)
 			} else if len(archived) > 0 && len(result.Messages) > 0 {
 				incoming := storedFormMessages(store, claudeAIMessages(id, result.Messages))
-				if len(incoming) > 0 && !slices.Equal(strings.Fields(archived[0].Content), strings.Fields(incoming[0].Content)) {
+				// The table renderer marks blank leading cells with a zero-width space.
+				isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' }
+				if len(incoming) > 0 && !slices.Equal(strings.FieldsFunc(archived[0].Content, isSpace), strings.FieldsFunc(incoming[0].Content, isSpace)) {
 					err = refuse(RefusalDiverged, errors.New("Gemini activity prompt changed"))
 				}
 			}

@@ -611,7 +611,7 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 	}
 	// Earlier versions separated cells and list items with blank lines.
 	require.Equal(t, 1, write("A<br><br>B<br><br>one<br><br>two", "old").Imported)
-	prompt := "<table><tr><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>"
+	prompt := "<table><tr><td></td><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>"
 	require.Equal(t, 1, write(prompt, "new").Updated)
 	require.Equal(t, 1, write(prompt, "new").Skipped)
 	ids := geminiAppsSessionIDs(t, d)
@@ -619,7 +619,7 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 	for id := range ids {
 		msgs, err := d.GetAllMessages(t.Context(), id)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"A\tB\none\ntwo", "new"}, messageContents(msgs))
+		assert.Equal(t, []string{"\u200b\tA\tB\none\ntwo", "new"}, messageContents(msgs))
 		assert.Empty(t, replacedCopies(t, d, id))
 	}
 }
