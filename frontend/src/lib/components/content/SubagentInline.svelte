@@ -56,15 +56,16 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   // A direct child refetches only when its own revision changes. A subagent
   // launched by another subagent is not in the list, so any reload refetches it.
-  // Collapsed, a changed row is newer than the fetched details, so they go.
+  // A changed row is newer than the fetched details, so they go, even if the
+  // refetch is collapsed away before it replies.
   let childRevision = $derived(
     subagentSession?.transcript_revision ?? sessions.childSessions,
   );
   $effect(() => {
     void childRevision;
     untrack(() => {
+      if (subagentSession) sessionMeta = null;
       if (expanded) void load();
-      else if (subagentSession) sessionMeta = null;
     });
   });
 

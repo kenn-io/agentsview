@@ -423,6 +423,26 @@ describe("SubagentInline", () => {
     unmount(component);
   });
 
+  it("drops the older fetched counts when collapsed before a refresh replies", async () => {
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
+    getMessages.mockResolvedValueOnce(reply("first step", 401));
+    getSession.mockResolvedValue(makeSession());
+    const { component, toggle } = await mountExpanded();
+
+    getMessages.mockReturnValueOnce(new Promise(() => {}));
+    childSessions.set(
+      "subagent-session-id",
+      makeSession({ transcript_revision: "2", message_count: 3, total_output_tokens: 950 }),
+    );
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
+    toggle.click();
+    await tick();
+
+    expect(toggle.textContent).toContain("3 messages");
+    expect(toggle.querySelector(".toggle-tokens")?.textContent).toContain("950 out");
+    unmount(component);
+  });
+
   it("refreshes an expanded subagent that is not in the child list when the list reloads", async () => {
     getMessages.mockResolvedValueOnce(reply("first step", 501));
     getSession.mockResolvedValue(makeSession());
