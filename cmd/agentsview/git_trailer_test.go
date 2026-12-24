@@ -445,6 +445,12 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/perl\nprint STDERR \"validation failed\\n\";\nexit 42;\n"), 0o755))
 		}},
+		// A hook manager can write its hook over the wrapper from an earlier install.
+		{name: "Perl commit-msg with an earlier original", steps: 3, rewrites: "Rewritten by hook", setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg.original"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/env perl\nopen(my $f, '>', $ARGV[0]) or die;\nprint $f \"Rewritten by hook\\n\";\n"), 0o755))
+		}},
 		{name: "non-executable Perl prepare-commit-msg", steps: 4, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte("#!/usr/bin/env perl\nmy $unused = 1;\n"), 0o644))
@@ -478,6 +484,7 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			for _, step := range steps {
 				switch step.action {
 				case "rename":
+					require.NoFileExists(t, step.text)
 					require.NoError(t, os.Rename(step.path, step.text))
 				case "create":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))

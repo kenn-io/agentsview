@@ -20,12 +20,6 @@ const (
 	legacyHookScript    = "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi` + "\n"
 )
 
-// A hook that isn't a shell script gets this suffix, and a shell wrapper calls it.
-const (
-	originalSuffix   = ".original"
-	originalHookLine = `"$0` + originalSuffix + `" "$@"`
-)
-
 func hookPath(repoDir, name string) (string, error) {
 	out, err := (gitcmd.Runner{}).Output(context.Background(), repoDir, "rev-parse", "--git-path", "hooks")
 	if err != nil {
@@ -53,14 +47,20 @@ func Install(repoDir, binary string) error {
 	// Restore the existing hook's status, including under set -e.
 	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
 	type hookSpec struct {
-		name, line, script, wrapper, legacy, path, placement string
-		state                                                hookState
-		executable                                           bool
+		name, line, script, legacy, path, placement string
+		// wrapper calls agentsview and a hook that isn't a shell script.
+		wrapper    func(originalLine string) string
+		state      hookState
+		executable bool
 	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", wrapper: "#!/bin/sh\n" + prepareHookLine + "\n" + originalHookLine, placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", wrapper: "#!/bin/sh\n" + originalHookLine + "\n" + mergedHookLine, placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands", wrapper: func(originalLine string) string {
+			return "#!/bin/sh\n" + prepareHookLine + "\n" + originalLine
+		}},
+		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit", wrapper: func(originalLine string) string {
+			return "#!/bin/sh\n" + originalLine + "\n" + mergedHookLine
+		}},
 	}
 	conflict := false
 	for i := range hooks {
@@ -82,9 +82,13 @@ func Install(repoDir, binary string) error {
 			case hookOther, hookLegacy:
 				b.WriteString(integrationInstructions(hook.state, hook.path, hook.placement, hook.line, hook.script))
 			case hookNotShell:
-				original := hook.path + originalSuffix
+				suffix, err := unusedSuffix(hook.path)
+				if err != nil {
+					return err
+				}
+				original := hook.path + suffix
 				fmt.Fprintf(&b, "\nrename %s to %s, because it is not a shell script", hook.path, original)
-				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, hook.wrapper)
+				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, hook.wrapper(`"$0`+suffix+`" "$@"`))
 				if !hook.executable {
 					fmt.Fprintf(&b, "\nmake %s executable", original)
 				}
@@ -112,6 +116,21 @@ func Install(repoDir, binary string) error {
 		}
 	}
 	return nil
+}
+
+// unusedSuffix finds a name for the hook next to it, so renaming it overwrites nothing.
+func unusedSuffix(path string) (string, error) {
+	suffix := ".original"
+	for i := 2; ; i++ {
+		_, err := os.Lstat(path + suffix)
+		if errors.Is(err, os.ErrNotExist) {
+			return suffix, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		suffix = fmt.Sprintf(".original%d", i)
+	}
 }
 
 func integrationInstructions(state hookState, path, placement, line, script string) string {
