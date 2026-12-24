@@ -448,10 +448,26 @@ func TestParseChatGPTExport_EmptyDir(t *testing.T) {
 	assert.Contains(t, err.Error(), "no conversation files")
 }
 
+func TestParseChatGPTExport_SearchOnlyDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeChatGPTFixture(t, dir, "conversations.json", "[]")
+	require.NoError(t, os.Chmod(dir, 0o100))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions are bypassed")
+	}
+
+	require.NoError(t, parseChatGPTExport(dir, nil, func(ParseResult) error {
+		return nil
+	}))
+}
+
 // Multiple conversation files should all be processed.
 func TestParseChatGPTExport_MultipleShards(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "ChatGPT [December]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 
 	shard := func(id, title string) string {
 		return `[{
