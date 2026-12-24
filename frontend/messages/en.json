@@ -496,6 +496,7 @@
   "sidebar_filters_include_automated": "Include automated sessions",
   "sidebar_filters_project": "Project",
   "sidebar_filters_hide_unknown": "Hide unknown",
+  "sidebar_filters_hide_project": "Hide {project}",
   "sidebar_filters_agent": "Agent",
   "sidebar_filters_search_agents": "Search agents...",
   "sidebar_filters_all_agents": "All agents",

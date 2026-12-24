@@ -48,12 +48,11 @@ func (SessionQueries) PinnedMessagesSQL(sessionID, project string) (string, []an
 			SELECT session_id, id, content, role FROM messages
 			WHERE session_id IN (SELECT session_id FROM pinned_messages)
 		) m ON p.session_id = m.session_id AND p.message_id = m.id`
-	args := []any{}
-	if project != "" {
-		query += " WHERE s.project = ?"
-		args = append(args, project)
+	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
+		query += " WHERE " + pred
 	}
-	return query + " ORDER BY p.created_at DESC, p.id DESC LIMIT 500", args
+	return query + " ORDER BY p.created_at DESC, p.id DESC LIMIT 500", b.Args()
 }
 
 func (SessionQueries) TrashedSessionsSQL(columns string) string {
@@ -163,8 +162,7 @@ func (SessionQueries) SidebarRootPageSQL(f db.SessionFilter, dialect db.QueryDia
 	rootFilter := f
 	rootFilter.IncludeChildren = false
 	rootFilter.Starred = false
-	where, args := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	where += " AND " + db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	where, args := db.BuildSidebarRootSQL(rootFilter, dialect)
 	if count && !f.Starred {
 		return CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), where), args
 	}

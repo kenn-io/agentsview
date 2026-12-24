@@ -1747,6 +1747,11 @@ func TestListSessionsProjectFilter(t *testing.T) {
 	requireCount(t, d, filterWith(func(f *SessionFilter) {
 		f.Project = "proj_a"
 	}), 2)
+
+	insertSession(t, d, "spaced-0", " proj_b")
+	requireSessions(t, d, filterWith(func(f *SessionFilter) {
+		f.Project = " proj_b"
+	}), []string{"spaced-0"})
 }
 
 func TestListSessionsMachineMultiSelect(t *testing.T) {
@@ -7719,6 +7724,22 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	const rewind = "gemini:demo"
+	insertRewind := func(d *DB) {
+		insertSessionWithSourcePath(t, d, rewind, "gemini", "/demo/session.jsonl")
+		first := userMsg(rewind, 0, "same")
+		first.IsSystem, first.SourceSubtype = true, "withdrawn"
+		insertMessages(t, d, first, userMsg(rewind, 1, "same"))
+	}
+	insertRewind(srcDB)
+	msgs, err := srcDB.GetAllMessages(ctx, rewind)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, note := range []string{"withdrawn", "visible"} {
+		_, err = srcDB.PinMessage(ctx, rewind, msgs[i].ID, &note)
+		require.NoError(t, err)
+	}
+
 	// Unchanged duplicate set: the fresh DB has the same two
 	// identical rows, so the pin keeps its ordinal.
 	insertSession(t, srcDB, "dup-keep", "proj")
@@ -7750,6 +7771,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := testDBAtPath(t, dstPath, "dst")
 	defer dstDB.Close()
+	insertRewind(dstDB)
 	insertSession(t, dstDB, "dup-keep", "proj")
 	insertMessages(t, dstDB, identical("dup-keep", 0, 1)...)
 	insertSession(t, dstDB, "dup-changed", "proj")
@@ -7780,6 +7802,13 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 		"shifted duplicates must keep the pin")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin follows the second occurrence, not the saved ordinal")
+
+	pins, err = dstDB.ListPinnedMessages(ctx, rewind, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	for _, pin := range pins {
+		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
+	}
 }
 
 // TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply models a
@@ -10918,4 +10947,54 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 			require.NotNil(t, child)
 		})
 	}
+}
+
+func TestRewoundPromptPin(t *testing.T) {
+	for _, tc := range []struct{ agent, role string }{
+		{"codex", "user"}, {"codex", "assistant"}, {"gemini", "user"}, {"qwen", "user"},
+	} {
+		t.Run(tc.agent+"/"+tc.role, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
+			first := old
+			first.IsSystem, first.SourceSubtype = true, "withdrawn"
+			insertMessages(t, d, old)
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			first.Ordinal = 1
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first}))
+			stored, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, stored, 2)
+			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestRewoundRetryKeepsVisiblePin(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "codex" })
+	first, second := userMsg("s", 0, "continue"), userMsg("s", 1, "discard")
+	insertMessages(t, d, first, second)
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("original"))
+	require.NoError(t, err)
+	second.IsSystem, second.SourceSubtype = true, "withdrawn"
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{first, second, userMsg("s", 2, "continue")}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Zero(t, pins[0].Ordinal)
+	assert.Equal(t, new("original"), pins[0].Note)
 }

@@ -683,6 +683,7 @@ func TestSearchPagedSnippetOutput(t *testing.T) {
 	}{
 		{"relevance", SearchFilter{Query: "alpha"}, []string{"a", "b", "c"}, []string{"<mark>alpha</mark> tail", "lead <mark>alpha</mark>", "alpha session"}},
 		{"recency", SearchFilter{Query: "alpha", Sort: "recency"}, []string{"c", "b", "a"}, []string{"alpha session", "lead <mark>alpha</mark>", "<mark>alpha</mark> tail"}},
+		{"several projects", SearchFilter{Query: "alpha", Sort: "recency", Project: "project-a,project-b"}, []string{"c", "b", "a"}, []string{"alpha session", "lead <mark>alpha</mark>", "<mark>alpha</mark> tail"}},
 		{"project", SearchFilter{Query: "alpha", Project: "project-a"}, []string{"a", "c"}, []string{"<mark>alpha</mark> tail", "alpha session"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

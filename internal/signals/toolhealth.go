@@ -46,6 +46,10 @@ type ToolHealthSignals struct {
 }
 
 var (
+	codexShellExitRe = regexp.MustCompile(`\AExit code: (-?\d+)\nWall time: `)
+	codexExitRe      = regexp.MustCompile(
+		`\A(?:Chunk ID: [^\n]*\n)?(?:Wall time: [^\n]*\n)?Process exited with code (-?\d+)(?:\n|$)`,
+	)
 	goRoutineRe  = regexp.MustCompile(`goroutine \d+`)
 	exitStatusRe = regexp.MustCompile(
 		`exit (?:status|code) ([1-9]\d*)`,
@@ -75,21 +79,31 @@ func IsFailure(c ToolCallRow) bool {
 	if c.ContentFailureKnown || c.ContentFailure {
 		return c.ContentFailure
 	}
-	return isContentFailure(c.Category, c.ResultContent)
+	return isContentFailure(c.Category, c.ToolName, c.ResultContent)
 }
 
-func isContentFailure(category, content string) bool {
+func isContentFailure(category, toolName, content string) bool {
 	switch category {
 	case "Bash":
-		return isBashFailure(content)
+		return isBashFailure(toolName, content)
 	case "Edit", "Write":
-		return strings.Contains(content, "FAILED")
+		return strings.HasPrefix(content, "FAILED")
 	default:
 		return false
 	}
 }
 
-func isBashFailure(content string) bool {
+func isBashFailure(toolName, content string) bool {
+	switch toolName {
+	case "shell_command", "shell":
+		if match := codexShellExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	case "exec_command", "write_stdin":
+		if match := codexExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	}
 	if strings.Contains(content, "command not found") {
 		return true
 	}

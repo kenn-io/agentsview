@@ -4238,7 +4238,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 }
 
 func TestToolCallFactsUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(261))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(265))
 	ctx := t.Context()
 	root, codex := t.TempDir(), t.TempDir()
 	const plain = "c0000000-0000-4000-8000-000000000259"
@@ -4259,7 +4259,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='' WHERE tool_name='Read';
 			UPDATE tool_calls SET category='Other' WHERE tool_name='PowerShell';
-			UPDATE sessions SET data_version=260; PRAGMA user_version=260`)
+			UPDATE sessions SET data_version=264; PRAGMA user_version=264`)
 		return err
 	}))
 	path := database.Path()
@@ -4267,9 +4267,9 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.Equal(t, 261, database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, 261, database.GetSessionDataVersion(ctx, plain))
-	assert.Equal(t, 260, database.GetSessionDataVersion(ctx, session))
+	assert.Equal(t, 265, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 265, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 264, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
@@ -4422,4 +4422,94 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 	require.NoError(t, database.Reader().QueryRow(ctx,
 		"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", forkA).Scan(&first))
 	assert.Equal(t, "first question", first)
+}
+
+func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(261))
+	ctx := t.Context()
+	root := t.TempDir()
+	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "gemini", chat))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, chat), body)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const id = "gemini:image-session"
+	before, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE role='user'; UPDATE sessions SET data_version=260; PRAGMA user_version=260")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	reopened, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+	engine = sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	after, err := reopened.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, "[image]", after[0].Content)
+	assert.Equal(t, before[1].Content, after[1].Content)
+}
+
+func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	source := filepath.Join(root, "encoded-cwd", "session-provider-error.jsonl")
+	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-provider-error.jsonl"))
+	require.NoError(t, err)
+	lines := bytes.SplitAfterN(corpus, []byte("\n"), 5)
+	require.Len(t, lines, 5)
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:3], nil))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const id = "pi:provider-error"
+	msgs, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	msgs[1].Content = "Looks safe, but"
+	msgs[1].ContentLength = len(msgs[1].Content)
+	require.NoError(t, database.ReplaceSessionMessages(ctx, id, msgs))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=263, outcome='completed'; PRAGMA user_version=263")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	check := func(outcome string, count int) {
+		t.Helper()
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, outcome, session.Outcome)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, count)
+		assert.Equal(t, "API Error: Provider unavailable\nLooks safe, but", msgs[1].Content)
+	}
+	check("errored", 2)
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
+	check("completed", 3)
 }

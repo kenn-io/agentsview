@@ -617,6 +617,7 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 			}
 			verdict := s.contentFailures[stageKey]
 			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
+				ToolName: s.toolNameByCallKey[stageKey],
 				Category: s.categoryByCallKey[stageKey], ResultContent: summary,
 			})
 			s.contentFailures[stageKey] = verdict
@@ -749,6 +750,7 @@ func (s *codexStagingSink) PublishToolResultImages(ctx context.Context) error {
 			candidate := singleSummaryCandidate{length: len(summary), outcome: string(signals.ClassifyToolOutcome(signals.ToolCallRow{ToolName: s.toolNameByCallKey[callKey], Category: s.categoryByCallKey[callKey], ResultContent: summary, ResultContentLength: len(summary), EventStatus: s.statusByCallKey[callKey], ResultContentUnknown: signals.IsUnknownResultContent(summary)}))}
 			if !s.disableSignals {
 				candidate.failure = signals.IsFailure(signals.ToolCallRow{
+					ToolName:      s.toolNameByCallKey[callKey],
 					Category:      s.categoryByCallKey[callKey],
 					ResultContent: summary,
 				})
@@ -1022,7 +1024,10 @@ func (s *codexStagingSink) ResolveSummary(
 		s.recordContentOutcome(stageKey, summary, "", signals.IsUnknownResultContent(summary))
 		if !s.disableSignals {
 			verdict := s.contentFailures[stageKey]
-			verdict.Failure = signals.IsFailure(signals.ToolCallRow{Category: s.categoryByCallKey[stageKey], ResultContent: summary})
+			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
+				ToolName: s.toolNameByCallKey[stageKey],
+				Category: s.categoryByCallKey[stageKey], ResultContent: summary,
+			})
 			s.contentFailures[stageKey] = verdict
 		}
 		return summary, contentLength, err
@@ -1133,6 +1138,7 @@ func (s *codexStagingSink) ResolveSummary(
 	contentLength = toolCall.ResultContentLength
 	if !s.disableSignals {
 		verdict := signals.IsFailure(signals.ToolCallRow{
+			ToolName:      s.toolNameByCallKey[stageKey],
 			Category:      s.categoryByCallKey[stageKey],
 			ResultContent: summary,
 		})

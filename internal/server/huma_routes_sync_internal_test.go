@@ -2964,6 +2964,7 @@ func TestStartupRebuildWriteGate(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/retained/open", `{}`, false, false, http.StatusBadRequest, "opener"},
 		{http.MethodPost, "/api/v1/settings/worktree-mappings/preview", `{"machine":"local","path_prefix":"/work","project":"new-project","enabled":true}`, false, false, http.StatusOK, ""},
 		{http.MethodGet, "/api/v1/sessions", "", false, false, http.StatusOK, ""},
+		{http.MethodPost, "/api/v1/sessions/retained/messages/changes", `{"known":[]}`, false, false, http.StatusOK, `"retained transcript"`},
 		{http.MethodPost, "/api/v1/commits/sessions", `{"shas":["abc1234"]}`, false, false, http.StatusOK, `"sha":"abc1234"`},
 		{http.MethodGet, "/api/v1/sync/status", "", false, true, http.StatusOK, ""},
 	} {
@@ -3208,6 +3209,10 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 						method, path string
 						body         any
 					}{http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodPost, "/api/v1/sessions/example/messages/changes", map[string]any{"known": []string{}}},
 					struct {
 						method, path string
 						body         any

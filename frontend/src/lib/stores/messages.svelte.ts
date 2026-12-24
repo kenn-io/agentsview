@@ -44,6 +44,7 @@ function isRevisionChange(err: unknown): boolean {
 }
 
 export class MessagesStore {
+  private readonly digests = new WeakMap<Message, string>();
   messages: Message[] = $state.raw([]);
   loading: boolean = $state(false);
   sessionId: string | null = $state(null);
@@ -350,13 +351,41 @@ export class MessagesStore {
     query: PageQuery,
     signal: AbortSignal,
     revision: string | null,
+    held = this.messages,
   ): Promise<MessagePage> {
-    const res = await SessionsService.getApiV1SessionsByIdMessages(
-      { id },
-      revision ? { ...query, expected_revision: revision } : query,
-      { signal },
+    const known: string[] = [];
+    const byOrdinal = new Map<number, Message>();
+    const { from, direction, limit } = query;
+    const eligible = held.filter(
+      (row) =>
+        from === undefined || (direction === "asc" ? row.ordinal >= from : row.ordinal <= from),
     );
-    return { messages: res.messages, revision: res.transcript_revision ?? "" };
+    const page = direction === "asc" ? eligible.slice(0, limit) : eligible.slice(-limit);
+    for (const row of page) {
+      const digest = this.digests.get(row);
+      if (digest) {
+        known.push(digest);
+        byOrdinal.set(row.ordinal, row);
+      }
+    }
+    const params = revision ? { ...query, expected_revision: revision } : query;
+    const res = known.length
+      ? await SessionsService.postApiV1SessionsByIdMessagesChanges({ id }, { known }, params, {
+          signal,
+        })
+      : await SessionsService.getApiV1SessionsByIdMessages(
+          { id },
+          { ...params, include_digests: true },
+          { signal },
+        );
+    res.digests?.forEach((digest, i) => this.digests.set(res.messages[i]!, digest));
+    const rows = res.messages;
+    if (res.unchanged?.length) {
+      for (const ordinal of res.unchanged) rows.push(byOrdinal.get(ordinal)!);
+      const order = query.direction === "asc" ? 1 : -1;
+      rows.sort((a, b) => order * (a.ordinal - b.ordinal));
+    }
+    return { messages: rows, revision: res.transcript_revision ?? "" };
   }
 
   /** Take a refreshed window that starts at the loaded window's oldest row; false when a later-started load already replaced it. */
@@ -427,10 +456,11 @@ export class MessagesStore {
     messageCountHint?: number,
     firstTicket?: number,
   ): Promise<boolean> {
+    const held = this.messages;
     for (let attempt = 1; ; attempt++) {
       const ticket = attempt === 1 && firstTicket !== undefined ? firstTicket : ++this.loadTicket;
       try {
-        return await this.loadAllMessagesOnce(id, signal, ticket, messageCountHint);
+        return await this.loadAllMessagesOnce(id, signal, ticket, held, messageCountHint);
       } catch (err) {
         if (!isRevisionChange(err)) throw err;
         // A later load already replaced the window, so this one retires instead of restarting.
@@ -445,6 +475,7 @@ export class MessagesStore {
     id: string,
     signal: AbortSignal,
     ticket: number,
+    held: Message[],
     messageCountHint?: number,
   ): Promise<boolean> {
     let from = 0;
@@ -458,6 +489,7 @@ export class MessagesStore {
         { from, limit: MESSAGE_PAGE_SIZE, direction: "asc" },
         signal,
         revision,
+        held,
       );
       if (this.sessionId !== id) return false;
       revision ??= res.revision;
