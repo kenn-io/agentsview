@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -375,7 +376,7 @@ func resolveCursorUsageWindow(
 
 	startDate := strings.TrimSpace(cfg.Since)
 	endDate := strings.TrimSpace(cfg.Until)
-	startDate, endDate = defaultUsageDateRange(startDate, endDate, now)
+	startDate, endDate = service.DefaultDateRange(startDate, endDate, now)
 
 	var start time.Time
 	var end time.Time
