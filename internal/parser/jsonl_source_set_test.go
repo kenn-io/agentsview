@@ -48,8 +48,8 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 		"a.jsonl",
 		"b.jsonl",
 		"nested/c.jsonl",
-	}, sourceKeys(discovered))
-	assert.Equal(t, []string{"", "", "nested"}, sourceProjects(discovered))
+	}, refKeys(discovered))
+	assert.Equal(t, []string{"", "", "nested"}, refProjects(discovered))
 	for _, source := range discovered {
 		assert.Equal(t, AgentCodex, source.Provider)
 		assert.Equal(t, source.DisplayPath, source.FingerprintKey)
@@ -127,7 +127,7 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		root := t.TempDir()
 		healthy := filepath.Join(root, "z-healthy.jsonl")
 		testkit.WriteSourceFile(t, healthy, "{}\n")
-		ctx := withStreamingDirectoryReader(t.Context(), func(
+		ctx := WithStreamingDirectoryReader(t.Context(), func(
 			_ context.Context, _ string, yield func(os.DirEntry) error,
 		) error {
 			if err := yield(testkit.FailingInfoDirEntry{
@@ -162,10 +162,10 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		healthy := filepath.Join(root, "z-healthy.jsonl")
 		testkit.WriteSourceFile(t, healthy, "{}\n")
 		injected := errors.New("nested directory read failed")
-		ctx := withStreamingDirectoryReader(t.Context(), func(
+		ctx := WithStreamingDirectoryReader(t.Context(), func(
 			ctx context.Context, dir string, yield func(os.DirEntry) error,
 		) error {
-			if samePath(dir, nested) {
+			if SamePath(dir, nested) {
 				return injected
 			}
 			entries, err := os.ReadDir(dir)
@@ -301,7 +301,7 @@ func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 	assert.Equal(t, []string{
 		filepath.Join(root, "keep.jsonl"),
 		filepath.Join(root, "keep.ndjson"),
-	}, sourceDisplayPaths(discovered))
+	}, refPaths(discovered))
 }
 
 func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
@@ -687,7 +687,7 @@ func TestCleanJSONLRootsPreservesS3Scheme(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// filepath.Clean would collapse "s3://" to "s3:/", which defeats the
 			// HasPrefix("s3://") checks that route discovery to the object store.
-			assert.Equal(t, tt.want, cleanJSONLRoots(tt.roots))
+			assert.Equal(t, tt.want, CleanJSONLRoots(tt.roots))
 		})
 	}
 }

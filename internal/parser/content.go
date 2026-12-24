@@ -20,12 +20,12 @@ import (
 func ExtractTextContent(
 	ctx context.Context, content gjson.Result,
 ) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
-	return extractTextContent(ctx, content, parseToolResult)
+	return ExtractTextContentWith(ctx, content, ParseToolResult)
 }
 
-// extractTextContent is ExtractTextContent with the caller's reader for
+// ExtractTextContentWith is ExtractTextContent with the caller's reader for
 // tool_result blocks.
-func extractTextContent(
+func ExtractTextContentWith(
 	ctx context.Context, content gjson.Result,
 	toolResult func(gjson.Result) (ParsedToolResult, bool),
 ) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
@@ -70,8 +70,8 @@ func extractTextContent(
 			// some tools populate only "arguments", so fall back to
 			// it when "input" is missing or empty.
 			hasToolUse = true
-			rendering := formatToolUse(block)
-			if tc, ok := parseToolCall(ctx, block); ok {
+			rendering := FormatToolUse(block)
+			if tc, ok := ParseToolCall(ctx, block); ok {
 				tc.Rendering = rendering
 				toolCalls = append(toolCalls, tc)
 			}
@@ -100,12 +100,12 @@ func joinCloned(parts []string, sep string) string {
 	}
 }
 
-func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, bool) {
+func ParseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, bool) {
 	name := block.Get("name").Str
 	if name == "" {
 		return ParsedToolCall{}, false
 	}
-	input := toolCallInput(block)
+	input := ToolCallInput(block)
 	tc := ParsedToolCall{
 		ToolUseID: strings.Clone(block.Get("id").Str),
 		ToolName:  strings.Clone(name),
@@ -121,12 +121,12 @@ func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, boo
 			tc.SkillName = strings.Clone(input.Get("name").Str)
 		}
 	default:
-		tc.SkillName = strings.Clone(inferToolSkillName(ctx, name, tc.InputJSON))
+		tc.SkillName = strings.Clone(InferToolSkillName(ctx, name, tc.InputJSON))
 	}
 	return tc, true
 }
 
-func toolCallInput(block gjson.Result) gjson.Result {
+func ToolCallInput(block gjson.Result) gjson.Result {
 	input := block.Get("input")
 	if input.Raw == "" || input.Raw == "{}" {
 		if args := block.Get("arguments"); args.Exists() {
@@ -136,7 +136,7 @@ func toolCallInput(block gjson.Result) gjson.Result {
 	return input
 }
 
-func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
+func ParseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 	tuid := block.Get("tool_use_id").Str
 	if tuid == "" {
 		return ParsedToolResult{}, false
@@ -155,11 +155,11 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 		Status:                    status,
 		ContentLength:             rawToolResultContentLength(contentRaw),
 		ContentRaw:                contentRaw,
-		PersistedOutputUnresolved: block.Get(persistedOutputUnresolvedKey).Bool(),
+		PersistedOutputUnresolved: block.Get(PersistedOutputUnresolvedKey).Bool(),
 	}, true
 }
 
-// rawToolResultContentLength is toolResultContentLength for a raw content
+// rawToolResultContentLength is ToolResultContentLength for a raw content
 // value. It measures a string without decoding it.
 func rawToolResultContentLength(raw string) int {
 	if body, ok := jsonStringBody(raw); ok {
@@ -167,10 +167,10 @@ func rawToolResultContentLength(raw string) int {
 			return n
 		}
 	}
-	return toolResultContentLength(gjson.Parse(raw))
+	return ToolResultContentLength(gjson.Parse(raw))
 }
 
-func toolResultContentLength(content gjson.Result) int {
+func ToolResultContentLength(content gjson.Result) int {
 	if content.Type == gjson.String {
 		return len(content.Str)
 	}
@@ -208,10 +208,10 @@ func DecodeContent(raw string) string {
 	if decoded, ok := decodeJSONString(raw); ok {
 		return decoded
 	}
-	return decodeContent(gjson.Parse(raw))
+	return DecodeContentValue(gjson.Parse(raw))
 }
 
-func decodeContent(content gjson.Result) string {
+func DecodeContentValue(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.Str
 	}
@@ -299,7 +299,7 @@ var todoIcons = map[string]string{
 	"pending":     "○",
 }
 
-func formatToolUse(block gjson.Result) string {
+func FormatToolUse(block gjson.Result) string {
 	name := block.Get("name").Str
 	input := block.Get("input")
 	if input.Raw == "" || input.Raw == "{}" {
@@ -310,10 +310,10 @@ func formatToolUse(block gjson.Result) string {
 		}
 	}
 
-	return formatToolUseInput(name, input)
+	return FormatToolUseInput(name, input)
 }
 
-func formatToolUseInput(name string, input gjson.Result) string {
+func FormatToolUseInput(name string, input gjson.Result) string {
 	switch name {
 	case "AskUserQuestion":
 		return formatAskUserQuestion(name, input)
@@ -478,7 +478,7 @@ func formatTodoWrite(input gjson.Result) string {
 func formatGlob(input gjson.Result) string {
 	return fmt.Sprintf("[Glob: %s in %s]",
 		input.Get("pattern").Str,
-		orDefault(input.Get("path").Str, "."))
+		OrDefault(input.Get("path").Str, "."))
 }
 
 func formatBash(input gjson.Result) string {
@@ -491,7 +491,7 @@ func formatBash(input gjson.Result) string {
 }
 
 // Expand after pairing so every file carries the result.
-func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
+func ExpandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 	if calls == nil {
 		return nil
 	}
@@ -501,7 +501,7 @@ func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 		if call.ToolName != "apply_patch" && (field != "patchText" || call.ToolName != "patch") {
 			continue
 		}
-		files := extractPatchedFiles(gjson.Get(call.InputJSON, field).Str)
+		files := ExtractPatchedFiles(gjson.Get(call.InputJSON, field).Str)
 		if len(files) == 0 {
 			continue
 		}
@@ -578,14 +578,14 @@ func ResolveFilePathFromJSON(inputJSON string) string {
 	return resolveFilePath(gjson.Parse(inputJSON))
 }
 
-func orDefault(s, def string) string {
+func OrDefault(s, def string) string {
 	if s == "" {
 		return def
 	}
 	return s
 }
 
-// ToolUseRendering returns the text formatToolUse inlines into message
+// ToolUseRendering returns the text FormatToolUse inlines into message
 // content for a tool call with the given name and raw input JSON, or "" when
 // the input is not an object.
 func ToolUseRendering(name, inputJSON string) string {
@@ -596,7 +596,7 @@ func ToolUseRendering(name, inputJSON string) string {
 	if name == "" || !gjson.Valid(input) {
 		return ""
 	}
-	return formatToolUseInput(name, gjson.Parse(input))
+	return FormatToolUseInput(name, gjson.Parse(input))
 }
 
 // RedactedToolUseRendering is ToolUseRendering with every argument except
@@ -612,7 +612,7 @@ func RedactedToolUseRendering(name, inputJSON string) string {
 	if name == "" || !gjson.Valid(input) {
 		return ""
 	}
-	return collapseEmptyRenderingDetail(formatToolUseInput(
+	return collapseEmptyRenderingDetail(FormatToolUseInput(
 		name, gjson.Parse(reduceToolInputToPaths(input)),
 	))
 }
@@ -680,26 +680,26 @@ func ToolUseRenderingCandidates(
 			Redacted: geminiRedactedToolUseRendering(name, inputJSON),
 		},
 		{
-			Full:     formatToolHeader(category, agyToolDetail(name, inputJSON)),
-			Redacted: formatToolHeader(category, name),
+			Full:     FormatToolHeader(category, AgyToolDetail(name, inputJSON)),
+			Redacted: FormatToolHeader(category, name),
 		},
 		{
 			Full:     codexToolUseRendering(name, inputJSON),
 			Redacted: collapseToolHeader(codexToolUseRendering(name, inputJSON)),
 		},
 		{
-			Full:     grokToolUseRendering(name, inputJSON),
-			Redacted: collapseToolHeader(grokToolUseRendering(name, inputJSON)),
+			Full:     GrokToolUseRendering(name, inputJSON),
+			Redacted: collapseToolHeader(GrokToolUseRendering(name, inputJSON)),
 		},
 		{
-			Full: formatVSCodeCopilotToolCalls([]ParsedToolCall{{
+			Full: FormatVSCodeCopilotToolCalls([]ParsedToolCall{{
 				Category: category, ToolName: name, InputJSON: inputJSON,
 			}}),
-			Redacted: formatToolHeader(category, name),
+			Redacted: FormatToolHeader(category, name),
 		},
 		{
-			Full: formatKimiToolUse(name, gjson.Parse(inputJSON)),
-			Redacted: collapseEmptyRenderingDetail(formatKimiToolUse(
+			Full: FormatKimiToolUse(name, gjson.Parse(inputJSON)),
+			Redacted: collapseEmptyRenderingDetail(FormatKimiToolUse(
 				name, gjson.Parse(reduceToolInputToPaths(inputJSON)),
 			)),
 		},
@@ -723,11 +723,11 @@ func appendCodexRenderings(pairs []ToolUseRenderingPair, name, inputJSON string)
 	if name == "apply_patch" {
 		input := gjson.Parse(inputJSON)
 		if path := input.Get("path").Str; path != "" && input.Get("kind").Exists() && input.Get("diff").Exists() {
-			full := formatToolHeader("Edit", path)
+			full := FormatToolHeader("Edit", path)
 			pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
 		}
 	}
-	if full := codexHostedRendering(name, inputJSON); full != "" {
+	if full := CodexHostedRendering(name, inputJSON); full != "" {
 		pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
 	}
 	return pairs
@@ -773,7 +773,7 @@ func geminiToolUseRendering(name, inputJSON string) string {
 	if !ok {
 		return ""
 	}
-	return formatGeminiToolCall(call)
+	return FormatGeminiToolCall(call)
 }
 
 func geminiRedactedToolUseRendering(name, inputJSON string) string {
@@ -781,7 +781,7 @@ func geminiRedactedToolUseRendering(name, inputJSON string) string {
 	if !ok {
 		return ""
 	}
-	return collapseEmptyRenderingDetail(formatGeminiToolCall(call))
+	return collapseEmptyRenderingDetail(FormatGeminiToolCall(call))
 }
 
 func geminiToolCallBlock(name, inputJSON string) (gjson.Result, bool) {
@@ -808,7 +808,7 @@ func codexToolUseRendering(name, inputJSON string) string {
 		}
 		args = string(raw)
 	}
-	return formatCodexFunctionCall(name, gjson.Parse(`{"arguments":`+args+`}`))
+	return FormatCodexFunctionCall(name, gjson.Parse(`{"arguments":`+args+`}`))
 }
 
 // reduceToolInputToPaths keeps only the path-like arguments of a tool input.
@@ -851,9 +851,9 @@ func collapseEmptyRenderingDetail(rendering string) string {
 	return strings.Join(collapsed, "\n")
 }
 
-// grokToolUseRendering rebuilds the summary the Grok parser inlines for a
+// GrokToolUseRendering rebuilds the summary the Grok parser inlines for a
 // backend tool call from the input it stored for that call.
-func grokToolUseRendering(name, inputJSON string) string {
+func GrokToolUseRendering(name, inputJSON string) string {
 	input := strings.TrimSpace(inputJSON)
 	if input == "" {
 		return ""
@@ -878,10 +878,10 @@ func grokToolUseRendering(name, inputJSON string) string {
 		payload = gjson.Parse(input)
 	default:
 		// Native Grok Build tools render from their own arguments.
-		rendering, _ := grokNativeToolRendering(name, input)
+		rendering, _ := GrokNativeToolRendering(name, input)
 		return rendering
 	}
-	return grokBackendToolSummary(name, payload)
+	return GrokBackendToolSummary(name, payload)
 }
 
 // openHandsToolUseRendering rebuilds the action text the OpenHands parser
@@ -893,7 +893,7 @@ func openHandsToolUseRendering(name, inputJSON string) string {
 	if input == "" || !gjson.Valid(input) {
 		return ""
 	}
-	return strings.TrimSpace(formatOpenHandsAction(name, gjson.Parse(input), ""))
+	return strings.TrimSpace(FormatOpenHandsAction(name, gjson.Parse(input), ""))
 }
 
-const imageMarker = "[image]"
+const ImageMarker = "[image]"

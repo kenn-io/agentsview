@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/piebald"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
@@ -19,7 +20,7 @@ import (
 func TestRawProjectionPiebaldSourceLocalIdentity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	source, err := sql.Open("sqlite3", filepath.Join(root, parser.PiebaldDBFilename))
+	source, err := sql.Open("sqlite3", filepath.Join(root, piebald.PiebaldDBFilename))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	_, err = source.ExecContext(t.Context(), `

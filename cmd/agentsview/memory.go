@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -219,7 +220,7 @@ func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) er
 		return nil
 	}
 	if in.Source == agenthook.SessionSourceResume && in.TranscriptPath != "" {
-		compacted, err := parser.CodexEndsWithCompaction(in.TranscriptPath)
+		compacted, err := codex.CodexEndsWithCompaction(in.TranscriptPath)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

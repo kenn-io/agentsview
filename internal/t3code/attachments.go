@@ -8,6 +8,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/t3"
 )
 
 // SessionAttachmentIDs returns attachment IDs belonging to threads for sessionID.
@@ -43,7 +44,7 @@ func SessionAttachmentIDs(ctx context.Context, statePath, sessionID string, agen
 		}
 		native := gjson.Get(thread, "nativeThreadRef.nativeId").String()
 		driver := gjson.Get(thread, "nativeThreadRef.driver").String()
-		mapped, ok := parser.T3SessionID(ctx, driver, native)
+		mapped, ok := t3.T3SessionID(ctx, driver, native)
 		if !ok || !strings.EqualFold(mapped, sessionID) && !strings.HasPrefix(strings.ToLower(sessionID), strings.ToLower(mapped)+"-") {
 			continue
 		}

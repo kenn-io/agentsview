@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -87,7 +88,7 @@ func (p *omnigentParseCountingProvider) WatchRoots(
 func (p *omnigentParseCountingProvider) RestoreCachedSourceState(
 	ctx context.Context, source parser.SourceRef,
 ) (bool, error) {
-	return parser.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
+	return omnigent.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
 }
 
 func (p *omnigentParseCountingProvider) PersistentArchiveSource(

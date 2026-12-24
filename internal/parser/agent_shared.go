@@ -19,16 +19,16 @@ func PreservesStoredSessionName(sess ParsedSession) bool {
 		sess.Agent == AgentQoder) && !sess.SessionNamePresent
 }
 
-const copilotReportedCostSource = "copilot-reported"
+const CopilotReportedCostSource = "copilot-reported"
 
-// normalizeCopilotModel converts the model identifier used in
+// NormalizeCopilotModel converts the model identifier used in
 // Copilot session events to the form used in the pricing catalog.
 // Claude model IDs use dots in version numbers in Copilot events
 // (e.g. "claude-sonnet-4.6") but hyphens in the pricing catalog
 // (e.g. "claude-sonnet-4-6"). Other model families such as GPT
 // already use dots in the catalog (e.g. "gpt-5.4"), so only
 // claude-prefixed names are normalized.
-func normalizeCopilotModel(model string) string {
+func NormalizeCopilotModel(model string) string {
 	if strings.HasPrefix(model, "claude-") {
 		return strings.ReplaceAll(model, ".", "-")
 	}
@@ -40,10 +40,10 @@ func normalizeCopilotModel(model string) string {
 // under 500 KB; 10 MiB provides generous headroom.
 const DefaultCursorMaxTranscriptMB = 10
 
-// cursorMaxTranscriptBytes holds the configured transcript cap. It is
+// CursorMaxTranscriptBytes holds the configured transcript cap. It is
 // process-wide so every provider instance, the sync-worker child, and the S3
 // skip cache agree on which transcripts are oversized.
-var cursorMaxTranscriptBytes atomic.Int64
+var CursorMaxTranscriptBytes atomic.Int64
 
 // SetCursorMaxTranscriptMB sets the largest Cursor transcript, in MiB, that
 // the parser reads. A value below 1 restores the default.
@@ -51,7 +51,7 @@ func SetCursorMaxTranscriptMB(mb int) {
 	if mb < 1 {
 		mb = DefaultCursorMaxTranscriptMB
 	}
-	cursorMaxTranscriptBytes.Store(int64(mb) << 20)
+	CursorMaxTranscriptBytes.Store(int64(mb) << 20)
 }
 
 // FXCompleteFileResultSourcePrefix, followed by the tool name, identifies a
@@ -73,7 +73,7 @@ func IsGrokAgentHostSourcePath(path string) bool {
 	return filepath.Base(path) == "meta.json"
 }
 
-func hermesStatePaths(root string) (stateDB, sessionsDir string, ok bool) {
+func HermesStatePaths(root string) (stateDB, sessionsDir string, ok bool) {
 	if root == "" {
 		return "", "", false
 	}
@@ -112,7 +112,7 @@ func HermesCronJobName(job, title string) string {
 
 func ResolveHermesWatchRoots(root string) []string {
 	root = filepath.Clean(root)
-	if _, sessionsDir, ok := hermesArchiveRootPaths(root); ok {
+	if _, sessionsDir, ok := HermesArchiveRootPaths(root); ok {
 		return []string{sessionsDir}
 	}
 	return []string{root}
@@ -120,15 +120,15 @@ func ResolveHermesWatchRoots(root string) []string {
 
 func ResolveHermesShallowWatchRoots(root string) []string {
 	root = filepath.Clean(root)
-	if stateDB, _, ok := hermesArchiveRootPaths(root); ok {
+	if stateDB, _, ok := HermesArchiveRootPaths(root); ok {
 		return []string{filepath.Dir(stateDB)}
 	}
 	return nil
 }
 
-func hermesArchiveRootPaths(root string) (stateDB, sessionsDir string, ok bool) {
+func HermesArchiveRootPaths(root string) (stateDB, sessionsDir string, ok bool) {
 	root = filepath.Clean(root)
-	if stateDB, sessionsDir, ok := hermesStatePaths(root); ok {
+	if stateDB, sessionsDir, ok := HermesStatePaths(root); ok {
 		return stateDB, sessionsDir, true
 	}
 	switch filepath.Base(root) {
@@ -149,27 +149,27 @@ func hermesArchiveRootPaths(root string) (stateDB, sessionsDir string, ok bool) 
 	}
 }
 
-const openCodeStorageFingerprintPrefix = "opencode-storage:v1:"
+const OpenCodeStorageFingerprintPrefix = "opencode-storage:v1:"
 
 func HasOpenCodeStorageFingerprint(hash string) bool {
-	return strings.HasPrefix(hash, openCodeStorageFingerprintPrefix)
+	return strings.HasPrefix(hash, OpenCodeStorageFingerprintPrefix)
 }
 
-func piPersistedPathSessionID(value string) string {
-	base := piPersistedPathBase(value)
+func PiPersistedPathSessionID(value string) string {
+	base := PiPersistedPathBase(value)
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func piPersistedPathBase(value string) string {
+func PiPersistedPathBase(value string) string {
 	return filepath.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
-func parsePiCompactionMessage(
+func ParsePiCompactionMessage(
 	line string, ordinal int, sourceUUID, sourceParentUUID string,
 ) *ParsedMessage {
 	summary := gjson.Get(line, "summary").Str
-	ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
-	boundary := compactBoundary(summary, ts)
+	ts := ParseTimestamp(gjson.Get(line, "timestamp").Str)
+	boundary := CompactBoundary(summary, ts)
 	boundary.Ordinal = ordinal
 	boundary.SourceUUID = sourceUUID
 	boundary.SourceParentUUID = sourceParentUUID
@@ -187,4 +187,4 @@ func IsPiRawCaptureAgent(agent AgentType) bool {
 	}
 }
 
-var vibeUnifiedSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var VibeUnifiedSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)

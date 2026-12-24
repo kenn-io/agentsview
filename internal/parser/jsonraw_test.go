@@ -84,8 +84,8 @@ func assertDecodesLikeGJSON(t *testing.T, raw string) {
 		require.Equal(t, gjson.String, want.Type, "raw %q", raw)
 		require.Equal(t, want.Str, got, "raw %q", raw)
 	}
-	require.Equal(t, decodeContent(want), DecodeContent(raw), "raw %q", raw)
-	require.Equal(t, toolResultContentLength(want), rawToolResultContentLength(raw), "raw %q", raw)
+	require.Equal(t, DecodeContentValue(want), DecodeContent(raw), "raw %q", raw)
+	require.Equal(t, ToolResultContentLength(want), rawToolResultContentLength(raw), "raw %q", raw)
 }
 
 func TestDecodeJSONStringMatchesGJSON(t *testing.T) {
@@ -104,39 +104,6 @@ func FuzzDecodeJSONString(f *testing.F) {
 	})
 }
 
-// jsonObjectSeeds are objects, well formed and not, that forEachObjectMember
-// must read as gjson does or decline.
-var jsonObjectSeeds = []string{
-	`{}`,
-	` { } `,
-	`{"content":"x"}`,
-	`{"type":"tool_result","tool_use_id":"t","content":"a\"}\\","is_error":false}`,
-	`{"a":{"content":"nested"},"content":[1,{"b":"]}"},"c"],"z":null}`,
-	`{"a":1,"content":-1.5e+3,"content":"second"}`,
-	`{ "a" : true , "content" : "spaced" }`,
-	`{"cont\u0065nt":"escaped name"}`,
-	`{"a":tru"content":1,"content":2}`,
-	`{"a":truex,"content":1}`,
-	`{"a":1 "content":2}`,
-	`{"a":1,}`,
-	`{"a":(1),"content":2}`,
-	`{"a":[(],"content":2}`,
-	`{"a":"unterminated`,
-	`{"a":[1,2`,
-	`{"a":NaN,"content":1}`,
-	`{"a":,"content":1}`,
-	`{"content":}`,
-	`{"a":1}trailing`,
-	`{}""000`,
-	`{"":.}`,
-	`{"a":01,"b":-0.5e-3,"c":1E+2,"d":-,"e":1.}`,
-	`{"a":1}"content":2`,
-	`{"a":1} `,
-	`["content"]`,
-	`"content"`,
-	``,
-}
-
 type jsonMember struct{ name, value string }
 
 // assertScansLikeGJSON checks the contract of the object scanner: whenever it
@@ -144,7 +111,7 @@ type jsonMember struct{ name, value string }
 func assertScansLikeGJSON(t *testing.T, obj string) {
 	t.Helper()
 	var got []jsonMember
-	ok := forEachObjectMember(obj, func(name, value string) bool {
+	ok := ForEachObjectMember(obj, func(name, value string) bool {
 		got = append(got, jsonMember{name, value})
 		return true
 	})
@@ -164,13 +131,13 @@ func assertScansLikeGJSON(t *testing.T, obj string) {
 
 func TestForEachObjectMemberMatchesGJSON(t *testing.T) {
 	t.Parallel()
-	for _, obj := range jsonObjectSeeds {
+	for _, obj := range testkit.JSONObjectSeeds {
 		assertScansLikeGJSON(t, obj)
 	}
 }
 
 func FuzzForEachObjectMember(f *testing.F) {
-	for _, obj := range jsonObjectSeeds {
+	for _, obj := range testkit.JSONObjectSeeds {
 		f.Add(obj)
 	}
 	f.Fuzz(func(t *testing.T, obj string) {

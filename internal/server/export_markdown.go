@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -579,7 +580,7 @@ func editDiff(
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
-			patch = parser.ApplyPatchSection(patch, filePath)
+			patch = codex.ApplyPatchSection(patch, filePath)
 		}
 		if redact != nil {
 			patch = redact(patch)

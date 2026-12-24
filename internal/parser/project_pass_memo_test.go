@@ -15,14 +15,14 @@ import (
 
 func TestProjectRootMemoRepeatedCwdCost(t *testing.T) {
 	_, cwd, _ := projectRootMemoFixture(t)
-	origStat, origLstat := osStat, osLstat
-	defer func() { osStat, osLstat = origStat, origLstat }()
+	origStat, origLstat := OsStat, OsLstat
+	defer func() { OsStat, OsLstat = origStat, origLstat }()
 	var calls atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return origStat(path)
 	}
-	osLstat = func(path string) (os.FileInfo, error) {
+	OsLstat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return origLstat(path)
 	}
@@ -58,14 +58,14 @@ func TestProjectRootMemoAncestorScanKeepsCwdAssociation(t *testing.T) {
 
 func TestProjectRootMemoConcurrentFill(t *testing.T) {
 	_, cwd, _ := projectRootMemoFixture(t)
-	origStat, origLstat := osStat, osLstat
-	defer func() { osStat, osLstat = origStat, origLstat }()
+	origStat, origLstat := OsStat, OsLstat
+	defer func() { OsStat, OsLstat = origStat, origLstat }()
 	var calls atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return origStat(path)
 	}
-	osLstat = func(path string) (os.FileInfo, error) {
+	OsLstat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return origLstat(path)
 	}
@@ -78,7 +78,7 @@ func TestProjectRootMemoConcurrentFill(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var blocked atomic.Bool
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		if blocked.CompareAndSwap(false, true) {
 			close(started)
@@ -126,15 +126,15 @@ func TestProjectRootMemoAbsentContextValue(t *testing.T) {
 
 func TestProjectRootMemoPolicyGates(t *testing.T) {
 	cwd := filepath.Join(t.TempDir(), "protected-project", "src")
-	origProbe, origStat, origLstat := probeGitRootForCwd, osStat, osLstat
+	origProbe, origStat, origLstat := ProbeGitRootForCwd, OsStat, OsLstat
 	t.Cleanup(func() {
-		probeGitRootForCwd, osStat, osLstat = origProbe, origStat, origLstat
+		ProbeGitRootForCwd, OsStat, OsLstat = origProbe, origStat, origLstat
 	})
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		assert.Fail(t, "policy gates must skip filesystem discovery", path)
 		return origStat(path)
 	}
-	osLstat = func(path string) (os.FileInfo, error) {
+	OsLstat = func(path string) (os.FileInfo, error) {
 		assert.Fail(t, "policy gates must skip filesystem discovery", path)
 		return origLstat(path)
 	}
@@ -145,7 +145,7 @@ func TestProjectRootMemoPolicyGates(t *testing.T) {
 	assert.Equal(t, "src",
 		ExtractProjectFromCwdWithBranchContext(disabled, cwd, ""))
 
-	probeGitRootForCwd = func(string) bool { return false }
+	ProbeGitRootForCwd = func(string) bool { return false }
 	refused := WithProjectRootMemo(t.Context())
 	assert.Equal(t, "src",
 		ExtractProjectFromCwdWithBranchContext(refused, cwd, ""))
@@ -154,7 +154,7 @@ func TestProjectRootMemoPolicyGates(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		foreign = "/Users/agent/project/src"
 	}
-	winPath := looksLikeWindowsPath(foreign)
+	winPath := LooksLikeWindowsPath(foreign)
 	norm := foreign
 	if winPath {
 		norm = filepath.ToSlash(foreign)

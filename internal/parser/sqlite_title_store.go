@@ -22,7 +22,7 @@ type sqliteTitleSnapshot struct {
 	readAt time.Time
 }
 
-var sqliteTitleNow = time.Now
+var SqliteTitleNow = time.Now
 
 // One cache serves every native title database. Two copies of the expiry and
 // container-state rules would drift apart.
@@ -41,16 +41,16 @@ func InvalidateSQLiteTitles(path string) {
 	}
 }
 
-// sqliteStoreTitles reads a native title database, reusing the last result
+// SqliteStoreTitles reads a native title database, reusing the last result
 // while the container state matches. Matching markers can hide writes, so
 // cached titles expire.
-func sqliteStoreTitles(
+func SqliteStoreTitles(
 	ctx context.Context, path, table, idColumn, query string,
 ) (map[string]string, SQLiteContainerState, error) {
 	state, ok := StatSQLiteContainerState(path)
 	sqliteTitleCache.Lock()
 	defer sqliteTitleCache.Unlock()
-	now := sqliteTitleNow()
+	now := SqliteTitleNow()
 	prior, cached := sqliteTitleCache.stores[path]
 	if ok && cached &&
 		prior.state == state &&
@@ -89,8 +89,8 @@ func readSQLiteTitles(
 	if !info.Mode().IsRegular() {
 		return nil, nil
 	}
-	observeSharedContainerScan(ctx)
-	db, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 3000})
+	ObserveSharedContainerScan(ctx)
+	db, err := OpenSQLite(path, SqliteReadOptions{BusyTimeoutMS: 3000})
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,409 @@
+package vibe
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
+)
+
+// Vibe stores each session in <root>/session_<YYYYMMDD>_<HHMMSS>_<uuid>/, with a
+// messages.jsonl transcript and a sibling meta.json. It is a single-file
+// provider: one transcript parses into one session, with a composite fingerprint
+// folding in meta.json and a fallback-ID exclusion when meta.json later supplies
+// a different session_id.
+func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
+	return vibeProviderFactory{parser.NewSourceSetFactory(
+		def,
+		vibeProviderCapabilities(),
+		func(cfg parser.ProviderConfig) parser.SourceSet {
+			return vibeSourceSet{parser.NewSingleFileSourceSet(
+				parser.AgentVibe,
+				cfg.Roots,
+				parser.WithStreamingFileDiscovery(vibeDiscoverEach),
+				parser.WithFileWatchRoots(vibeWatchRoots),
+				parser.WithFileChangedPathClassifier(vibeClassifyPath),
+				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+					return vibeFindFile(root, rawID)
+				}),
+				parser.WithFileFingerprint(vibeFingerprintSource),
+				parser.WithFileParse(vibeParseFile),
+			)}
+		},
+	)}
+}
+
+type vibeProviderFactory struct{ parser.ProviderFactory }
+
+func (f vibeProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return &vibeProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+}
+
+type vibeProvider struct{ *parser.SourceSetProvider }
+
+func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.SourceRef) (int64, error) {
+	src, ok := p.Sources.(vibeSourceSet).SourceFromRef(source)
+	if !ok {
+		return 0, errors.New("vibe source path unavailable")
+	}
+	sessionDir := filepath.Dir(src.Path)
+	paths := []string{src.Path, filepath.Join(sessionDir, "meta.json")}
+	if _, unified := VibeUnifiedSessionID(src.Path); unified {
+		var err error
+		if paths, err = vibeUnifiedParseInputs(sessionDir); err != nil {
+			return 0, err
+		}
+	}
+	var size int64
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) && path != src.Path {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		size += info.Size()
+	}
+	return size, nil
+}
+
+type vibeSourceSet struct{ parser.SingleFileSourceSet }
+
+// Within a unified session directory only CURRENT, meta.json, and journal
+// segments change a parse; generation documents and chunks are immutable
+// once CURRENT names them. Session leases live under active/.
+var vibeNonDataPath = regexp.MustCompile(`^(unified/[^/]+/.+|active(/.*)?)$`)
+
+func (s vibeSourceSet) ChangedPathRelevance(ctx context.Context, req parser.ChangedPathRequest) (parser.ChangedPathRelevance, error) {
+	if err := ctx.Err(); err != nil {
+		return parser.ChangedPathUnclassified, err
+	}
+	for _, root := range s.Roots {
+		rel, ok := vibeRelPath(root, req.Path)
+		if !ok {
+			continue
+		}
+		if _, ok := vibeClassifyPath(root, req.Path, true); ok {
+			return parser.ChangedPathDataBearing, nil
+		}
+		if vibeNonDataPath.MatchString(filepath.ToSlash(rel)) {
+			return parser.ChangedPathNonData, nil
+		}
+	}
+	return parser.ChangedPathUnclassified, nil
+}
+
+func vibeDiscoverEach(
+	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+) error {
+	if err := parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
+		if !isVibeSessionDirName(entry.Name()) {
+			return nil
+		}
+		isSessionDir, dirErr := parser.StreamingDirCandidateOrIncomplete(
+			parser.AgentVibe, "Vibe session directory", entry, root,
+		)
+		if dirErr != nil {
+			return dirErr
+		}
+		if !isSessionDir {
+			return nil
+		}
+		path := filepath.Join(root, entry.Name(), "messages.jsonl")
+		if match, ok := vibeStrictMatch(root, path); ok {
+			return yield(match)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	unifiedDir := filepath.Join(root, "unified")
+	return parser.StreamDirectoryEntries(ctx, unifiedDir, func(entry os.DirEntry) error {
+		isSessionDir, dirErr := parser.StreamingDirCandidateOrIncomplete(
+			parser.AgentVibe, "Vibe unified session directory", entry, unifiedDir,
+		)
+		if dirErr != nil {
+			return dirErr
+		}
+		if !isSessionDir {
+			return nil
+		}
+		anchor := filepath.Join(unifiedDir, entry.Name(), "CURRENT")
+		if !isVibeMessagesFile(anchor) {
+			return nil
+		}
+		return yield(parser.SingleFileMatch{Path: anchor, ProjectHint: entry.Name()})
+	})
+}
+
+func vibeWatchRoots(roots []string) []parser.WatchRoot {
+	out := make([]parser.WatchRoot, 0, len(roots))
+	for _, root := range roots {
+		out = append(out, parser.WatchRoot{
+			Path:      root,
+			Recursive: true,
+			IncludeGlobs: []string{
+				"messages.jsonl", "meta.json", "CURRENT", "[0-9]*.jsonl",
+			},
+			DebounceKey: string(parser.AgentVibe) + ":sessions:" + root,
+		})
+	}
+	return out
+}
+
+// vibeClassifyPath maps a messages.jsonl or meta.json event path to its session
+// transcript. Under allowMissing a transcript that does not (yet) exist still
+// classifies via the session directory name, so a metadata-only event or a
+// deletion still resolves.
+func vibeClassifyPath(
+	root, path string, allowMissing bool,
+) (parser.SingleFileMatch, bool) {
+	rel, ok := vibeRelPath(root, path)
+	if !ok {
+		return parser.SingleFileMatch{}, false
+	}
+	if sessionDir, ok := vibeUnifiedSessionDirFromRel(rel, root); ok {
+		anchor := filepath.Join(sessionDir, "CURRENT")
+		if !isVibeMessagesFile(anchor) && !allowMissing {
+			return parser.SingleFileMatch{}, false
+		}
+		return parser.SingleFileMatch{
+			Path: anchor, ProjectHint: filepath.Base(sessionDir),
+		}, true
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) {
+		return parser.SingleFileMatch{}, false
+	}
+	messagesPath := filepath.Join(filepath.Clean(root), parts[0], "messages.jsonl")
+	switch parts[1] {
+	case "messages.jsonl":
+		if allowMissing {
+			return vibeMatchFromSessionDir(parts[0], messagesPath)
+		}
+		return vibeStrictMatch(root, messagesPath)
+	case "meta.json":
+		if allowMissing && !isVibeMessagesFile(messagesPath) {
+			return vibeMatchFromSessionDir(parts[0], messagesPath)
+		}
+		return vibeStrictMatch(root, messagesPath)
+	default:
+		return parser.SingleFileMatch{}, false
+	}
+}
+
+// vibeStrictMatch requires the messages.jsonl to exist as a regular file under a
+// session directory before classifying it.
+func vibeStrictMatch(root, path string) (parser.SingleFileMatch, bool) {
+	root = filepath.Clean(root)
+	path = filepath.Clean(path)
+	if !isVibeMessagesFile(path) {
+		return parser.SingleFileMatch{}, false
+	}
+	rel, ok := vibeRelPath(root, path)
+	if !ok {
+		return parser.SingleFileMatch{}, false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) ||
+		parts[1] != "messages.jsonl" {
+		return parser.SingleFileMatch{}, false
+	}
+	return vibeMatchFromSessionDir(parts[0], path)
+}
+
+func vibeMatchFromSessionDir(sessionDir, path string) (parser.SingleFileMatch, bool) {
+	if !isVibeSessionDirName(sessionDir) {
+		return parser.SingleFileMatch{}, false
+	}
+	return parser.SingleFileMatch{Path: path, ProjectHint: sessionDir}, true
+}
+
+func vibeFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+	path := findVibeSourceFile(root, rawID)
+	if path == "" {
+		return parser.SingleFileMatch{}, false
+	}
+	return vibeClassifyPath(root, path, false)
+}
+
+// findVibeSourceFile locates a Vibe session by ID under root. Unified session
+// directories are named by their session ID, so a direct anchor path is tried
+// first. Legacy sessions are resolved through meta.json.
+func findVibeSourceFile(root, sessionID string) string {
+	if !parser.IsSafeSinglePathComponent(sessionID) {
+		return ""
+	}
+	anchor := filepath.Join(root, "unified", sessionID, "CURRENT")
+	if isVibeMessagesFile(anchor) {
+		return anchor
+	}
+	if messagesPath := filepath.Join(
+		root, sessionID, "messages.jsonl",
+	); isVibeMessagesFile(messagesPath) {
+		return messagesPath
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if !parser.IsDirOrSymlink(entry, root) ||
+			!strings.HasPrefix(entry.Name(), "session_") {
+			continue
+		}
+		messagesPath := filepath.Join(root, entry.Name(), "messages.jsonl")
+		if !isVibeMessagesFile(messagesPath) {
+			continue
+		}
+		metaPath := filepath.Join(root, entry.Name(), "meta.json")
+		if meta, err := parseVibeMetadata(metaPath); err == nil &&
+			meta.SessionID == sessionID {
+			return messagesPath
+		}
+	}
+	return ""
+}
+
+// isVibeMessagesFile reports whether path is an existing regular file.
+func isVibeMessagesFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info == nil {
+		return false
+	}
+	return !info.IsDir()
+}
+
+func vibeFingerprintSource(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+	if vibeIsUnifiedAnchor(src.Path) {
+		return vibeUnifiedFingerprint(ctx, filepath.Dir(src.Path))
+	}
+	info, err := os.Stat(src.Path)
+	if err != nil {
+		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: %w", src.Path, err)
+	}
+	if info.IsDir() {
+		return parser.SourceFingerprint{}, fmt.Errorf(
+			"stat %s: source is a directory", src.Path,
+		)
+	}
+	size := info.Size()
+	mtime := info.ModTime().UnixNano()
+	metaPath := vibeMetaPath(src.Path)
+	if metaInfo, err := os.Stat(metaPath); err == nil {
+		size += metaInfo.Size()
+		if metaMTime := metaInfo.ModTime().UnixNano(); metaMTime > mtime {
+			mtime = metaMTime
+		}
+	}
+	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Path)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	return parser.SourceFingerprint{
+		Size:    size,
+		MTimeNS: mtime,
+		Hash:    hash,
+	}, nil
+}
+
+func vibeParseFile(
+	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+) ([]parser.ParseResult, []string, error) {
+	sess, msgs, usageEvents, err := parseVibeSession(ctx, src.Path, "", req.Machine)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sess == nil {
+		return nil, nil, nil
+	}
+	if req.Fingerprint.Size > 0 {
+		sess.File.Size = req.Fingerprint.Size
+	}
+	if req.Fingerprint.MTimeNS > 0 {
+		sess.File.Mtime = req.Fingerprint.MTimeNS
+	}
+	if req.Fingerprint.Hash != "" {
+		sess.File.Hash = req.Fingerprint.Hash
+	}
+	excluded := vibeProviderExcludedSessionIDs(src.Path, sess.ID)
+	return []parser.ParseResult{{
+		Session:     *sess,
+		Messages:    msgs,
+		UsageEvents: usageEvents,
+	}}, excluded, nil
+}
+
+func vibeRelPath(root, path string) (string, bool) {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
+	if err != nil || rel == "." || rel == "" {
+		return "", false
+	}
+	if strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return "", false
+	}
+	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		if part == "" || part == "." || part == ".." {
+			return "", false
+		}
+	}
+	return rel, true
+}
+
+func isVibeSessionDirName(name string) bool {
+	return strings.HasPrefix(name, "session_") && strings.Contains(name, "_")
+}
+
+func vibeMetaPath(messagesPath string) string {
+	return filepath.Join(filepath.Dir(messagesPath), "meta.json")
+}
+
+func vibeProviderExcludedSessionIDs(path, currentID string) []string {
+	fallbackID := string(parser.AgentVibe) + ":" + filepath.Base(filepath.Dir(path))
+	if currentID == "" || currentID == fallbackID {
+		return nil
+	}
+	return []string{fallbackID}
+}
+
+func vibeProviderCapabilities() parser.Capabilities {
+	return parser.Capabilities{
+		Source: parser.SourceCapabilities{
+			DiscoverSources:      parser.CapabilitySupported,
+			StreamingDiscovery:   parser.CapabilitySupported,
+			WatchSources:         parser.CapabilitySupported,
+			ClassifyChangedPath:  parser.CapabilitySupported,
+			ChangedPathRelevance: parser.CapabilitySupported,
+			FindSource:           parser.CapabilitySupported,
+			CompositeFingerprint: parser.CapabilitySupported,
+			MultiSessionSource:   parser.CapabilityNotApplicable,
+			PerSessionErrors:     parser.CapabilityNotApplicable,
+			ExcludedSessions:     parser.CapabilitySupported,
+			ForceReplaceOnParse:  parser.CapabilityNotApplicable,
+		},
+		Content: parser.ContentCapabilities{
+			FirstMessage:         parser.CapabilitySupported,
+			SessionName:          parser.CapabilitySupported,
+			Cwd:                  parser.CapabilitySupported,
+			GitBranch:            parser.CapabilitySupported,
+			Relationships:        parser.CapabilitySupported,
+			Thinking:             parser.CapabilitySupported,
+			Subagents:            parser.CapabilitySupported,
+			ToolCalls:            parser.CapabilitySupported,
+			ToolResults:          parser.CapabilitySupported,
+			ToolResultEvents:     parser.CapabilitySupported,
+			AggregateUsageEvents: parser.CapabilitySupported,
+			Model:                parser.CapabilitySupported,
+		},
+	}
+}

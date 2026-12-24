@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 type (
@@ -59,7 +60,7 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 		}
 	}
 	suspend()
-	parser.ResetClaudeSubagentIndex(ctx)
+	claude.ResetClaudeSubagentIndex(ctx)
 	parser.ResetReconciliationCache(ctx)
 	ctx = context.WithValue(context.WithValue(ctx, noHandoffKey{}, true), passGateKey{}, (*passGate)(nil))
 	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, (*reconciliationBaselineTracker)(nil))

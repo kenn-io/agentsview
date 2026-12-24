@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -137,8 +138,8 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 
 	// Prior content via the collecting path (the complete old version).
 	database := openTestDB(t)
-	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
+	legacySink := codex.NewCodexCollectingSink(0)
+	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 	row := db.Session{
@@ -183,7 +184,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 				failEvents:       tc.events,
 			}
 			t.Cleanup(func() { require.NoError(t, failing.Close()) })
-			stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, failing)
+			stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, failing)
 			require.NoError(t, err)
 			require.NotNil(t, stagedSess)
 			stagedDBMsgs := toDBMessages(pendingWrite{
@@ -225,7 +226,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, staged.Close()) })
-	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
+	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 	stagedDBMsgs := toDBMessages(pendingWrite{
@@ -293,7 +294,7 @@ func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
 	// Poison the scratch so every staged write fails.
 	require.NoError(t, staged.scratch.Close())
 
-	_, _, _, _, _, _, err = parser.ParseCodexSessionStreaming(
+	_, _, _, _, _, _, err = codex.ParseCodexSessionStreaming(
 		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged,
 	)
 	require.NoError(t, err, "the parser itself completes; the sink fails")
@@ -358,11 +359,11 @@ func FuzzCodexStagedParityWithCollecting(f *testing.F) {
 			t.Skip()
 		}
 
-		legacy := parser.NewCodexCollectingSink(0)
-		sessL, msgsL, curL, hashL, anchorL, retryL, errL := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacy)
+		legacy := codex.NewCodexCollectingSink(0)
+		sessL, msgsL, curL, hashL, anchorL, retryL, errL := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacy)
 		staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 		require.NoError(t, err)
-		sessS, msgsS, curS, hashS, anchorS, retryS, errS := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
+		sessS, msgsS, curS, hashS, anchorS, retryS, errS := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 		require.NoError(t, staged.Close())
 
 		if (errL == nil) != (errS == nil) {

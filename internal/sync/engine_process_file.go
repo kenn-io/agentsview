@@ -13,6 +13,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 )
 
@@ -977,7 +980,7 @@ func (e *Engine) processProviderFile(
 					inode, device := getFileIdentity(file.Path, info)
 					mtime := info.ModTime().UnixNano()
 					if file.Agent == parser.AgentCodex {
-						mtime = parser.CodexEffectiveMtime(
+						mtime = codex.CodexEffectiveMtime(
 							file.Path, mtime,
 						)
 					}
@@ -1067,7 +1070,7 @@ func (e *Engine) processProviderFile(
 			} else {
 				cacheStillFresh := true
 				if file.Agent == parser.AgentOmnigent {
-					restored, err := parser.RestoreOmnigentCachedSourceState(
+					restored, err := omnigent.RestoreOmnigentCachedSourceState(
 						ctx, provider, source,
 					)
 					if err != nil {
@@ -1424,7 +1427,7 @@ func (e *Engine) processProviderFile(
 	var outcome parser.ParseOutcome
 	if stagedSink != nil {
 		if e.forceParseRequested(file) {
-			parser.EvictCodexSessionIndexForSession(
+			codex.EvictCodexSessionIndexForSession(
 				providerDiscoveredPath(source),
 			)
 		}
@@ -1527,7 +1530,7 @@ func (e *Engine) processProviderFile(
 		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
 		if file.Agent == parser.AgentKiro &&
-			parser.KiroSQLiteSourcePresent(source) &&
+			kiro.KiroSQLiteSourcePresent(source) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 			// Only a present SQLite container owns a complete membership set.
 			// Current and legacy JSONL sources can legitimately parse to no
@@ -1560,7 +1563,7 @@ func (e *Engine) processProviderFile(
 				}, true
 			}
 			omnigentContainerExists :=
-				parser.IsOmnigentContainerSource(source) &&
+				omnigent.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
 			sharedContainerExists := (file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||

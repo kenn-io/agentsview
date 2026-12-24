@@ -7,48 +7,48 @@ import (
 )
 
 const (
-	pbWireVarint     = 0
-	pbWireFixed64    = 1
-	pbWireBytes      = 2
-	pbWireStartGroup = 3 // deprecated, ignored
-	pbWireEndGroup   = 4 // deprecated, ignored
-	pbWireFixed32    = 5
+	PbWireVarint     = 0
+	PbWireFixed64    = 1
+	PbWireBytes      = 2
+	PbWireStartGroup = 3 // deprecated, ignored
+	PbWireEndGroup   = 4 // deprecated, ignored
+	PbWireFixed32    = 5
 
-	// agProtoMaxDepth caps nested-message recursion to keep
+	// AgProtoMaxDepth caps nested-message recursion to keep
 	// malformed payloads from exploding the call stack.
-	agProtoMaxDepth = 32
+	AgProtoMaxDepth = 32
 
-	// agProtoMaxFields caps the total number of fields decoded
+	// AgProtoMaxFields caps the total number of fields decoded
 	// across one parse, including speculative nested re-parses.
 	// Each wire field can be as small as two bytes but decodes
-	// into a ~100-byte agProtoField, so without a budget a flat
+	// into a ~100-byte AgProtoField, so without a budget a flat
 	// run of minimal varint fields amplifies memory by two
 	// orders of magnitude (an 8 MiB blob allocates over 1 GiB).
 	// Step payloads, gen_metadata, and decrypted .pb transcripts
 	// are unbounded blobs, so the depth cap alone does not bound
 	// allocation: the blowup is breadth, not nesting. On
 	// exhaustion the walk truncates rather than fails (see
-	// agProtoParse), so a payload past the budget degrades to a
+	// AgProtoParse), so a payload past the budget degrades to a
 	// decoded prefix instead of losing everything. Real payloads
 	// sit well under the cap (the largest observed gen_metadata
 	// blob, 186 KB, could hold at most ~95k minimal fields).
-	agProtoMaxFields = 1 << 20
+	AgProtoMaxFields = 1 << 20
 )
 
 // errAgProtoBudget signals that the shared total-fields budget ran
-// out mid-walk. It never escapes agProtoParse: the partial result is
+// out mid-walk. It never escapes AgProtoParse: the partial result is
 // returned instead.
 var errAgProtoBudget = errors.New("antigravity proto: too many fields")
 
-// agProtoField is one wire-format field decoded from a payload.
+// AgProtoField is one wire-format field decoded from a payload.
 // For length-delimited fields, Bytes holds the raw payload and
 // Nested holds the recursively-decoded sub-fields when the
 // payload looks like a well-formed message; Nested is nil when
 // the payload is opaque (likely a string or binary blob).
-type agProtoField struct {
+type AgProtoField struct {
 	Number int
 	Wire   int
-	// Varint holds the value when Wire == pbWireVarint.
+	// Varint holds the value when Wire == PbWireVarint.
 	Varint uint64
 	// Fixed holds the raw 4 or 8 bytes when Wire is fixed32/64.
 	Fixed []byte
@@ -56,17 +56,17 @@ type agProtoField struct {
 	Bytes []byte
 	// Nested is set when Bytes was successfully reparsed as a
 	// nested message. Nil if the payload is not a message.
-	Nested []agProtoField
+	Nested []AgProtoField
 }
 
-// agProtoParse decodes a protobuf payload into a flat slice of
+// AgProtoParse decodes a protobuf payload into a flat slice of
 // fields at the top level. Length-delimited sub-payloads are
 // speculatively re-parsed as nested messages. A payload that runs
 // past the total-fields budget yields the decoded prefix rather
 // than an error: the memory bound holds either way, and a huge
 // transcript should degrade to partial content, not disappear.
-func agProtoParse(data []byte) ([]agProtoField, error) {
-	budget := agProtoMaxFields
+func AgProtoParse(data []byte) ([]AgProtoField, error) {
+	budget := AgProtoMaxFields
 	fields, err := agProtoParseDepth(data, 0, &budget)
 	if errors.Is(err, errAgProtoBudget) {
 		return fields, nil
@@ -84,11 +84,11 @@ func agProtoParse(data []byte) ([]agProtoField, error) {
 // the top-level caller keeps it.
 func agProtoParseDepth(
 	data []byte, depth int, budget *int,
-) ([]agProtoField, error) {
-	if depth > agProtoMaxDepth {
+) ([]AgProtoField, error) {
+	if depth > AgProtoMaxDepth {
 		return nil, errors.New("antigravity proto: max depth")
 	}
-	var out []agProtoField
+	var out []AgProtoField
 	pos := 0
 	for pos < len(data) {
 		if *budget <= 0 {
@@ -105,9 +105,9 @@ func agProtoParseDepth(
 		if number <= 0 {
 			return nil, errors.New("antigravity proto: zero field")
 		}
-		f := agProtoField{Number: number, Wire: wire}
+		f := AgProtoField{Number: number, Wire: wire}
 		switch wire {
-		case pbWireVarint:
+		case PbWireVarint:
 			v, m := binary.Uvarint(data[pos:])
 			if m <= 0 {
 				return nil, errors.New(
@@ -116,7 +116,7 @@ func agProtoParseDepth(
 			}
 			f.Varint = v
 			pos += m
-		case pbWireFixed64:
+		case PbWireFixed64:
 			if pos+8 > len(data) {
 				return nil, errors.New(
 					"antigravity proto: short fixed64",
@@ -124,7 +124,7 @@ func agProtoParseDepth(
 			}
 			f.Fixed = data[pos : pos+8]
 			pos += 8
-		case pbWireFixed32:
+		case PbWireFixed32:
 			if pos+4 > len(data) {
 				return nil, errors.New(
 					"antigravity proto: short fixed32",
@@ -132,7 +132,7 @@ func agProtoParseDepth(
 			}
 			f.Fixed = data[pos : pos+4]
 			pos += 4
-		case pbWireBytes:
+		case PbWireBytes:
 			ln, m := binary.Uvarint(data[pos:])
 			if m <= 0 {
 				return nil, errors.New(
@@ -156,7 +156,7 @@ func agProtoParseDepth(
 			); err == nil && agProtoLooksLikeMessage(nested) {
 				f.Nested = nested
 			}
-		case pbWireStartGroup, pbWireEndGroup:
+		case PbWireStartGroup, PbWireEndGroup:
 			// Skip; deprecated and not used by Antigravity.
 		default:
 			return nil, errors.New(
@@ -173,7 +173,7 @@ func agProtoParseDepth(
 // random bytes (e.g. UTF-8 strings whose first byte happens to
 // decode as a valid tag). The heuristic: at least one field and
 // every field's number is in a reasonable range.
-func agProtoLooksLikeMessage(fields []agProtoField) bool {
+func agProtoLooksLikeMessage(fields []AgProtoField) bool {
 	if len(fields) == 0 {
 		return false
 	}
@@ -185,10 +185,10 @@ func agProtoLooksLikeMessage(fields []agProtoField) bool {
 	return true
 }
 
-// agProtoString returns the payload of f as a UTF-8 string when
+// AgProtoString returns the payload of f as a UTF-8 string when
 // f is length-delimited and the bytes parse as valid UTF-8.
-func agProtoString(f agProtoField) (string, bool) {
-	if f.Wire != pbWireBytes {
+func AgProtoString(f AgProtoField) (string, bool) {
+	if f.Wire != PbWireBytes {
 		return "", false
 	}
 	if !utf8.Valid(f.Bytes) {
@@ -197,15 +197,15 @@ func agProtoString(f agProtoField) (string, bool) {
 	return string(f.Bytes), true
 }
 
-// agProtoFind returns the first sub-field with the given field
+// AgProtoFind returns the first sub-field with the given field
 // number, descending into Nested messages.
-func agProtoFind(
-	fields []agProtoField, number int,
-) (agProtoField, bool) {
+func AgProtoFind(
+	fields []AgProtoField, number int,
+) (AgProtoField, bool) {
 	for _, f := range fields {
 		if f.Number == number {
 			return f, true
 		}
 	}
-	return agProtoField{}, false
+	return AgProtoField{}, false
 }

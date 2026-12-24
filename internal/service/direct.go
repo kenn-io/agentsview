@@ -20,6 +20,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -278,7 +281,7 @@ func buildSessionDetail(s *db.Session) *SessionDetail {
 		// Derive-on-read: no persisted column. Computed once here from the
 		// session's agent and source_version so MarshalJSON just passes the
 		// field through and the HTTP backend round-trips it.
-		DecodeConfidence: parser.DecodeConfidence(s.Agent, s.SourceVersion),
+		DecodeConfidence: antigravity.DecodeConfidence(s.Agent, s.SourceVersion),
 	}
 	if s.HealthScore != nil {
 		result := signals.ComputeHealthScore(signals.ScoreInput{
@@ -740,7 +743,7 @@ func (b *directBackend) Sync(
 		// conversation lives on in a sibling. The single-session path keeps the
 		// conversation scope and follows it across sibling trace files.
 		// S3 objects also need the single-session reader: local path discovery skips them.
-		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
+		_, _, vsCopilot := visualstudio.SplitVisualStudioCopilotVirtualPath(storedPath)
 		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
 		if host != "" || strings.HasPrefix(storedPath, "archive://") || strings.HasPrefix(storedPath, "s3://") || vsCopilot || windsurf {
 			if err := b.engine.SyncSingleSessionContext(
@@ -915,7 +918,7 @@ func (b *directBackend) resolveSessionIDByPath(
 		ORDER BY created_at DESC`
 	queryArgs := []any{path}
 	// Some providers store file_path as a virtual sync key
-	// <container>#<sessionID>, so an exact match on the physical container path
+	// <container>#<SessionID>, so an exact match on the physical container path
 	// never resolves. Also match every session synced from that container;
 	// multiple matches fall through to the ambiguity error below, exactly like a
 	// multi-session JSONL file.
@@ -1008,7 +1011,7 @@ func isVisualStudioCopilotVirtualContainerPath(path string) bool {
 	if parser.IsVisualStudioCopilotTraceFile(path) {
 		return true
 	}
-	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(
+	_, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(
 		parser.VisualStudioCopilotVirtualPath(path, filepath.Base(path)),
 	)
 	return ok
@@ -1988,7 +1991,7 @@ func collectCursorAttribution(ctx context.Context,
 			"failed to parse stats window for Cursor attribution",
 		), true
 	}
-	attr, status, err := parser.LoadCursorAttribution(ctx, from, to)
+	attr, status, err := cursor.LoadCursorAttribution(ctx, from, to)
 	if err != nil {
 		return cursorAttributionSource(
 			"error",
@@ -2044,12 +2047,12 @@ func cursorAttributionDecision(f StatsFilter) cursorAttributionLoadDecision {
 }
 
 func mapCursorAttributionSource(
-	attr *parser.CursorAttribution,
-	status parser.CursorAttributionStatus,
+	attr *cursor.CursorAttribution,
+	status cursor.CursorAttributionStatus,
 ) db.CodeAttributionSource {
 	if attr == nil {
 		out := cursorAttributionSource(string(status), "")
-		if status == parser.CursorAttributionUnavailable {
+		if status == cursor.CursorAttributionUnavailable {
 			out.Warnings = []string{
 				"Cursor attribution database is unavailable on this machine",
 			}

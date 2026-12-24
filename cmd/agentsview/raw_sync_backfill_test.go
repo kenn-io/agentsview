@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -78,7 +79,7 @@ func TestRawSyncBackfillRejectsUnreadableCrushRegistry(t *testing.T) {
 			_, err = conn.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT PRIMARY KEY)`)
 			require.NoError(t, err)
 			require.NoError(t, conn.Close())
-			registryPath := filepath.Join(registry, parser.CrushProjectsFileName)
+			registryPath := filepath.Join(registry, crush.CrushProjectsFileName)
 			if registryState == "malformed" {
 				body, err := json.Marshal(map[string]any{"projects": []map[string]string{{"path": t.TempDir(), "data_dir": projectData}}})
 				require.NoError(t, err)
@@ -576,7 +577,7 @@ func TestRawSyncBackfillResumeKeepsCrushRegistryProjectPath(t *testing.T) {
 				"projects": []map[string]string{{"path": project, "data_dir": registryDataDir}},
 			})
 			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(registry, parser.CrushProjectsFileName), registryBody, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(registry, crush.CrushProjectsFileName), registryBody, 0o600))
 			cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: configuredRoots}}
 			store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
 			require.NoError(t, err)
@@ -608,11 +609,11 @@ func TestRawSyncBackfillResumeKeepsCrushRegistryProjectPath(t *testing.T) {
 					},
 				})
 				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(filepath.Join(registry, parser.CrushProjectsFileName), registryBody, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(registry, crush.CrushProjectsFileName), registryBody, 0o600))
 			case "removed registry":
-				require.NoError(t, os.Remove(filepath.Join(registry, parser.CrushProjectsFileName)))
+				require.NoError(t, os.Remove(filepath.Join(registry, crush.CrushProjectsFileName)))
 			case "malformed registry":
-				require.NoError(t, os.WriteFile(filepath.Join(registry, parser.CrushProjectsFileName), []byte("{"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(registry, crush.CrushProjectsFileName), []byte("{"), 0o600))
 			}
 
 			selected, err = selectRawSyncBackfillProviders(cfg, backfill.Providers)

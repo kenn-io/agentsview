@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
@@ -122,7 +123,7 @@ func TestProviderCapabilitiesStoredMemberFreshnessListingMatchConsumers(t *testi
 		// Every SourceSetProvider forwards the resolver method, so the capability is the gate.
 		if agent == parser.AgentCursorIDE {
 			assert.Equal(t, parser.CapabilitySupported, got)
-			dbPath := filepath.Join(root, parser.CursorIDEDBRelPath)
+			dbPath := filepath.Join(root, cursor.CursorIDEDBRelPath)
 			container, ok := parser.ResolveStoredMemberFreshnessContainer(provider, dbPath)
 			assert.True(t, ok)
 			assert.Equal(t, dbPath, container)

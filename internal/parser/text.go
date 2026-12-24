@@ -6,7 +6,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-func isASCIILetter(b byte) bool {
+func IsASCIILetter(b byte) bool {
 	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
 
@@ -30,11 +30,11 @@ func NormalizeUnicode(s string) string {
 	return unicodeReplacer.Replace(s)
 }
 
-func truncate(s string, maxLen int) string {
+func Truncate(s string, maxLen int) string {
 	return stringutil.TruncateRunes(strings.TrimSpace(s), maxLen, "...")
 }
 
-func wrappedText(text, tag string) (string, bool) {
+func WrappedText(text, tag string) (string, bool) {
 	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+tag+">")
 	if !ok {
 		return "", false
@@ -43,7 +43,7 @@ func wrappedText(text, tag string) (string, bool) {
 	return strings.TrimSpace(body), ok
 }
 
-func firstNonEmpty(vals ...string) string {
+func FirstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		v = strings.TrimSpace(v)
 		if v != "" {
@@ -53,9 +53,9 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// extractUserQuery extracts text from <user_query> tags.
+// ExtractUserQuery extracts text from <user_query> tags.
 // Falls back to joining all lines if no tags are found.
-func extractUserQuery(lines []string) string {
+func ExtractUserQuery(lines []string) string {
 	text := strings.Join(lines, "\n")
 
 	start := strings.Index(text, "<user_query>")
@@ -69,7 +69,7 @@ func extractUserQuery(lines []string) string {
 	return strings.TrimSpace(text)
 }
 
-func joinNonEmpty(parts ...string) string {
+func JoinNonEmpty(parts ...string) string {
 	filtered := make([]string, 0, len(parts))
 	for _, part := range parts {
 		if strings.TrimSpace(part) != "" {

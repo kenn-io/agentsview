@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -1490,7 +1491,7 @@ func TestSyncChatGPTBackfillsLegacyIdentityBeforeReplacingEditedTurn(t *testing.
 				chatGPTNodeSpec{"assistant", "text", "Answer"},
 				chatGPTNodeSpec{"user", "text", "Follow up"},
 			), "[]")
-			result, err := parser.ParseChatGPTConversation([]byte(detail))
+			result, err := webchat.ParseChatGPTConversation([]byte(detail))
 			require.NoError(t, err)
 			legacy := identityMessages(result.Session.ID, result.Messages)
 			for i := range legacy {

@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sourceFileIdentityForFile returns the stable Windows identity of the exact
+// SourceFileIdentityForFile returns the stable Windows identity of the exact
 // descriptor being parsed: file index plus volume serial number.
-func sourceFileIdentityForFile(file *os.File, _ os.FileInfo) (inode, device uint64) {
+func SourceFileIdentityForFile(file *os.File, _ os.FileInfo) (inode, device uint64) {
 	if file == nil {
 		return 0, 0
 	}
@@ -24,14 +24,14 @@ func sourceFileIdentityForFile(file *os.File, _ os.FileInfo) (inode, device uint
 	return fileIndex, uint64(info.VolumeSerialNumber)
 }
 
-// sourceFileIdentityForPath opens path and returns the identity of that path's
-// current file. Snapshot parsers must use sourceFileIdentityForFile instead so
+// SourceFileIdentityForPath opens path and returns the identity of that path's
+// current file. Snapshot parsers must use SourceFileIdentityForFile instead so
 // a concurrent path replacement cannot relabel an already-open descriptor.
-func sourceFileIdentityForPath(path string, info os.FileInfo) (inode, device uint64) {
+func SourceFileIdentityForPath(path string, info os.FileInfo) (inode, device uint64) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, 0
 	}
 	defer file.Close()
-	return sourceFileIdentityForFile(file, info)
+	return SourceFileIdentityForFile(file, info)
 }

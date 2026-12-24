@@ -14,7 +14,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 type hintRecordingFactory struct {
@@ -222,7 +224,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				require.NoError(t, err)
 				require.NoError(t, store.Close())
 				writeWALWithFrames(t, path)
-				return root, path + "-wal", parser.ZedSQLiteVirtualPath(path, "deleted")
+				return root, path + "-wal", zed.ZedSQLiteVirtualPath(path, "deleted")
 			},
 		},
 		{
@@ -269,7 +271,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				require.NoError(t, err)
 				require.NoError(t, store.Close())
 				writeWALWithFrames(t, path)
-				return root, path + "-wal", parser.KiroSQLiteVirtualPath(path, "deleted")
+				return root, path + "-wal", kiro.KiroSQLiteVirtualPath(path, "deleted")
 			},
 		},
 		{

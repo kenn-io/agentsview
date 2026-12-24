@@ -15,7 +15,7 @@ func TestSourceSetProviderDiscoverEachDoesNotCallCollectingDiscover(t *testing.T
 	sources := &streamingSourceSetTestDouble{}
 	provider := &SourceSetProvider{
 		Def:     AgentDef{Type: "stream-test"},
-		sources: sources,
+		Sources: sources,
 	}
 
 	var got []SourceRef

@@ -2,13 +2,10 @@ package parser
 
 import (
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parsertest/testkit"
-	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -587,7 +584,7 @@ func TestFormatToolUseVariants(t *testing.T) {
 		}
 		t.Run(testName, func(t *testing.T) {
 			block := gjson.Parse(tt.json)
-			got := formatToolUse(block)
+			got := FormatToolUse(block)
 			assert.Equal(t, tt.want, got, "formatToolUse")
 		})
 	}
@@ -679,7 +676,7 @@ func TestParseTimestamp(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parseTimestamp(tt.input)
+			got := ParseTimestamp(tt.input)
 			if tt.wantOK {
 				require.Falsef(t, got.IsZero(),
 					"parseTimestamp(%q) = zero, want %v", tt.input, tt.wantUTC)
@@ -693,95 +690,6 @@ func TestParseTimestamp(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestClaudeSessionTimestampSemantics(t *testing.T) {
-	t.Run("snapshot.timestamp fallback", func(t *testing.T) {
-		content := testjsonl.ClaudeSnapshotJSON("2024-06-15T12:00:00Z")
-		sess, msgs := parseClaudeTestFile(
-			t, "ts-fallback.jsonl", content, "proj",
-		)
-		wantTS := time.Date(
-			2024, 6, 15, 12, 0, 0, 0, time.UTC,
-		)
-		testkit.AssertTimestamp(t, sess.StartedAt, wantTS)
-		testkit.AssertTimestamp(t, sess.EndedAt, wantTS)
-
-		require.Len(t, msgs, 1, "messages")
-		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantTS)
-	})
-
-	t.Run("offset timestamp normalized to UTC", func(t *testing.T) {
-		content := testjsonl.ClaudeUserJSON("hello", "2024-06-15T17:00:00+05:00")
-		sess, msgs := parseClaudeTestFile(
-			t, "ts-offset.jsonl", content, "proj",
-		)
-		wantUTC := time.Date(
-			2024, 6, 15, 12, 0, 0, 0, time.UTC,
-		)
-		testkit.AssertTimestamp(t, sess.StartedAt, wantUTC)
-
-		require.Len(t, msgs, 1, "messages")
-		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantUTC)
-	})
-
-	t.Run("unparseable timestamp yields zero", func(t *testing.T) {
-		content := testjsonl.ClaudeUserJSON("hello", "garbage")
-		sess, msgs := parseClaudeTestFile(
-			t, "ts-bad.jsonl", content, "proj",
-		)
-		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
-		require.Len(t, msgs, 1, "messages")
-		testkit.AssertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
-	})
-
-	t.Run("invalid primary but valid fallback logs no warning", func(t *testing.T) {
-		content := `{"type":"user","timestamp":"garbage","snapshot":{"timestamp":"2024-06-15T12:00:00Z"},"message":{"content":"hello"}}` + "\n"
-		buf := testkit.CaptureLog(t)
-
-		sess, msgs := parseClaudeTestFile(
-			t, "ts-mixed.jsonl", content, "proj",
-		)
-
-		wantTS := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
-		testkit.AssertTimestamp(t, sess.StartedAt, wantTS)
-		require.Len(t, msgs, 1, "messages")
-		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantTS)
-		assertLogEmpty(t, buf)
-	})
-
-	t.Run("both timestamps invalid logs warning", func(t *testing.T) {
-		content := `{"type":"user","timestamp":"garbage1","snapshot":{"timestamp":"garbage2"},"message":{"content":"hello"}}` + "\n"
-		buf := testkit.CaptureLog(t)
-
-		sess, _ := parseClaudeTestFile(
-			t, "ts-invalid-both.jsonl", content, "proj",
-		)
-
-		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
-		testkit.AssertLogContains(t, buf,
-			"unparseable timestamp", "garbage1",
-		)
-	})
-
-	t.Run("very long invalid timestamp is truncated in log", func(t *testing.T) {
-		longInvalid := strings.Repeat("x", 200)
-		content := `{"type":"user","timestamp":"` + longInvalid + `","message":{"content":"hello"}}` + "\n"
-		buf := testkit.CaptureLog(t)
-
-		path := testkit.CreateFile(t, "ts-long-invalid.jsonl", content)
-		_, err := parseClaudeSession(
-			path, "proj", "local",
-		)
-		require.NoError(t, err, "ParseClaudeSession")
-
-		testkit.AssertLogContains(t, buf,
-			"unparseable timestamp", "x...",
-		)
-		assert.LessOrEqualf(t, buf.Len(), 1000,
-			"log output too long: %d bytes", buf.Len())
-		testkit.AssertLogNotContains(t, buf, longInvalid)
-	})
 }
 
 func TestIsClaudeSystemMessage(t *testing.T) {
@@ -885,7 +793,7 @@ func TestIsClaudeSystemMessage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isClaudeSystemMessage(tt.content)
+			got := IsClaudeSystemMessage(tt.content)
 			assert.Equalf(t, tt.want, got,
 				"isClaudeSystemMessage(%q)", tt.content)
 		})
@@ -983,7 +891,7 @@ func TestExtractCommandText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := extractCommandText(tt.content)
+			got, ok := ExtractCommandText(tt.content)
 			assert.Equalf(t, tt.ok, ok,
 				"extractCommandText(%q) ok", tt.content)
 			assert.Equalf(t, tt.want, got,
@@ -1019,171 +927,11 @@ func TestPreprocessClaudeUserText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, skip := preprocessClaudeUserText(tt.in)
+			got, skip := PreprocessClaudeUserText(tt.in)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.skip, skip)
 		})
 	}
-}
-
-func TestCodexUserMessageCount(t *testing.T) {
-	t.Parallel()
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			"umc-test", "/Users/alice/code/app", "user", testkit.TimeEarly,
-		),
-		testjsonl.CodexMsgJSON("user", "Fix the tests", testkit.TimeEarlyS1),
-		testjsonl.CodexFunctionCallJSON(
-			"shell_command", "Running tests", testkit.TimeEarlyS5,
-		),
-		testjsonl.CodexMsgJSON("assistant", "Tests pass now", testkit.TimeLate),
-		testjsonl.CodexMsgJSON("user", "Great, thanks", testkit.TimeLateS5),
-	)
-
-	path := testkit.CreateFile(t, "codex-umc.jsonl", content)
-	sess, msgs, err := parseCodexTestSession(t, path, "local", false)
-	require.NoError(t, err, "ParseCodexSession")
-	require.NotNil(t, sess, "session")
-	require.Len(t, msgs, 4, "messages")
-	// 2 user messages with real text content.
-	assert.Equal(t, 2, sess.UserMessageCount, "UserMessageCount")
-}
-
-func TestCodexSessionTimestampSemantics(t *testing.T) {
-	t.Run("invalid timestamp logs warning", func(t *testing.T) {
-		content := testjsonl.CodexMsgJSON("user", "hello", "garbage") + "\n"
-		path := testkit.CreateFile(t, "codex-ts-invalid.jsonl", content)
-		buf := testkit.CaptureLog(t)
-
-		sess, msgs, err := parseCodexTestSession(t, path, "local", false)
-		require.NoError(t, err, "ParseCodexSession")
-
-		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
-		require.Len(t, msgs, 1, "messages")
-		testkit.AssertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
-		testkit.AssertLogContains(t, buf,
-			"unparseable timestamp", "garbage",
-		)
-	})
-
-	t.Run("very long invalid timestamp is truncated in log", func(t *testing.T) {
-		longInvalid := strings.Repeat("x", 200)
-		content := testjsonl.CodexMsgJSON("user", "hello", longInvalid) + "\n"
-		path := testkit.CreateFile(t, "codex-ts-long-invalid.jsonl", content)
-		buf := testkit.CaptureLog(t)
-
-		_, _, err := parseCodexTestSession(t, path, "local", false)
-		require.NoError(t, err, "ParseCodexSession")
-
-		testkit.AssertLogContains(t, buf,
-			"unparseable timestamp", "...",
-		)
-		testkit.AssertLogNotContains(t, buf, longInvalid)
-	})
-}
-
-func TestParseCodexSessionOversizedLineSkipped(t *testing.T) {
-	t.Parallel()
-	if testing.Short() {
-		t.Skip("allocates large buffer")
-	}
-
-	meta := testjsonl.CodexSessionMetaJSON(
-		"huge", "/tmp", "user", testkit.TimeEarly,
-	) + "\n"
-	prefix := `{"type":"response_item","timestamp":"` +
-		testkit.TimeEarlyS1 +
-		`","payload":{"role":"user","content":` +
-		`[{"type":"input_text","text":"`
-	suffix := `"}]}}` + "\n"
-
-	firstLine := prefix + "hello" + suffix
-	secondLine := prefix + "goodbye" + suffix
-	oversizedLine := prefix +
-		strings.Repeat("x", maxLineSize+1) + suffix
-
-	// Place the oversized line between two normal lines. The two
-	// normal messages differ so the assertion isolates oversized-line
-	// skipping from the re-emitted-prompt dedup.
-	content := meta + firstLine + oversizedLine + secondLine
-	path := testkit.CreateFile(t, "oversized.jsonl", content)
-	sess, msgs, err := parseCodexTestSession(t, path, "local", false)
-	require.NoError(t, err, "unexpected error")
-	require.NotNil(t, sess, "session")
-	require.Len(t, msgs, 2, "messages (oversized skipped)")
-	assert.Equal(t, 1, sess.MalformedLines, "oversized line counted as lost")
-}
-
-func TestExtractCwdFromSession(t *testing.T) {
-	tests := []struct {
-		name    string
-		content string // empty means use nonexistent file
-		want    string
-	}{
-		{
-			"has cwd field",
-			`{"type":"user","timestamp":"2024-01-01T00:00:00Z","message":{"content":"hi"},"cwd":"/Users/alice/code/my-app"}` + "\n",
-			"/Users/alice/code/my-app",
-		},
-		{
-			"no cwd field",
-			`{"type":"user","timestamp":"2024-01-01T00:00:00Z","message":{"content":"hi"}}` + "\n",
-			"",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := testkit.CreateFile(t, "test.jsonl", tt.content)
-			got := ExtractCwdFromSession(path)
-			assert.Equal(t, tt.want, got, "ExtractCwdFromSession")
-		})
-	}
-
-	t.Run("missing file", func(t *testing.T) {
-		got := ExtractCwdFromSession("/nonexistent/path.jsonl")
-		assert.Empty(t, got, "ExtractCwdFromSession")
-	})
-}
-
-func TestParseCodexSession_WorktreeBranchFallback(t *testing.T) {
-	t.Parallel()
-	content := `{"type":"session_meta","timestamp":"2024-01-01T00:00:00Z","payload":{"id":"test-uuid","cwd":"/Users/wesm/code/agentsview-worktree-tool-call-arguments","originator":"user","git":{"branch":"worktree-tool-call-arguments"}}}` + "\n" +
-		`{"type":"response_item","timestamp":"2024-01-01T00:00:01Z","payload":{"role":"user","content":[{"type":"input_text","text":"hello"}]}}` + "\n"
-	path := testkit.CreateFile(t, "codex-worktree.jsonl", content)
-
-	sess, _, err := parseCodexTestSession(t, path, "local", false)
-	require.NoError(t, err, "ParseCodexSession")
-	require.NotNil(t, sess, "session")
-	assert.Equal(t, "agentsview", sess.Project, "project")
-}
-
-func TestExtractClaudeProjectHints(t *testing.T) {
-	t.Run("extracts cwd and gitBranch", func(t *testing.T) {
-		content := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","cwd":"/Users/alice/code/my-app-worktree-fix","gitBranch":"worktree-fix","message":{"content":"hi"}}` + "\n"
-		path := testkit.CreateFile(t, "hints.jsonl", content)
-
-		cwd, branch := ExtractClaudeProjectHints(path)
-		require.Equal(t, "/Users/alice/code/my-app-worktree-fix", cwd, "cwd")
-		require.Equal(t, "worktree-fix", branch, "branch")
-	})
-
-	t.Run("missing branch still returns cwd", func(t *testing.T) {
-		content := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","cwd":"/Users/alice/code/my-app","message":{"content":"hi"}}` + "\n"
-		path := testkit.CreateFile(t, "hints-nobranch.jsonl", content)
-
-		cwd, branch := ExtractClaudeProjectHints(path)
-		require.Equal(t, "/Users/alice/code/my-app", cwd, "cwd")
-		require.Empty(t, branch, "branch")
-	})
-
-	t.Run("missing file", func(t *testing.T) {
-		cwd, branch := ExtractClaudeProjectHints(
-			"/nonexistent/path.jsonl",
-		)
-		require.Empty(t, cwd, "cwd")
-		require.Empty(t, branch, "branch")
-	})
 }
 
 func TestFormatGeminiToolCall(t *testing.T) {
@@ -1276,137 +1024,8 @@ func TestFormatGeminiToolCall(t *testing.T) {
 		}
 		t.Run(testName, func(t *testing.T) {
 			tc := gjson.Parse(tt.json)
-			got := formatGeminiToolCall(tc)
+			got := FormatGeminiToolCall(tc)
 			assert.Equal(t, tt.want, got, "formatGeminiToolCall")
 		})
 	}
-}
-
-func TestGeminiUserMessageCount(t *testing.T) {
-	t.Parallel()
-	hash := "abc123def456"
-	content := testjsonl.GeminiSessionJSON(
-		"umc-gemini", hash, testkit.TimeEarly, testkit.TimeLateS5,
-		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "Fix the bug"),
-			testjsonl.GeminiAssistantMsg(
-				"a1", testkit.TimeEarlyS5, "Looking at it.", nil,
-			),
-			testjsonl.GeminiUserMsg("u2", testkit.TimeLate, "Ship it"),
-			testjsonl.GeminiAssistantMsg(
-				"a2", testkit.TimeLateS5, "Done.", nil,
-			),
-		},
-	)
-
-	path := testkit.CreateFile(t, "gemini-umc.json", content)
-	sess, msgs, err := parseGeminiTestSession(
-		t, path, "my_project", "local",
-	)
-	require.NoError(t, err, "parseGeminiTestSession")
-	require.NotNil(t, sess, "session")
-	require.Len(t, msgs, 4, "messages")
-	assert.Equal(t, 2, sess.UserMessageCount, "UserMessageCount")
-}
-
-func TestGeminiSessionID(t *testing.T) {
-	t.Parallel()
-	data := []byte(`{"sessionId":"abc-123","messages":[]}`)
-	got := GeminiSessionID(data)
-	assert.Equal(t, "abc-123", got, "GeminiSessionID")
-
-	got = GeminiSessionID([]byte("{\"sessionId\":\"jsonl-123\"}\n{\"type\":\"user\"}\n"))
-	assert.Equal(t, "jsonl-123", got, "GeminiSessionID JSONL")
-
-	got = GeminiSessionID([]byte(`{}`))
-	assert.Empty(t, got, "GeminiSessionID empty")
-}
-
-func TestClaudeUserMessageCount(t *testing.T) {
-	tests := []struct {
-		name          string
-		content       string
-		wantUserCount int
-		wantMsgCount  int
-	}{
-		{
-			name: "counts real user prompts only",
-			content: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("Fix the bug", testkit.TimeEarly),
-				testjsonl.ClaudeAssistantJSON([]map[string]any{
-					{"type": "tool_use", "id": "toolu_1", "name": "Read", "input": map[string]string{"file_path": "main.go"}},
-				}, testkit.TimeEarlyS1),
-				// Tool-result user message: Content="" but has tool_result blocks.
-				// This should NOT count as a user prompt.
-				`{"type":"user","timestamp":"`+testkit.TimeEarlyS5+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"package main"}]}}`,
-				testjsonl.ClaudeAssistantJSON([]map[string]any{
-					{"type": "text", "text": "Here is the fix."},
-				}, testkit.TimeLate),
-				testjsonl.ClaudeUserJSON("Thanks!", testkit.TimeLateS5),
-			),
-			wantUserCount: 2,
-			wantMsgCount:  5,
-		},
-		{
-			name: "no user prompts in tool-only session",
-			content: testjsonl.JoinJSONL(
-				testjsonl.ClaudeAssistantJSON([]map[string]any{
-					{"type": "tool_use", "id": "toolu_2", "name": "Bash", "input": map[string]string{"command": "ls"}},
-				}, testkit.TimeEarly),
-				`{"type":"user","timestamp":"`+testkit.TimeEarlyS1+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"file.go"}]}}`,
-			),
-			wantUserCount: 0,
-			wantMsgCount:  2,
-		},
-		{
-			name: "single user prompt",
-			content: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("Hello", testkit.TimeEarly),
-				testjsonl.ClaudeAssistantJSON([]map[string]any{
-					{"type": "text", "text": "Hi!"},
-				}, testkit.TimeEarlyS5),
-			),
-			wantUserCount: 1,
-			wantMsgCount:  2,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := testkit.CreateFile(t, "test.jsonl", tt.content)
-			results, err := parseClaudeSession(
-				path, "test-proj", "local",
-			)
-			require.NoError(t, err, "ParseClaudeSession")
-			require.NotEmpty(t, results, "ParseClaudeSession returned no results")
-			sess := results[0].Session
-			msgs := results[0].Messages
-			require.Len(t, msgs, tt.wantMsgCount, "message count")
-			assert.Equal(t, tt.wantUserCount, sess.UserMessageCount, "UserMessageCount")
-		})
-	}
-}
-
-func TestParseClaudeToolResults(t *testing.T) {
-	t.Parallel()
-	lines := []string{
-		`{"type":"assistant","timestamp":"2024-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"toolu_abc","name":"Read","input":{"file_path":"main.go"}}]}}`,
-		`{"type":"user","timestamp":"2024-01-01T00:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_abc","content":"package main\nfunc main() {}"}]}}`,
-	}
-	content := strings.Join(lines, "\n") + "\n"
-	path := testkit.CreateFile(t, "tool-results.jsonl", content)
-
-	results, err := parseClaudeSession(path, "test-project", "local")
-	require.NoError(t, err, "ParseClaudeSession")
-	require.NotEmpty(t, results, "ParseClaudeSession returned no results")
-	msgs := results[0].Messages
-
-	// Should have 2 messages: assistant tool_use + user tool_result
-	require.Len(t, msgs, 2, "messages")
-
-	// User message should have ToolResults populated
-	userMsg := msgs[1]
-	require.Len(t, userMsg.ToolResults, 1, "ToolResults count")
-	assert.Equal(t, "toolu_abc", userMsg.ToolResults[0].ToolUseID, "ToolUseID")
-	assert.Equal(t, 27, userMsg.ToolResults[0].ContentLength, "ContentLength")
 }

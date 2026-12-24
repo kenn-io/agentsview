@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -474,7 +475,7 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 					require.NoError(b, err)
 					closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 					defer closeStaged()
-					sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
+					sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
 						b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 					)
 					require.NoError(b, err)
@@ -615,7 +616,7 @@ func BenchmarkMacroCodexEngineStagedFullParse(b *testing.B) {
 // and publish through the staged path with bounded peak memory. Run with
 // -benchtime=1x.
 func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
-	// Keep the full JSON record under maxLineSize (64MB) after the
+	// Keep the full JSON record under MaxLineSize (64MB) after the
 	// wrapper bytes.
 	const outBytes = 64<<20 - 128<<10
 	root, _, uuid, _ := writeCodexStreamingBenchmarkTranscript(
@@ -644,7 +645,7 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 			require.NoError(b, err)
 			closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 			defer closeStaged()
-			sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
+			sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
 				b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 			)
 			require.NoError(b, err)

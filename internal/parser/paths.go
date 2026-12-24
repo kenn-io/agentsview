@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func splitCleanPath(path string) []string {
+func SplitCleanPath(path string) []string {
 	clean := filepath.Clean(path)
 	var parts []string
 	for {
@@ -24,7 +24,7 @@ func splitCleanPath(path string) []string {
 	return parts
 }
 
-func pathWithinDir(path, dir string) bool {
+func PathWithinDir(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {
 		return false
@@ -35,26 +35,26 @@ func pathWithinDir(path, dir string) bool {
 		rel != ".."
 }
 
-// isSafeSinglePathComponent reports whether s is a single
+// IsSafeSinglePathComponent reports whether s is a single
 // filesystem-safe directory or file name: non-empty, not "." or "..",
 // and contains no path separators.
-func isSafeSinglePathComponent(s string) bool {
+func IsSafeSinglePathComponent(s string) bool {
 	if s == "" || s == "." || s == ".." {
 		return false
 	}
 	return !strings.ContainsAny(s, string(filepath.Separator)+string('/'))
 }
 
-// isWithinRoot reports whether the path is beneath root after
+// IsWithinRoot reports whether the path is beneath root after
 // resolving any symlinks in the common prefix. Unlike a raw
 // strings.HasPrefix check, this catches .. segments that
 // filepath.Join collapses.
-func isWithinRoot(root, path string) bool {
+func IsWithinRoot(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && !strings.HasPrefix(rel, "..")
 }
 
-func firstPath(values ...string) string {
+func FirstPath(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
 			return value
@@ -63,10 +63,10 @@ func firstPath(values ...string) string {
 	return ""
 }
 
-// relUnder returns the path of child relative to dir when child is
+// RelUnder returns the path of child relative to dir when child is
 // strictly contained within dir, mirroring the engine's isUnder helper so
 // the parser can classify paths without importing sync internals.
-func relUnder(dir, child string) (string, bool) {
+func RelUnder(dir, child string) (string, bool) {
 	if dir == "" {
 		return "", false
 	}
@@ -81,7 +81,7 @@ func relUnder(dir, child string) (string, bool) {
 	return rel, true
 }
 
-func providerSourcePath(source SourceRef) string {
+func ProviderSourcePath(source SourceRef) string {
 	for _, path := range []string{
 		source.DisplayPath, source.FingerprintKey, source.Key,
 	} {
@@ -92,7 +92,7 @@ func providerSourcePath(source SourceRef) string {
 	return ""
 }
 
-func absoluteHermesPath(path string) string {
+func AbsoluteHermesPath(path string) string {
 	cleaned := filepath.Clean(path)
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {

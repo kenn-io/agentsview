@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codebuff"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -176,8 +177,8 @@ func resolveBareCodebuffID(
 		return "", nil
 	}
 	localMachine := cfg.InstallationID
-	locations := parser.FindCodebuffFreebuffMatches(
-		[]parser.CodebuffFamilyRoots{
+	locations := codebuff.FindCodebuffFreebuffMatches(
+		[]codebuff.CodebuffFamilyRoots{
 			{
 				Agent: parser.AgentCodebuff,
 				Roots: cfg.ResolveDirs(parser.AgentCodebuff),
@@ -369,7 +370,7 @@ func resolveCodebuffBareID(
 	// Syntactic (parseCodebuffSessionDate) — no FS walk, which
 	// keeps --server/--pg cheap and avoids depending on
 	// configured local codebuff roots.
-	if !parser.IsCodebuffTimestamp(id) {
+	if !codebuff.IsCodebuffTimestamp(id) {
 		return "", nil
 	}
 	remote, _ := cmd.Flags().GetString("server")

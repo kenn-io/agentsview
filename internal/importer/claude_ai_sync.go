@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 var claudeAIRequests = browserRequests(parser.AgentClaudeAI)
@@ -145,7 +146,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 						return fetchBrowser(ctx, platform, fetch, claudeAIRequest(claudeAIConversationRequest, org.UUID, marker.UUID, 0))
 					},
 					parse: func(detail []byte) (parser.ParseResult, error) {
-						result, err := parser.ParseClaudeAIDetail(detail)
+						result, err := webchat.ParseClaudeAIDetail(detail)
 						if err == nil && result.Session.ID != id {
 							err = fmt.Errorf("conversation uuid differs from requested %s", marker.UUID)
 						}

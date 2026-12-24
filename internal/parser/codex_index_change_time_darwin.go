@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func codexIndexChangeTimeForFile(_ *os.File, info os.FileInfo) (int64, bool) {
+func CodexIndexChangeTimeForFile(_ *os.File, info os.FileInfo) (int64, bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, false
@@ -15,6 +15,6 @@ func codexIndexChangeTimeForFile(_ *os.File, info os.FileInfo) (int64, bool) {
 	return stat.Ctimespec.Sec*1_000_000_000 + stat.Ctimespec.Nsec, true
 }
 
-func codexIndexChangeTime(_ string, info os.FileInfo) (int64, bool) {
-	return codexIndexChangeTimeForFile(nil, info)
+func CodexIndexChangeTime(_ string, info os.FileInfo) (int64, bool) {
+	return CodexIndexChangeTimeForFile(nil, info)
 }

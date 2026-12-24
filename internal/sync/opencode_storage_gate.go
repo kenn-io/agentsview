@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 )
 
 // File-backed OpenCode-format sessions fan one session JSON plus its
@@ -112,7 +113,7 @@ func (e *Engine) openCodeStorageSessionGateState(
 		return "", storageTrustSnapshot{}, false
 	}
 	snap := e.storageTrustSnapshotFor(sessionPath)
-	state, ok := parser.StatOpenCodeStorageSessionState(sessionPath)
+	state, ok := opencode.StatOpenCodeStorageSessionState(sessionPath)
 	if !ok {
 		return "", storageTrustSnapshot{}, false
 	}
@@ -137,7 +138,7 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 func (e *Engine) promoteOpenCodeStorageSession(
 	path, state, hash string, snap storageTrustSnapshot,
 ) {
-	if path == "" || !parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
+	if path == "" || !opencode.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		return
 	}
 	e.trustOpenCodeStorageSession(path, state, snap)
@@ -194,7 +195,7 @@ func (e *Engine) stageOpenCodeStorageTrust(
 		return
 	}
 	e.dropOpenCodeStorageTrust(path)
-	if clean && parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
+	if clean && opencode.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		res.storageTrustPath = path
 		res.storageTrustState = state
 		res.storageTrustSnap = snap

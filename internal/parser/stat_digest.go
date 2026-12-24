@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-// fileStatTupleDigest computes an FNV-1a 64 digest over (size, mtime,
+// FileStatTupleDigest computes an FNV-1a 64 digest over (size, mtime,
 // ctime, inode) tuples for the given files, prefixed with a per-provider
 // domain separator so digests from different providers never collide.
 // Missing or unreadable files are encoded as all zeros. An existing file
@@ -17,9 +17,9 @@ import (
 // filesystem clocks allow. The device number is left out: a rename cannot
 // cross filesystems, and some filesystems renumber devices across reboots
 // or remounts, which would force a content check of every source.
-func fileStatTupleDigest(sep byte, paths ...string) uint64 {
+func FileStatTupleDigest(sep byte, paths ...string) uint64 {
 	return fileStatTupleDigestWithChangeTime(
-		codexIndexChangeTime, sep, paths...,
+		CodexIndexChangeTime, sep, paths...,
 	)
 }
 
@@ -43,7 +43,7 @@ func fileStatTupleDigestWithChangeTime(
 				if !verified {
 					return 0
 				}
-				inode, _ = sourceFileIdentityForPath(path, info)
+				inode, _ = SourceFileIdentityForPath(path, info)
 				if inode == 0 {
 					return 0
 				}

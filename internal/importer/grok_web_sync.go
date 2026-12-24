@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // The Grok allowlist names the read-only grok.com requests: the first list
@@ -65,7 +66,7 @@ type grokChat struct {
 // a JSON object or has no valid chat ID.
 func grokListChat(item jsontext.Value) (grokChat, bool) {
 	var entry grokListEntry
-	if json.Unmarshal(item, &entry) != nil || !parser.ValidGrokWebID(entry.ConversationID) {
+	if json.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
 		return grokChat{}, false
 	}
 	chat := grokChat{ConversationID: entry.ConversationID}
@@ -108,7 +109,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			// An unreadable update time leaves updatedAt zero instead of
 			// dropping the chat: freshness then cannot see list changes, and
 			// the pending rule treats the chat as recently updated.
-			updatedAt, _ := parser.GrokWebTime(chat.ModifyTime)
+			updatedAt, _ := webchat.GrokWebTime(chat.ModifyTime)
 			if _, ok := seen[chat.ConversationID]; ok {
 				continue
 			}
@@ -125,8 +126,8 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 					return fetchGrokConversation(ctx, platform, fetch, chat)
 				},
 				parse: func(detail []byte) (parser.ParseResult, error) {
-					result, err := parser.ParseGrokWebConversation(detail)
-					if errors.Is(err, parser.ErrGrokWebFormat) {
+					result, err := webchat.ParseGrokWebConversation(detail)
+					if errors.Is(err, webchat.ErrGrokWebFormat) {
 						err = platform.wrap(ErrBrowserFormat)
 					}
 					return result, err
@@ -137,7 +138,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 				// A reply that never completes stops being refetched once the
 				// chat has been quiet for a day.
 				pending: func(detail []byte) bool {
-					return parser.GrokWebPending(detail) && recentlyUpdated(updatedAt, opts.now())
+					return webchat.GrokWebPending(detail) && recentlyUpdated(updatedAt, opts.now())
 				},
 			})
 			if err != nil {
@@ -148,7 +149,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 		if next == "" || len(*list.Conversations) == 0 {
 			break
 		}
-		if !parser.ValidGrokWebID(next) {
+		if !webchat.ValidGrokWebID(next) {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		if _, ok := tokens[next]; ok {
@@ -173,7 +174,7 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 	if !jsontext.Value(raw).IsValid() {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
-	return json.Marshal(parser.GrokWebConversation{
+	return json.Marshal(webchat.GrokWebConversation{
 		ID: chat.ConversationID, Title: chat.Title, ModifyTime: chat.ModifyTime, Responses: raw,
 	})
 }

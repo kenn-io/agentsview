@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -43,7 +44,7 @@ func TestUploadedPromptImageSearch(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
 	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{})
 	require.True(t, ok)
-	parsed, err := provider.(parser.ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "project", "local")
+	parsed, err := provider.(claude.ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, parsed, 1)
 	database := dbtest.OpenTestDB(t)

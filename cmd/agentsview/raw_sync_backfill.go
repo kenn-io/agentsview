@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -357,7 +358,7 @@ func rawSyncBackfillSpec(
 		typ := item.Provider.Definition().Type
 		var roots []rawcheckpoint.BackfillRoot
 		for _, path := range item.ConfiguredRoots {
-			projectPath, err := parser.RawCaptureProjectPath(item.Provider, path)
+			projectPath, err := crush.RawCaptureProjectPath(item.Provider, path)
 			if err != nil {
 				return rawcheckpoint.BackfillRunSpec{}, fmt.Errorf(
 					"a configured %s project registry could not be read or decoded; repair projects.json and retry: %w",

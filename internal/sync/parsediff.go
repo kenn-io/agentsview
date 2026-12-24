@@ -10,7 +10,16 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/forge"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/openhands"
+	"go.kenn.io/agentsview/internal/parser/piebald"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/warp"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 )
 
 // ParseDiffOptions configures a report-only re-parse comparison.
@@ -144,9 +153,9 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	// instead of parsing every remaining file just to drain it.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	runCtx = parser.WithClaudeSubagentIndex(runCtx, parser.NewLazyClaudeSubagentIndex())
+	runCtx = claude.WithClaudeSubagentIndex(runCtx, claude.NewLazyClaudeSubagentIndex())
 	runCtx = parser.WithProjectRootMemo(runCtx)
-	runCtx = parser.WithCodexParentInventoryBatch(runCtx)
+	runCtx = codex.WithCodexParentInventoryBatch(runCtx)
 	results := e.startWorkers(runCtx, files)
 	for i := range total {
 		var r syncJob
@@ -189,7 +198,7 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 		}
 	}
 
-	changedParents, err := parser.ValidateCodexParentInventoryBatch(runCtx)
+	changedParents, err := codex.ValidateCodexParentInventoryBatch(runCtx)
 	if err != nil {
 		return nil, fmt.Errorf("parse-diff: validate Codex parent inventory: %w", err)
 	}
@@ -403,7 +412,7 @@ func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFi
 func discoveredFileOrderingMtime(ctx context.Context, file parser.DiscoveredFile) int64 {
 	mtime, ok := parseDiffDiscoveryMtime(file)
 	if !ok && file.ProviderSource != nil {
-		mtime, ok = parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
+		mtime, ok = opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
 	}
 	if !ok {
 		var err error
@@ -466,7 +475,7 @@ func parseDiffSourceKey(agent parser.AgentType, path string) string {
 // database as one source; those key by the stripped database path.
 var perSessionDBVirtualSourceBases = []string{
 	"opencode.db", "kilo.db", "mimocode.db", "sessions.db",
-	parser.WarpDBFilename, parser.ForgeDBFilename, parser.PiebaldDBFilename,
+	warp.WarpDBFilename, forge.ForgeDBFilename, piebald.PiebaldDBFilename,
 	"openclaw-agent.sqlite",
 }
 
@@ -476,7 +485,7 @@ func isPerSessionDBVirtualSource(agent parser.AgentType, path string) bool {
 		return ok
 	}
 	if _, _, ok := parser.ParseVirtualSourcePathForBase(
-		path, parser.WindsurfStateDBName,
+		path, windsurf.WindsurfStateDBName,
 	); ok {
 		return agent == parser.AgentWindsurf
 	}
@@ -506,7 +515,7 @@ func stripVirtualSourceSuffix(path string) string {
 	if dbPath, _, ok := parser.ParseVirtualSourcePath(path); ok {
 		return dbPath
 	}
-	if tracePath, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path); ok {
+	if tracePath, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(path); ok {
 		return tracePath
 	}
 	if historyPath, _, ok := parser.ParseAiderVirtualPath(path); ok {
@@ -519,7 +528,7 @@ func stripVirtualSourceSuffix(path string) string {
 		return dbPath
 	}
 	if dbPath, _, ok := parser.ParseVirtualSourcePathForBase(
-		path, parser.WindsurfStateDBName,
+		path, windsurf.WindsurfStateDBName,
 	); ok {
 		return dbPath
 	}
@@ -640,7 +649,7 @@ func parseDiffLiveMtime(ctx context.Context,
 		}
 		return info.ModTime().UnixNano(), nil
 	case agent == parser.AgentOpenHands:
-		snapshot, err := parser.OpenHandsSnapshot(path)
+		snapshot, err := openhands.OpenHandsSnapshot(path)
 		if err != nil {
 			return 0, err
 		}
@@ -696,7 +705,7 @@ func parseDiffCodexTranscriptChangedSinceStored(
 		return false
 	}
 
-	consumedSize, err := parser.CodexTranscriptConsumedSize(parsed.File.Path)
+	consumedSize, err := codex.CodexTranscriptConsumedSize(parsed.File.Path)
 	if err != nil {
 		return true
 	}

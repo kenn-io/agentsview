@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // shouldSkipCodexFingerprint reproduces the legacy shouldSkipCodex decision in
@@ -206,15 +207,15 @@ func (e *Engine) classifyCodexIndexPath(ctx context.Context,
 		}
 		if slices.Contains(e.codexMetadata().IndexFiles(agDir), path) {
 			sessionRoots = append(sessionRoots, agDir)
-		} else if sessions := parser.CodexLabeledIndexSessions(agDir, path); sessions != "" {
+		} else if sessions := codex.CodexLabeledIndexSessions(agDir, path); sessions != "" {
 			sessionRoots = append(sessionRoots, sessions)
 		}
 	}
 	if len(sessionRoots) == 0 {
 		return nil
 	}
-	parser.EvictCodexSessionIndex(path)
-	titles := parser.CodexSessionIndexTitles(path)
+	codex.EvictCodexSessionIndex(path)
+	titles := codex.CodexSessionIndexTitles(path)
 	if len(titles) == 0 {
 		return nil
 	}
@@ -452,7 +453,7 @@ func preferNewestCodexDiscoveredFile(
 ) bool {
 	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
-			if preferred, compared := parser.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
+			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
 			}
 		}

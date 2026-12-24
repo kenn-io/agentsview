@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -160,7 +161,7 @@ func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	t.Cleanup(otherLease.Release)
 
 	lease, err := engine.reserveClaudeSplitScan(
-		appendLease, parser.ClaudeSplitScanWindow,
+		appendLease, claude.ClaudeSplitScanWindow,
 	)
 	require.ErrorIs(t, err, errSplitScanNoCapacity)
 	assert.Nil(t, lease)

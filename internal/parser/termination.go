@@ -55,7 +55,7 @@ func Classify(
 	if len(messages) == 0 {
 		return ""
 	}
-	if hasOrphanedToolCall(messages) {
+	if HasOrphanedToolCall(messages) {
 		return TerminationToolCallPending
 	}
 	// awaiting_user only applies when the assistant's "I'm done"
@@ -90,13 +90,13 @@ func isAwaitingUserStopReason(stopReason string) bool {
 	return false
 }
 
-// hasOrphanedToolCall reports whether the last assistant message has
+// HasOrphanedToolCall reports whether the last assistant message has
 // any tool_use blocks that lack a matching tool_result. Only results
 // that appear AFTER the last assistant message resolve its calls —
 // an earlier message reusing the same ToolUseID (rare, but possible
 // in forked sessions or malformed transcripts) must not retroactively
 // mark the final unresolved call as resolved.
-func hasOrphanedToolCall(messages []ParsedMessage) bool {
+func HasOrphanedToolCall(messages []ParsedMessage) bool {
 	if len(messages) == 0 {
 		return false
 	}

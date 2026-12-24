@@ -25,7 +25,7 @@ func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
 	link := filepath.Join(linkDir, "SKILL.md")
 	require.NoError(t, os.Symlink(skillPath, link))
 
-	assert.Equal(t, "evil", skillNameFromPath(t.Context(), link, ""))
+	assert.Equal(t, "evil", SkillNameFromPath(t.Context(), link, ""))
 }
 
 func TestSkillNameFromFrontmatterRejectsNonRegularFile(t *testing.T) {
@@ -39,5 +39,5 @@ func TestSkillNameFromFrontmatterRejectsNonRegularFile(t *testing.T) {
 
 	// Must not block on the FIFO open and must not read frontmatter;
 	// resolution falls back to the parent directory name.
-	assert.Equal(t, "qa", skillNameFromPath(t.Context(), fifo, ""))
+	assert.Equal(t, "qa", SkillNameFromPath(t.Context(), fifo, ""))
 }

@@ -11,9 +11,9 @@ import (
 	"github.com/yuin/goldmark/v2/util"
 )
 
-// codeFenceFor returns a backtick fence longer than every backtick run in
+// CodeFenceFor returns a backtick fence longer than every backtick run in
 // body, so no line of body can close it.
-func codeFenceFor(body string) string {
+func CodeFenceFor(body string) string {
 	longest := 0
 	for run := range strings.FieldsFuncSeq(body, func(r rune) bool { return r != '`' }) {
 		longest = max(longest, len(run))
@@ -21,9 +21,9 @@ func codeFenceFor(body string) string {
 	return strings.Repeat("`", max(3, longest+1))
 }
 
-const chatGPTInlineCode ast.CodeBlockKind = 0
+const ChatGPTInlineCode ast.CodeBlockKind = 0
 
-var chatGPTFenceParser = parser.NewFencedCodeBlockParser()
+var ChatGPTFenceParser = parser.NewFencedCodeBlockParser()
 
 // chatGPTMarkdown parses CommonMark without HTML blocks. A line that opens
 // with a component tag such as <box> would otherwise start an HTML block,
@@ -37,7 +37,7 @@ var chatGPTMarkdown = parser.New(
 		util.Prioritized(parser.NewListItemParser(), 400),
 		util.Prioritized(parser.NewCodeBlockParser(), 500),
 		util.Prioritized(parser.NewATXHeadingParser(), 600),
-		util.Prioritized(chatGPTFenceParser, 700),
+		util.Prioritized(ChatGPTFenceParser, 700),
 		util.Prioritized(parser.NewBlockquoteParser(), 800),
 		util.Prioritized(parser.NewParagraphParser(), 1000),
 	),
@@ -53,8 +53,8 @@ var chatGPTMarkdown = parser.New(
 	),
 )
 
-// markdownCodeRanges yields source positions for code recognized by Goldmark.
-func markdownCodeRanges(source []byte) iter.Seq2[ast.CodeBlockKind, text.Index] {
+// MarkdownCodeRanges yields source positions for code recognized by Goldmark.
+func MarkdownCodeRanges(source []byte) iter.Seq2[ast.CodeBlockKind, text.Index] {
 	return func(yield func(ast.CodeBlockKind, text.Index) bool) {
 		_ = ast.Walk(chatGPTMarkdown.Parse(source), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 			if !entering {
@@ -88,7 +88,7 @@ func yieldChatGPTSpanRanges(source []byte, indices []text.Index, yield func(ast.
 			// code. Keep the continuation line's original spaces.
 			idx.Start = len(bytes.TrimRight(source[:idx.Start], " \t"))
 		}
-		if !yield(chatGPTInlineCode, idx) {
+		if !yield(ChatGPTInlineCode, idx) {
 			return false
 		}
 	}
@@ -99,7 +99,7 @@ func yieldChatGPTSpanRanges(source []byte, indices []text.Index, yield func(ast.
 			// in which case Goldmark omits the empty final segment.
 			rest := bytes.TrimLeft(source[stop:], " \t")
 			if len(rest) > 0 && rest[0] == '`' {
-				return yield(chatGPTInlineCode, text.NewIndex(stop, len(source)-len(rest)))
+				return yield(ChatGPTInlineCode, text.NewIndex(stop, len(source)-len(rest)))
 			}
 		}
 	}

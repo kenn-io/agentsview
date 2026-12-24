@@ -17,6 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
+	"go.kenn.io/agentsview/internal/parser/forge"
+	"go.kenn.io/agentsview/internal/parser/piebald"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -188,8 +191,8 @@ func TestProviderParserHostedParseKeepsDBBackedProjectLexicalForHostileCwd(t *te
 		"conv-001": "2026-05-02 09:58:15",
 	}, hostileCwd)
 	dbRef := objectRefForBytes(t, dbBytes)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path: parser.ForgeDBFilename, Type: "file", Length: int64(len(dbBytes)),
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path: forge.ForgeDBFilename, Type: "file", Length: int64(len(dbBytes)),
 		Objects: []rawsync.ObjectRef{dbRef},
 	}})
 	materialized, err := (Materializer{
@@ -1005,7 +1008,7 @@ func TestProviderParserRejectsMiskeyedDatabaseManifest(t *testing.T) {
 		"conv-001": "2026-05-02 09:58:15",
 	})
 	require.NoError(t, os.WriteFile(
-		filepath.Join(clientRoot, parser.ForgeDBFilename), contents, 0o600,
+		filepath.Join(clientRoot, forge.ForgeDBFilename), contents, 0o600,
 	))
 	provider, ok := providers.New(parser.AgentForge, parser.ProviderConfig{
 		Roots: []string{clientRoot},
@@ -1018,7 +1021,7 @@ func TestProviderParserRejectsMiskeyedDatabaseManifest(t *testing.T) {
 		t, parser.AgentForge, provider, discovery.Sources[0],
 	)
 	manifest = parserTestManifest(
-		t, parser.AgentForge, parser.PiebaldDBFilename, manifest.Manifest.Entries,
+		t, parser.AgentForge, piebald.PiebaldDBFilename, manifest.Manifest.Entries,
 	)
 	materialized, err := (Materializer{
 		Store:   &materializerStore{objects: objects},
@@ -1447,8 +1450,8 @@ func TestProviderParserParsesEveryForgeSessionFromMaterializedSnapshot(t *testin
 	})
 	dbRef := objectRefForBytes(t, dbBytes)
 	sourceModTime := time.Date(2026, 8, 13, 11, 0, 0, 987654321, time.UTC)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path:      parser.ForgeDBFilename,
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path:      forge.ForgeDBFilename,
 		Type:      "file",
 		Length:    int64(len(dbBytes)),
 		ModTimeNS: sourceModTime.UnixNano(),
@@ -1478,9 +1481,9 @@ func TestProviderParserParsesEveryForgeSessionFromMaterializedSnapshot(t *testin
 	assert.Equal(t, "forge:conv-001", first.Session.ID)
 	assert.Equal(t, "forge:conv-002", second.Session.ID)
 	assert.Equal(t, parser.AgentForge, first.Session.Agent)
-	assert.Equal(t, parser.ForgeDBFilename+"#conv-001", first.Session.File.Path,
+	assert.Equal(t, forge.ForgeDBFilename+"#conv-001", first.Session.File.Path,
 		"each logical session must keep a stable per-session virtual identity")
-	assert.Equal(t, parser.ForgeDBFilename+"#conv-002", second.Session.File.Path)
+	assert.Equal(t, forge.ForgeDBFilename+"#conv-002", second.Session.File.Path)
 	assert.NotContains(t, first.Session.File.Path, materialized.Root())
 	assert.Equal(t, int(2), first.Session.MessageCount)
 	assert.Equal(t, int(2), second.Session.MessageCount)
@@ -1496,8 +1499,8 @@ func TestProviderParserHandlesEmptyForgeSnapshot(t *testing.T) {
 	t.Parallel()
 	dbBytes := forgeSnapshotFixture(t, nil)
 	dbRef := objectRefForBytes(t, dbBytes)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path:    parser.ForgeDBFilename,
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path:    forge.ForgeDBFilename,
 		Type:    "file",
 		Length:  int64(len(dbBytes)),
 		Objects: []rawsync.ObjectRef{dbRef},
@@ -1555,7 +1558,7 @@ func TestProviderParserPreservesCrushProjectAndArchivePolicy(t *testing.T) {
 	registry := fmt.Sprintf(`{"projects":[{"path":%q,"data_dir":%q}]}`,
 		filepath.ToSlash(projectDir), filepath.ToSlash(dataDir))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(registryDir, parser.CrushProjectsFileName),
+		filepath.Join(registryDir, crush.CrushProjectsFileName),
 		[]byte(registry), 0o600,
 	))
 	provider, ok := providers.New(parser.AgentCrush, parser.ProviderConfig{
@@ -1651,7 +1654,7 @@ func forgeSnapshotFixtureWithCwd(
 ) []byte {
 	t.Helper()
 
-	dbPath := filepath.Join(t.TempDir(), parser.ForgeDBFilename)
+	dbPath := filepath.Join(t.TempDir(), forge.ForgeDBFilename)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `CREATE TABLE conversations (

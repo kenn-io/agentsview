@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -735,7 +736,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			return []parser.DiscoveredFile{{Agent: parser.AgentOpenCode, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true}}
 		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
 			t.Helper()
-			carried, ok := parser.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
+			carried, ok := opencode.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
 			require.True(t, ok)
 			assert.Equal(t, carried, discoveredFileOrderingMtime(t.Context(), files[0]))
 		}},

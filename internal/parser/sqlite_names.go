@@ -8,7 +8,7 @@ const AntigravitySummariesDBName = "conversation_summaries.db"
 // <project>/.crush data directory.
 const CrushDBName = "crush.db"
 
-type gooseRowScanner interface {
+type GooseRowScanner interface {
 	Scan(...any) error
 }
 

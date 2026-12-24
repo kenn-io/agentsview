@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -39,7 +40,7 @@ func TestProviderToolResultFailureMetadata(t *testing.T) {
 `, tt.result)
 				path := filepath.Join(root, "session.jsonl")
 				require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
-				uploader, ok := provider.(parser.ClaudeUploadParser)
+				uploader, ok := provider.(claude.ClaudeUploadParser)
 				require.True(t, ok)
 				results, err := uploader.ParseUploadedTranscript(t.Context(), path, "project-a", "local")
 				require.NoError(t, err)

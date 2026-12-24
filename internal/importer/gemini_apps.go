@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // ImportGeminiApps reads a Google Takeout Gemini Apps HTML export and upserts
@@ -31,7 +32,7 @@ func ImportGeminiApps(
 	if !ok {
 		return stats, errors.New("gemini apps provider unavailable")
 	}
-	exporter, ok := provider.(parser.GeminiAppsExportParser)
+	exporter, ok := provider.(webchat.GeminiAppsExportParser)
 	if !ok {
 		return stats, errors.New("gemini apps provider does not support exports")
 	}

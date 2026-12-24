@@ -1614,7 +1614,7 @@ const (
 // SourceTypeInherited marks transcript rows copied from a fork's parent.
 const SourceTypeInherited = "inherited"
 
-func (m *ParsedMessage) markInherited() {
+func (m *ParsedMessage) MarkInherited() {
 	m.SourceType = SourceTypeInherited
 	m.TokenUsage = nil
 	m.ContextTokens, m.OutputTokens = 0, 0
@@ -1624,13 +1624,13 @@ func (m *ParsedMessage) markInherited() {
 // SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
 const SourceSubtypeWithdrawn = "withdrawn"
 
-func (m *ParsedMessage) withdraw() {
+func (m *ParsedMessage) Withdraw() {
 	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
 	m.IsCompactBoundary = false
 }
 
-// attachedText keeps expanded text searchable without copying prompt usage.
-func attachedText(prompt ParsedMessage, text string) ParsedMessage {
+// AttachedText keeps expanded text searchable without copying prompt usage.
+func AttachedText(prompt ParsedMessage, text string) ParsedMessage {
 	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
 	if prompt.SourceUUID != "" {
 		row.SourceUUID = prompt.SourceUUID + ":attached"
@@ -1800,13 +1800,13 @@ type ParsedSession struct {
 	// ClaudeSubagentSources records the files that contributed to this full
 	// parse. Sync keeps this local provenance with the archived messages.
 	ClaudeSubagentSources []string
-	// claudeRenameSeen preserves explicit title precedence when combining
+	// ClaudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
-	claudeRenameSeen bool
-	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	ClaudeRenameSeen bool `json:"-"`
+	// ClaudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.
-	claudeMetaTitleOnly bool
+	ClaudeMetaTitleOnly bool `json:"-"`
 
 	// HasOpenClawStrippedNavigation reports that at least one SQLite
 	// transcript_events row decoded from metadata-only navigation_json with
@@ -1849,11 +1849,11 @@ type ParsedSession struct {
 	// coverage as parser-owned and authoritative.
 	AggregateTokenPresenceKnown bool `json:"-"`
 
-	// projectSynthesizedByHermes marks Session.Project as synthesized by
+	// ProjectSynthesizedByHermes marks Session.Project as synthesized by
 	// the Hermes state-DB metadata ("hermes" / "hermes-<source>") rather
 	// than a caller-supplied project hint, so fork relabels can rebrand
 	// the producer name without touching explicit hints.
-	projectSynthesizedByHermes bool
+	ProjectSynthesizedByHermes bool `json:"-"`
 }
 
 // ParsedToolCall holds a single tool invocation extracted from
@@ -1961,7 +1961,7 @@ type ParsedToolResultEvent struct {
 // no text, tool call, or tool result to show still keeps its usage as a hidden
 // usage-only row: an assistant message with no content and IsSystem set, so
 // the transcript hides it while usage and cost count its tokens. Build that row
-// with usageOnlyMessage.
+// with UsageOnlyMessage.
 type ParsedMessage struct {
 	Images []MessageImage `json:"-"`
 
@@ -2012,16 +2012,16 @@ type ParsedMessage struct {
 	// on older transcripts that predate the field and for agents that
 	// do not emit it.
 	PromptSource string
-	// claudeSDKOrigin records this line's SDK origin; merged queued prompts default to false.
-	claudeSDKOrigin   bool
+	// ClaudeSDKOrigin records this line's SDK origin; merged queued prompts default to false.
+	ClaudeSDKOrigin   bool `json:"-"`
 	SourceUUID        string
 	SourceParentUUID  string
 	IsSidechain       bool
 	IsCompactBoundary bool
 
-	// claudeChannelOrigin limits preview unwrapping to channel entries.
-	claudeChannelOrigin    bool
-	antigravityTypedPrompt bool
+	// ClaudeChannelOrigin limits preview unwrapping to channel entries.
+	ClaudeChannelOrigin    bool `json:"-"`
+	AntigravityTypedPrompt bool `json:"-"`
 
 	// StopReason is the reason the assistant stopped generating
 	// (Claude: "end_turn", "tool_use", "max_tokens", "stop_sequence";
@@ -2147,13 +2147,13 @@ type ParsedUsageEvent struct {
 	DedupKey                 string
 }
 
-// usageOnlyMessage returns msg as the hidden usage-only row the
+// UsageOnlyMessage returns msg as the hidden usage-only row the
 // ParsedMessage usage contract describes. Call it for a record that has
 // nothing to show in the transcript. It reports false when msg carries no
 // positive token count, so a record without usage is still dropped. The row
 // keeps msg's identity, timestamp, model, and token fields and drops any
 // thinking text, which a hidden row cannot show.
-func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
+func UsageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	if len(msg.TokenUsage) == 0 ||
 		(msg.ContextTokens <= 0 && msg.OutputTokens <= 0) {
 		return ParsedMessage{}, false
@@ -2171,26 +2171,26 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	return msg, true
 }
 
-// accumulateMessageTokenUsage rolls up explicit per-message token
+// AccumulateMessageTokenUsage rolls up explicit per-message token
 // metadata into session totals without inferring presence from raw
 // numeric values alone.
-func accumulateMessageTokenUsage(
+func AccumulateMessageTokenUsage(
 	sess *ParsedSession,
 	messages []ParsedMessage,
 ) {
-	_ = accumulateMessageTokenUsageContext(
+	_ = AccumulateMessageTokenUsageContext(
 		context.Background(), sess, messages,
 	)
 }
 
-func accumulateMessageTokenUsageContext(
+func AccumulateMessageTokenUsageContext(
 	ctx context.Context,
 	sess *ParsedSession,
 	messages []ParsedMessage,
 ) error {
 	sess.AggregateTokenPresenceKnown = true
 	for i, m := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
+		if err := ContextErrEvery(ctx, i); err != nil {
 			return err
 		}
 		if m.HasOutputTokens {
@@ -2207,7 +2207,7 @@ func accumulateMessageTokenUsageContext(
 	return ctx.Err()
 }
 
-// applyUsageEventTokenTotals recomputes session token totals from the
+// ApplyUsageEventTokenTotals recomputes session token totals from the
 // usage-event set whenever events exist. Callers must only use it when
 // events are a superset of per-message token metadata — true for the
 // Antigravity gen_metadata and Junie model-usage parsers. Deriving totals
@@ -2220,7 +2220,7 @@ func accumulateMessageTokenUsageContext(
 // session totals consistent with per-message ContextTokens attribution
 // (input + cacheRead) from parsers whose events carry cache fields, such as
 // Antigravity and Junie.
-func applyUsageEventTokenTotals(
+func ApplyUsageEventTokenTotals(
 	sess *ParsedSession,
 	events []ParsedUsageEvent,
 ) {
@@ -2239,7 +2239,7 @@ func applyUsageEventTokenTotals(
 // the sum of POSITIVE per-event output tokens and the peak per-event full
 // context (input + cache-creation + cache-read) where that context is
 // positive, each with a presence flag. It is the single source of truth
-// shared by applyUsageEventTokenTotals (parser side) and the sync layer's
+// shared by ApplyUsageEventTokenTotals (parser side) and the sync layer's
 // post-sanitize aggregate reconciliation, so the two never drift: a value
 // that did not contribute to the stored aggregate (zero or negative) is
 // excluded on both sides, before and after clamping.
@@ -2393,9 +2393,9 @@ type ParseResult struct {
 	// checkpoint so it never re-reads the source after a full parse.
 	CheckpointHashState    []byte
 	CheckpointAnchorDigest string
-	// replacesStored marks a single-file parse whose messages replace the
+	// ReplacesStored marks a single-file parse whose messages replace the
 	// stored transcript instead of appending to it (ParseOutcome.ForceReplace).
-	replacesStored bool
+	ReplacesStored bool `json:"-"`
 }
 
 // PromoteParentlessWorker classifies workers without an existing parent or relationship.
@@ -2425,7 +2425,7 @@ func InferRelationshipTypes(results []ParseResult) {
 	}
 }
 
-func compactBoundary(summary string, timestamp time.Time) ParsedMessage {
+func CompactBoundary(summary string, timestamp time.Time) ParsedMessage {
 	return ParsedMessage{
 		Role:              RoleAssistant,
 		Content:           summary,

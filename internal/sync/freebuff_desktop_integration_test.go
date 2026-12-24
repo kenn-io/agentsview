@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/freebuff"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
@@ -36,7 +37,7 @@ func seedFreebuffDesktopStore(t *testing.T, projectsRoot, slug, threadID, rootPa
 	t.Helper()
 	dir := filepath.Join(projectsRoot, slug)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	dbPath := filepath.Join(dir, parser.FreebuffDesktopDBName)
+	dbPath := filepath.Join(dir, freebuff.FreebuffDesktopDBName)
 	store, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })

@@ -12,11 +12,11 @@ import (
 	"unicode/utf8"
 )
 
-var xmlCmdNameRe = regexp.MustCompile(`<command-name>([^<]+)</command-name>`)
+var XmlCmdNameRe = regexp.MustCompile(`<command-name>([^<]+)</command-name>`)
 
 var xmlCmdMsgRe = regexp.MustCompile(`<command-message>([^<]+)</command-message>`)
 
-var xmlCmdArgsRe = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+var XmlCmdArgsRe = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 
 var xmlCmdStripRe = regexp.MustCompile(`<command-(?:name|message)>[^<]*</command-(?:name|message)>|(?s:<command-args>.*?</command-args>)`)
 
@@ -38,11 +38,11 @@ type ClaudeSubagentLink struct {
 	HasResult         bool
 }
 
-// annotateSubagentSessionsContext sets SubagentSessionID on tool calls
+// AnnotateSubagentSessionsContext sets SubagentSessionID on tool calls
 // whose ToolUseID appears in the subagentMap. Only tool calls that
 // represent subagent invocations (category "Task" or name containing
 // "subagent") are annotated.
-func annotateSubagentSessionsContext(
+func AnnotateSubagentSessionsContext(
 	ctx context.Context,
 	messages []ParsedMessage,
 	subagentMap map[string]string,
@@ -51,7 +51,7 @@ func annotateSubagentSessionsContext(
 		return ctx.Err()
 	}
 	for i := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
+		if err := ContextErrEvery(ctx, i); err != nil {
 			return err
 		}
 		for j := range messages[i].ToolCalls {
@@ -70,14 +70,14 @@ func annotateSubagentSessionsContext(
 	return ctx.Err()
 }
 
-// extractCommandText detects Claude Code command/skill invocation
+// ExtractCommandText detects Claude Code command/skill invocation
 // messages and returns a human-readable representation like
 // "/skill-name args". Only matches messages whose trimmed content
 // starts with <command-message> or <command-name> (the standard
 // envelope format), so user messages that merely mention these
 // tags in prose are not affected.
 // Returns ("", false) if the content is not a command message.
-func extractCommandText(content string) (string, bool) {
+func ExtractCommandText(content string) (string, bool) {
 	trimmed := strings.TrimLeftFunc(content, func(r rune) bool {
 		return r == '\uFEFF' || unicode.IsSpace(r)
 	})
@@ -92,7 +92,7 @@ func extractCommandText(content string) (string, bool) {
 	if strings.TrimSpace(stripped) != "" {
 		return "", false
 	}
-	m := xmlCmdNameRe.FindStringSubmatch(content)
+	m := XmlCmdNameRe.FindStringSubmatch(content)
 	if m == nil {
 		// Bare <command-message> without <command-name>: extract
 		// the command-message value as a fallback.
@@ -107,7 +107,7 @@ func extractCommandText(content string) (string, bool) {
 		name = "/" + name
 	}
 	args := ""
-	if am := xmlCmdArgsRe.FindStringSubmatch(content); am != nil {
+	if am := XmlCmdArgsRe.FindStringSubmatch(content); am != nil {
 		args = strings.TrimSpace(am[1])
 	}
 	if args != "" {
@@ -123,27 +123,27 @@ func extractCommandText(content string) (string, bool) {
 // such as command output, becomes empty.
 func PromptText(content string) string {
 	text, _ := SplitUserImageLines(content)
-	text, skip := preprocessClaudeUserText(text)
+	text, skip := PreprocessClaudeUserText(text)
 	if skip {
 		return ""
 	}
 	trimmed := strings.TrimSpace(text)
-	if end, ok := codexControlWrapperEnd(trimmed); ok && end == len(trimmed) {
+	if end, ok := CodexControlWrapperEnd(trimmed); ok && end == len(trimmed) {
 		return ""
 	}
 	return text
 }
 
-func preprocessClaudeUserText(content string) (string, bool) {
-	trimmed := trimClaudeSystemMessagePrefix(content)
-	remainder, stripped := stripLeadingClaudeSystemReminderBlocks(trimmed)
+func PreprocessClaudeUserText(content string) (string, bool) {
+	trimmed := TrimClaudeSystemMessagePrefix(content)
+	remainder, stripped := StripLeadingClaudeSystemReminderBlocks(trimmed)
 	if stripped && remainder != "" {
 		trimmed = remainder
 	}
-	if cmdText, ok := extractCommandText(trimmed); ok {
+	if cmdText, ok := ExtractCommandText(trimmed); ok {
 		return cmdText, false
 	}
-	if isCommandEnvelope(trimmed) {
+	if IsCommandEnvelope(trimmed) {
 		return "", true
 	}
 	if stripped && remainder == "" {
@@ -155,12 +155,12 @@ func preprocessClaudeUserText(content string) (string, bool) {
 	return trimmed, false
 }
 
-// isCommandEnvelope returns true if the content is a pure
+// IsCommandEnvelope returns true if the content is a pure
 // command XML envelope (starts with a command tag and contains
 // nothing but command tags and whitespace). Used as a fallback
 // to skip messages that look like command envelopes but couldn't
-// be normalized by extractCommandText.
-func isCommandEnvelope(content string) bool {
+// be normalized by ExtractCommandText.
+func IsCommandEnvelope(content string) bool {
 	trimmed := strings.TrimLeftFunc(content, func(r rune) bool {
 		return r == '\uFEFF' || unicode.IsSpace(r)
 	})
@@ -202,31 +202,31 @@ func IsSkippablePreviewCommand(content string) bool {
 	return i > 0
 }
 
-// firstMessageAndUserCountContext returns the preview string and the
+// FirstMessageAndUserCountContext returns the preview string and the
 // total number of real (non-system) user turns. The preview skips
 // Claude Code slash commands (e.g. /login, /plan, /clear) so
 // sessions that begin with a command still show a meaningful
 // preview; the user count always reflects every non-system user
 // turn, including skipped commands.
-func firstMessageAndUserCountContext(
+func FirstMessageAndUserCountContext(
 	ctx context.Context, messages []ParsedMessage,
 ) (string, int, error) {
 	firstMsg := ""
 	userCount := 0
 	for i, m := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
+		if err := ContextErrEvery(ctx, i); err != nil {
 			return "", 0, err
 		}
-		if !isRealClaudeUserMessage(m) {
+		if !IsRealClaudeUserMessage(m) {
 			continue
 		}
 		userCount++
 		preview, _ := SplitUserImageLines(m.Content)
 		if firstMsg == "" && !IsSkippablePreviewCommand(preview) {
-			if m.claudeChannelOrigin {
+			if m.ClaudeChannelOrigin {
 				preview = claudeChannelPreview(preview)
 			}
-			firstMsg = truncate(
+			firstMsg = Truncate(
 				strings.ReplaceAll(preview, "\n", " "), 300,
 			)
 		}
@@ -256,19 +256,19 @@ func claudeChannelPreview(text string) string {
 	return strings.Join(bodies, " ")
 }
 
-func isRealClaudeUserMessage(m ParsedMessage) bool {
+func IsRealClaudeUserMessage(m ParsedMessage) bool {
 	return !m.IsSystem && m.Role == RoleUser && m.Content != ""
 }
 
-// classifyClaudeSystemMessage inspects a user-entry content string and
+// ClassifyClaudeSystemMessage inspects a user-entry content string and
 // returns the matched system subtype (e.g. "continuation", "resume"),
 // or "" if the content is an ordinary user message.
 //
 // Non-caveat <local-command-*> envelopes (stdout/stderr surrounds for
 // local command output) are treated as regular noise and return "";
 // only the caveat variant is a semantic "resume" marker.
-func classifyClaudeSystemMessage(content string) string {
-	trimmed := trimClaudeSystemMessagePrefix(content)
+func ClassifyClaudeSystemMessage(content string) string {
+	trimmed := TrimClaudeSystemMessagePrefix(content)
 	switch {
 	case strings.HasPrefix(trimmed, "This session is being continued"):
 		return "continuation"
@@ -286,7 +286,7 @@ func classifyClaudeSystemMessage(content string) string {
 	case strings.HasPrefix(trimmed, "Stop hook feedback:"):
 		return "stop_hook"
 	case strings.HasPrefix(trimmed, "<system-reminder>"):
-		remainder, stripped := stripLeadingClaudeSystemReminderBlocks(trimmed)
+		remainder, stripped := StripLeadingClaudeSystemReminderBlocks(trimmed)
 		if !stripped {
 			return ""
 		}
@@ -316,15 +316,15 @@ func isStandaloneClaudeTaggedMessage(content, tag string) bool {
 		len(afterOpen)-len(closeTag)
 }
 
-func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
-	rest := trimClaudeSystemMessagePrefix(content)
+func StripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
+	rest := TrimClaudeSystemMessagePrefix(content)
 	stripped := false
 	for strings.HasPrefix(rest, "<system-reminder>") {
 		closeIdx := strings.Index(rest, "</system-reminder>")
 		if closeIdx < 0 {
 			return "", false
 		}
-		rest = trimClaudeSystemMessagePrefix(
+		rest = TrimClaudeSystemMessagePrefix(
 			rest[closeIdx+len("</system-reminder>"):],
 		)
 		stripped = true
@@ -332,17 +332,17 @@ func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
 	return rest, stripped
 }
 
-func trimClaudeSystemMessagePrefix(content string) string {
+func TrimClaudeSystemMessagePrefix(content string) string {
 	return strings.TrimLeftFunc(content, func(r rune) bool {
 		return r == '\uFEFF' || unicode.IsSpace(r)
 	})
 }
 
-// isClaudeSystemMessage returns true if the content matches
+// IsClaudeSystemMessage returns true if the content matches
 // a known system-injected user message pattern.
-func isClaudeSystemMessage(content string) bool {
-	trimmed := trimClaudeSystemMessagePrefix(content)
-	if classifyClaudeSystemMessage(trimmed) != "" {
+func IsClaudeSystemMessage(content string) bool {
+	trimmed := TrimClaudeSystemMessagePrefix(content)
+	if ClassifyClaudeSystemMessage(trimmed) != "" {
 		return true
 	}
 	return strings.HasPrefix(trimmed, "<local-command-")

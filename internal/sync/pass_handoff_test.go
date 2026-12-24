@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
@@ -111,8 +113,8 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{first, second}))
-	ctx := parser.WithClaudeSubagentIndex(t.Context(), parser.NewLazyClaudeSubagentIndex())
-	paths, err := parser.ClaudeSubagentMetaPaths(ctx, first)
+	ctx := claude.WithClaudeSubagentIndex(t.Context(), claude.NewLazyClaudeSubagentIndex())
+	paths, err := claude.ClaudeSubagentMetaPaths(ctx, first)
 	require.NoError(t, err)
 	require.Len(t, paths, 2)
 	third := write("parent-c", "2026-08-05T03:44:00Z", "third")
@@ -347,8 +349,8 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "live reply", messages[1].Content)
-	assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
-	assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+	assert.Equal(t, kiro.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+	assert.Equal(t, kiro.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
 }
 
 func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
@@ -419,8 +421,8 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, messages, 2)
 		assert.Equal(t, "live reply", messages[1].Content)
-		assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
-		assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+		assert.Equal(t, kiro.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+		assert.Equal(t, kiro.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
 	})
 }
 

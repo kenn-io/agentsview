@@ -22,9 +22,9 @@ var timestampLayouts = []string{
 	"2006-01-02 15:04:05",
 }
 
-// parseTimestamp parses a raw timestamp string into a time.Time.
+// ParseTimestamp parses a raw timestamp string into a time.Time.
 // Returns zero time if the string is empty or unparseable.
-func parseTimestamp(ts string) time.Time {
+func ParseTimestamp(ts string) time.Time {
 	if ts == "" {
 		return time.Time{}
 	}
@@ -36,7 +36,7 @@ func parseTimestamp(ts string) time.Time {
 	return time.Time{}
 }
 
-func logParseError(ts string) {
+func LogParseError(ts string) {
 	const maxLen = 100
 	if len(ts) > maxLen {
 		ts = stringutil.SafeTruncate(ts, maxLen) + "..."
@@ -46,8 +46,8 @@ func logParseError(ts string) {
 	)
 }
 
-// earlierTime returns the earlier of two times, ignoring zero values.
-func earlierTime(a, b time.Time) time.Time {
+// EarlierTime returns the earlier of two times, ignoring zero values.
+func EarlierTime(a, b time.Time) time.Time {
 	if a.IsZero() {
 		return b
 	}
@@ -60,8 +60,8 @@ func earlierTime(a, b time.Time) time.Time {
 	return b
 }
 
-// laterTime returns the later of two times, ignoring zero values.
-func laterTime(a, b time.Time) time.Time {
+// LaterTime returns the later of two times, ignoring zero values.
+func LaterTime(a, b time.Time) time.Time {
 	if a.IsZero() {
 		return b
 	}
@@ -74,7 +74,7 @@ func laterTime(a, b time.Time) time.Time {
 	return b
 }
 
-func cursorSessionBounds(messages []ParsedMessage, fallback time.Time) (time.Time, time.Time) {
+func CursorSessionBounds(messages []ParsedMessage, fallback time.Time) (time.Time, time.Time) {
 	startedAt, endedAt := fallback, fallback
 	found := false
 	for _, message := range messages {
@@ -92,18 +92,18 @@ func cursorSessionBounds(messages []ParsedMessage, fallback time.Time) (time.Tim
 	return startedAt, endedAt
 }
 
-// cursorIDETime converts an epoch-milliseconds stamp (composerData
+// CursorIDETime converts an epoch-milliseconds stamp (composerData
 // createdAt/lastUpdatedAt) to UTC. Zero stays zero. Bubble timestamps use a
-// different encoding (ISO-8601 strings) and go through parseTimestamp
+// different encoding (ISO-8601 strings) and go through ParseTimestamp
 // instead.
-func cursorIDETime(epochMS int64) time.Time {
+func CursorIDETime(epochMS int64) time.Time {
 	if epochMS == 0 {
 		return time.Time{}
 	}
 	return time.UnixMilli(epochMS).UTC()
 }
 
-func hermesUnixTime(v float64) time.Time {
+func HermesUnixTime(v float64) time.Time {
 	if v <= 0 {
 		return time.Time{}
 	}
@@ -111,7 +111,7 @@ func hermesUnixTime(v float64) time.Time {
 	return time.Unix(int64(sec), int64(frac*1_000_000_000)).UTC()
 }
 
-func timeString(primary, fallback time.Time) string {
+func TimeString(primary, fallback time.Time) string {
 	if !primary.IsZero() {
 		return primary.Format(time.RFC3339Nano)
 	}
@@ -121,12 +121,12 @@ func timeString(primary, fallback time.Time) string {
 	return ""
 }
 
-// parseHermesTimestamp parses timestamps in Hermes format.
+// ParseHermesTimestamp parses timestamps in Hermes format.
 // Hermes uses ISO 8601 format: "2026-04-03T15:27:21.014566"
 // Timestamps without an explicit timezone are interpreted as local time
 // (the server's timezone), since Hermes records wall-clock time without
 // a UTC offset.
-func parseHermesTimestamp(s string) time.Time {
+func ParseHermesTimestamp(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
@@ -150,7 +150,7 @@ func parseHermesTimestamp(s string) time.Time {
 	return time.Time{}
 }
 
-func millisToTime(ms int64) time.Time {
+func MillisToTime(ms int64) time.Time {
 	if ms == 0 {
 		return time.Time{}
 	}

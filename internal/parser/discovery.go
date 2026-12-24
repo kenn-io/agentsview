@@ -14,23 +14,23 @@ import (
 	"unicode"
 )
 
-const codexUUIDPattern = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-` +
+const CodexUUIDPattern = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-` +
 	`[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
 
 // uuidRe matches the session key that ends a rollout filename stem: the thread
 // UUID, or <thread>_<rollout> for a file Codex thread/revert wrote.
 var uuidRe = regexp.MustCompile(
-	`^rollout-.*-(` + codexUUIDPattern + `(?:_` + codexUUIDPattern + `)?)$`,
+	`^rollout-.*-(` + CodexUUIDPattern + `(?:_` + CodexUUIDPattern + `)?)$`,
 )
 
 var codexRevertPageKeyRe = regexp.MustCompile(
-	`^(` + codexUUIDPattern + `)_` + codexUUIDPattern + `$`,
+	`^(` + CodexUUIDPattern + `)_` + CodexUUIDPattern + `$`,
 )
 
-// isDirOrSymlink reports whether the entry is a directory or a
+// IsDirOrSymlink reports whether the entry is a directory or a
 // symlink that resolves to a directory. parentDir is needed to
 // build the full path for symlink resolution.
-func isDirOrSymlink(
+func IsDirOrSymlink(
 	entry os.DirEntry, parentDir string,
 ) bool {
 	if entry.IsDir() {
@@ -91,15 +91,15 @@ type OpenCodeSource struct {
 	DBPaths     []string
 }
 
-func (f openCodeFormat) matchesDBName(name string) bool {
-	if name == f.dbName ||
-		runtime.GOOS == "windows" && strings.EqualFold(name, f.dbName) {
+func (f OpenCodeFormat) MatchesDBName(name string) bool {
+	if name == f.DBName ||
+		runtime.GOOS == "windows" && strings.EqualFold(name, f.DBName) {
 		return true
 	}
 	if runtime.GOOS == "windows" {
 		name = strings.ToLower(name)
 	}
-	if f.agent != AgentOpenCode || !strings.HasPrefix(name, "opencode-") ||
+	if f.Agent != AgentOpenCode || !strings.HasPrefix(name, "opencode-") ||
 		!strings.HasSuffix(name, ".db") {
 		return false
 	}
@@ -110,7 +110,7 @@ func (f openCodeFormat) matchesDBName(name string) bool {
 	}) == -1
 }
 
-func (f openCodeFormat) dbPaths(root string) []string {
+func (f OpenCodeFormat) dbPaths(root string) []string {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
@@ -118,11 +118,11 @@ func (f openCodeFormat) dbPaths(root string) []string {
 	var canonical string
 	var channels []string
 	for _, entry := range entries {
-		if entry.IsDir() || !f.matchesDBName(entry.Name()) {
+		if entry.IsDir() || !f.MatchesDBName(entry.Name()) {
 			continue
 		}
 		path := filepath.Join(root, entry.Name())
-		if reconciliationScopeSamePath(entry.Name(), f.dbName) {
+		if ReconciliationScopeSamePath(entry.Name(), f.DBName) {
 			canonical = path
 		} else {
 			channels = append(channels, path)
@@ -134,38 +134,38 @@ func (f openCodeFormat) dbPaths(root string) []string {
 	return channels
 }
 
-// openCodeFormat parameterizes the shared OpenCode storage format by
+// OpenCodeFormat parameterizes the shared OpenCode storage format by
 // the per-agent SQLite filename, the storage/<sessionSubdir> that holds
 // session JSON, and the agent label stamped on discovered sessions.
 // Kilo is a fork of OpenCode with an identical on-disk layout; MiMoCode
 // is a fork that stores sessions under storage/session_diff and a
 // mimocode.db SQLite fallback. All share one implementation and differ
 // only in these values.
-type openCodeFormat struct {
-	agent         AgentType
-	dbName        string
+type OpenCodeFormat struct {
+	Agent         AgentType
+	DBName        string
 	sessionSubdir string
 }
 
 var (
-	openCodeFmt = openCodeFormat{
-		agent: AgentOpenCode, dbName: "opencode.db", sessionSubdir: "session",
+	OpenCodeFmt = OpenCodeFormat{
+		Agent: AgentOpenCode, DBName: "opencode.db", sessionSubdir: "session",
 	}
-	kiloFmt = openCodeFormat{
-		agent: AgentKilo, dbName: "kilo.db", sessionSubdir: "session",
+	KiloFmt = OpenCodeFormat{
+		Agent: AgentKilo, DBName: "kilo.db", sessionSubdir: "session",
 	}
-	mimoFmt = openCodeFormat{
-		agent: AgentMiMoCode, dbName: "mimocode.db",
+	MimoFmt = OpenCodeFormat{
+		Agent: AgentMiMoCode, DBName: "mimocode.db",
 		sessionSubdir: "session_diff",
 	}
-	icodemateFmt = openCodeFormat{
-		agent: AgentIcodemate, dbName: "icodemate.db",
+	IcodemateFmt = OpenCodeFormat{
+		Agent: AgentIcodemate, DBName: "icodemate.db",
 		sessionSubdir: "session_diff",
 	}
 )
 
-func resolveOpenCodeFormatSource(
-	f openCodeFormat, root string,
+func ResolveOpenCodeFormatSource(
+	f OpenCodeFormat, root string,
 ) OpenCodeSource {
 	if root == "" {
 		return OpenCodeSource{}
@@ -211,12 +211,12 @@ func resolveOpenCodeFormatSource(
 }
 
 func resolveOpenCodeFormatWatchRoots(
-	f openCodeFormat, root string,
+	f OpenCodeFormat, root string,
 ) []string {
 	if root == "" {
 		return nil
 	}
-	src := resolveOpenCodeFormatSource(f, root)
+	src := ResolveOpenCodeFormatSource(f, root)
 	switch src.Mode {
 	case OpenCodeSourceStorage:
 		if len(src.DBPaths) > 0 {
@@ -237,7 +237,7 @@ func resolveOpenCodeFormatWatchRoots(
 	return []string{root}
 }
 
-func parseOpenCodeFormatVirtualPath(
+func ParseOpenCodeFormatVirtualPath(
 	dbName, sourcePath string,
 ) (dbPath, sessionID string, ok bool) {
 	idx := strings.LastIndex(sourcePath, "#")
@@ -248,7 +248,7 @@ func parseOpenCodeFormatVirtualPath(
 	sessionID = sourcePath[idx+1:]
 	name := filepath.Base(dbPath)
 	if name != dbName &&
-		(dbName != openCodeFmt.dbName || !openCodeFmt.matchesDBName(name)) {
+		(dbName != OpenCodeFmt.DBName || !OpenCodeFmt.MatchesDBName(name)) {
 		return "", "", false
 	}
 	return dbPath, sessionID, true
@@ -257,7 +257,7 @@ func parseOpenCodeFormatVirtualPath(
 // ResolveOpenCodeSource detects whether an OpenCode root is using
 // file-backed storage or legacy SQLite storage.
 func ResolveOpenCodeSource(root string) OpenCodeSource {
-	return resolveOpenCodeFormatSource(openCodeFmt, root)
+	return ResolveOpenCodeFormatSource(OpenCodeFmt, root)
 }
 
 // ResolveOpenCodeWatchRoots returns the directories that should be
@@ -270,41 +270,41 @@ func ResolveOpenCodeSource(root string) OpenCodeSource {
 // storage+SQLite roots and pure SQLite mode watch the root so DB/WAL
 // updates are observed too.
 func ResolveOpenCodeWatchRoots(root string) []string {
-	return resolveOpenCodeFormatWatchRoots(openCodeFmt, root)
+	return resolveOpenCodeFormatWatchRoots(OpenCodeFmt, root)
 }
 
 func ParseOpenCodeSQLiteVirtualPath(path string) (string, string, bool) {
-	return parseOpenCodeFormatVirtualPath(openCodeFmt.dbName, path)
+	return ParseOpenCodeFormatVirtualPath(OpenCodeFmt.DBName, path)
 }
 
 // ResolveKiloSource detects whether a Kilo root is using file-backed
 // storage or legacy SQLite storage.
 func ResolveKiloSource(root string) OpenCodeSource {
-	return resolveOpenCodeFormatSource(kiloFmt, root)
+	return ResolveOpenCodeFormatSource(KiloFmt, root)
 }
 
 func ResolveKiloWatchRoots(root string) []string {
-	return resolveOpenCodeFormatWatchRoots(kiloFmt, root)
+	return resolveOpenCodeFormatWatchRoots(KiloFmt, root)
 }
 
 // ResolveIcodemateSource detects whether an Icodemate root is using
 // file-backed storage or legacy SQLite storage.
 func ResolveIcodemateSource(root string) OpenCodeSource {
-	return resolveOpenCodeFormatSource(icodemateFmt, root)
+	return ResolveOpenCodeFormatSource(IcodemateFmt, root)
 }
 
 func ResolveIcodemateWatchRoots(root string) []string {
-	return resolveOpenCodeFormatWatchRoots(icodemateFmt, root)
+	return resolveOpenCodeFormatWatchRoots(IcodemateFmt, root)
 }
 
 // ResolveMiMoCodeSource detects whether a MiMoCode root is using
 // file-backed storage (storage/session_diff) or SQLite storage.
 func ResolveMiMoCodeSource(root string) OpenCodeSource {
-	return resolveOpenCodeFormatSource(mimoFmt, root)
+	return ResolveOpenCodeFormatSource(MimoFmt, root)
 }
 
 func ResolveMiMoCodeWatchRoots(root string) []string {
-	return resolveOpenCodeFormatWatchRoots(mimoFmt, root)
+	return resolveOpenCodeFormatWatchRoots(MimoFmt, root)
 }
 
 // ResolveCodexShallowWatchRoots returns directories that should be watched
@@ -322,12 +322,12 @@ func ResolveCodexShallowWatchRoots(root string) []string {
 	return []string{parent}
 }
 
-// claudeFindSourceFile finds the original JSONL file for a Claude
+// ClaudeFindSourceFile finds the original JSONL file for a Claude
 // session ID by searching all project directories. It is the
 // provider-owned lookup body used by the Claude provider source set's
 // FindSource. The name carries no legacy entrypoint verb so the
 // provider can call it without shimming a Find* free function.
-func claudeFindSourceFile(
+func ClaudeFindSourceFile(
 	projectsDir, sessionID string,
 ) string {
 	if !IsValidSessionID(sessionID) {
@@ -341,7 +341,7 @@ func claudeFindSourceFile(
 
 	target := sessionID + ".jsonl"
 	for _, entry := range entries {
-		if !isDirOrSymlink(entry, projectsDir) {
+		if !IsDirOrSymlink(entry, projectsDir) {
 			continue
 		}
 		candidate := filepath.Join(
@@ -356,7 +356,7 @@ func claudeFindSourceFile(
 	// <project>/<session>/subagents/**/agent-<id>.jsonl
 	if strings.HasPrefix(sessionID, "agent-") {
 		for _, entry := range entries {
-			if !isDirOrSymlink(entry, projectsDir) {
+			if !IsDirOrSymlink(entry, projectsDir) {
 				continue
 			}
 			projDir := filepath.Join(
@@ -394,10 +394,10 @@ func claudeFindSourceFile(
 	return ""
 }
 
-// isCodexSessionFilename reports whether name is a Codex rollout, plain
+// IsCodexSessionFilename reports whether name is a Codex rollout, plain
 // (.jsonl) or compressed by Codex (.jsonl.zst); both forms name one session.
-func isCodexSessionFilename(name string) bool {
-	return strings.HasPrefix(name, "rollout-") && hasCodexRolloutSuffix(name)
+func IsCodexSessionFilename(name string) bool {
+	return strings.HasPrefix(name, "rollout-") && HasCodexRolloutSuffix(name)
 }
 
 // CodexSessionUUIDFromFilename extracts the session key from a Codex
@@ -405,10 +405,10 @@ func isCodexSessionFilename(name string) bool {
 // Codex thread/revert wrote. Returns "" when the filename does not
 // match Codex session naming.
 func CodexSessionUUIDFromFilename(name string) string {
-	if !isCodexSessionFilename(name) {
+	if !IsCodexSessionFilename(name) {
 		return ""
 	}
-	return extractUUIDFromRollout(name)
+	return ExtractUUIDFromRollout(name)
 }
 
 // CodexSessionUUIDFromPath is CodexSessionUUIDFromFilename for a stored session
@@ -457,19 +457,19 @@ func CodexSessionPathInfo(root, path string) (CodexLayout, string, bool) {
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
 		return CodexLayoutUnknown, "", false
 	}
-	if !hasCodexRolloutSuffix(path) {
+	if !HasCodexRolloutSuffix(path) {
 		return CodexLayoutUnknown, "", false
 	}
 	parts := strings.Split(rel, sep)
 	if n := len(parts); n >= 6 && parts[n-5] == "sessions" {
 		home := filepath.Join(append([]string{root}, parts[:n-5]...)...)
-		if _, sessions := codexLabeledHome(root, home); sessions != "" {
+		if _, sessions := CodexLabeledHome(root, home); sessions != "" {
 			parts = parts[n-4:]
 		}
 	}
 	switch len(parts) {
 	case 1:
-		if !isCodexSessionFilename(parts[0]) {
+		if !IsCodexSessionFilename(parts[0]) {
 			return CodexLayoutUnknown, "", false
 		}
 		return CodexLayoutArchivedFlat,
@@ -478,7 +478,7 @@ func CodexSessionPathInfo(root, path string) (CodexLayout, string, bool) {
 		if !IsDigits(parts[0]) || !IsDigits(parts[1]) || !IsDigits(parts[2]) {
 			return CodexLayoutUnknown, "", false
 		}
-		if !isCodexSessionFilename(parts[3]) {
+		if !IsCodexSessionFilename(parts[3]) {
 			return CodexLayoutUnknown, "", false
 		}
 		return CodexLayoutDated,
@@ -488,8 +488,8 @@ func CodexSessionPathInfo(root, path string) (CodexLayout, string, bool) {
 	}
 }
 
-// codexLabeledHome identifies a marked home within root.
-func codexLabeledHome(root, home string) (string, string) {
+// CodexLabeledHome identifies a marked home within root.
+func CodexLabeledHome(root, home string) (string, string) {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(home))
 	if err != nil || !filepath.IsLocal(rel) || !strings.HasPrefix(filepath.Base(home), ".codex-run-v1-") {
 		return "", ""
@@ -501,7 +501,7 @@ func codexLabeledHome(root, home string) (string, string) {
 	return label, filepath.Join(home, "sessions")
 }
 
-func codexLabeledSession(root, path string) (string, string) {
+func CodexLabeledSession(root, path string) (string, string) {
 	if _, _, ok := CodexSessionPathInfo(root, path); !ok {
 		return "", ""
 	}
@@ -515,21 +515,21 @@ func codexLabeledSession(root, path string) (string, string) {
 		return "", ""
 	}
 	home := filepath.Join(append([]string{root}, parts[:n-5]...)...)
-	return codexLabeledHome(root, home)
+	return CodexLabeledHome(root, home)
 }
 
 // CodexSourceLabel returns the label preceding a marked Codex run home.
 func CodexSourceLabel(root, path string) string {
-	label, _ := codexLabeledSession(root, path)
+	label, _ := CodexLabeledSession(root, path)
 	return label
 }
 
-// extractUUIDFromRollout extracts the session key from a Codex filename
+// ExtractUUIDFromRollout extracts the session key from a Codex filename
 // like rollout-{timestamp}-{uuid}.jsonl or its compressed .jsonl.zst form:
 // the thread UUID, or {thread}_{rollout} for a file Codex thread/revert
 // wrote.
-func extractUUIDFromRollout(filename string) string {
-	stem := codexRolloutStem(filename)
+func ExtractUUIDFromRollout(filename string) string {
+	stem := CodexRolloutStem(filename)
 	match := uuidRe.FindStringSubmatch(stem)
 	if len(match) < 2 {
 		return ""
@@ -566,19 +566,19 @@ func IsValidSessionID(id string) bool {
 }
 
 func isAlphanumOrDashUnderscore(c rune) bool {
-	return isAlphanum(c) ||
+	return IsAlphanum(c) ||
 		c == '-' || c == '_'
 }
 
-func isAlphanum(c rune) bool {
+func IsAlphanum(c rune) bool {
 	return (c >= 'a' && c <= 'z') ||
 		(c >= 'A' && c <= 'Z') ||
 		(c >= '0' && c <= '9')
 }
 
-// geminiPathHash computes the SHA-256 hex hash of a path,
+// GeminiPathHash computes the SHA-256 hex hash of a path,
 // matching Gemini CLI's project hash algorithm.
-func geminiPathHash(path string) string {
+func GeminiPathHash(path string) string {
 	h := sha256.Sum256([]byte(path))
 	return hex.EncodeToString(h[:])
 }
@@ -595,9 +595,9 @@ func IsRegularFile(path string) bool {
 	return info.Mode().IsRegular()
 }
 
-// isContainedIn returns true if child is a path strictly
+// IsContainedIn returns true if child is a path strictly
 // under root. Both paths must be absolute / canonical.
-func isContainedIn(child, root string) bool {
+func IsContainedIn(child, root string) bool {
 	rel, err := filepath.Rel(root, child)
 	if err != nil {
 		return false
@@ -606,10 +606,10 @@ func isContainedIn(child, root string) bool {
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// discoverVSCodeSessionFiles collects .json and .jsonl
+// DiscoverVSCodeSessionFiles collects .json and .jsonl
 // session files from a directory, preferring .jsonl when
 // both exist for the same UUID.
-func discoverVSCodeSessionFiles(
+func DiscoverVSCodeSessionFiles(
 	dir string, entries []os.DirEntry, project string, agent AgentType,
 ) []DiscoveredFile {
 	// Collect UUIDs that have .jsonl files
@@ -653,7 +653,7 @@ func discoverVSCodeSessionFiles(
 	return files
 }
 
-func findVisualStudioCopilotTraceSourceFile(
+func FindVisualStudioCopilotTraceSourceFile(
 	dir, rawID string,
 ) string {
 	entries, err := os.ReadDir(dir)
@@ -662,10 +662,10 @@ func findVisualStudioCopilotTraceSourceFile(
 	}
 	needle := `"gen_ai.conversation.id"`
 	valueNeedle := `"stringValue":"` + rawID + `"`
-	var best visualStudioCopilotCandidate
+	var best VisualStudioCopilotCandidate
 	for _, entry := range entries {
 		if entry.IsDir() ||
-			!isVisualStudioCopilotTraceFileName(entry.Name()) {
+			!IsVisualStudioCopilotTraceFileName(entry.Name()) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
@@ -680,47 +680,47 @@ func findVisualStudioCopilotTraceSourceFile(
 		// greater path) so a single-session resync resolves the conversation to
 		// the identical virtual path discovery stored, even when filename order
 		// and mtime order disagree.
-		if visualStudioCopilotCandidateWins(path, mtime, best) {
-			best = visualStudioCopilotCandidate{path: path, mtime: mtime}
+		if VisualStudioCopilotCandidateWins(path, mtime, best) {
+			best = VisualStudioCopilotCandidate{Path: path, Mtime: mtime}
 		}
 	}
-	if best.path == "" {
+	if best.Path == "" {
 		return ""
 	}
 	// Return a conversation-scoped virtual path. The stored file_path is a
 	// <traceFile>#<conversationID> key, and returning the bare trace file would
 	// let a single-session resync enumerate and rewrite every conversation in
 	// that trace rather than only the requested one.
-	return VisualStudioCopilotVirtualPath(best.path, rawID)
+	return VisualStudioCopilotVirtualPath(best.Path, rawID)
 }
 
-// visualStudioCopilotCandidate is one trace file considered as the canonical
+// VisualStudioCopilotCandidate is one trace file considered as the canonical
 // home for a conversation: its path and mtime.
-type visualStudioCopilotCandidate struct {
-	path  string
-	mtime time.Time
+type VisualStudioCopilotCandidate struct {
+	Path  string
+	Mtime time.Time
 }
 
-// isVisualStudioCopilotTraceFileName reports whether name is a Visual Studio
+// IsVisualStudioCopilotTraceFileName reports whether name is a Visual Studio
 // Copilot trace file.
-func isVisualStudioCopilotTraceFileName(name string) bool {
+func IsVisualStudioCopilotTraceFileName(name string) bool {
 	return strings.HasSuffix(name, ".jsonl") &&
 		strings.Contains(name, "_VSGitHubCopilot_traces")
 }
 
-// visualStudioCopilotCandidateWins reports whether the trace at (path, mtime)
+// VisualStudioCopilotCandidateWins reports whether the trace at (path, mtime)
 // should replace the current best candidate. The canonical rule, shared by
 // discovery and single-session lookup, is newest mtime first, then the
 // lexicographically greater path as a deterministic tie-breaker. A zero-value
 // best (empty path) means no candidate has been chosen yet.
-func visualStudioCopilotCandidateWins(
-	path string, mtime time.Time, best visualStudioCopilotCandidate,
+func VisualStudioCopilotCandidateWins(
+	path string, mtime time.Time, best VisualStudioCopilotCandidate,
 ) bool {
-	if best.path == "" {
+	if best.Path == "" {
 		return true
 	}
-	return mtime.After(best.mtime) ||
-		(mtime.Equal(best.mtime) && path > best.path)
+	return mtime.After(best.Mtime) ||
+		(mtime.Equal(best.Mtime) && path > best.Path)
 }
 
 func visualStudioCopilotTraceContains(
@@ -746,5 +746,5 @@ func visualStudioCopilotTraceContains(
 
 // OpenCodeDatabaseEntry recognizes session databases and their write-ahead logs.
 func OpenCodeDatabaseEntry(name string) bool {
-	return openCodeFmt.matchesDBName(strings.TrimSuffix(name, "-wal"))
+	return OpenCodeFmt.MatchesDBName(strings.TrimSuffix(name, "-wal"))
 }

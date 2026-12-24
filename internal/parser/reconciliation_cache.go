@@ -7,7 +7,7 @@ import (
 )
 
 type reconciliationCache struct {
-	index *discoveryDiskMap
+	index *DiscoveryDiskMap
 	onces sync.Map
 }
 
@@ -23,12 +23,12 @@ type reconciliationCacheContextKey struct{}
 func WithReconciliationCache(
 	ctx context.Context,
 ) (context.Context, func() error, error) {
-	index, err := newDiscoveryDiskMapForContext(ctx)
+	index, err := NewDiscoveryDiskMapForContext(ctx)
 	if err != nil {
 		return ctx, nil, err
 	}
 	cache := &reconciliationCache{index: index}
-	return context.WithValue(ctx, reconciliationCacheContextKey{}, cache), index.close, nil
+	return context.WithValue(ctx, reconciliationCacheContextKey{}, cache), index.Close, nil
 }
 
 // ResetReconciliationCache discards discovery data after live work changes it.
@@ -46,32 +46,32 @@ func ResetReconciliationCache(ctx context.Context) {
 	cache.onces.Clear()
 }
 
-func reconciliationCachePut(ctx context.Context, key, value string) error {
+func ReconciliationCachePut(ctx context.Context, key, value string) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
 		return nil
 	}
-	return cache.index.put(ctx, key, value, true)
+	return cache.index.Put(ctx, key, value, true)
 }
 
-func reconciliationCacheAvailable(ctx context.Context) bool {
+func ReconciliationCacheAvailable(ctx context.Context) bool {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	return cache != nil
 }
 
-func reconciliationCacheGet(ctx context.Context, key string) (string, bool, error) {
+func ReconciliationCacheGet(ctx context.Context, key string) (string, bool, error) {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
 		return "", false, nil
 	}
-	return cache.index.get(ctx, key)
+	return cache.index.Get(ctx, key)
 }
 
-// reconciliationCacheOnce runs fn at most once per key for the lifetime of
+// ReconciliationCacheOnce runs fn at most once per key for the lifetime of
 // the reconciliation's cache, serializing concurrent callers so parallel
 // fingerprint workers do not repeat one shared seeding pass. Every caller of
 // the same key observes fn's error. Without a cache in ctx, fn runs directly.
-func reconciliationCacheOnce(
+func ReconciliationCacheOnce(
 	ctx context.Context, key string, fn func() error,
 ) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
@@ -84,7 +84,7 @@ func reconciliationCacheOnce(
 	return entry.err
 }
 
-func reconciliationCacheAppend(ctx context.Context, key, value string) error {
+func ReconciliationCacheAppend(ctx context.Context, key, value string) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
 		return nil
@@ -92,7 +92,7 @@ func reconciliationCacheAppend(ctx context.Context, key, value string) error {
 	return cache.index.append(ctx, key, value)
 }
 
-func reconciliationCacheAddInt(ctx context.Context, key string) (int, error) {
+func ReconciliationCacheAddInt(ctx context.Context, key string) (int, error) {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
 		return 0, errors.New("reconciliation cache unavailable")

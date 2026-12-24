@@ -6,14 +6,14 @@ import (
 	"time"
 )
 
-func antigravityCLICombinedFileInfo(
+func AntigravityCLICombinedFileInfo(
 	base os.FileInfo, companions ...string,
 ) os.FileInfo {
 	size := base.Size()
 	mtime := base.ModTime().UnixNano()
 	for _, p := range companions {
 		info, err := os.Stat(p)
-		if err != nil || !antigravityCompanionCounts(p, info) {
+		if err != nil || !AntigravityCompanionCounts(p, info) {
 			continue
 		}
 		size += info.Size()
@@ -28,9 +28,9 @@ func antigravityCLICombinedFileInfo(
 	}
 }
 
-// antigravityCompanionCounts drops a frame-less WAL companion: reading the
+// AntigravityCompanionCounts drops a frame-less WAL companion: reading the
 // database creates and deletes one, which must not look like a change.
-func antigravityCompanionCounts(path string, info os.FileInfo) bool {
+func AntigravityCompanionCounts(path string, info os.FileInfo) bool {
 	return !strings.HasSuffix(path, "-wal") || SQLiteWALInfoHasFrames(info)
 }
 

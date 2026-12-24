@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 type handoffPassKey struct{}
@@ -116,7 +117,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	if !drained && !yielded {
 		return false
 	}
-	parser.ResetClaudeSubagentIndex(ctx)
+	claude.ResetClaudeSubagentIndex(ctx)
 	parser.ResetReconciliationCache(ctx)
 	e.resumePass(s)
 	if state := handoffPassFrom(ctx); state != nil {

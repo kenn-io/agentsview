@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 )
 
 func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
@@ -21,8 +22,8 @@ func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
 // reconcileNativeTitlesLocked applies after the changed-path plan runs.
 func isAntigravityTitleOnlyAnnotationEventPath(agent parser.AgentType, roots []string, path string) bool {
 	for _, root := range roots {
-		if store, id, ok := parser.AntigravityAnnotationTitleStore(agent, root, path); ok {
-			return parser.AntigravityAnnotationIsTitleOnly(agent, store, id)
+		if store, id, ok := antigravity.AntigravityAnnotationTitleStore(agent, root, path); ok {
+			return antigravity.AntigravityAnnotationIsTitleOnly(agent, store, id)
 		}
 	}
 	return false
@@ -52,7 +53,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	}
 	owned := false
 	for _, root := range roots {
-		if parser.AntigravityTitleStoreOwner(agent, root, store) {
+		if antigravity.AntigravityTitleStoreOwner(agent, root, store) {
 			owned = true
 			break
 		}
@@ -60,10 +61,10 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	if !owned {
 		return nil, nil, nil, nil
 	}
-	parser.InvalidateAntigravitySummaries(storeRoot)
+	antigravity.InvalidateAntigravitySummaries(storeRoot)
 	readDigests := e.antigravitySummaryDigests
 	if readDigests == nil {
-		readDigests = parser.AntigravitySummaryDigests
+		readDigests = antigravity.AntigravitySummaryDigests
 	}
 	digests, digestErr := readDigests(ctx, storeRoot)
 	if digestErr != nil {
@@ -94,9 +95,9 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	if len(identities) == 0 {
 		return nil, nil, nil, nil
 	}
-	sessionRoot := parser.AntigravitySessionRoot
+	sessionRoot := antigravity.AntigravitySessionRoot
 	if agent == parser.AgentAntigravityCLI {
-		sessionRoot = parser.AntigravityCLISessionRoot
+		sessionRoot = antigravity.AntigravityCLISessionRoot
 	}
 	prefix := e.idPrefix + string(agent) + ":"
 	for _, stored := range identities {
@@ -114,9 +115,9 @@ func (e *Engine) classifyAntigravitySummariesPath(
 		rawID := strings.TrimPrefix(stored.ID, prefix)
 		summaryID := rawID
 		if agent == parser.AgentAntigravityCLI {
-			summaryID = parser.AntigravityCLISummaryID(rawID)
+			summaryID = antigravity.AntigravityCLISummaryID(rawID)
 		}
-		if parser.AntigravityHashCoversSummary(stored.FileHash, digests[summaryID]) {
+		if antigravity.AntigravityHashCoversSummary(stored.FileHash, digests[summaryID]) {
 			continue
 		}
 		source, found, findErr := provider.FindSource(ctx, parser.FindSourceRequest{
@@ -171,7 +172,7 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 	for _, store := range failedStores {
 		delete(e.appliedNativeTitles, store)
 		parser.InvalidateSQLiteTitles(store)
-		parser.InvalidateAntigravitySummaries(filepath.Dir(store))
+		antigravity.InvalidateAntigravitySummaries(filepath.Dir(store))
 		if hasRetry {
 			retry.Paths = watchAppendUniqueString(retry.Paths, store)
 		}
@@ -179,7 +180,7 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 }
 
 func antigravityTitleRoots(agent parser.AgentType, configured []string) []string {
-	roots, err := parser.ExpandAntigravityRoots(agent, configured)
+	roots, err := antigravity.ExpandAntigravityRoots(agent, configured)
 	if err != nil {
 		log.Printf("%s title roots: %v", agent, err)
 	}
@@ -188,15 +189,15 @@ func antigravityTitleRoots(agent parser.AgentType, configured []string) []string
 
 // SnapshotAntigravityTitleStates returns the title-input state each root's
 // titles were last applied from, keyed by conversation_summaries.db path.
-func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.AntigravityTitleState {
+func (e *Engine) SnapshotAntigravityTitleStates() map[string]antigravity.AntigravityTitleState {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	states := make(map[string]parser.AntigravityTitleState)
+	states := make(map[string]antigravity.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
 			if applied, ok := e.appliedNativeTitles[path]; ok {
-				states[path] = parser.AntigravityTitleState{
+				states[path] = antigravity.AntigravityTitleState{
 					Summary:     applied.state,
 					Annotations: applied.annState,
 				}
@@ -207,7 +208,7 @@ func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.AntigravityT
 }
 
 // Mirror snapshots change only on extraction, so persisted states can seed a delta engine.
-func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.AntigravityTitleState) {
+func (e *Engine) InjectAntigravityTitleStates(states map[string]antigravity.AntigravityTitleState) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	if e.appliedNativeTitles == nil {

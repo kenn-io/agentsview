@@ -12,97 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-func TestInferCursorSkillNameFromReadFile(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "foo", "foo")
-
-	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
-		"[Tool call] ReadFile",
-		"  path=" + path,
-	})
-
-	require.Len(t, toolCalls, 1)
-	assert.Equal(t, "ReadFile", toolCalls[0].ToolName)
-	assert.Equal(t, "foo", toolCalls[0].SkillName)
-}
-
-func TestInferCursorSkillNameFromShellCommand(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "foo", "foo")
-
-	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
-		"[Tool call] Shell",
-		"  command=cat " + path,
-	})
-
-	require.Len(t, toolCalls, 1)
-	assert.Equal(t, "Shell", toolCalls[0].ToolName)
-	assert.Equal(t, "foo", toolCalls[0].SkillName)
-}
-
-func TestInferCursorSkillNameIgnoresShellWriteCommand(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "foo", "foo")
-
-	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
-		"[Tool call] Shell",
-		"  command=cp " + path + " /tmp/SKILL.md",
-	})
-
-	require.Len(t, toolCalls, 1)
-	assert.Empty(t, toolCalls[0].SkillName)
-}
-
-func TestInferCursorSkillNameUsesFrontmatterName(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
-
-	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
-		"[Tool call] ReadFile",
-		`  {"path":` + testkit.QuoteJSON(t, path) + `}`,
-	})
-
-	require.Len(t, toolCalls, 1)
-	assert.Equal(t, "data-analytics:index", toolCalls[0].SkillName)
-}
-
-func TestInferCursorSkillNameIgnoresDiscoveryAndNonSkillPaths(t *testing.T) {
-	path := testkit.WriteTestSkill(t, "foo", "foo")
-
-	tests := []struct {
-		name string
-		line string
-	}{
-		{
-			name: "glob discovery",
-			line: "[Tool call] Glob\n  " +
-				`{"target_directory":` + testkit.QuoteJSON(t, filepath.Dir(path)) +
-				`,"glob_pattern":"**/SKILL.md"}`,
-		},
-		{
-			name: "non skill path",
-			line: `[Tool call] ReadFile
-  path=` + filepath.Join(t.TempDir(), "README.md"),
-		},
-		{
-			name: "empty input",
-			line: "[Tool call] ReadFile",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, _, toolCalls := extractAssistantContent(t.Context(),
-				splitTestLines(tt.line),
-			)
-			require.Len(t, toolCalls, 1)
-			assert.Empty(t, toolCalls[0].SkillName)
-		})
-	}
-}
 
 func TestInferCodexSkillNameFromReadCommands(t *testing.T) {
 	path := testkit.WriteTestSkill(t, "foo", "foo")
@@ -207,7 +117,7 @@ func TestInferCodexSkillNameBareSkillFileUsesFallbackCwd(t *testing.T) {
 	path := testkit.WriteTestSkill(t, "data-analytics", "data-analytics:index")
 	cwd := filepath.Dir(path)
 
-	got := inferCodexSkillNameWithBase(t.Context(),
+	got := InferCodexSkillNameWithBase(t.Context(),
 		"exec_command",
 		`{"cmd":`+testkit.QuoteJSON(t, "sed -n '1,40p' SKILL.md")+`}`,
 		cwd,
@@ -399,77 +309,6 @@ func TestInferCodexSkillNameSearchCommandStillReadsPathOperand(t *testing.T) {
 	assert.Equal(t, "data-analytics:index", got)
 }
 
-func TestParseCodexSessionInfersSkillName(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON("skill-read", "/tmp", "user", testkit.TimeEarly),
-		testjsonl.CodexMsgJSON("user", "use the dashboard skill", testkit.TimeEarlyS1),
-		testjsonl.CodexFunctionCallArgsJSON("exec_command", map[string]any{
-			"cmd": "sed -n '1,220p' '" + path + "'",
-		}, testkit.TimeEarlyS5),
-	)
-
-	_, msgs := runCodexParserTest(t, "skill-read.jsonl", content, false)
-
-	require.Len(t, msgs, 2)
-	require.Len(t, msgs[1].ToolCalls, 1)
-	assert.Equal(t, "data-analytics:index", msgs[1].ToolCalls[0].SkillName)
-}
-
-func TestParseCodexSessionInfersSkillNameFromSessionCwd(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
-	cwd := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON("skill-read", cwd, "user", testkit.TimeEarly),
-		testjsonl.CodexMsgJSON("user", "use the dashboard skill", testkit.TimeEarlyS1),
-		testjsonl.CodexFunctionCallArgsJSON("exec_command", map[string]any{
-			"cmd": "sed -n '1,220p' skills/index/SKILL.md",
-		}, testkit.TimeEarlyS5),
-	)
-
-	_, msgs := runCodexParserTest(t, "skill-read.jsonl", content, false)
-
-	require.Len(t, msgs, 2)
-	require.Len(t, msgs[1].ToolCalls, 1)
-	assert.Equal(t, "data-analytics:index", msgs[1].ToolCalls[0].SkillName)
-}
-
-func TestParseCodexSessionFromInfersSkillNameFromSeededCwd(t *testing.T) {
-	t.Parallel()
-	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
-	cwd := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-
-	initial := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON("inc-skill", cwd, "codex_cli_rs", testkit.TimeEarly),
-		testjsonl.CodexMsgJSON("user", "use the dashboard skill", testkit.TimeEarlyS1),
-	)
-	file := testkit.CreateFile(t, "incremental-skill.jsonl", initial)
-	_, msgs, err := parseCodexTestSession(t, file, "local", false)
-	require.NoError(t, err)
-
-	info, err := os.Stat(file)
-	require.NoError(t, err)
-	offset := info.Size()
-
-	appended := testjsonl.CodexFunctionCallArgsJSON(
-		"exec_command", map[string]any{
-			"cmd": "sed -n '1,220p' skills/index/SKILL.md",
-		}, testkit.TimeLateS5)
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o644)
-	require.NoError(t, err)
-	_, err = f.WriteString(appended)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	newMsgs, _, _, err := parseCodexTestSessionFrom(t, file, offset, len(msgs), false)
-	require.NoError(t, err)
-	require.Len(t, newMsgs, 1)
-	require.Len(t, newMsgs[0].ToolCalls, 1)
-	assert.Equal(t, "data-analytics:index", newMsgs[0].ToolCalls[0].SkillName)
-}
-
 func TestExtractTextContentInfersCursorJSONLSkillName(t *testing.T) {
 	t.Parallel()
 	path := testkit.WriteTestSkill(t, "planning-and-task-breakdown", "planning-and-task-breakdown")
@@ -607,7 +446,7 @@ func TestInferCodexSkillNameWorkdirOverridesFallbackBase(t *testing.T) {
 	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
 	workdir := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 
-	got := inferCodexSkillNameWithBase(t.Context(),
+	got := InferCodexSkillNameWithBase(t.Context(),
 		"exec_command",
 		`{"cmd":`+testkit.QuoteJSON(t, "cat skills/index/SKILL.md")+
 			`,"workdir":`+testkit.QuoteJSON(t, workdir)+`}`,
@@ -622,7 +461,7 @@ func TestInferCodexSkillNameUsesFallbackBaseWhenNoWorkdir(t *testing.T) {
 	path := testkit.WriteTestSkill(t, "index", "data-analytics:index")
 	fallback := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 
-	got := inferCodexSkillNameWithBase(t.Context(),
+	got := InferCodexSkillNameWithBase(t.Context(),
 		"exec_command",
 		`{"cmd":`+testkit.QuoteJSON(t, "cat skills/index/SKILL.md")+`}`,
 		fallback,
@@ -729,7 +568,7 @@ func TestSkillNameFromFrontmatterBoundsReadSize(t *testing.T) {
 	sb.WriteString("\nname: too-far\n---\n")
 	require.NoError(t, os.WriteFile(path, []byte(sb.String()), 0o644))
 
-	assert.Equal(t, "huge", skillNameFromPath(t.Context(), path, ""))
+	assert.Equal(t, "huge", SkillNameFromPath(t.Context(), path, ""))
 }
 
 func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
@@ -766,8 +605,8 @@ func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
 		for _, c := range contexts {
 			t.Run(tt.name+"/"+c.name, func(t *testing.T) {
 				input := `{"cmd":` + testkit.QuoteJSON(t, tt.cmd) + `}`
-				assert.Equal(t, tt.want, inferCodexSkillNameWithBase(c.ctx, "exec_command", input, "/work"))
-				assert.Equal(t, tt.want, inferToolSkillName(c.ctx, "Bash", `{"command":`+testkit.QuoteJSON(t, tt.cmd)+`}`))
+				assert.Equal(t, tt.want, InferCodexSkillNameWithBase(c.ctx, "exec_command", input, "/work"))
+				assert.Equal(t, tt.want, InferToolSkillName(c.ctx, "Bash", `{"command":`+testkit.QuoteJSON(t, tt.cmd)+`}`))
 			})
 		}
 	}
@@ -780,13 +619,13 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 	path := filepath.Join(dir, "SKILL.md")
 
 	// Unreadable file under a version folder: no name, and nothing cached.
-	assert.Empty(t, skillNameFromPath(t.Context(), path, ""))
+	assert.Empty(t, SkillNameFromPath(t.Context(), path, ""))
 
 	require.NoError(t, os.WriteFile(path, []byte("---\nname: $s\n---\n"), 0o644))
-	assert.Empty(t, skillNameFromPath(t.Context(), path, ""), "junk frontmatter name is rejected")
+	assert.Empty(t, SkillNameFromPath(t.Context(), path, ""), "junk frontmatter name is rejected")
 
 	require.NoError(t, os.WriteFile(path, []byte("---\nname: scrub-private-data\n---\n"), 0o644))
-	assert.Equal(t, "scrub-private-data", skillNameFromPath(t.Context(), path, ""))
+	assert.Equal(t, "scrub-private-data", SkillNameFromPath(t.Context(), path, ""))
 }
 
 func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
@@ -844,8 +683,4 @@ func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T
 			assert.Empty(t, got)
 		})
 	}
-}
-
-func splitTestLines(s string) []string {
-	return strings.Split(s, "\n")
 }

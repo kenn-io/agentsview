@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/hermes"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
@@ -1433,11 +1434,11 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 
-			before := parser.HermesTranscriptParses()
+			before := hermes.HermesTranscriptParses()
 			stats := engine.SyncAll(t.Context(), nil)
 			assert.Zero(t, stats.Synced, "an unchanged full sync must not resync any sibling")
 			assert.Zero(t, stats.Failed)
-			after := parser.HermesTranscriptParses()
+			after := hermes.HermesTranscriptParses()
 			assert.Zero(t, after-before,
 				"fingerprint-cache seeding must not decode any sibling transcript on an unchanged full sync")
 		})

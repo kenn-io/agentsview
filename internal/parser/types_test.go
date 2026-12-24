@@ -572,30 +572,6 @@ func TestResolveOpenCodeSourcePrefersStorage(t *testing.T) {
 	require.Equal(t, filepath.Join(root, "storage", "session"), got.SessionRoot, "SessionRoot")
 }
 
-func TestResolveMiMoCodeSourcePrefersStorage(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "storage", "session_diff", "global")
-	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir")
-	dbPath := filepath.Join(root, "mimocode.db")
-	require.NoError(t, os.WriteFile(dbPath, []byte("x"), 0o644), "write db marker")
-
-	src := ResolveMiMoCodeSource(root)
-	require.Equal(t, OpenCodeSourceStorage, src.Mode, "Mode")
-	require.Equal(t, filepath.Join(root, "storage", "session_diff"), src.SessionRoot)
-
-	path := filepath.Join(dir, "ses_test.json")
-	require.NoError(t, os.WriteFile(path,
-		[]byte(`{"id":"ses_test","directory":"/home/user/code/my-app"}`),
-		0o644))
-
-	discovered := discoverOpenCodeFormatSessions(mimoFmt, root)
-	require.Len(t, discovered, 1)
-	require.Equal(t, AgentMiMoCode, discovered[0].Agent)
-
-	require.Equal(t, path, findOpenCodeFormatSourceFile(t.Context(), mimoFmt, root, "ses_test"))
-}
-
 func TestResolveOpenCodeSourceFallsBackToSQLiteOnBrokenStoragePath(
 	t *testing.T,
 ) {
@@ -630,96 +606,6 @@ func TestResolveOpenCodeSourceKeepsStorageAuthoritativeWhenUnreadable(
 	got := ResolveOpenCodeSource(root)
 	require.Equal(t, OpenCodeSourceStorage, got.Mode, "Mode")
 	require.Equal(t, filepath.Join(root, "storage", "session"), got.SessionRoot, "SessionRoot")
-}
-
-func TestDiscoverOpenCodeSessions(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "storage", "session", "global")
-	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir")
-	path := filepath.Join(dir, "ses_test.json")
-	data := []byte(`{"id":"ses_test","directory":"/home/user/code/my-app"}`)
-	require.NoError(t, os.WriteFile(path, data, 0o644), "write session")
-
-	got := discoverOpenCodeFormatSessions(openCodeFmt, root)
-	require.Len(t, got, 1, "len")
-	require.Equal(t, path, got[0].Path, "Path")
-	require.Equal(t, "my_app", got[0].Project, "Project")
-	require.Equal(t, AgentOpenCode, got[0].Agent, "Agent")
-}
-
-func TestDiscoverOpenCodeSessionsIgnoresNestedJSON(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "storage", "session", "global")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o755), "mkdir")
-	path := filepath.Join(dir, "ses_test.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"id":"ses_test"}`), 0o644), "write session")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "nested", "meta.json"), []byte(`{"id":"meta"}`), 0o644), "write nested json")
-
-	got := discoverOpenCodeFormatSessions(openCodeFmt, root)
-	require.Len(t, got, 1, "len")
-	require.Equal(t, path, got[0].Path, "Path")
-}
-
-func TestFindOpenCodeSourceFilePrefersStorage(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "storage", "session", "global", "ses_123.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "mkdir")
-	require.NoError(t, os.WriteFile(path, []byte(`{"id":"ses_123"}`), 0o644), "write session")
-	require.NoError(t, os.WriteFile(filepath.Join(root, "opencode.db"), []byte("x"), 0o644), "write db marker")
-
-	got := findOpenCodeFormatSourceFile(t.Context(), openCodeFmt, root, "ses_123")
-	require.Equal(t, path, got, "FindOpenCodeSourceFile()")
-}
-
-func TestFindOpenCodeSourceFileFallsBackToSQLiteInHybridRoot(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(
-		filepath.Join(root, "storage", "session", "global"),
-		0o755,
-	), "mkdir session dir")
-	dbPath := filepath.Join(root, "opencode.db")
-	seedHybridSQLiteDB(t, dbPath, "ses_456")
-
-	got := findOpenCodeFormatSourceFile(t.Context(), openCodeFmt, root, "ses_456")
-	want := OpenCodeSQLiteVirtualPath(dbPath, "ses_456")
-	require.Equal(t, want, got, "FindOpenCodeSourceFile()")
-}
-
-// TestFindOpenCodeSourceFileReturnsEmptyWhenSessionMissing covers
-// the multi-root shadowing case: an early hybrid root with an
-// opencode.db file that does NOT contain the session must return
-// "" so the engine's FindSourceFile loop continues to later roots
-// where the session actually lives.
-func TestFindOpenCodeSourceFileReturnsEmptyWhenSessionMissing(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(
-		filepath.Join(root, "storage", "session", "global"),
-		0o755,
-	), "mkdir session dir")
-	dbPath := filepath.Join(root, "opencode.db")
-	seedHybridSQLiteDB(t, dbPath, "ses_unrelated")
-
-	got := findOpenCodeFormatSourceFile(t.Context(), openCodeFmt, root, "ses_missing")
-	assert.Empty(t, got, "FindOpenCodeSourceFile()")
-}
-
-func TestFindOpenCodeSourceFilePureSQLiteOnlyForExistingSession(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "opencode.db")
-	seedHybridSQLiteDB(t, dbPath, "ses_present")
-
-	got := findOpenCodeFormatSourceFile(t.Context(), openCodeFmt, root, "ses_present")
-	assert.Equal(t,
-		OpenCodeSQLiteVirtualPath(dbPath, "ses_present"),
-		got, "FindOpenCodeSourceFile(present)")
-	got = findOpenCodeFormatSourceFile(t.Context(), openCodeFmt, root, "ses_absent")
-	assert.Empty(t, got, "FindOpenCodeSourceFile(absent)")
 }
 
 func TestResolveCodexShallowWatchRoots(t *testing.T) {
@@ -854,27 +740,6 @@ func TestResolveOpenCodeWatchRootsMissingRoot(t *testing.T) {
 				"missing roots need a deterministic lifecycle watch plan")
 		})
 	}
-}
-
-func TestParseOpenCodeSQLiteVirtualPath(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join("/tmp", "opencode.db")
-	virtual := OpenCodeSQLiteVirtualPath(dbPath, "ses_123")
-	gotDB, gotSessionID, ok := parseOpenCodeFormatVirtualPath(openCodeFmt.dbName, virtual)
-	require.True(t, ok, "expected virtual path to parse")
-	assert.Equal(t, dbPath, gotDB, "db path")
-	assert.Equal(t, "ses_123", gotSessionID, "session ID")
-	hashDBPath := filepath.Join("/tmp", "opencode#dev", "opencode.db")
-	hashVirtual := OpenCodeSQLiteVirtualPath(hashDBPath, "ses_456")
-	gotDB, gotSessionID, ok = parseOpenCodeFormatVirtualPath(openCodeFmt.dbName, hashVirtual)
-	require.True(t, ok, "expected virtual path with # in db path to parse")
-	assert.Equal(t, hashDBPath, gotDB, "db path with #")
-	assert.Equal(t, "ses_456", gotSessionID, "session ID with #")
-	_, _, ok = parseOpenCodeFormatVirtualPath(
-		openCodeFmt.dbName,
-		"/tmp/project#dir/storage/session/global/ses_123.json",
-	)
-	assert.False(t, ok, "expected real storage path with # to be rejected")
 }
 
 func TestStripHostPrefix(t *testing.T) {
@@ -1012,7 +877,7 @@ func TestAgentByPrefixRemote(t *testing.T) {
 
 func TestApplyUsageEventTokenTotals(t *testing.T) {
 	t.Parallel()
-	// Verify that applyUsageEventTokenTotals computes PeakContextTokens
+	// Verify that ApplyUsageEventTokenTotals computes PeakContextTokens
 	// correctly including cache-creation and cache-read tokens.
 	sess := &ParsedSession{}
 	events := []ParsedUsageEvent{
@@ -1030,7 +895,7 @@ func TestApplyUsageEventTokenTotals(t *testing.T) {
 		},
 	}
 
-	applyUsageEventTokenTotals(sess, events)
+	ApplyUsageEventTokenTotals(sess, events)
 
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.Equal(t, 350, sess.TotalOutputTokens)

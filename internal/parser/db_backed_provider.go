@@ -11,71 +11,71 @@ import (
 	"syscall"
 )
 
-type dbBackedSessionMeta struct {
+type DBBackedSessionMeta struct {
 	SessionID   string
 	VirtualPath string
 	FileMtime   int64
 }
 
-type dbBackedProviderSpec struct {
-	agent           AgentType
-	dbName          string
-	findDB          func(string) string
-	streamMeta      func(context.Context, string, func(dbBackedSessionMeta) error) error
-	metaForID       func(context.Context, string, string) (dbBackedSessionMeta, bool, error)
-	fingerprintHash func(context.Context, string, string) (string, bool, error)
-	parse           func(context.Context, string, string, string) ([]ParseResult, error)
-	normalizeRaw    func(string) string
-	caps            Capabilities
+type DBBackedProviderSpec struct {
+	Agent           AgentType
+	DBName          string
+	FindDB          func(string) string
+	StreamMeta      func(context.Context, string, func(DBBackedSessionMeta) error) error
+	MetaForID       func(context.Context, string, string) (DBBackedSessionMeta, bool, error)
+	FingerprintHash func(context.Context, string, string) (string, bool, error)
+	Parse           func(context.Context, string, string, string) ([]ParseResult, error)
+	NormalizeRaw    func(string) string
+	Caps            Capabilities
 }
 
-type dbBackedProviderFactory struct {
-	def            AgentDef
-	spec           func(bool) dbBackedProviderSpec
-	normalizeRoots func([]string) []string
-	tracker        *sqliteChangeTracker
+type DBBackedProviderFactory struct {
+	Def            AgentDef
+	Spec           func(bool) DBBackedProviderSpec
+	NormalizeRoots func([]string) []string
+	Tracker        *SqliteChangeTracker
 }
 
-func (f dbBackedProviderFactory) Definition() AgentDef {
-	return CloneAgentDef(f.def)
+func (f DBBackedProviderFactory) Definition() AgentDef {
+	return CloneAgentDef(f.Def)
 }
 
-func (f dbBackedProviderFactory) Capabilities() Capabilities {
-	return withDBBackedRawCapture(f.spec(false).caps)
+func (f DBBackedProviderFactory) Capabilities() Capabilities {
+	return WithDBBackedRawCapture(f.Spec(false).Caps)
 }
 
-func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
+func (f DBBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
-	if f.normalizeRoots != nil {
-		cfg.Roots = f.normalizeRoots(cfg.Roots)
+	if f.NormalizeRoots != nil {
+		cfg.Roots = f.NormalizeRoots(cfg.Roots)
 	}
-	spec := f.spec(cfg.StableSourceSnapshots)
-	sources := newDBBackedSourceSet(spec, cfg.Roots)
-	sources.tracker = f.tracker
-	sources.stableSnapshot = cfg.StableSourceSnapshots
-	return &dbBackedProvider{
-		Def:     CloneAgentDef(f.def),
-		Caps:    withDBBackedRawCapture(spec.caps),
+	spec := f.Spec(cfg.StableSourceSnapshots)
+	sources := NewDBBackedSourceSet(spec, cfg.Roots)
+	sources.Tracker = f.Tracker
+	sources.StableSnapshot = cfg.StableSourceSnapshots
+	return &DBBackedProvider{
+		Def:     CloneAgentDef(f.Def),
+		Caps:    WithDBBackedRawCapture(spec.Caps),
 		Config:  cfg,
-		spec:    spec,
-		sources: sources,
+		Spec:    spec,
+		Sources: sources,
 	}
 }
 
-type dbBackedProvider struct {
+type DBBackedProvider struct {
 	ProviderBase
-	spec    dbBackedProviderSpec
-	sources dbBackedSourceSet
+	Spec    DBBackedProviderSpec
+	Sources dbBackedSourceSet
 }
 
-var _ StreamingRawCaptureSourceProvider = (*dbBackedProvider)(nil)
+var _ StreamingRawCaptureSourceProvider = (*DBBackedProvider)(nil)
 
-type dbBackedRawSource struct {
+type DBBackedRawSource struct {
 	Root   string
 	DBPath string
 }
 
-func withDBBackedRawCapture(capabilities Capabilities) Capabilities {
+func WithDBBackedRawCapture(capabilities Capabilities) Capabilities {
 	capabilities.RawCapture = RawCaptureCapabilities{
 		Support:  CapabilitySupported,
 		Shape:    RawCaptureShapeSQLite,
@@ -85,21 +85,21 @@ func withDBBackedRawCapture(capabilities Capabilities) Capabilities {
 	return capabilities
 }
 
-func (p *dbBackedProvider) DiscoverRawCaptureSourcesEach(
+func (p *DBBackedProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context,
 	yield func(SourceRef) error,
 ) (bool, error) {
 	complete := true
-	for _, root := range p.sources.roots {
+	for _, root := range p.Sources.roots {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
 		if err := ReportRawCaptureDiscoveryProgress(ctx); err != nil {
 			return false, err
 		}
-		dbPath := p.spec.findDB(root)
+		dbPath := p.Spec.FindDB(root)
 		if dbPath == "" {
-			complete = complete && rawCaptureDBRootComplete(root, p.spec.dbName)
+			complete = complete && rawCaptureDBRootComplete(root, p.Spec.DBName)
 			continue
 		}
 		if !rawCaptureDBPathRegular(dbPath) {
@@ -136,18 +136,18 @@ func rawCaptureDBRootComplete(root, dbName string) bool {
 	return true
 }
 
-func (p *dbBackedProvider) RawCaptureSourcesForChangedPath(
+func (p *DBBackedProvider) RawCaptureSourcesForChangedPath(
 	ctx context.Context,
 	req ChangedPathRequest,
 ) ([]SourceRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, root := range p.sources.roots {
-		if req.WatchRoot != "" && !samePath(req.WatchRoot, root) {
+	for _, root := range p.Sources.roots {
+		if req.WatchRoot != "" && !SamePath(req.WatchRoot, root) {
 			continue
 		}
-		dbPath, ok := p.sources.dbPathForEvent(root, req.Path)
+		dbPath, ok := p.Sources.dbPathForEvent(root, req.Path)
 		if !ok || !IsRegularFile(dbPath) {
 			continue
 		}
@@ -156,40 +156,40 @@ func (p *dbBackedProvider) RawCaptureSourcesForChangedPath(
 	return nil, nil
 }
 
-func (p *dbBackedProvider) PlanRawCapture(
+func (p *DBBackedProvider) PlanRawCapture(
 	ctx context.Context,
 	source SourceRef,
 ) (RawCapturePlan, error) {
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
 	}
-	raw, ok := source.Opaque.(dbBackedRawSource)
+	raw, ok := source.Opaque.(DBBackedRawSource)
 	if !ok || raw.Root == "" || raw.DBPath == "" {
-		return RawCapturePlan{}, invalidRawCapturePlan("database source path unavailable")
+		return RawCapturePlan{}, InvalidRawCapturePlan("database source path unavailable")
 	}
-	if source.Provider != p.spec.agent || source.Key != p.spec.dbName ||
-		!samePath(raw.DBPath, filepath.Join(raw.Root, p.spec.dbName)) ||
+	if source.Provider != p.Spec.Agent || source.Key != p.Spec.DBName ||
+		!SamePath(raw.DBPath, filepath.Join(raw.Root, p.Spec.DBName)) ||
 		!IsRegularFile(raw.DBPath) {
-		return RawCapturePlan{}, invalidRawCapturePlan("database source does not match provider root")
+		return RawCapturePlan{}, InvalidRawCapturePlan("database source does not match provider root")
 	}
 	return RawCapturePlan{
 		ConfiguredRoot: raw.Root,
 		CaptureRoot:    raw.Root,
 		SourceKey:      source.Key,
 		Entries: []RawCaptureEntry{{
-			Path:      p.spec.dbName,
+			Path:      p.Spec.DBName,
 			LocalPath: raw.DBPath,
 		}},
 	}, nil
 }
 
-func (p *dbBackedProvider) newRawCaptureSource(root, dbPath string) SourceRef {
+func (p *DBBackedProvider) newRawCaptureSource(root, dbPath string) SourceRef {
 	return SourceRef{
-		Provider:       p.spec.agent,
-		Key:            p.spec.dbName,
+		Provider:       p.Spec.Agent,
+		Key:            p.Spec.DBName,
 		DisplayPath:    dbPath,
 		FingerprintKey: dbPath,
-		Opaque: dbBackedRawSource{
+		Opaque: DBBackedRawSource{
 			Root: root, DBPath: dbPath,
 		},
 	}
@@ -198,28 +198,28 @@ func (p *dbBackedProvider) newRawCaptureSource(root, dbPath string) SourceRef {
 // RawSnapshotSessions enumerates every logical session inside one physical
 // database snapshot, preserving the session-scoped virtual sources the
 // provider's ordinary Fingerprint and Parse contract consumes.
-func (p *dbBackedProvider) RawSnapshotSessions(
+func (p *DBBackedProvider) RawSnapshotSessions(
 	ctx context.Context,
 	source SourceRef,
 ) ([]SourceRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	raw, ok := source.Opaque.(dbBackedRawSource)
+	raw, ok := source.Opaque.(DBBackedRawSource)
 	if !ok || raw.Root == "" || raw.DBPath == "" {
-		return nil, invalidRawCapturePlan("database source path unavailable")
+		return nil, InvalidRawCapturePlan("database source path unavailable")
 	}
-	if source.Provider != p.spec.agent || source.Key != p.spec.dbName ||
-		!samePath(raw.DBPath, filepath.Join(raw.Root, p.spec.dbName)) ||
+	if source.Provider != p.Spec.Agent || source.Key != p.Spec.DBName ||
+		!SamePath(raw.DBPath, filepath.Join(raw.Root, p.Spec.DBName)) ||
 		!IsRegularFile(raw.DBPath) {
-		return nil, invalidRawCapturePlan("database source does not match provider root")
+		return nil, InvalidRawCapturePlan("database source does not match provider root")
 	}
 	var sessions []SourceRef
 	seen := make(map[string]struct{})
-	err := p.spec.streamMeta(ctx, raw.DBPath, func(meta dbBackedSessionMeta) error {
-		ref := p.sources.newSourceRef(raw.Root, raw.DBPath, meta.SessionID, meta.VirtualPath)
+	err := p.Spec.StreamMeta(ctx, raw.DBPath, func(meta DBBackedSessionMeta) error {
+		ref := p.Sources.newSourceRef(raw.Root, raw.DBPath, meta.SessionID, meta.VirtualPath)
 		ref.DiscoveryMTimeNS = meta.FileMtime
-		addJSONLSource(ref, &sessions, seen)
+		AddJSONLSource(ref, &sessions, seen)
 		return nil
 	})
 	if err != nil {
@@ -228,64 +228,64 @@ func (p *dbBackedProvider) RawSnapshotSessions(
 	return sessions, nil
 }
 
-func (p *dbBackedProvider) Discover(ctx context.Context) ([]SourceRef, error) {
-	return p.sources.Discover(ctx)
+func (p *DBBackedProvider) Discover(ctx context.Context) ([]SourceRef, error) {
+	return p.Sources.Discover(ctx)
 }
 
-func (p *dbBackedProvider) DiscoverEach(
+func (p *DBBackedProvider) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	return p.sources.DiscoverEach(ctx, yield)
+	return p.Sources.DiscoverEach(ctx, yield)
 }
 
-func (p *dbBackedProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
-	return p.sources.WatchPlan(ctx)
+func (p *DBBackedProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
+	return p.Sources.WatchPlan(ctx)
 }
 
-func (p *dbBackedProvider) SourcesForChangedPath(
+func (p *DBBackedProvider) SourcesForChangedPath(
 	ctx context.Context,
 	req ChangedPathRequest,
 ) ([]SourceRef, error) {
-	return p.sources.SourcesForChangedPath(ctx, req)
+	return p.Sources.SourcesForChangedPath(ctx, req)
 }
 
-func (p *dbBackedProvider) StoredSourceHintScopes(
+func (p *DBBackedProvider) StoredSourceHintScopes(
 	req ChangedPathRequest,
 ) []StoredSourceHintScope {
-	return p.sources.StoredSourceHintScopes(req)
+	return p.Sources.StoredSourceHintScopes(req)
 }
 
-func (p *dbBackedProvider) FindSource(
+func (p *DBBackedProvider) FindSource(
 	ctx context.Context,
 	req FindSourceRequest,
 ) (SourceRef, bool, error) {
 	req = ProviderFindRequestWithRawSessionID(p.Def, req)
-	if p.spec.normalizeRaw != nil {
-		req.RawSessionID = p.spec.normalizeRaw(req.RawSessionID)
+	if p.Spec.NormalizeRaw != nil {
+		req.RawSessionID = p.Spec.NormalizeRaw(req.RawSessionID)
 	}
-	return p.sources.FindSource(ctx, req)
+	return p.Sources.FindSource(ctx, req)
 }
 
-func (p *dbBackedProvider) Fingerprint(
+func (p *DBBackedProvider) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
 ) (SourceFingerprint, error) {
-	return p.sources.Fingerprint(ctx, source)
+	return p.Sources.Fingerprint(ctx, source)
 }
 
-func (p *dbBackedProvider) PersistentArchiveSource(
+func (p *DBBackedProvider) PersistentArchiveSource(
 	path string, fullSessionID string,
 ) (string, bool) {
 	rawSessionID := ProviderRawSessionIDFromFull(p.Def, fullSessionID)
-	if p.spec.normalizeRaw != nil {
-		rawSessionID = p.spec.normalizeRaw(rawSessionID)
+	if p.Spec.NormalizeRaw != nil {
+		rawSessionID = p.Spec.NormalizeRaw(rawSessionID)
 	}
-	for _, root := range p.sources.roots {
-		source, ok := p.sources.sourceRef(root, path, true)
+	for _, root := range p.Sources.roots {
+		source, ok := p.Sources.sourceRef(root, path, true)
 		if !ok {
 			continue
 		}
-		src, ok := p.sources.sourceFromRef(source)
+		src, ok := p.Sources.SourceFromRef(source)
 		if ok && rawSessionID != "" && src.SessionID == rawSessionID {
 			return src.DBPath, true
 		}
@@ -293,16 +293,16 @@ func (p *dbBackedProvider) PersistentArchiveSource(
 	return "", false
 }
 
-func (p *dbBackedProvider) Parse(
+func (p *DBBackedProvider) Parse(
 	ctx context.Context,
 	req ParseRequest,
 ) (ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	src, ok := p.sources.sourceFromRef(req.Source)
+	src, ok := p.Sources.SourceFromRef(req.Source)
 	if !ok {
-		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", p.spec.agent)
+		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", p.Spec.Agent)
 	}
 	if _, err := os.Stat(src.DBPath); err != nil {
 		if os.IsNotExist(err) {
@@ -319,7 +319,7 @@ func (p *dbBackedProvider) Parse(
 		}
 		return ParseOutcome{}, fmt.Errorf("stat %s: %w", src.DBPath, err)
 	}
-	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
+	machine := FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 	if p.Config.StableSourceSnapshots {
 		// A stable-snapshot config parses a materialized copy of another
 		// host's tree (hosted raw derivation or bounded capture), so working
@@ -329,7 +329,7 @@ func (p *dbBackedProvider) Parse(
 		// path.
 		ctx = WithoutFilesystemProjectDiscovery(ctx)
 	}
-	results, err := p.spec.parse(ctx, src.DBPath, src.SessionID, machine)
+	results, err := p.Spec.Parse(ctx, src.DBPath, src.SessionID, machine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.missingMemberOutcome(), nil
 	}
@@ -356,7 +356,7 @@ func (p *dbBackedProvider) Parse(
 	}, nil
 }
 
-func (p *dbBackedProvider) missingMemberOutcome() ParseOutcome {
+func (p *DBBackedProvider) missingMemberOutcome() ParseOutcome {
 	return ParseOutcome{
 		ResultSetComplete: true,
 		ForceReplace: p.Caps.Source.ExplicitDeletionOnly !=
@@ -365,33 +365,33 @@ func (p *dbBackedProvider) missingMemberOutcome() ParseOutcome {
 	}
 }
 
-type dbBackedSource struct {
+type DBBackedSource struct {
 	Root      string
 	DBPath    string
 	SessionID string
 }
 
 type dbBackedSourceSet struct {
-	spec  dbBackedProviderSpec
+	spec  DBBackedProviderSpec
 	roots []string
 	// A tracker opts into insert-only watcher work. Edits and deletions still
 	// rely on reconciliation; providers without one keep full event listings.
-	tracker        *sqliteChangeTracker
-	stableSnapshot bool
+	Tracker        *SqliteChangeTracker
+	StableSnapshot bool
 }
 
-func newDBBackedSourceSet(
-	spec dbBackedProviderSpec,
+func NewDBBackedSourceSet(
+	spec DBBackedProviderSpec,
 	roots []string,
 ) dbBackedSourceSet {
 	return dbBackedSourceSet{
 		spec:  spec,
-		roots: cleanJSONLRoots(roots),
+		roots: CleanJSONLRoots(roots),
 	}
 }
 
 func (s dbBackedSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	return collectDiscoveredSources(ctx, s.DiscoverEach)
+	return CollectDiscoveredSources(ctx, s.DiscoverEach)
 }
 
 func (s dbBackedSourceSet) DiscoverEach(
@@ -406,15 +406,15 @@ func (s dbBackedSourceSet) DiscoverEach(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dbPath := s.spec.findDB(root)
+		dbPath := s.spec.FindDB(root)
 		if dbPath == "" {
-			if s.spec.dbName != "" {
-				candidate := filepath.Join(root, s.spec.dbName)
+			if s.spec.DBName != "" {
+				candidate := filepath.Join(root, s.spec.DBName)
 				if _, statErr := os.Stat(candidate); statErr != nil && !os.IsNotExist(statErr) && !errors.Is(statErr, syscall.ENOTDIR) {
-					incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
-						s.spec.agent,
+					incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
+						s.spec.Agent,
 						DiscoveryScope{Root: root, Path: root, Subtree: true},
-						"stat "+s.spec.dbName,
+						"stat "+s.spec.DBName,
 						statErr,
 					))
 				}
@@ -422,23 +422,23 @@ func (s dbBackedSourceSet) DiscoverEach(
 			continue
 		}
 		var watermark *sqliteDiscoveryWatermark
-		if s.tracker != nil {
-			state, err := s.tracker.read(ctx, dbPath, s.stableSnapshot)
+		if s.Tracker != nil {
+			state, err := s.Tracker.read(ctx, dbPath, s.StableSnapshot)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
-					s.spec.agent,
+				incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
+					s.spec.Agent,
 					DiscoveryScope{Root: root, Path: dbPath, Subtree: true},
-					"read "+s.spec.dbName,
+					"read "+s.spec.DBName,
 					err,
 				))
 				continue
 			}
 			watermark = &sqliteDiscoveryWatermark{dbPath: dbPath, state: state}
 		}
-		err := s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
+		err := s.spec.StreamMeta(ctx, dbPath, func(meta DBBackedSessionMeta) error {
 			ref := s.newSourceRef(root, dbPath, meta.SessionID, meta.VirtualPath)
 			// Carry the per-session mtime captured here so parse-diff's --limit
 			// sampler can order these virtual "<db>#<sessionID>" sources by each
@@ -447,21 +447,21 @@ func (s dbBackedSourceSet) DiscoverEach(
 			// data-version freshness still resolve through Fingerprint.
 			ref.DiscoveryMTimeNS = meta.FileMtime
 			if err := yield(ref); err != nil {
-				return discoveryYieldError{cause: err}
+				return DiscoveryYieldError{Cause: err}
 			}
 			return nil
 		})
 		if err != nil {
-			if yieldErr, ok := discoveryYieldCause(err); ok {
+			if yieldErr, ok := DiscoveryYieldCause(err); ok {
 				return yieldErr
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
-				s.spec.agent,
+			incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
+				s.spec.Agent,
 				DiscoveryScope{Root: root, Path: dbPath, Subtree: true},
-				"list "+s.spec.dbName,
+				"list "+s.spec.DBName,
 				err,
 			))
 			continue
@@ -470,8 +470,8 @@ func (s dbBackedSourceSet) DiscoverEach(
 			watermarks = append(watermarks, *watermark)
 		}
 	}
-	if s.tracker != nil && len(watermarks) > 0 {
-		s.tracker.storeDiscoveryWatermarks(watermarks)
+	if s.Tracker != nil && len(watermarks) > 0 {
+		s.Tracker.storeDiscoveryWatermarks(watermarks)
 	}
 	return incomplete
 }
@@ -482,8 +482,8 @@ func (s dbBackedSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 		roots = append(roots, WatchRoot{
 			Path:         root,
 			Recursive:    false,
-			IncludeGlobs: []string{s.spec.dbName, s.spec.dbName + "-*"},
-			DebounceKey:  string(s.spec.agent) + ":db:" + root,
+			IncludeGlobs: []string{s.spec.DBName, s.spec.DBName + "-*"},
+			DebounceKey:  string(s.spec.Agent) + ":db:" + root,
 		})
 	}
 	return WatchPlan{Roots: roots}, nil
@@ -497,7 +497,7 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		if req.WatchRoot != "" && !samePath(req.WatchRoot, root) {
+		if req.WatchRoot != "" && !SamePath(req.WatchRoot, root) {
 			continue
 		}
 		if ref, ok := s.sourceRef(root, req.Path, true); ok {
@@ -509,20 +509,20 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		}
 		var snapshot sqliteTrackedDatabase
 		storedPaths := req.StoredSourcePaths
-		if s.tracker != nil {
+		if s.Tracker != nil {
 			if !IsRegularFile(dbPath) {
 				// A vanished database cannot prove that its archived members
 				// were deleted. Keep them without enumerating stored hints.
 				return nil, nil
 			}
-			ids, cold, state, err := s.tracker.changedSessionIDs(ctx, dbPath, s.stableSnapshot)
+			ids, cold, state, err := s.Tracker.changedSessionIDs(ctx, dbPath, s.StableSnapshot)
 			if err != nil {
 				return nil, err
 			}
 			if !cold {
 				sources := make([]SourceRef, 0, len(ids))
 				for _, id := range ids {
-					meta, found, err := s.spec.metaForID(ctx, dbPath, id)
+					meta, found, err := s.spec.MetaForID(ctx, dbPath, id)
 					if err != nil {
 						return nil, err
 					}
@@ -530,7 +530,7 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 						sources = append(sources, s.newSourceRef(root, dbPath, meta.SessionID, meta.VirtualPath))
 					}
 				}
-				sortJSONLSources(sources)
+				SortJSONLSources(sources)
 				return sources, nil
 			}
 			snapshot = state
@@ -538,8 +538,8 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		}
 		var sources []SourceRef
 		seen := make(map[string]struct{})
-		err := s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
-			addJSONLSource(
+		err := s.spec.StreamMeta(ctx, dbPath, func(meta DBBackedSessionMeta) error {
+			AddJSONLSource(
 				s.newSourceRef(root, dbPath, meta.SessionID, meta.VirtualPath),
 				&sources,
 				seen,
@@ -554,15 +554,15 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 			if !ok {
 				continue
 			}
-			src := ref.Opaque.(dbBackedSource)
-			if !samePath(src.DBPath, dbPath) {
+			src := ref.Opaque.(DBBackedSource)
+			if !SamePath(src.DBPath, dbPath) {
 				continue
 			}
-			addJSONLSource(ref, &sources, seen)
+			AddJSONLSource(ref, &sources, seen)
 		}
-		sortJSONLSources(sources)
-		if s.tracker != nil {
-			s.tracker.commit(dbPath, snapshot)
+		SortJSONLSources(sources)
+		if s.Tracker != nil {
+			s.Tracker.commit(dbPath, snapshot)
 		}
 		return sources, nil
 	}
@@ -573,7 +573,7 @@ func (s dbBackedSourceSet) StoredSourceHintScopes(
 	req ChangedPathRequest,
 ) []StoredSourceHintScope {
 	for _, root := range s.roots {
-		if req.WatchRoot != "" && !samePath(req.WatchRoot, root) {
+		if req.WatchRoot != "" && !SamePath(req.WatchRoot, root) {
 			continue
 		}
 		if ref, ok := s.sourceRef(root, req.Path, true); ok {
@@ -601,7 +601,7 @@ func (s dbBackedSourceSet) FindSource(
 		}
 		for _, root := range s.roots {
 			if source, ok := s.sourceRef(root, path, true); ok {
-				src := source.Opaque.(dbBackedSource)
+				src := source.Opaque.(DBBackedSource)
 				if req.RawSessionID != "" && src.SessionID != req.RawSessionID {
 					continue
 				}
@@ -622,11 +622,11 @@ func (s dbBackedSourceSet) FindSource(
 		return SourceRef{}, false, nil
 	}
 	for _, root := range s.roots {
-		dbPath := s.spec.findDB(root)
+		dbPath := s.spec.FindDB(root)
 		if dbPath == "" {
 			continue
 		}
-		meta, found, err := s.spec.metaForID(ctx, dbPath, req.RawSessionID)
+		meta, found, err := s.spec.MetaForID(ctx, dbPath, req.RawSessionID)
 		if err != nil {
 			return SourceRef{}, false, err
 		}
@@ -637,11 +637,11 @@ func (s dbBackedSourceSet) FindSource(
 	return SourceRef{}, false, nil
 }
 
-func (s dbBackedSourceSet) sourceExists(ctx context.Context, src dbBackedSource) (bool, error) {
+func (s dbBackedSourceSet) sourceExists(ctx context.Context, src DBBackedSource) (bool, error) {
 	if !IsRegularFile(src.DBPath) {
 		return false, nil
 	}
-	_, found, err := s.spec.metaForID(ctx, src.DBPath, src.SessionID)
+	_, found, err := s.spec.MetaForID(ctx, src.DBPath, src.SessionID)
 	if err != nil {
 		return false, err
 	}
@@ -655,18 +655,18 @@ func (s dbBackedSourceSet) Fingerprint(
 	if err := ctx.Err(); err != nil {
 		return SourceFingerprint{}, err
 	}
-	src, ok := s.sourceFromRef(source)
+	src, ok := s.SourceFromRef(source)
 	if !ok {
-		return SourceFingerprint{}, fmt.Errorf("%s source path unavailable", s.spec.agent)
+		return SourceFingerprint{}, fmt.Errorf("%s source path unavailable", s.spec.Agent)
 	}
-	key := firstNonEmptyJSONLString(source.FingerprintKey, source.Key, src.virtualPath())
+	key := FirstNonEmptyJSONLString(source.FingerprintKey, source.Key, src.VirtualPath())
 	if _, err := os.Stat(src.DBPath); err != nil {
 		if os.IsNotExist(err) {
 			return SourceFingerprint{Key: key}, nil
 		}
 		return SourceFingerprint{}, fmt.Errorf("stat %s: %w", src.DBPath, err)
 	}
-	meta, found, err := s.spec.metaForID(ctx, src.DBPath, src.SessionID)
+	meta, found, err := s.spec.MetaForID(ctx, src.DBPath, src.SessionID)
 	if err != nil {
 		return SourceFingerprint{}, err
 	}
@@ -674,8 +674,8 @@ func (s dbBackedSourceSet) Fingerprint(
 	if found {
 		fingerprint.MTimeNS = meta.FileMtime
 	}
-	if s.spec.fingerprintHash != nil && IsRegularFile(src.DBPath) {
-		hash, found, err := s.spec.fingerprintHash(ctx, src.DBPath, src.SessionID)
+	if s.spec.FingerprintHash != nil && IsRegularFile(src.DBPath) {
+		hash, found, err := s.spec.FingerprintHash(ctx, src.DBPath, src.SessionID)
 		if err != nil {
 			return SourceFingerprint{}, err
 		}
@@ -686,11 +686,11 @@ func (s dbBackedSourceSet) Fingerprint(
 	return fingerprint, nil
 }
 
-func (s dbBackedSourceSet) sourceFromRef(source SourceRef) (dbBackedSource, bool) {
+func (s dbBackedSourceSet) SourceFromRef(source SourceRef) (DBBackedSource, bool) {
 	switch src := source.Opaque.(type) {
-	case dbBackedSource:
+	case DBBackedSource:
 		return src, src.DBPath != "" && src.SessionID != ""
-	case *dbBackedSource:
+	case *DBBackedSource:
 		if src != nil && src.DBPath != "" && src.SessionID != "" {
 			return *src, true
 		}
@@ -698,12 +698,12 @@ func (s dbBackedSourceSet) sourceFromRef(source SourceRef) (dbBackedSource, bool
 	for _, candidate := range []string{source.DisplayPath, source.FingerprintKey, source.Key} {
 		for _, root := range s.roots {
 			if ref, ok := s.sourceRef(root, candidate, true); ok {
-				src := ref.Opaque.(dbBackedSource)
+				src := ref.Opaque.(DBBackedSource)
 				return src, true
 			}
 		}
 	}
-	return dbBackedSource{}, false
+	return DBBackedSource{}, false
 }
 
 func (s dbBackedSourceSet) sourceRef(
@@ -716,10 +716,10 @@ func (s dbBackedSourceSet) sourceRef(
 	if !ok {
 		return SourceRef{}, false
 	}
-	if filepath.Base(dbPath) != s.spec.dbName {
+	if filepath.Base(dbPath) != s.spec.DBName {
 		return SourceRef{}, false
 	}
-	if !samePath(dbPath, filepath.Join(root, s.spec.dbName)) {
+	if !SamePath(dbPath, filepath.Join(root, s.spec.DBName)) {
 		return SourceRef{}, false
 	}
 	if !allowMissing && !IsRegularFile(dbPath) {
@@ -731,7 +731,7 @@ func (s dbBackedSourceSet) sourceRef(
 func (s dbBackedSourceSet) dbPathForEvent(root, path string) (string, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
-	rel, ok := relUnder(root, path)
+	rel, ok := RelUnder(root, path)
 	if !ok {
 		return "", false
 	}
@@ -742,9 +742,9 @@ func (s dbBackedSourceSet) dbPathForEvent(root, path string) (string, bool) {
 	// WAL-mode database lands in the main file or its -wal sibling; the -shm
 	// index is also rewritten by readers, including this process's own scan,
 	// so honoring it would make each scan schedule the next one. Omnigent and
-	// Cursor IDE apply the same rule through classifySQLiteContainerPath.
-	if rel == s.spec.dbName || rel == s.spec.dbName+"-wal" {
-		dbPath := filepath.Join(root, s.spec.dbName)
+	// Cursor IDE apply the same rule through ClassifySQLiteContainerPath.
+	if rel == s.spec.DBName || rel == s.spec.DBName+"-wal" {
+		dbPath := filepath.Join(root, s.spec.DBName)
 		return dbPath, true
 	}
 	return "", false
@@ -754,11 +754,11 @@ func (s dbBackedSourceSet) newSourceRef(
 	root, dbPath, sessionID, virtualPath string,
 ) SourceRef {
 	return SourceRef{
-		Provider:       s.spec.agent,
+		Provider:       s.spec.Agent,
 		Key:            virtualPath,
 		DisplayPath:    virtualPath,
 		FingerprintKey: virtualPath,
-		Opaque: dbBackedSource{
+		Opaque: DBBackedSource{
 			Root:      root,
 			DBPath:    dbPath,
 			SessionID: sessionID,
@@ -766,7 +766,7 @@ func (s dbBackedSourceSet) newSourceRef(
 	}
 }
 
-func (s dbBackedSource) virtualPath() string {
+func (s DBBackedSource) VirtualPath() string {
 	return s.DBPath + "#" + s.SessionID
 }
 
@@ -774,8 +774,8 @@ func parseDBBackedVirtualPath(path string) (string, string, bool) {
 	return ParseVirtualSourcePath(path)
 }
 
-func dbBackedSourceCapabilities(multiSession CapabilitySupport) SourceCapabilities {
-	source := jsonlFileProviderSourceCapabilities()
+func DBBackedSourceCapabilities(multiSession CapabilitySupport) SourceCapabilities {
+	source := JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = CapabilitySupported
 	source.StoredSourceHints = CapabilitySupported
 	source.MultiSessionSource = multiSession

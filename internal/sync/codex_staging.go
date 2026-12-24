@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -34,7 +35,7 @@ import (
 // from it and resolves result_content summaries per call with transient
 // memory bounded by one call's distinct agents.
 type codexStagingSink struct {
-	*parser.CodexCollectingSink
+	*codex.CodexCollectingSink
 
 	scratch *sql.DB
 	path    string
@@ -320,7 +321,7 @@ func newCodexStagingSink(ctx context.Context,
 		return nil, fmt.Errorf("creating codex staging schema: %w", err)
 	}
 	return &codexStagingSink{
-		CodexCollectingSink: parser.NewCodexCollectingSink(0),
+		CodexCollectingSink: codex.NewCodexCollectingSink(0),
 		scratch:             scratch,
 		path:                path,
 		blocked:             blocked,
@@ -357,7 +358,7 @@ func stagedCodexParseOutcome(
 	source parser.SourceRef,
 	sink *codexStagingSink,
 ) (parser.ParseOutcome, error) {
-	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
+	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := codex.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}

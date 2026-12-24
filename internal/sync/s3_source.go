@@ -11,14 +11,17 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 var (
 	fetchS3Object       = parser.FetchS3Object
 	statS3Object        = parser.StatS3Object
-	statClaudeS3Session = parser.StatClaudeS3Session
-	statCodexS3Session  = parser.StatCodexS3Session
+	statClaudeS3Session = claude.StatClaudeS3Session
+	statCodexS3Session  = codex.StatCodexS3Session
 	lookupS3Provider    = providers.S3ProviderFor
 )
 
@@ -59,7 +62,7 @@ func s3SourceFingerprint(file parser.DiscoveredFile) string {
 		// is part of the skip-cache identity of an oversized object, and of
 		// any object without a fingerprint of its own: an empty fingerprint
 		// would let the cached skip survive a raised cap.
-		limit := parser.CursorMaxTranscriptBytes()
+		limit := cursor.CursorMaxTranscriptBytes()
 		capIdentity := "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
 		if fingerprint == "" {
 			return capIdentity
@@ -248,7 +251,7 @@ func (e *Engine) s3CodexIndexNeedsRefreshSince(
 	if uuid == "" {
 		return false
 	}
-	indexURI, ok := parser.CodexS3SessionIndexURI(file.Path)
+	indexURI, ok := codex.CodexS3SessionIndexURI(file.Path)
 	if !ok {
 		return false
 	}
@@ -304,7 +307,7 @@ func (e *Engine) s3CodexCachedSkipIndexChanged(
 func (e *Engine) s3CodexIndexSessionNameChanged(
 	ctx context.Context, file parser.DiscoveredFile, uuid string,
 ) (bool, error) {
-	indexURI, ok := parser.CodexS3SessionIndexURI(file.Path)
+	indexURI, ok := codex.CodexS3SessionIndexURI(file.Path)
 	if !ok {
 		return false, nil
 	}
@@ -344,7 +347,7 @@ func fetchS3CodexSessionIndexTitles(
 		return nil, err
 	}
 	defer rc.Close()
-	return parser.ParseCodexSessionIndexTitles(rc)
+	return codex.ParseCodexSessionIndexTitles(rc)
 }
 
 func isS3SourcePath(path string) bool {

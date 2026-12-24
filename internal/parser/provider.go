@@ -102,7 +102,7 @@ type ProviderConfig struct {
 // Clone returns an independent config snapshot.
 func (cfg ProviderConfig) Clone() ProviderConfig {
 	cfg.Roots = cfg.RootsCopy()
-	cfg.MetadataDirs = cloneMetadataDirs(cfg.MetadataDirs)
+	cfg.MetadataDirs = CloneMetadataDirs(cfg.MetadataDirs)
 	cfg.RawCaptureProjectDirs = maps.Clone(cfg.RawCaptureProjectDirs)
 	cfg.RawCaptureHermesProfilesContainerRoots = maps.Clone(cfg.RawCaptureHermesProfilesContainerRoots)
 	cfg.SourceMachines = maps.Clone(cfg.SourceMachines)
@@ -389,7 +389,7 @@ func (b ProviderBase) Fingerprint(
 	context.Context,
 	SourceRef,
 ) (SourceFingerprint, error) {
-	return SourceFingerprint{}, b.unsupported(ProviderFeatureFingerprint)
+	return SourceFingerprint{}, b.Unsupported(ProviderFeatureFingerprint)
 }
 
 func (b ProviderBase) ParseIncremental(
@@ -399,7 +399,7 @@ func (b ProviderBase) ParseIncremental(
 	return IncrementalOutcome{}, IncrementalUnsupported, nil
 }
 
-func (b ProviderBase) unsupported(feature string) error {
+func (b ProviderBase) Unsupported(feature string) error {
 	return UnsupportedProviderFeatureError{
 		Provider: b.Def.Type,
 		Feature:  feature,
@@ -419,7 +419,7 @@ func (b ProviderBase) ResolveReconciliationScopes(
 	); err != nil {
 		return ReconciliationScopePlan{}, err
 	}
-	return directoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
+	return DirectoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
 }
 
 // isRemoteReconciliationScopeRoot mirrors the sync engine's remote-root
@@ -460,12 +460,12 @@ func ValidateReconciliationScopeRoots(
 	return nil
 }
 
-// cleanReconciliationScopeRoot normalizes one local root for comparison and
+// CleanReconciliationScopeRoot normalizes one local root for comparison and
 // coverage identity. Blank roots must be discarded before this runs: cleaning
 // "" resolves to the process working directory, which can encompass configured
 // roots. This is deliberately not the spelling a scope proves itself with; see
 // reconciliationProofSpelling.
-func cleanReconciliationScopeRoot(root string) string {
+func CleanReconciliationScopeRoot(root string) string {
 	cleaned := filepath.Clean(root)
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
@@ -485,15 +485,15 @@ func reconciliationProofSpelling(root string) string {
 	return filepath.Clean(root)
 }
 
-// reconciliationScopeSamePath and reconciliationScopeWithinOrSame compare with
+// ReconciliationScopeSamePath and ReconciliationScopeWithinOrSame compare with
 // filepath.Rel semantics so equality matches the platform: case-folded per
 // element on Windows, byte-exact elsewhere.
-func reconciliationScopeSamePath(a, b string) bool {
+func ReconciliationScopeSamePath(a, b string) bool {
 	rel, err := filepath.Rel(a, b)
 	return err == nil && rel == "."
 }
 
-func reconciliationScopeWithinOrSame(path, root string) bool {
+func ReconciliationScopeWithinOrSame(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		return false
@@ -502,12 +502,12 @@ func reconciliationScopeWithinOrSame(path, root string) bool {
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// descendantProofSpelling re-expresses a requested descendant in the spelling
+// DescendantProofSpelling re-expresses a requested descendant in the spelling
 // its gateway's stored sources carry. Requests arrive absolute because they
 // come from watch and polling roots, but a source discovered under a relative
 // configured root was stored relative, so an absolute descendant prefix would
 // match none of them.
-func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
+func DescendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
 	rel, err := filepath.Rel(gatewayClean, descendant)
 	if err != nil {
 		return descendant
@@ -528,15 +528,15 @@ func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) stri
 // deleted container still resolves and its members stay reclaimable.
 type reconciliationContainerTopology func(requested string) (container string, ok bool)
 
-func directoryReconciliationScopePlan(
+func DirectoryReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 ) ReconciliationScopePlan {
-	return containerAwareReconciliationScopePlan(
+	return ContainerAwareReconciliationScopePlan(
 		configuredRoots, requestedRoots, nil,
 	)
 }
 
-func containerAwareReconciliationScopePlan(
+func ContainerAwareReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 	containers reconciliationContainerTopology,
 ) ReconciliationScopePlan {
@@ -561,9 +561,9 @@ func containerAwareReconciliationScopePlan(
 			required = append(required, root)
 			continue
 		}
-		clean := cleanReconciliationScopeRoot(root)
+		clean := CleanReconciliationScopeRoot(root)
 		if slices.ContainsFunc(configured, func(existing configuredScopeRoot) bool {
-			return reconciliationScopeSamePath(existing.clean, clean)
+			return ReconciliationScopeSamePath(existing.clean, clean)
 		}) {
 			continue
 		}
@@ -592,22 +592,22 @@ func containerAwareReconciliationScopePlan(
 		if strings.TrimSpace(raw) == "" || isRemoteReconciliationScopeRoot(raw) {
 			continue
 		}
-		requested := cleanReconciliationScopeRoot(raw)
+		requested := CleanReconciliationScopeRoot(raw)
 		virtual := false
 		if containers != nil {
 			if container, ok := containers(requested); ok {
-				requested = cleanReconciliationScopeRoot(container)
+				requested = CleanReconciliationScopeRoot(container)
 				virtual = true
 			}
 		}
 		exact := false
 		for _, cfg := range configured {
-			if !reconciliationScopeWithinOrSame(cfg.clean, requested) {
+			if !ReconciliationScopeWithinOrSame(cfg.clean, requested) {
 				continue
 			}
 			// The request names the configured root exactly or an ancestor
 			// covering it: the whole configured root is one atomic scope.
-			exact = exact || reconciliationScopeSamePath(cfg.clean, requested)
+			exact = exact || ReconciliationScopeSamePath(cfg.clean, requested)
 			if index, ok := fullIndex[cfg.clean]; ok {
 				appendRetry(index, raw)
 				continue
@@ -634,11 +634,11 @@ func containerAwareReconciliationScopePlan(
 		// makes a descendant scope redundant.
 		var gateway *configuredScopeRoot
 		for i, cfg := range configured {
-			if reconciliationScopeSamePath(requested, cfg.clean) ||
-				!reconciliationScopeWithinOrSame(requested, cfg.clean) {
+			if ReconciliationScopeSamePath(requested, cfg.clean) ||
+				!ReconciliationScopeWithinOrSame(requested, cfg.clean) {
 				continue
 			}
-			if gateway == nil || reconciliationScopeWithinOrSame(
+			if gateway == nil || ReconciliationScopeWithinOrSame(
 				cfg.clean, gateway.clean,
 			) {
 				gateway = &configured[i]
@@ -649,7 +649,7 @@ func containerAwareReconciliationScopePlan(
 		}
 		merged := false
 		for i := range descendants {
-			if reconciliationScopeSamePath(descendants[i].proof, requested) {
+			if ReconciliationScopeSamePath(descendants[i].proof, requested) {
 				if !slices.Contains(descendants[i].retry, raw) {
 					descendants[i].retry = append(descendants[i].retry, raw)
 				}
@@ -678,7 +678,7 @@ func containerAwareReconciliationScopePlan(
 		plan.Scopes = append(plan.Scopes, ReconciliationScope{
 			TraversalRoots: []string{gateway.display},
 			PhysicalProofScopes: []StoredSourceHintScope{{
-				Path: descendantProofSpelling(gateway.clean, gateway.proof,
+				Path: DescendantProofSpelling(gateway.clean, gateway.proof,
 					descendant.proof),
 				IncludeVirtualMembers: descendant.virtual,
 			}},
@@ -727,7 +727,7 @@ type SourceRef struct {
 	Key string
 	// DisplayPath is human-readable and may be a virtual path. For filesystem
 	// sources it is usually the path users expect to inspect. For shared stores
-	// it may be a provider virtual path such as "<db>#<sessionID>".
+	// it may be a provider virtual path such as "<db>#<SessionID>".
 	DisplayPath string
 	// FingerprintKey is the persisted lookup key for source metadata,
 	// skip-cache, and parser data-version freshness checks. Providers should set
@@ -749,7 +749,7 @@ type SourceRef struct {
 	// DiscoveryMTimeNS is an optional per-source modification time in Unix
 	// nanoseconds captured at discovery. Providers whose sources are virtual --
 	// a shared store fanned out to one source per session, where DisplayPath is
-	// "<db>#<sessionID>" and os.Stat cannot resolve a real mtime -- set it so
+	// "<db>#<SessionID>" and os.Stat cannot resolve a real mtime -- set it so
 	// ordering consumers (parse-diff's --limit sampler) can rank sources by each
 	// session's real mtime instead of a failed stat that collapses to 0. Zero
 	// means unset. It is advisory ordering metadata only: it is never persisted
@@ -802,16 +802,16 @@ func ResolveWatchRoots(
 		if err != nil {
 			return nil, err
 		}
-		return watchRootMetadata(roots), nil
+		return WatchRootMetadata(roots), nil
 	}
 	plan, err := provider.WatchPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return watchRootMetadata(plan.Roots), nil
+	return WatchRootMetadata(plan.Roots), nil
 }
 
-func watchRootMetadata(roots []WatchRoot) []WatchRoot {
+func WatchRootMetadata(roots []WatchRoot) []WatchRoot {
 	out := make([]WatchRoot, 0, len(roots))
 	for _, root := range roots {
 		out = append(out, WatchRoot{
@@ -1263,7 +1263,7 @@ type fullParseError struct {
 
 func (e *fullParseError) Error() string                  { return e.sentinel.Error() + ": " + e.reason }
 func (e *fullParseError) Unwrap() error                  { return e.sentinel }
-func needsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
+func NeedsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
 
 // FullParseReason returns the reason attached to an incremental fallback.
 func FullParseReason(err error) string {
@@ -1275,7 +1275,7 @@ func FullParseReason(err error) string {
 
 // IncrementalFullParse attaches a reason to the provider-independent fallback.
 func IncrementalFullParse(reason string) error {
-	return needsFullParse(ErrIncrementalNeedsFullParse, reason)
+	return NeedsFullParse(ErrIncrementalNeedsFullParse, reason)
 }
 
 // ErrIncrementalPrefixNotReserved reports that resuming needs a committed

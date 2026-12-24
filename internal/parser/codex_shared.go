@@ -8,17 +8,17 @@ import (
 	"time"
 )
 
-var errCodexIncrementalNeedsFullParse = errors.New(
+var ErrCodexIncrementalNeedsFullParse = errors.New(
 	"codex incremental event requires full parse",
 )
 
-var codexControlWrappers = []string{
+var CodexControlWrappers = []string{
 	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
 }
 
-// codexControlWrapperEnd matches nested recognized wrappers. A mismatched or
+// CodexControlWrapperEnd matches nested recognized wrappers. A mismatched or
 // incomplete wrapper stays in the title with all of its content.
-func codexControlWrapperEnd(content string) (int, bool) {
+func CodexControlWrapperEnd(content string) (int, bool) {
 	var stack []string
 	for pos := 0; pos < len(content); {
 		start := strings.IndexByte(content[pos:], '<')
@@ -44,7 +44,7 @@ func codexControlWrapperEnd(content string) (int, bool) {
 		tag := content[start+1 : end]
 		closing := strings.HasPrefix(tag, "/")
 		name := strings.TrimPrefix(tag, "/")
-		if !slices.Contains(codexControlWrappers, name) {
+		if !slices.Contains(CodexControlWrappers, name) {
 			if len(stack) == 0 {
 				return 0, false
 			}
@@ -67,16 +67,16 @@ func codexControlWrapperEnd(content string) (int, bool) {
 	return 0, false
 }
 
-func isCodexImageOpening(text string) bool {
+func IsCodexImageOpening(text string) bool {
 	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
 }
 
 // CodexShellPrompt returns the typed shortcut from a shell command record.
 func CodexShellPrompt(content string) (string, bool) {
-	if body, ok := wrappedText(content, "user_shell_command"); ok {
+	if body, ok := WrappedText(content, "user_shell_command"); ok {
 		command, rest, closed := strings.Cut(body, "</command>")
 		command, opened := strings.CutPrefix(command, "<command>")
-		if _, result := wrappedText(rest, "result"); opened && closed && result {
+		if _, result := WrappedText(rest, "result"); opened && closed && result {
 			return "!" + strings.TrimSpace(command), true
 		}
 	}
@@ -92,7 +92,7 @@ func StripLegacyCodexImageWrappers(content string) string {
 	lines := strings.Split(content, "\n")
 	kept := lines[:0]
 	for i := 0; i < len(lines); i++ {
-		if isCodexImageOpening(lines[i]) && i+1 < len(lines) && lines[i+1] == "</image>" {
+		if IsCodexImageOpening(lines[i]) && i+1 < len(lines) && lines[i+1] == "</image>" {
 			i++
 			continue
 		}
@@ -106,7 +106,7 @@ func StripLegacyCodexImageWrappers(content string) string {
 // sessions/ and archived_sessions/ directories.
 const CodexSessionIndexFilename = "session_index.jsonl"
 
-func codexSessionIndexPath(sessionPath string) string {
+func CodexSessionIndexPath(sessionPath string) string {
 	dir := filepath.Dir(sessionPath)
 	for dir != "" {
 		base := filepath.Base(dir)
@@ -127,7 +127,7 @@ func codexSessionIndexPath(sessionPath string) string {
 // IsIncrementalFullParseFallback reports whether an incremental
 // parse error requires the caller to fall back to a full parse.
 func IsIncrementalFullParseFallback(err error) bool {
-	return errors.Is(err, errCodexIncrementalNeedsFullParse) ||
+	return errors.Is(err, ErrCodexIncrementalNeedsFullParse) ||
 		errors.Is(err, ErrIncrementalNeedsFullParse) ||
 		errors.Is(err, ErrClaudeIncrementalNeedsFullParse)
 }
@@ -152,7 +152,7 @@ func IsCodexCloudAccountKey(key string) bool {
 	return len(key) == 32 && strings.Trim(key, "0123456789abcdef") == ""
 }
 
-func codexSessionRootForIndex(path string) string {
+func CodexSessionRootForIndex(path string) string {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		if base := filepath.Base(dir); base == "sessions" || base == "archived_sessions" {
 			return dir
@@ -163,8 +163,8 @@ func codexSessionRootForIndex(path string) string {
 	}
 }
 
-func codexRunHome(path string) string {
-	sessions := codexSessionRootForIndex(path)
+func CodexRunHome(path string) string {
+	sessions := CodexSessionRootForIndex(path)
 	if filepath.Base(sessions) != "sessions" {
 		return ""
 	}
@@ -178,8 +178,8 @@ func codexRunHome(path string) string {
 	return home
 }
 
-func codexRunMetadataPath(path string) string {
-	if home := codexRunHome(path); home != "" {
+func CodexRunMetadataPath(path string) string {
+	if home := CodexRunHome(path); home != "" {
 		return filepath.Join(home, CodexRunMetadataFilename)
 	}
 	return ""
@@ -190,10 +190,10 @@ func codexRunMetadataPath(path string) string {
 // from the transcript path.
 func CodexSupplementaryInputPaths(sessionPath string) []string {
 	var paths []string
-	if indexPath := codexSessionIndexPath(sessionPath); indexPath != "" {
+	if indexPath := CodexSessionIndexPath(sessionPath); indexPath != "" {
 		paths = append(paths, indexPath)
 	}
-	if metadataPath := codexRunMetadataPath(sessionPath); metadataPath != "" {
+	if metadataPath := CodexRunMetadataPath(sessionPath); metadataPath != "" {
 		paths = append(paths, metadataPath)
 	}
 	return paths
@@ -220,10 +220,6 @@ func IsCodexFormatAgent(agent AgentType) bool {
 	return slices.Contains(codexFormatAgents, agent)
 }
 
-func codexSourceKey(agent AgentType, uuid string) string {
-	return string(agent) + ":" + uuid
-}
-
 // CodexSourceKey is the discovery identity of a Codex-format session UUID
 // under the given agent. Every on-disk copy of a duplicated UUID shares this
 // key, so the sync engine's reconciliation index resolves same-UUID
@@ -231,7 +227,7 @@ func codexSourceKey(agent AgentType, uuid string) string {
 // keeps Codex and its TraeX fork in separate identity namespaces even when
 // both archives happen to hold the same UUID.
 func CodexSourceKey(agent AgentType, uuid string) string {
-	return codexSourceKey(agent, uuid)
+	return string(agent) + ":" + uuid
 }
 
 // CodexRetryLogCursor anchors the highest row already consumed. If Codex
@@ -270,20 +266,20 @@ type CodexRetryLogEvent struct {
 // rollouts are parsed in full; no checkpoint or cursor resumes from offsets
 // into their compressed bytes.
 const (
-	codexRolloutSuffix           = ".jsonl"
-	codexCompressedRolloutSuffix = ".jsonl.zst"
+	CodexRolloutSuffix           = ".jsonl"
+	CodexCompressedRolloutSuffix = ".jsonl.zst"
 )
 
-// hasCodexRolloutSuffix reports whether path names a rollout in either of
+// HasCodexRolloutSuffix reports whether path names a rollout in either of
 // the forms Codex writes.
-func hasCodexRolloutSuffix(path string) bool {
-	return strings.HasSuffix(path, codexRolloutSuffix) ||
-		strings.HasSuffix(path, codexCompressedRolloutSuffix)
+func HasCodexRolloutSuffix(path string) bool {
+	return strings.HasSuffix(path, CodexRolloutSuffix) ||
+		strings.HasSuffix(path, CodexCompressedRolloutSuffix)
 }
 
-// codexRolloutStem strips the plain or compressed rollout suffix from a
+// CodexRolloutStem strips the plain or compressed rollout suffix from a
 // filename, so both forms of one rollout share a stem.
-func codexRolloutStem(name string) string {
-	name = strings.TrimSuffix(name, codexCompressedRolloutSuffix)
-	return strings.TrimSuffix(name, codexRolloutSuffix)
+func CodexRolloutStem(name string) string {
+	name = strings.TrimSuffix(name, CodexCompressedRolloutSuffix)
+	return strings.TrimSuffix(name, CodexRolloutSuffix)
 }

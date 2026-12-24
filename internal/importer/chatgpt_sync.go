@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 var chatGPTRequests = browserRequests(parser.AgentChatGPT)
@@ -298,7 +299,7 @@ func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id st
 		(shape.Mapping.Kind() != '{' || shape.ConversationID == "" && shape.ID == "") {
 		return parser.ParseResult{}, platform.wrap(ErrBrowserFormat)
 	}
-	result, err := parser.ParseChatGPTConversation(detail)
+	result, err := webchat.ParseChatGPTConversation(detail)
 	if err == nil && result.Session.ID != "" && result.Session.ID != id {
 		err = errors.New("ChatGPT returned a different chat")
 	}

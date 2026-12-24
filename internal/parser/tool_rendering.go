@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func agyToolDetail(name, inputJSON string) string {
+func AgyToolDetail(name, inputJSON string) string {
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name
 	}
@@ -84,15 +84,15 @@ func agyToolDetail(name, inputJSON string) string {
 	return name
 }
 
-// codexToolMarker puts detail on the line after a tool marker header.
-func codexToolMarker(header, detail string) string {
+// CodexToolMarker puts detail on the line after a tool marker header.
+func CodexToolMarker(header, detail string) string {
 	if strings.TrimSpace(detail) == "" {
 		return header
 	}
 	return header + "\n" + detail
 }
 
-func codexHostedRendering(name, inputJSON string) string {
+func CodexHostedRendering(name, inputJSON string) string {
 	var detail string
 	switch name {
 	case "web_search":
@@ -115,14 +115,14 @@ func codexHostedRendering(name, inputJSON string) string {
 	default:
 		return ""
 	}
-	return codexToolMarker(formatToolHeader("Tool", name), cmp.Or(detail, inputJSON))
+	return CodexToolMarker(FormatToolHeader("Tool", name), cmp.Or(detail, inputJSON))
 }
 
-func formatCodexFunctionCall(
+func FormatCodexFunctionCall(
 	name string, payload gjson.Result,
 ) string {
 	summary := sanitizeToolLabel(payload.Get("summary").Str)
-	args, rawArgs := parseCodexFunctionArgs(payload)
+	args, rawArgs := ParseCodexFunctionArgs(payload)
 
 	switch name {
 	case "exec_command", "shell_command", "shell":
@@ -137,7 +137,7 @@ func formatCodexFunctionCall(
 
 	category := NormalizeToolCategory(name)
 	if category == "Other" {
-		header := formatToolHeader("Tool", name)
+		header := FormatToolHeader("Tool", name)
 		if summary != "" {
 			return header + "\n" + summary
 		}
@@ -147,16 +147,16 @@ func formatCodexFunctionCall(
 		return header
 	}
 
-	detail := firstNonEmpty(summary,
+	detail := FirstNonEmpty(summary,
 		codexCategoryDetail(category, args))
-	header := formatToolHeader(category, detail)
+	header := FormatToolHeader(category, detail)
 	if preview := codexArgPreview(args, rawArgs); preview != "" {
 		return header + "\n" + preview
 	}
 	return header
 }
 
-func parseCodexFunctionArgs(
+func ParseCodexFunctionArgs(
 	payload gjson.Result,
 ) (gjson.Result, string) {
 	for _, key := range []string{"arguments", "input"} {
@@ -212,7 +212,7 @@ func formatCodexBashCall(
 		cmd = strings.TrimSpace(args.Str)
 	}
 
-	header := formatToolHeader("Bash", summary)
+	header := FormatToolHeader("Bash", summary)
 	if cmd != "" {
 		firstLine, _, hasMore := strings.Cut(cmd, "\n")
 		if hasMore {
@@ -237,13 +237,13 @@ func formatCodexWriteStdinCall(
 		}
 	}
 
-	header := formatToolHeader("Bash", summary)
+	header := FormatToolHeader("Bash", summary)
 	chars := codexArgString(args, "chars")
 	if chars != "" {
 		quoted := strings.Trim(
 			strconv.QuoteToASCII(chars), "\"",
 		)
-		return header + "\n" + truncate(quoted, 220)
+		return header + "\n" + Truncate(quoted, 220)
 	}
 
 	if preview := codexArgPreview(args, rawArgs); preview != "" {
@@ -255,12 +255,12 @@ func formatCodexWriteStdinCall(
 func formatCodexApplyPatchCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
-	files := extractPatchedFiles(codexApplyPatchText(args, rawArgs))
+	files := ExtractPatchedFiles(CodexApplyPatchText(args, rawArgs))
 	if summary == "" {
 		summary = summarizePatchedFiles(files)
 	}
 
-	header := formatToolHeader("Edit", summary)
+	header := FormatToolHeader("Edit", summary)
 	if len(files) > 1 {
 		limit := min(len(files), 6)
 		body := strings.Join(files[:limit], "\n")
@@ -280,22 +280,22 @@ func formatCodexSpawnAgentCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
 	if summary == "" {
-		summary = firstNonEmpty(
+		summary = FirstNonEmpty(
 			codexArgValue(args, "agent_type"),
 			codexArgValue(args, "subagent_type"),
 			"spawn_agent",
 		)
 	}
 
-	header := formatToolHeader("Task", summary)
-	prompt := firstNonEmpty(
+	header := FormatToolHeader("Task", summary)
+	prompt := FirstNonEmpty(
 		codexArgValue(args, "description"),
 		codexArgValue(args, "message"),
 		codexArgValue(args, "prompt"),
 	)
 	if prompt != "" {
 		firstLine, _, _ := strings.Cut(prompt, "\n")
-		return header + "\n" + truncate(firstLine, 220)
+		return header + "\n" + Truncate(firstLine, 220)
 	}
 	if preview := codexArgPreview(args, rawArgs); preview != "" {
 		return header + "\n" + preview
@@ -331,14 +331,14 @@ func codexCategoryDetail(
 		if pattern != "" && path != "" {
 			return fmt.Sprintf("%s in %s", pattern, path)
 		}
-		return firstNonEmpty(pattern, path)
+		return FirstNonEmpty(pattern, path)
 	case "Task", "Agent":
 		desc := codexArgValue(args, "description")
 		agent := codexArgValue(args, "subagent_type")
 		if desc != "" && agent != "" {
 			return fmt.Sprintf("%s (%s)", desc, agent)
 		}
-		return firstNonEmpty(desc, agent)
+		return FirstNonEmpty(desc, agent)
 	default:
 		return ""
 	}
@@ -380,20 +380,20 @@ func codexArgPreview(
 		flat := strings.Join(
 			strings.Fields(rawArgs), " ",
 		)
-		return truncate(flat, 220)
+		return Truncate(flat, 220)
 	}
 	if args.Exists() {
 		flat := strings.Join(
 			strings.Fields(args.Raw), " ",
 		)
 		if flat != "" {
-			return truncate(flat, 220)
+			return Truncate(flat, 220)
 		}
 	}
 	return ""
 }
 
-func formatToolHeader(
+func FormatToolHeader(
 	label, detail string,
 ) string {
 	label = sanitizeToolLabel(label)
@@ -416,18 +416,18 @@ func sanitizeToolLabel(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// formatCortexToolHeader renders a one-line label for a tool call,
+// FormatCortexToolHeader renders a one-line label for a tool call,
 // mirroring the style used by the Claude and Codex parsers.
-func formatCortexToolHeader(tc ParsedToolCall) string {
+func FormatCortexToolHeader(tc ParsedToolCall) string {
 	if tc.InputJSON == "" {
-		return formatToolHeader(tc.Category, tc.ToolName)
+		return FormatToolHeader(tc.Category, tc.ToolName)
 	}
-	detail := cortexToolDetail(tc.ToolName, tc.InputJSON)
-	return formatToolHeader(tc.Category, detail)
+	detail := CortexToolDetail(tc.ToolName, tc.InputJSON)
+	return FormatToolHeader(tc.Category, detail)
 }
 
-// cortexToolDetail extracts a concise label from a tool's input JSON.
-func cortexToolDetail(name, inputJSON string) string {
+// CortexToolDetail extracts a concise label from a tool's input JSON.
+func CortexToolDetail(name, inputJSON string) string {
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name
 	}
@@ -454,7 +454,7 @@ func cortexToolDetail(name, inputJSON string) string {
 	case "bash":
 		if cmd := getString("command", "cmd"); cmd != "" {
 			first, _, _ := strings.Cut(cmd, "\n")
-			return truncate("$ "+strings.TrimSpace(first), 200)
+			return Truncate("$ "+strings.TrimSpace(first), 200)
 		}
 	case "read":
 		if p := getString("file_path", "path"); p != "" {
@@ -486,7 +486,7 @@ func cortexToolDetail(name, inputJSON string) string {
 	case "snowflake_sql_execute":
 		if q := getString("query", "sql"); q != "" {
 			first, _, _ := strings.Cut(q, "\n")
-			return truncate(strings.TrimSpace(first), 200)
+			return Truncate(strings.TrimSpace(first), 200)
 		}
 	}
 	return name
@@ -495,17 +495,17 @@ func cortexToolDetail(name, inputJSON string) string {
 // CortexToolUseRendering returns the header Cortex inlines into assistant
 // text for a tool call, which folds the call's main argument into the label.
 func CortexToolUseRendering(category, name, inputJSON string) string {
-	return formatCortexToolHeader(ParsedToolCall{
+	return FormatCortexToolHeader(ParsedToolCall{
 		Category: category, ToolName: name, InputJSON: inputJSON,
 	})
 }
 
 // CortexRedactedToolUseRendering is the same header without the argument.
 func CortexRedactedToolUseRendering(category, name string) string {
-	return formatToolHeader(category, name)
+	return FormatToolHeader(category, name)
 }
 
-func formatGeminiToolCall(tc gjson.Result) string {
+func FormatGeminiToolCall(tc gjson.Result) string {
 	name := tc.Get("name").Str
 	displayName := tc.Get("displayName").Str
 	args := tc.Get("args")
@@ -549,61 +549,61 @@ func formatGeminiToolCall(tc gjson.Result) string {
 	}
 }
 
-func grokBackendToolSummary(toolName string, payload gjson.Result) string {
+func GrokBackendToolSummary(toolName string, payload gjson.Result) string {
 	action := payload.Get("action")
 	switch toolName {
 	case "web_search":
 		switch action.Get("type").Str {
 		case "search":
 			return "[backend web_search] search: " +
-				truncate(strings.TrimSpace(action.Get("query").Str), 300)
+				Truncate(strings.TrimSpace(action.Get("query").Str), 300)
 		case "open", "open_page":
 			return "[backend web_search] open: " +
-				truncate(strings.TrimSpace(action.Get("url").Str), 300)
+				Truncate(strings.TrimSpace(action.Get("url").Str), 300)
 		case "find", "find_in_page":
 			return "[backend web_search] find: " +
-				truncate(strings.TrimSpace(action.Get("pattern").Str), 300)
+				Truncate(strings.TrimSpace(action.Get("pattern").Str), 300)
 		default:
 			return "[backend web_search]"
 		}
 	case "x_search":
 		return "[backend x_search] " +
-			truncate(strings.TrimSpace(payload.Get("input").Str), 300)
+			Truncate(strings.TrimSpace(payload.Get("input").Str), 300)
 	case "code_interpreter":
 		return "[backend code_interpreter] " +
-			truncate(strings.TrimSpace(payload.Get("code").Str), 300)
+			Truncate(strings.TrimSpace(payload.Get("code").Str), 300)
 	default:
 		return "[backend " + toolName + "]"
 	}
 }
 
-// grokNativeToolRendering renders the Grok Build tools whose arguments the
+// GrokNativeToolRendering renders the Grok Build tools whose arguments the
 // shared formats do not read directly.
-func grokNativeToolRendering(name, inputJSON string) (string, bool) {
+func GrokNativeToolRendering(name, inputJSON string) (string, bool) {
 	input := gjson.Parse(inputJSON)
 	switch name {
 	case "read_file":
-		return formatToolHeader("Read", firstNonEmptyJSONLString(
+		return FormatToolHeader("Read", FirstNonEmptyJSONLString(
 			input.Get("target_file").Str, resolveFilePath(input),
 		)), true
 	case "run_terminal_command":
-		return formatToolUseInput("bash", input), true
+		return FormatToolUseInput("bash", input), true
 	case "search_replace":
-		return formatToolUseInput("str_replace", input), true
+		return FormatToolUseInput("str_replace", input), true
 	case "grep":
-		return formatToolUseInput("Grep", input), true
+		return FormatToolUseInput("Grep", input), true
 	case "list_dir":
-		return formatToolHeader("List", input.Get("target_directory").Str), true
+		return FormatToolHeader("List", input.Get("target_directory").Str), true
 	case "web_fetch":
-		return formatToolUseInput("read_web_page", input), true
+		return FormatToolUseInput("read_web_page", input), true
 	case "todo_write":
-		return formatToolUseInput("TodoWrite", input), true
+		return FormatToolUseInput("TodoWrite", input), true
 	}
 	return "", false
 }
 
-// formatKimiToolUse formats a Kimi tool call for display.
-func formatKimiToolUse(name string, input gjson.Result) string {
+// FormatKimiToolUse formats a Kimi tool call for display.
+func FormatKimiToolUse(name string, input gjson.Result) string {
 	switch name {
 	case "Read":
 		path := input.Get("file_path").Str
@@ -634,7 +634,7 @@ func formatKimiToolUse(name string, input gjson.Result) string {
 	}
 }
 
-func formatOpenHandsAction(
+func FormatOpenHandsAction(
 	toolName string,
 	action gjson.Result,
 	summary string,
@@ -709,14 +709,14 @@ func openHandsStringArray(value gjson.Result) []string {
 	return out
 }
 
-// formatVSCodeCopilotToolCalls renders each call and records the exact text
+// FormatVSCodeCopilotToolCalls renders each call and records the exact text
 // on the call so storage policies that drop tool inputs can replace it.
-func formatVSCodeCopilotToolCalls(
+func FormatVSCodeCopilotToolCalls(
 	calls []ParsedToolCall,
 ) string {
 	var parts []string
 	for i, tc := range calls {
-		header := formatToolHeader(tc.Category, tc.ToolName)
+		header := FormatToolHeader(tc.Category, tc.ToolName)
 		body := extractVSCopilotToolBody(tc)
 		rendering := header
 		if body != "" {

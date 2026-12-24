@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
@@ -2040,10 +2041,10 @@ func TestDirectBackendSyncVirtualPath(t *testing.T) {
 	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}})
 	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
-	path := filepath.Join(root, parser.AiderHistoryFileName())
+	path := filepath.Join(root, aider.AiderHistoryFileName())
 	for _, prompt := range []string{"before", "after editing"} {
 		dbtest.WriteTestFile(t, path, []byte("# aider chat started at 2026-06-09 14:01:00\n#### "+prompt+"  \nanswer\n"))
-		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: parser.AiderVirtualPath(path, 0)})
+		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: aider.AiderVirtualPath(path, 0)})
 		require.NoError(t, err)
 		require.NotNil(t, detail.FirstMessage)
 		assert.Equal(t, prompt, *detail.FirstMessage)

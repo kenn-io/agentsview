@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -120,7 +121,7 @@ type ToolCall struct {
 func (c ToolCall) MarshalJSON() ([]byte, error) {
 	type toolCallAlias ToolCall
 	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
-		c.Commands = parser.CodeModeCommands(c.InputJSON)
+		c.Commands = codemode.CodeModeCommands(c.InputJSON)
 	}
 	return json.Marshal(toolCallAlias(c))
 }

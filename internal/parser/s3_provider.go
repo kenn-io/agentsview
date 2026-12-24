@@ -65,11 +65,11 @@ func (p DefaultS3Provider) S3SessionID(uri string) string {
 }
 
 func (p DefaultS3Provider) S3TempRelPath(objectPath string) (string, error) {
-	return s3TempRelPathAfterRawAgent(objectPath, string(p.Agent), nil)
+	return S3TempRelPathAfterRawAgent(objectPath, string(p.Agent), nil)
 }
 
 func (p DefaultS3Provider) S3StatSession(uri string) (S3Object, error) {
-	return statS3Object(uri)
+	return StatS3ObjectFunc(uri)
 }
 
 func (p DefaultS3Provider) S3PostFetchHydrate(
@@ -78,7 +78,7 @@ func (p DefaultS3Provider) S3PostFetchHydrate(
 	return nil
 }
 
-func s3TempRelPathAfterRawAgent(
+func S3TempRelPathAfterRawAgent(
 	objectPath, agentSeg string, rewrite func([]string) []string,
 ) (string, error) {
 	trimmed := strings.TrimPrefix(objectPath, "s3://")
@@ -114,6 +114,6 @@ func sanitizeS3TempRelParts(objectPath string, relParts []string) (string, error
 	return filepath.Join(relParts...), nil
 }
 
-func isS3URI(root string) bool {
+func IsS3URI(root string) bool {
 	return strings.HasPrefix(root, "s3://")
 }

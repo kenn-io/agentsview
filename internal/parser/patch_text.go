@@ -7,10 +7,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// codexApplyPatchText extracts the patch body from an apply_patch call's
+// CodexApplyPatchText extracts the patch body from an apply_patch call's
 // parsed arguments, falling back to the raw argument string when it is
 // itself patch text.
-func codexApplyPatchText(args gjson.Result, rawArgs string) string {
+func CodexApplyPatchText(args gjson.Result, rawArgs string) string {
 	patch := codexArgString(args, "patch")
 	if patch == "" {
 		patch = args.Get("input").Str
@@ -24,17 +24,13 @@ func codexApplyPatchText(args gjson.Result, rawArgs string) string {
 // ExtractPatchedFiles returns the distinct file paths named by Codex
 // apply_patch headers, in patch order.
 func ExtractPatchedFiles(patch string) []string {
-	return extractPatchedFiles(patch)
-}
-
-func extractPatchedFiles(patch string) []string {
 	if patch == "" {
 		return nil
 	}
 
 	var files []string
 	seen := make(map[string]struct{})
-	forEachPatchHeader(strings.Split(patch, "\n"), func(_ int, _ bool, file string) bool {
+	ForEachPatchHeader(strings.Split(patch, "\n"), func(_ int, _ bool, file string) bool {
 		if file != "" {
 			if _, ok := seen[file]; !ok {
 				seen[file] = struct{}{}
@@ -46,9 +42,9 @@ func extractPatchedFiles(patch string) []string {
 	return files
 }
 
-// forEachPatchHeader visits file headers and move destinations in patch order.
+// ForEachPatchHeader visits file headers and move destinations in patch order.
 // section is true for a header that starts a new file section.
-func forEachPatchHeader(lines []string, visit func(index int, section bool, file string) bool) {
+func ForEachPatchHeader(lines []string, visit func(index int, section bool, file string) bool) {
 	for i, line := range lines {
 		for _, prefix := range []string{
 			"*** Add File: ",
@@ -77,7 +73,7 @@ func PatchSection(patch, path string) string {
 			return
 		}
 		text := strings.Join(section, "\n")
-		if slices.Contains(extractPatchedFiles(text), path) {
+		if slices.Contains(ExtractPatchedFiles(text), path) {
 			sections = append(sections, text)
 		}
 	}

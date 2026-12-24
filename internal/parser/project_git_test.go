@@ -404,9 +404,9 @@ func TestExtractProjectFromCwd_DeletedNestedWorktree(t *testing.T) {
 func countSiblingProbes(t *testing.T, dir string) *atomic.Int64 {
 	t.Helper()
 	var probes atomic.Int64
-	orig := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = orig })
-	probeGitfileTarget = func(cleaned string) bool {
+	orig := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = orig })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		if filepath.Base(cleaned) == ".git" &&
 			filepath.Dir(filepath.Dir(cleaned)) == dir {
 			probes.Add(1)

@@ -24,6 +24,8 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/evener"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
@@ -2375,7 +2377,7 @@ func TestClaudeCostStateUpgradeKeepsSessionTotalApart(t *testing.T) {
 		// sits beside it and is never added.
 		assert.Equal(t, int64(2_000), usage.Cost.Microdollars)
 		require.NotNil(t, usage.SessionTotal)
-		assert.Equal(t, parser.ClaudeCostStateSource, usage.SessionTotal.Source)
+		assert.Equal(t, claude.ClaudeCostStateSource, usage.SessionTotal.Source)
 		assert.Equal(t, parser.SubagentScopeIncluded, usage.SessionTotal.SubagentScope)
 		require.NotNil(t, usage.SessionTotal.Cost)
 		assert.Equal(t, int64(750_000), usage.SessionTotal.Cost.Microdollars)
@@ -2513,7 +2515,7 @@ func TestEvenerCompactionUpgradeReparsesStoredLabels(t *testing.T) {
 	messages, err := database.GetAllMessages(ctx, "evener:compaction")
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
-	assert.Equal(t, parser.EvenerLiteralCompactionSourceType, messages[1].SourceType)
+	assert.Equal(t, evener.EvenerLiteralCompactionSourceType, messages[1].SourceType)
 }
 
 func TestMusePersonalRunCategoryUpgradeReparsesInPlace(t *testing.T) {

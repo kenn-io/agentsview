@@ -39,9 +39,9 @@ func ParseVirtualSourcePathForBase(
 	return containerPath, sourceID, true
 }
 
-const aiderHistoryFile = ".aider.chat.history.md"
+const AiderHistoryFile = ".aider.chat.history.md"
 
-const aiderVPathSep = "#"
+const AiderVPathSep = "#"
 
 // ParseAiderVirtualPath splits a virtual aider source path back into its
 // physical history-file path and run index. It validates that the base
@@ -49,11 +49,11 @@ const aiderVPathSep = "#"
 // integer, so a real path (no "#") or any other "#"-bearing path is
 // rejected. Mirrors ParseShelleyVirtualPath.
 func ParseAiderVirtualPath(path string) (string, int, bool) {
-	physical, idxStr, ok := strings.CutLast(path, aiderVPathSep)
+	physical, idxStr, ok := strings.CutLast(path, AiderVPathSep)
 	if !ok {
 		return "", 0, false
 	}
-	if filepath.Base(physical) != aiderHistoryFile || idxStr == "" {
+	if filepath.Base(physical) != AiderHistoryFile || idxStr == "" {
 		return "", 0, false
 	}
 	idx, err := strconv.Atoi(idxStr)
@@ -67,11 +67,11 @@ func ParseAiderVirtualPath(path string) (string, int, bool) {
 // A single physical trace file can hold spans for multiple conversations, so
 // each conversation is tracked as its own work item under this virtual path.
 func VisualStudioCopilotVirtualPath(tracePath, conversationID string) string {
-	conversationID = canonicalVisualStudioCopilotConversationID(conversationID)
+	conversationID = CanonicalVisualStudioCopilotConversationID(conversationID)
 	return VirtualSourcePath(tracePath, conversationID)
 }
 
-func canonicalVisualStudioCopilotConversationID(id string) string {
+func CanonicalVisualStudioCopilotConversationID(id string) string {
 	if isVisualStudioCopilotVS2026SessionID(id) {
 		return strings.ToLower(id)
 	}
@@ -90,11 +90,11 @@ func IsVisualStudioCopilotTraceFile(path string) bool {
 
 func isVisualStudioCopilotConversationPath(path string) bool {
 	return IsVisualStudioCopilotTraceFile(path) ||
-		isVisualStudioCopilotVS2026SessionPath(path)
+		IsVisualStudioCopilotVS2026SessionPath(path)
 }
 
-func isVisualStudioCopilotVS2026SessionPath(path string) bool {
-	if !isVisualStudioCopilotVS2026SessionFileName(filepath.Base(path)) {
+func IsVisualStudioCopilotVS2026SessionPath(path string) bool {
+	if !IsVisualStudioCopilotVS2026SessionFileName(filepath.Base(path)) {
 		return false
 	}
 
@@ -106,7 +106,7 @@ func isVisualStudioCopilotVS2026SessionPath(path string) bool {
 		strings.EqualFold(parts[len(parts)-3], "copilot-chat")
 }
 
-func isVisualStudioCopilotVS2026SessionFileName(name string) bool {
+func IsVisualStudioCopilotVS2026SessionFileName(name string) bool {
 	return isVisualStudioCopilotVS2026SessionID(name)
 }
 
@@ -140,11 +140,11 @@ func isVisualStudioCopilotVS2026Hex(c rune) bool {
 // <traceFile>#<conversationID> virtual path whose conversations share one
 // physical trace file, and aider stores a <historyFile>#<runIdx> virtual
 // path whose runs share one physical history file, and Windsurf stores a
-// <state.vscdb>#<sessionID> virtual path whose chats share one SQLite DB.
+// <state.vscdb>#<SessionID> virtual path whose chats share one SQLite DB.
 // These resolve to the physical source file. Every other agent stores a real
 // path, returned unchanged.
 func ResolveSourceFilePath(storedPath string) string {
-	if tracePath, _, ok := splitVisualStudioCopilotVirtualPath(storedPath); ok {
+	if tracePath, _, ok := SplitVisualStudioCopilotVirtualPath(storedPath); ok {
 		return tracePath
 	}
 	if historyPath, _, ok := ParseAiderVirtualPath(storedPath); ok {
@@ -159,13 +159,13 @@ func ResolveSourceFilePath(storedPath string) string {
 	return storedPath
 }
 
-// splitVisualStudioCopilotVirtualPath splits a <traceFile>#<conversationID>
+// SplitVisualStudioCopilotVirtualPath splits a <traceFile>#<conversationID>
 // virtual source path into its physical trace file and conversation ID. It
 // builds on the provider-neutral ParseVirtualSourcePath splitter and adds the
 // Visual Studio Copilot validation: the container must name a trace file path and
 // source ID must be a valid conversation ID. It returns ok=false for a plain
 // trace-file path.
-func splitVisualStudioCopilotVirtualPath(
+func SplitVisualStudioCopilotVirtualPath(
 	sourcePath string,
 ) (tracePath, conversationID string, ok bool) {
 	tracePath, conversationID, ok = ParseVirtualSourcePath(sourcePath)
@@ -176,16 +176,12 @@ func splitVisualStudioCopilotVirtualPath(
 		!IsValidSessionID(conversationID) {
 		return "", "", false
 	}
-	conversationID = canonicalVisualStudioCopilotConversationID(conversationID)
+	conversationID = CanonicalVisualStudioCopilotConversationID(conversationID)
 	return tracePath, conversationID, true
 }
 
-const windsurfStateDBName = "state.vscdb"
+const WindsurfStateDBName = "state.vscdb"
 
 func SplitWindsurfVirtualPath(path string) (string, string, bool) {
-	return splitWindsurfVirtualPath(path)
-}
-
-func splitWindsurfVirtualPath(path string) (string, string, bool) {
-	return ParseVirtualSourcePathForBase(path, windsurfStateDBName)
+	return ParseVirtualSourcePathForBase(path, WindsurfStateDBName)
 }

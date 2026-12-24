@@ -26,14 +26,14 @@ func TestExtractProjectFromCwdGuardedCwdSkipsGitWalk(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
 
-	origGuard := probeGitRootForCwd
-	t.Cleanup(func() { probeGitRootForCwd = origGuard })
-	probeGitRootForCwd = func(cleaned string) bool {
+	origGuard := ProbeGitRootForCwd
+	t.Cleanup(func() { ProbeGitRootForCwd = origGuard })
+	ProbeGitRootForCwd = func(cleaned string) bool {
 		return cleaned != filepath.Clean(cwd)
 	}
-	origStat := osStat
-	t.Cleanup(func() { osStat = origStat })
-	osStat = func(path string) (os.FileInfo, error) {
+	origStat := OsStat
+	t.Cleanup(func() { OsStat = origStat })
+	OsStat = func(path string) (os.FileInfo, error) {
 		if strings.HasPrefix(path, repo) {
 			assert.Fail(t, "guarded cwd must not be stat-ed", path)
 		}
@@ -51,9 +51,9 @@ func TestExtractProjectFromCwdContextCanDisableFilesystemDiscovery(t *testing.T)
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
 
-	origGuard := probeGitRootForCwd
-	t.Cleanup(func() { probeGitRootForCwd = origGuard })
-	probeGitRootForCwd = func(string) bool {
+	origGuard := ProbeGitRootForCwd
+	t.Cleanup(func() { ProbeGitRootForCwd = origGuard })
+	ProbeGitRootForCwd = func(string) bool {
 		assert.Fail(t, "lexical project discovery must not probe the filesystem")
 		return true
 	}
@@ -85,9 +85,9 @@ func TestExtractProjectFromCwdProtectedGitdirTargetFallsBack(t *testing.T) {
 		[]byte("gitdir: "+worktreeGitDir+"\n"), 0o644,
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return !strings.HasPrefix(cleaned, guarded)
 	}
 
@@ -125,9 +125,9 @@ func TestExtractProjectFromCwdSymlinkedGitFileFallsBack(t *testing.T) {
 
 	// Exercise the real classifier with an injected darwin home so the
 	// symlink is resolved and refused on any host platform.
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
@@ -185,9 +185,9 @@ func TestRepoRootFromSiblingsSkipsRefusedGitfileTargets(t *testing.T) {
 		[]byte("gitdir: "+worktreeGitDir+"\n"), 0o644,
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return !strings.HasPrefix(cleaned, guarded)
 	}
 
@@ -217,15 +217,15 @@ func TestRepoRootFromSiblingsBoundaryCheckDoesNotFollowRefusedSymlink(t *testing
 	// Exercise the real classifier with an injected darwin home: the guard
 	// receives the symlink's own path and must refuse it by resolving to
 	// the guarded target.
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
-	origStat := osStat
-	t.Cleanup(func() { osStat = origStat })
-	osStat = func(path string) (os.FileInfo, error) {
+	origStat := OsStat
+	t.Cleanup(func() { OsStat = origStat })
+	OsStat = func(path string) (os.FileInfo, error) {
 		if path == gitLink {
 			assert.Fail(t, "a refused .git symlink must not be stat-followed", path)
 		}
@@ -270,9 +270,9 @@ func TestExtractProjectFromCwdSymlinkedCommondirFallsBack(t *testing.T) {
 		[]byte("gitdir: "+gitStore+"\n"), 0o644,
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
@@ -296,9 +296,9 @@ func TestRepoRootFromSiblingsSkipsGuardedSiblings(t *testing.T) {
 		filepath.Join(worktreesDir, "gone-child"), 0o755,
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
@@ -331,9 +331,9 @@ func TestDeletedChildIsWorktreeSkipsSymlinkedWorktreesDir(t *testing.T) {
 		store, filepath.Join(mainRepo, ".git", "worktrees"),
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
@@ -365,9 +365,9 @@ func TestGitFileTargetsProbeableVetsSubmoduleConfig(t *testing.T) {
 		gitPath, []byte("gitdir: "+gitDir+"\n"), 0o644,
 	))
 
-	origGuard := probeGitfileTarget
-	t.Cleanup(func() { probeGitfileTarget = origGuard })
-	probeGitfileTarget = func(cleaned string) bool {
+	origGuard := ProbeGitfileTarget
+	t.Cleanup(func() { ProbeGitfileTarget = origGuard })
+	ProbeGitfileTarget = func(cleaned string) bool {
 		return export.ClassifyLocalPathProbe("darwin", home, cleaned, false) ==
 			export.LocalPathProbeSafe
 	}
@@ -413,11 +413,11 @@ func TestAutomountCwdProbeAllowed(t *testing.T) {
 	t.Cleanup(func() { autofsPrefixes = origPrefixes; resetAutofsProbes() })
 	autofsPrefixes = []string{"/home/"}
 	resetAutofsProbes()
-	origStat := osStat
-	t.Cleanup(func() { osStat = origStat })
+	origStat := OsStat
+	t.Cleanup(func() { OsStat = origStat })
 	realInfo, err := os.Stat(t.TempDir())
 	require.NoError(t, err)
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		if path == "/home/user" {
 			return realInfo, nil
 		}
@@ -462,11 +462,11 @@ func TestAutomountCwdProbeAllowedCustomPrefix(t *testing.T) {
 	t.Cleanup(func() { autofsPrefixes = origPrefixes; resetAutofsProbes() })
 	autofsPrefixes = []string{"/corp/home/"}
 	resetAutofsProbes()
-	origStat := osStat
-	t.Cleanup(func() { osStat = origStat })
+	origStat := OsStat
+	t.Cleanup(func() { OsStat = origStat })
 	realInfo, err := os.Stat(t.TempDir())
 	require.NoError(t, err)
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		if path == "/corp/home/user" {
 			return realInfo, nil
 		}

@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
@@ -215,10 +216,10 @@ func (e *Engine) storedSourceLivesAt(
 	}
 	if isS3SourcePath(stored) || isS3SourcePath(path) {
 		if provider.Definition().Type == parser.AgentCursor {
-			roots := parser.CursorS3SourceRoots(e.sources().agentDirs[parser.AgentCursor])
+			roots := cursor.CursorS3SourceRoots(e.sources().agentDirs[parser.AgentCursor])
 			for _, root := range roots {
-				key := parser.CursorS3SourceKey([]string{root}, stored)
-				incomingKey := parser.CursorS3SourceKey([]string{root}, path)
+				key := cursor.CursorS3SourceKey([]string{root}, stored)
+				incomingKey := cursor.CursorS3SourceKey([]string{root}, path)
 				if key != "" || incomingKey != "" {
 					return key != "" && key == incomingKey
 				}

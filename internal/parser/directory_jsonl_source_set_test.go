@@ -23,11 +23,11 @@ func TestDirectoryJSONLSourceSetDiscoversProjectFiles(t *testing.T) {
 	discovered, err := sources.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, discovered, 2)
-	assert.Equal(t, []string{"project-a", "project-b"}, sourceProjects(discovered))
+	assert.Equal(t, []string{"project-a", "project-b"}, refProjects(discovered))
 	assert.Equal(t, []string{
 		filepath.Join(root, "project-a", "session-a.jsonl"),
 		filepath.Join(root, "project-b", "session-b.jsonl"),
-	}, sourceDisplayPaths(discovered))
+	}, refPaths(discovered))
 
 	found, ok, err := sources.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "session-b",

@@ -57,7 +57,7 @@ func MustJSONString(tb testing.TB, value string) string {
 
 func Load(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join("testdata", name)
+	path := filepath.Join("..", "testdata", name)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return string(data)

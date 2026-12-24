@@ -41,7 +41,7 @@ func TestS3MachineFromRoot(t *testing.T) {
 		{"s3://bkt", "claude", ""},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, s3MachineFromRoot(c.root, c.provider), c.root)
+		assert.Equal(t, c.want, S3MachineForProvider(c.root, c.provider), c.root)
 	}
 }
 
@@ -99,13 +99,13 @@ func TestS3ClientAllowsExplicitUnsafeHTTPEndpoint(t *testing.T) {
 // discovery over the .../<machine>/raw/<provider> layout is general-purpose and
 // not limited to the Claude/Codex configurations.
 func TestS3PrefixScanGeneralizesByScanner(t *testing.T) {
-	oldList := listS3Objects
-	t.Cleanup(func() { listS3Objects = oldList })
+	oldList := ListS3Objects
+	t.Cleanup(func() { ListS3Objects = oldList })
 
 	root := "s3://bucket/host/raw/qwen"
 	keepURI := root + "/proj/keep.jsonl"
 	mtime := time.Unix(100, 0)
-	listS3Objects = func(got string) ([]S3Object, error) {
+	ListS3Objects = func(got string) ([]S3Object, error) {
 		require.Equal(t, root, got)
 		return []S3Object{
 			{URI: keepURI, Size: 7, LastModified: mtime, Fingerprint: "s3-meta:keep"},
@@ -113,7 +113,7 @@ func TestS3PrefixScanGeneralizesByScanner(t *testing.T) {
 		}, nil
 	}
 
-	got := s3PrefixScan(root, S3SessionScanner{
+	got := S3PrefixScan(root, S3SessionScanner{
 		Agent: AgentQwen,
 		Keep: func(rel string, _ []string) bool {
 			return strings.HasSuffix(rel, ".jsonl")
@@ -145,7 +145,7 @@ func TestS3SourceRefFromDiscoveredFile(t *testing.T) {
 		SourceFingerprint: "fp-1",
 	}
 
-	ref := s3SourceRefFromDiscoveredFile(
+	ref := S3SourceRefFromDiscoveredFile(
 		"s3://bucket/laptop/raw/codex", file,
 	)
 

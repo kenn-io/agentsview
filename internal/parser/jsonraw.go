@@ -18,7 +18,7 @@ import (
 // the throwaway copies. Each reports ok=false for input it does not handle,
 // and the caller falls back to gjson, so results never differ from gjson's.
 
-// forEachObjectMember calls fn with the name and raw value of each member of
+// ForEachObjectMember calls fn with the name and raw value of each member of
 // the JSON object obj, in order, until fn returns false. It decodes nothing:
 // name is the text between the name's quotes and value is the value's text,
 // both sharing obj's memory.
@@ -26,7 +26,7 @@ import (
 // It returns false when obj is not an object in the strict form this scanner
 // reads. It rejects escaped member names and syntax gjson tolerates, and it
 // may have called fn for earlier members by then.
-func forEachObjectMember[S ~string | ~[]byte](obj S, fn func(name, value S) bool) bool {
+func ForEachObjectMember[S ~string | ~[]byte](obj S, fn func(name, value S) bool) bool {
 	i := skipJSONSpace(obj, 0)
 	if i == len(obj) || obj[i] != '{' {
 		return false
@@ -81,9 +81,9 @@ func jsonObjectEndsAt[S ~string | ~[]byte](obj S, i int) bool {
 
 // objectMemberRaw returns the raw JSON text of the first member of the object
 // obj named key, as gjson's Get(key).Raw does, without decoding the value.
-// ok is false when forEachObjectMember cannot read obj.
+// ok is false when ForEachObjectMember cannot read obj.
 func objectMemberRaw(obj, key string) (raw string, ok bool) {
-	ok = forEachObjectMember(obj, func(name, value string) bool {
+	ok = ForEachObjectMember(obj, func(name, value string) bool {
 		if name != key {
 			return true
 		}
@@ -318,6 +318,6 @@ func jsonHexRune(s string, i int) (rune, bool) {
 	return rune(v), err == nil
 }
 
-func skipJSONValue(dec *jsontext.Decoder) error {
+func SkipJSONValue(dec *jsontext.Decoder) error {
 	return dec.SkipValue()
 }

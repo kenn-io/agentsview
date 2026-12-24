@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -455,7 +456,7 @@ func TestSyncPathsCodexIndexEventRefreshesRevertPageName(t *testing.T) {
 			`{"id":"%s","thread_name":"%s"}`+"\n"+`{"id":"%s","thread_name":"Other title"}`+"\n",
 			paginationThread, title, otherThread), 0o644))
 		require.NoError(t, os.Chtimes(indexPath, mtime, mtime))
-		parser.EvictCodexSessionIndex(indexPath)
+		codex.EvictCodexSessionIndex(indexPath)
 	}
 	writeIndex("Original title", time.Now().Add(-2*time.Hour))
 
@@ -813,7 +814,7 @@ func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
 	indexPath := filepath.Join(home, parser.CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(indexPath, fmt.Appendf(nil,
 		`{"id":"%s","thread_name":"Thread title"}`+"\n", paginationThread), 0o644))
-	parser.EvictCodexSessionIndex(indexPath)
+	codex.EvictCodexSessionIndex(indexPath)
 
 	database := openTestDB(t)
 	engine := newCodexRevertEngine(t, database, root)

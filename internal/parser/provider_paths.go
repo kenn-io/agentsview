@@ -31,7 +31,7 @@ func codexMetadataDir(path string) (string, error) {
 // other role its own selector string. Local sync ignores the spelling and keeps
 // the resolved root.
 func hermesMetadataDir(path string) (string, error) {
-	return absoluteHermesPath(path), nil
+	return AbsoluteHermesPath(path), nil
 }
 
 // cursorMetadataDir returns the sibling .cursor/chats directory for a local
@@ -51,7 +51,7 @@ func cursorMetadataDir(path string) (string, error) {
 	return pathutil.ResolveAbsolute(filepath.Join(filepath.Dir(root), "chats"))
 }
 
-func cloneMetadataDirs(dirs map[string][]string) map[string][]string {
+func CloneMetadataDirs(dirs map[string][]string) map[string][]string {
 	if dirs == nil {
 		return nil
 	}
@@ -73,7 +73,7 @@ func ConfigureProviderFactory(factory ProviderFactory, metadata map[string][]str
 	if len(metadata) == 0 {
 		return factory
 	}
-	return configuredProviderFactory{factory, cloneMetadataDirs(metadata)}
+	return configuredProviderFactory{factory, CloneMetadataDirs(metadata)}
 }
 
 func (f configuredProviderFactory) NewProvider(cfg ProviderConfig) Provider {

@@ -30,35 +30,9 @@ func TestSQLiteURIPath(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, sqliteURIPath(tc.in))
+			assert.Equal(t, tc.want, SqliteURIPath(tc.in))
 		})
 	}
-}
-
-func TestOpenSQLiteWithSpecialCharPath(t *testing.T) {
-	t.Parallel()
-	// '#' would end the URI path (dropping mode=ro into the fragment) and
-	// '%41' would percent-decode to 'A' if the path were not escaped.
-	dir := filepath.Join(t.TempDir(), "pro#ject %41")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	dbPath := filepath.Join(dir, "opencode.db")
-
-	writer, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = writer.ExecContext(t.Context(), "CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1)")
-	require.NoError(t, err)
-	require.NoError(t, writer.Close())
-
-	db, err := openOpenCodeDB(dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-
-	var n int
-	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM t").Scan(&n))
-	assert.Equal(t, 1, n)
-
-	_, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (2)")
-	require.Error(t, err, "mode=ro must survive special characters in the path")
 }
 
 func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
@@ -72,9 +46,9 @@ func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 
-	reader, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{
-		stableSnapshot: true,
-		busyTimeoutMS:  3000,
+	reader, err := OpenSQLite(dbPath, SqliteReadOptions{
+		StableSnapshot: true,
+		BusyTimeoutMS:  3000,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
@@ -125,7 +99,7 @@ func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
 			require.NoError(t, os.Symlink(copied, link))
 			// Windows looks for the shared memory file beside the link.
 			testkit.BlockSQLiteSharedMemory(t, link)
-			db, err := openSQLiteReadOnly(link, sqliteReadOptions{})
+			db, err := OpenSQLite(link, SqliteReadOptions{})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			var count int

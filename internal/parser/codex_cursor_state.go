@@ -12,9 +12,9 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const codexTypeTurnContext = "turn_context"
+const CodexTypeTurnContext = "turn_context"
 
-// codexForkGate drops replayed parent history at the top of a Codex
+// CodexForkGate drops replayed parent history at the top of a Codex
 // fork or subagent rollout (#643).
 //
 // Codex copies the parent's lines — its session_meta, turns, messages
@@ -26,115 +26,115 @@ const codexTypeTurnContext = "turn_context"
 // the first turn id absent from it belongs to the child. Turn ids are
 // opaque equality keys here; their UUID version and bytes have no
 // chronological meaning.
-type codexForkGate struct {
-	active          bool
-	parentSessionID string
-	parentResolved  bool
-	// lineagePositive marks an explicit replay-prefix signal seen in the
+type CodexForkGate struct {
+	Active          bool
+	ParentSessionID string
+	ParentResolved  bool
+	// LineagePositive marks an explicit replay-prefix signal seen in the
 	// transcript itself: forked_from_id, or a copied parent session_meta
 	// after subagent lineage metadata. Only a positive signal can mark a
 	// session for retry; child-only subagents stay current.
-	lineagePositive bool
-	// resolvedOnce latches whether the parent was ever resolved during
+	LineagePositive bool
+	// ResolvedOnce latches whether the parent was ever resolved during
 	// this parse. The in-parse gate resets parentResolved when the first
 	// child turn opens it, so the retry verdict reads this sticky flag
 	// instead.
-	resolvedOnce bool
+	ResolvedOnce bool
 }
 
-// retryReason reports the unresolved-parent retry condition captured
+// RetryReason reports the unresolved-parent retry condition captured
 // during the single scan: an explicit replay parent that could not
 // be read keeps the child visible but marks its data version
 // for retry. Empty when the parse is current.
-func (g *codexForkGate) retryReason() string {
-	if !g.lineagePositive || g.parentSessionID == "" {
+func (g *CodexForkGate) RetryReason() string {
+	if !g.LineagePositive || g.ParentSessionID == "" {
 		return ""
 	}
-	if g.resolvedOnce {
+	if g.ResolvedOnce {
 		return ""
 	}
-	return "could not read the Codex session it was forked from (" + g.parentSessionID + ")"
+	return "could not read the Codex session it was forked from (" + g.ParentSessionID + ")"
 }
 
-// armFromMeta records explicit lineage and activates replay filtering only
+// ArmFromMeta records explicit lineage and activates replay filtering only
 // when the referenced parent transcript was resolved. Missing parents fail
 // open so an incomplete source archive cannot erase child data.
-func (g *codexForkGate) armFromMeta(payload gjson.Result, parentResolved bool) {
+func (g *CodexForkGate) ArmFromMeta(payload gjson.Result, parentResolved bool) {
 	forkedFromID := strings.TrimSpace(payload.Get("forked_from_id").Str)
-	parentID := codexSubagentParentThreadID(payload)
+	parentID := CodexSubagentParentThreadID(payload)
 	if forkedFromID == "" && parentID == "" {
 		return
 	}
 	if forkedFromID != "" {
 		parentID = forkedFromID
 	}
-	g.parentSessionID = parentID
-	g.parentResolved = parentResolved
-	g.resolvedOnce = g.resolvedOnce || parentResolved
+	g.ParentSessionID = parentID
+	g.ParentResolved = parentResolved
+	g.ResolvedOnce = g.ResolvedOnce || parentResolved
 	if forkedFromID != "" {
-		g.active = parentResolved
-		g.lineagePositive = true
+		g.Active = parentResolved
+		g.LineagePositive = true
 		return
 	}
 	// Parent metadata alone also appears in child-only transcripts. Wait
 	// for the copied parent's session_meta before suppressing anything.
 }
 
-// suppressesSessionMeta identifies the copied parent session_meta that
+// SuppressesSessionMeta identifies the copied parent session_meta that
 // positively distinguishes a replay-prefix subagent from a child-only
 // transcript. Explicit forks are already active when their copied meta
 // arrives.
-func (g *codexForkGate) suppressesSessionMeta(payload gjson.Result) bool {
-	if g.active {
+func (g *CodexForkGate) SuppressesSessionMeta(payload gjson.Result) bool {
+	if g.Active {
 		return true
 	}
 	parentID := payload.Get("id").Str
-	if parentID == "" || parentID != g.parentSessionID {
+	if parentID == "" || parentID != g.ParentSessionID {
 		return false
 	}
-	g.active = g.parentResolved
-	g.lineagePositive = true
+	g.Active = g.ParentResolved
+	g.LineagePositive = true
 	return true
 }
 
-func codexIsSubagent(payload gjson.Result) bool {
+func CodexIsSubagent(payload gjson.Result) bool {
 	return payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
 }
 
-func codexSubagentParentThreadID(payload gjson.Result) string {
+func CodexSubagentParentThreadID(payload gjson.Result) string {
 	parentID := strings.TrimSpace(
 		payload.Get("source.subagent.thread_spawn.parent_thread_id").Str,
 	)
-	if parentID == "" && codexIsSubagent(payload) {
+	if parentID == "" && CodexIsSubagent(payload) {
 		parentID = strings.TrimSpace(payload.Get("parent_thread_id").Str)
 	}
 	return parentID
 }
 
-// suppresses reports whether the line is replayed parent history.
+// Suppresses reports whether the line is replayed parent history.
 // Parent turn ids are opaque membership keys. Once the first turn id
 // absent from the parent appears, every later line belongs to the child.
-func (g *codexForkGate) suppresses(
+func (g *CodexForkGate) Suppresses(
 	lineType string,
 	payload gjson.Result,
 	parentTurnIDs map[string]struct{},
 ) bool {
-	if !g.active {
+	if !g.Active {
 		return false
 	}
-	if lineType != codexTypeTurnContext {
+	if lineType != CodexTypeTurnContext {
 		return true
 	}
 	tid := payload.Get("turn_id").Str
 	if _, replayed := parentTurnIDs[tid]; replayed {
 		return true
 	}
-	g.active = false
-	g.parentResolved = false
+	g.Active = false
+	g.ParentResolved = false
 	return false
 }
 
-const codexCursorMaxPendingCalls = 8
+const CodexCursorMaxPendingCalls = 8
 
 // codexCursorCheckpointVersion is the wire version for the persisted
 // cursor encoding. Bump when the encoding changes; decode failures fall
@@ -142,9 +142,9 @@ const codexCursorMaxPendingCalls = 8
 // Version 13 preserves subagent identity across appends.
 // Version 12 persists whether a typed skill was seen.
 // Version 11 persists whether the active turn was imported.
-// Version 10 persists pendingUsageRecordTotal so an incremental resume
+// Version 10 persists PendingUsageRecordTotal so an incremental resume
 // split between a compaction token_usage_record and its compacted line can
-// still exclude the compaction's tokens from recordTotalSinceTokenCount.
+// still exclude the compaction's tokens from RecordTotalSinceTokenCount.
 // Version 9 persists token_usage_record state: the record identity, the
 // pending record awaiting its token_count mirror, and the previous
 // token_count's repeat key and cumulative total, kept separate so each
@@ -162,67 +162,67 @@ const codexCursorCheckpointVersion = 13
 
 const codexCursorCheckpointMaxString = 1 << 20
 
-type codexPendingToolCall struct {
-	id             string
-	name           string
-	messageOrdinal int
-	callIndex      int
-	positionKnown  bool
+type CodexPendingToolCall struct {
+	ID             string
+	Name           string
+	MessageOrdinal int
+	CallIndex      int
+	PositionKnown  bool
 }
 
-// codexCursorState is the compact state needed to make a tail parse behave as
+// CodexCursorState is the compact state needed to make a tail parse behave as
 // though the already-persisted prefix had just been scanned. It deliberately
 // excludes parsed messages, raw transcript data, tool maps, and open files.
-type codexCursorState struct {
-	model                      string
-	reasoningEffort            string
-	serviceTierProviderID      string
-	cwd                        string
-	agentPath                  string
-	firstUserDigest            [sha256.Size]byte
-	firstUserSeen              bool
-	importedTurn               bool
-	isSubagent                 bool
-	sawUserTurnAfterFirst      bool
-	mayReplayFirstUserPrompt   bool
-	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
-	lastTokenUsageRecordDigest [sha256.Size]byte // last record's per-call counters
-	pendingUsageRecordDigest   [sha256.Size]byte // per-call counters awaiting mirror
-	lastTokenUsageSeen         bool
-	lastTokenCountSeen         bool
-	lastTokenCountTotalKnown   bool
-	lastTokenCountTotal        int64 // previous token_count cumulative total_tokens
-	recordTotalSinceTokenCount int64 // total_tokens of records counted since then
-	pendingUsageRecordTotal    int64 // per-call total_tokens of the pending record
-	// pendingUsageRecordThreadTotal is the pending record's
+type CodexCursorState struct {
+	Model                      string
+	ReasoningEffort            string
+	ServiceTierProviderID      string
+	Cwd                        string
+	AgentPath                  string
+	FirstUserDigest            [sha256.Size]byte
+	FirstUserSeen              bool
+	ImportedTurn               bool
+	IsSubagent                 bool
+	SawUserTurnAfterFirst      bool
+	MayReplayFirstUserPrompt   bool
+	LastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
+	LastTokenUsageRecordDigest [sha256.Size]byte // last record's per-call counters
+	PendingUsageRecordDigest   [sha256.Size]byte // per-call counters awaiting mirror
+	LastTokenUsageSeen         bool
+	LastTokenCountSeen         bool
+	LastTokenCountTotalKnown   bool
+	LastTokenCountTotal        int64 // previous token_count cumulative total_tokens
+	RecordTotalSinceTokenCount int64 // total_tokens of records counted since then
+	PendingUsageRecordTotal    int64 // per-call total_tokens of the pending record
+	// PendingUsageRecordThreadTotal is the pending record's
 	// thread_token_usage.total_tokens, the session total after its response.
-	pendingUsageRecordThreadTotal      int64
-	pendingUsageRecordThreadTotalKnown bool
-	lastTokenUsageResponseID           string
-	pendingUsageRecordResponseID       string
-	pendingUsageRecord                 bool
-	forkGate                           codexForkGate
-	lastTaskEvent                      string
-	pendingCalls                       [codexCursorMaxPendingCalls]codexPendingToolCall
-	pendingCallCount                   uint8
-	pendingCallsOverflow               bool
-	typedSkillSeen                     bool // a <skill> block was parsed
+	PendingUsageRecordThreadTotal      int64
+	PendingUsageRecordThreadTotalKnown bool
+	LastTokenUsageResponseID           string
+	PendingUsageRecordResponseID       string
+	PendingUsageRecord                 bool
+	ForkGate                           CodexForkGate
+	LastTaskEvent                      string
+	PendingCalls                       [CodexCursorMaxPendingCalls]CodexPendingToolCall
+	PendingCallCount                   uint8
+	PendingCallsOverflow               bool
+	TypedSkillSeen                     bool // a <skill> block was parsed
 }
 
 // flagFields lists the persisted booleans in wire bit order.
-func (s *codexCursorState) flagFields() []*bool {
+func (s *CodexCursorState) flagFields() []*bool {
 	return []*bool{
-		&s.firstUserSeen,
-		&s.sawUserTurnAfterFirst,
-		&s.mayReplayFirstUserPrompt,
-		&s.lastTokenUsageSeen,
-		&s.pendingUsageRecord,
-		&s.lastTokenCountSeen,
-		&s.lastTokenCountTotalKnown,
-		&s.pendingUsageRecordThreadTotalKnown,
-		&s.importedTurn,
-		&s.typedSkillSeen,
-		&s.isSubagent,
+		&s.FirstUserSeen,
+		&s.SawUserTurnAfterFirst,
+		&s.MayReplayFirstUserPrompt,
+		&s.LastTokenUsageSeen,
+		&s.PendingUsageRecord,
+		&s.LastTokenCountSeen,
+		&s.LastTokenCountTotalKnown,
+		&s.PendingUsageRecordThreadTotalKnown,
+		&s.ImportedTurn,
+		&s.TypedSkillSeen,
+		&s.IsSubagent,
 	}
 }
 
@@ -230,11 +230,11 @@ func (s *codexCursorState) flagFields() []*bool {
 // The encoding is versioned and intentionally bounded: strings are
 // length-prefixed and capped on decode, and the pending-call array is
 // fixed-size.
-func (s *codexCursorState) MarshalBinary() ([]byte, error) {
-	if s.pendingCallsOverflow {
+func (s *CodexCursorState) MarshalBinary() ([]byte, error) {
+	if s.PendingCallsOverflow {
 		return nil, fmt.Errorf(
 			"codex cursor has more than %d unresolved tool calls",
-			codexCursorMaxPendingCalls,
+			CodexCursorMaxPendingCalls,
 		)
 	}
 	var buf bytes.Buffer
@@ -251,12 +251,12 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(uint8(codexCursorCheckpointVersion)); err != nil {
 		return nil, err
 	}
-	for _, str := range []string{s.model, s.reasoningEffort, s.serviceTierProviderID, s.cwd, s.agentPath} {
+	for _, str := range []string{s.Model, s.ReasoningEffort, s.ServiceTierProviderID, s.Cwd, s.AgentPath} {
 		if err := writeStr(str); err != nil {
 			return nil, err
 		}
 	}
-	if err := write(s.firstUserDigest); err != nil {
+	if err := write(s.FirstUserDigest); err != nil {
 		return nil, err
 	}
 	flags := uint16(0)
@@ -268,57 +268,57 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(flags); err != nil {
 		return nil, err
 	}
-	if err := write(s.lastTokenUsageDigest); err != nil {
+	if err := write(s.LastTokenUsageDigest); err != nil {
 		return nil, err
 	}
-	if err := write(s.lastTokenUsageRecordDigest); err != nil {
+	if err := write(s.LastTokenUsageRecordDigest); err != nil {
 		return nil, err
 	}
-	if err := write(s.pendingUsageRecordDigest); err != nil {
+	if err := write(s.PendingUsageRecordDigest); err != nil {
 		return nil, err
 	}
-	if err := write(s.lastTokenCountTotal); err != nil {
+	if err := write(s.LastTokenCountTotal); err != nil {
 		return nil, err
 	}
-	if err := write(s.recordTotalSinceTokenCount); err != nil {
+	if err := write(s.RecordTotalSinceTokenCount); err != nil {
 		return nil, err
 	}
-	if err := write(s.pendingUsageRecordTotal); err != nil {
+	if err := write(s.PendingUsageRecordTotal); err != nil {
 		return nil, err
 	}
-	if err := write(s.pendingUsageRecordThreadTotal); err != nil {
+	if err := write(s.PendingUsageRecordThreadTotal); err != nil {
 		return nil, err
 	}
-	for _, str := range []string{s.lastTokenUsageResponseID, s.pendingUsageRecordResponseID} {
+	for _, str := range []string{s.LastTokenUsageResponseID, s.PendingUsageRecordResponseID} {
 		if err := writeStr(str); err != nil {
 			return nil, err
 		}
 	}
-	if err := writeStr(s.lastTaskEvent); err != nil {
+	if err := writeStr(s.LastTaskEvent); err != nil {
 		return nil, err
 	}
-	if err := write(s.pendingCallCount); err != nil {
+	if err := write(s.PendingCallCount); err != nil {
 		return nil, err
 	}
-	for i := range s.pendingCallCount {
-		pending := s.pendingCalls[i]
-		if err := writeStr(pending.id); err != nil {
+	for i := range s.PendingCallCount {
+		pending := s.PendingCalls[i]
+		if err := writeStr(pending.ID); err != nil {
 			return nil, err
 		}
-		if err := writeStr(pending.name); err != nil {
+		if err := writeStr(pending.Name); err != nil {
 			return nil, err
 		}
 		positionKnown := uint8(0)
-		if pending.positionKnown {
+		if pending.PositionKnown {
 			positionKnown = 1
 		}
 		if err := write(positionKnown); err != nil {
 			return nil, err
 		}
-		if err := write(int64(pending.messageOrdinal)); err != nil {
+		if err := write(int64(pending.MessageOrdinal)); err != nil {
 			return nil, err
 		}
-		if err := write(int32(pending.callIndex)); err != nil {
+		if err := write(int32(pending.CallIndex)); err != nil {
 			return nil, err
 		}
 	}
@@ -327,14 +327,14 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 
 // IsCodexCursor reports whether data decodes as a current Codex cursor.
 func IsCodexCursor(data []byte) bool {
-	var s codexCursorState
+	var s CodexCursorState
 	return s.UnmarshalBinary(data) == nil
 }
 
 // UnmarshalBinary restores the state written by MarshalBinary. Any version,
 // length, or structure mismatch returns an error so the caller falls back
 // to an authoritative full parse.
-func (s *codexCursorState) UnmarshalBinary(data []byte) error {
+func (s *CodexCursorState) UnmarshalBinary(data []byte) error {
 	r := bytes.NewReader(data)
 	read := func(v any) error {
 		return binary.Read(r, binary.LittleEndian, v)
@@ -366,24 +366,24 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 			"unsupported codex cursor version %d", version,
 		)
 	}
-	*s = codexCursorState{}
+	*s = CodexCursorState{}
 	var err error
-	if s.model, err = readStr(); err != nil {
+	if s.Model, err = readStr(); err != nil {
 		return err
 	}
-	if s.reasoningEffort, err = readStr(); err != nil {
+	if s.ReasoningEffort, err = readStr(); err != nil {
 		return err
 	}
-	if s.serviceTierProviderID, err = readStr(); err != nil {
+	if s.ServiceTierProviderID, err = readStr(); err != nil {
 		return err
 	}
-	if s.cwd, err = readStr(); err != nil {
+	if s.Cwd, err = readStr(); err != nil {
 		return err
 	}
-	if s.agentPath, err = readStr(); err != nil {
+	if s.AgentPath, err = readStr(); err != nil {
 		return err
 	}
-	if err := read(&s.firstUserDigest); err != nil {
+	if err := read(&s.FirstUserDigest); err != nil {
 		return err
 	}
 	var flags uint16
@@ -393,53 +393,53 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	for bit, field := range s.flagFields() {
 		*field = flags&(1<<bit) != 0
 	}
-	if err := read(&s.lastTokenUsageDigest); err != nil {
+	if err := read(&s.LastTokenUsageDigest); err != nil {
 		return err
 	}
-	if err := read(&s.lastTokenUsageRecordDigest); err != nil {
+	if err := read(&s.LastTokenUsageRecordDigest); err != nil {
 		return err
 	}
-	if err := read(&s.pendingUsageRecordDigest); err != nil {
+	if err := read(&s.PendingUsageRecordDigest); err != nil {
 		return err
 	}
-	if err := read(&s.lastTokenCountTotal); err != nil {
+	if err := read(&s.LastTokenCountTotal); err != nil {
 		return err
 	}
-	if err := read(&s.recordTotalSinceTokenCount); err != nil {
+	if err := read(&s.RecordTotalSinceTokenCount); err != nil {
 		return err
 	}
-	if err := read(&s.pendingUsageRecordTotal); err != nil {
+	if err := read(&s.PendingUsageRecordTotal); err != nil {
 		return err
 	}
-	if err := read(&s.pendingUsageRecordThreadTotal); err != nil {
+	if err := read(&s.PendingUsageRecordThreadTotal); err != nil {
 		return err
 	}
-	if s.lastTokenUsageResponseID, err = readStr(); err != nil {
+	if s.LastTokenUsageResponseID, err = readStr(); err != nil {
 		return err
 	}
-	if s.pendingUsageRecordResponseID, err = readStr(); err != nil {
+	if s.PendingUsageRecordResponseID, err = readStr(); err != nil {
 		return err
 	}
-	if s.lastTaskEvent, err = readStr(); err != nil {
+	if s.LastTaskEvent, err = readStr(); err != nil {
 		return err
 	}
 	var count uint8
 	if err := read(&count); err != nil {
 		return err
 	}
-	if count > codexCursorMaxPendingCalls {
+	if count > CodexCursorMaxPendingCalls {
 		return fmt.Errorf(
 			"codex cursor pending call count %d exceeds bound %d",
-			count, codexCursorMaxPendingCalls,
+			count, CodexCursorMaxPendingCalls,
 		)
 	}
-	s.pendingCallCount = count
+	s.PendingCallCount = count
 	for i := range count {
-		pending := &s.pendingCalls[i]
-		if pending.id, err = readStr(); err != nil {
+		pending := &s.PendingCalls[i]
+		if pending.ID, err = readStr(); err != nil {
 			return err
 		}
-		if pending.name, err = readStr(); err != nil {
+		if pending.Name, err = readStr(); err != nil {
 			return err
 		}
 		var positionKnown uint8
@@ -457,9 +457,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 		if err := read(&callIndex); err != nil {
 			return err
 		}
-		pending.positionKnown = positionKnown == 1
-		pending.messageOrdinal = int(messageOrdinal)
-		pending.callIndex = int(callIndex)
+		pending.PositionKnown = positionKnown == 1
+		pending.MessageOrdinal = int(messageOrdinal)
+		pending.CallIndex = int(callIndex)
 	}
 	if r.Len() != 0 {
 		return fmt.Errorf("codex cursor trailing bytes: %d", r.Len())
@@ -467,7 +467,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	return nil
 }
 
-func (s *codexCursorState) rememberToolCall(
+func (s *CodexCursorState) RememberToolCall(
 	id, name string, position *ParsedToolCallPosition,
 ) bool {
 	id = strings.TrimSpace(id)
@@ -477,111 +477,111 @@ func (s *codexCursorState) rememberToolCall(
 	}
 	// A repeated ID replaces the previous call in Codex's message index.
 	// Preserve that latest-call rule in persisted continuation state too.
-	s.forgetToolCall(id)
-	if int(s.pendingCallCount) >= len(s.pendingCalls) {
-		s.pendingCallsOverflow = true
+	s.ForgetToolCall(id)
+	if int(s.PendingCallCount) >= len(s.PendingCalls) {
+		s.PendingCallsOverflow = true
 		return false
 	}
-	pending := codexPendingToolCall{id: id, name: name}
+	pending := CodexPendingToolCall{ID: id, Name: name}
 	if position != nil {
-		pending.messageOrdinal = position.MessageOrdinal
-		pending.callIndex = position.CallIndex
-		pending.positionKnown = true
+		pending.MessageOrdinal = position.MessageOrdinal
+		pending.CallIndex = position.CallIndex
+		pending.PositionKnown = true
 	}
-	s.pendingCalls[s.pendingCallCount] = pending
-	s.pendingCallCount++
+	s.PendingCalls[s.PendingCallCount] = pending
+	s.PendingCallCount++
 	return true
 }
 
-func (s *codexCursorState) toolCallName(id string) (string, bool) {
-	for i := range s.pendingCallCount {
-		if s.pendingCalls[i].id == id {
-			return s.pendingCalls[i].name, true
+func (s *CodexCursorState) ToolCallName(id string) (string, bool) {
+	for i := range s.PendingCallCount {
+		if s.PendingCalls[i].ID == id {
+			return s.PendingCalls[i].Name, true
 		}
 	}
 	return "", false
 }
 
-func (s *codexCursorState) toolCallPosition(
+func (s *CodexCursorState) ToolCallPosition(
 	id string,
 ) (*ParsedToolCallPosition, bool) {
-	for i := range s.pendingCallCount {
-		pending := s.pendingCalls[i]
-		if pending.id != id {
+	for i := range s.PendingCallCount {
+		pending := s.PendingCalls[i]
+		if pending.ID != id {
 			continue
 		}
-		if !pending.positionKnown {
+		if !pending.PositionKnown {
 			return nil, false
 		}
 		return &ParsedToolCallPosition{
-			MessageOrdinal: pending.messageOrdinal,
-			CallIndex:      pending.callIndex,
+			MessageOrdinal: pending.MessageOrdinal,
+			CallIndex:      pending.CallIndex,
 		}, true
 	}
 	return nil, false
 }
 
-func (s *codexCursorState) clearPendingCallPositions() {
-	for i := range s.pendingCallCount {
-		s.pendingCalls[i].positionKnown = false
+func (s *CodexCursorState) ClearPendingCallPositions() {
+	for i := range s.PendingCallCount {
+		s.PendingCalls[i].PositionKnown = false
 	}
 }
 
-func (s *codexCursorState) forgetToolCall(id string) {
-	for i := range s.pendingCallCount {
-		if s.pendingCalls[i].id != id {
+func (s *CodexCursorState) ForgetToolCall(id string) {
+	for i := range s.PendingCallCount {
+		if s.PendingCalls[i].ID != id {
 			continue
 		}
-		last := int(s.pendingCallCount) - 1
-		copy(s.pendingCalls[i:last], s.pendingCalls[i+1:last+1])
-		s.pendingCalls[last] = codexPendingToolCall{}
-		s.pendingCallCount--
+		last := int(s.PendingCallCount) - 1
+		copy(s.PendingCalls[i:last], s.PendingCalls[i+1:last+1])
+		s.PendingCalls[last] = CodexPendingToolCall{}
+		s.PendingCallCount--
 		return
 	}
 }
 
-// observeUserPrompt advances the first-user replay state using only a digest
+// ObserveUserPrompt advances the first-user replay state using only a digest
 // of the full normalized prompt. replay reports the one positively identified
 // post-abort re-emission of the initial prompt that the caller must suppress.
-func (s *codexCursorState) observeUserPrompt(content string) (replay bool) {
+func (s *CodexCursorState) ObserveUserPrompt(content string) (replay bool) {
 	digest := sha256.Sum256([]byte(content))
-	if !s.firstUserSeen {
-		s.firstUserDigest = digest
-		s.firstUserSeen = true
+	if !s.FirstUserSeen {
+		s.FirstUserDigest = digest
+		s.FirstUserSeen = true
 		return false
 	}
-	if digest == s.firstUserDigest &&
-		!s.sawUserTurnAfterFirst &&
-		s.mayReplayFirstUserPrompt {
-		s.mayReplayFirstUserPrompt = false
+	if digest == s.FirstUserDigest &&
+		!s.SawUserTurnAfterFirst &&
+		s.MayReplayFirstUserPrompt {
+		s.MayReplayFirstUserPrompt = false
 		return true
 	}
-	s.sawUserTurnAfterFirst = true
-	s.mayReplayFirstUserPrompt = false
+	s.SawUserTurnAfterFirst = true
+	s.MayReplayFirstUserPrompt = false
 	return false
 }
 
-func (s *codexCursorState) markFirstUserReplayPossible() {
-	if !s.firstUserSeen || s.sawUserTurnAfterFirst {
+func (s *CodexCursorState) MarkFirstUserReplayPossible() {
+	if !s.FirstUserSeen || s.SawUserTurnAfterFirst {
 		return
 	}
-	s.mayReplayFirstUserPrompt = true
+	s.MayReplayFirstUserPrompt = true
 }
 
-func (s *codexCursorState) observeTaskEvent(eventType string) {
+func (s *CodexCursorState) ObserveTaskEvent(eventType string) {
 	switch eventType {
 	case "task_started", "task_complete", "turn_aborted":
-		s.lastTaskEvent = eventType
+		s.LastTaskEvent = eventType
 		if eventType == "turn_aborted" {
-			s.markFirstUserReplayPossible()
+			s.MarkFirstUserReplayPossible()
 		}
 	}
 }
 
-// tokenUsageDigest normalizes only the per-call counters shared by Codex's
+// TokenUsageDigest normalizes only the per-call counters shared by Codex's
 // token_usage_record and token_count schemas. It intentionally excludes
 // response IDs and cumulative totals so a token_count can mirror a record.
-func tokenUsageDigest(raw string) [sha256.Size]byte {
+func TokenUsageDigest(raw string) [sha256.Size]byte {
 	usage := gjson.Parse(raw)
 	fields := make([]int64, 0, 6)
 	for _, key := range []string{"input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
@@ -591,54 +591,54 @@ func tokenUsageDigest(raw string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(encoded))
 }
 
-func (s *codexCursorState) expirePendingUsageRecord() {
-	s.pendingUsageRecord = false
-	s.pendingUsageRecordDigest = [sha256.Size]byte{}
-	s.pendingUsageRecordResponseID = ""
-	s.pendingUsageRecordTotal = 0
-	s.pendingUsageRecordThreadTotal = 0
-	s.pendingUsageRecordThreadTotalKnown = false
+func (s *CodexCursorState) expirePendingUsageRecord() {
+	s.PendingUsageRecord = false
+	s.PendingUsageRecordDigest = [sha256.Size]byte{}
+	s.PendingUsageRecordResponseID = ""
+	s.PendingUsageRecordTotal = 0
+	s.PendingUsageRecordThreadTotal = 0
+	s.PendingUsageRecordThreadTotalKnown = false
 }
 
-// observeCompacted removes an unmirrored compaction record's tokens from
-// recordTotalSinceTokenCount because foreground remote compaction advances
+// ObserveCompacted removes an unmirrored compaction record's tokens from
+// RecordTotalSinceTokenCount because foreground remote compaction advances
 // thread_token_usage without advancing token_count.total_token_usage. Local
 // compaction emits its token_count mirror before the compacted line, so
-// pendingUsageRecord is already false there.
-func (s *codexCursorState) observeCompacted(compactionResponseID string) {
-	if !s.pendingUsageRecord {
+// PendingUsageRecord is already false there.
+func (s *CodexCursorState) ObserveCompacted(compactionResponseID string) {
+	if !s.PendingUsageRecord {
 		return
 	}
-	if compactionResponseID != "" && s.pendingUsageRecordResponseID != "" && compactionResponseID != s.pendingUsageRecordResponseID {
+	if compactionResponseID != "" && s.PendingUsageRecordResponseID != "" && compactionResponseID != s.PendingUsageRecordResponseID {
 		return
 	}
-	s.recordTotalSinceTokenCount = max(0, s.recordTotalSinceTokenCount-s.pendingUsageRecordTotal)
+	s.RecordTotalSinceTokenCount = max(0, s.RecordTotalSinceTokenCount-s.PendingUsageRecordTotal)
 	s.expirePendingUsageRecord()
 }
 
-// clearUsageDedupKeys resets record and token_count dedup keys at a fork's
+// ClearUsageDedupKeys resets record and token_count dedup keys at a fork's
 // parent-to-child boundary while preserving the cumulative token_count
 // baseline seeded from suppressed parent replay.
-func (s *codexCursorState) clearUsageDedupKeys() {
-	s.lastTokenUsageSeen = false
-	s.lastTokenUsageRecordDigest = [sha256.Size]byte{}
-	s.lastTokenUsageResponseID = ""
-	s.lastTokenCountSeen = false
-	s.lastTokenUsageDigest = [sha256.Size]byte{}
+func (s *CodexCursorState) ClearUsageDedupKeys() {
+	s.LastTokenUsageSeen = false
+	s.LastTokenUsageRecordDigest = [sha256.Size]byte{}
+	s.LastTokenUsageResponseID = ""
+	s.LastTokenCountSeen = false
+	s.LastTokenUsageDigest = [sha256.Size]byte{}
 }
 
-// expireUsageRecordAtTurn ends the pending mirror at a turn boundary. A record
+// ExpireUsageRecordAtTurn ends the pending mirror at a turn boundary. A record
 // without a response ID has only its counters as identity, so that identity
 // also ends with the turn; a record with a response ID keeps deduplicating.
-func (s *codexCursorState) expireUsageRecordAtTurn() {
+func (s *CodexCursorState) ExpireUsageRecordAtTurn() {
 	s.expirePendingUsageRecord()
 	s.forgetIDlessUsageRecord()
 }
 
-func (s *codexCursorState) forgetIDlessUsageRecord() {
-	if s.lastTokenUsageSeen && s.lastTokenUsageResponseID == "" {
-		s.lastTokenUsageRecordDigest = [sha256.Size]byte{}
-		s.lastTokenUsageSeen = false
+func (s *CodexCursorState) forgetIDlessUsageRecord() {
+	if s.LastTokenUsageSeen && s.LastTokenUsageResponseID == "" {
+		s.LastTokenUsageRecordDigest = [sha256.Size]byte{}
+		s.LastTokenUsageSeen = false
 	}
 }
 
@@ -653,32 +653,32 @@ func codexUsageTotalTokens(raw string) int64 {
 	return usage.Get("input_tokens").Int() + usage.Get("output_tokens").Int()
 }
 
-// observeTokenUsageRecord applies record-level deduplication while retaining
+// ObserveTokenUsageRecord applies record-level deduplication while retaining
 // the record identity across its mirrored token_count event. A repeated record
 // leaves all deduplication state untouched.
-func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threadTotal int64, hasThreadTotal bool) bool {
-	digest := tokenUsageDigest(raw)
-	duplicate := s.lastTokenUsageSeen && s.lastTokenUsageRecordDigest == digest &&
-		((s.lastTokenUsageResponseID != "" && s.lastTokenUsageResponseID == responseID) ||
-			(s.lastTokenUsageResponseID == "" && responseID == ""))
+func (s *CodexCursorState) ObserveTokenUsageRecord(raw, responseID string, threadTotal int64, hasThreadTotal bool) bool {
+	digest := TokenUsageDigest(raw)
+	duplicate := s.LastTokenUsageSeen && s.LastTokenUsageRecordDigest == digest &&
+		((s.LastTokenUsageResponseID != "" && s.LastTokenUsageResponseID == responseID) ||
+			(s.LastTokenUsageResponseID == "" && responseID == ""))
 	if duplicate {
 		return true
 	}
 	total := codexUsageTotalTokens(raw)
-	s.lastTokenUsageRecordDigest = digest
-	s.lastTokenUsageResponseID = responseID
-	s.lastTokenUsageSeen = true
-	s.pendingUsageRecordDigest = digest
-	s.pendingUsageRecordResponseID = responseID
-	s.pendingUsageRecordTotal = total
-	s.pendingUsageRecordThreadTotal = threadTotal
-	s.pendingUsageRecordThreadTotalKnown = hasThreadTotal
-	s.pendingUsageRecord = true
-	s.recordTotalSinceTokenCount += total
+	s.LastTokenUsageRecordDigest = digest
+	s.LastTokenUsageResponseID = responseID
+	s.LastTokenUsageSeen = true
+	s.PendingUsageRecordDigest = digest
+	s.PendingUsageRecordResponseID = responseID
+	s.PendingUsageRecordTotal = total
+	s.PendingUsageRecordThreadTotal = threadTotal
+	s.PendingUsageRecordThreadTotalKnown = hasThreadTotal
+	s.PendingUsageRecord = true
+	s.RecordTotalSinceTokenCount += total
 	return false
 }
 
-// observeTokenUsage dedupes token_count by its full info object, separately
+// ObserveTokenUsage dedupes token_count by its full info object, separately
 // from record identity, so an unchanged repeat never consumes a record's
 // pending mirror. A token_count mirrors the pending record when its per-call
 // counters match and its cumulative total fits the records counted since the
@@ -689,34 +689,34 @@ func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threa
 // total, and in resumed legacy sessions whose thread total starts behind
 // token_count. A larger total means it also covers this token_count's own
 // response, so both count. With neither total, matching counters are a mirror.
-func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
+func (s *CodexCursorState) ObserveTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
 	canonical := jsontext.Value(dedupKey).Clone()
 	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
 		canonical = jsontext.Value(dedupKey)
 	}
 	digest := sha256.Sum256(canonical)
-	if s.lastTokenCountSeen && digest == s.lastTokenUsageDigest {
+	if s.LastTokenCountSeen && digest == s.LastTokenUsageDigest {
 		return true
 	}
-	mirror := s.pendingUsageRecord && tokenUsageDigest(raw) == s.pendingUsageRecordDigest
+	mirror := s.PendingUsageRecord && TokenUsageDigest(raw) == s.PendingUsageRecordDigest
 	switch {
 	case !mirror || !hasCumulative:
-	case s.lastTokenCountTotalKnown && cumulative >= s.lastTokenCountTotal:
+	case s.LastTokenCountTotalKnown && cumulative >= s.LastTokenCountTotal:
 		// A mirror grows total_token_usage by at most the records counted
 		// since the previous token_count; a separate response adds its own
 		// tokens on top.
-		mirror = cumulative-s.lastTokenCountTotal <= s.recordTotalSinceTokenCount
-	case s.pendingUsageRecordThreadTotalKnown:
+		mirror = cumulative-s.LastTokenCountTotal <= s.RecordTotalSinceTokenCount
+	case s.PendingUsageRecordThreadTotalKnown:
 		// Before the first token_count in this file (a fresh session, fork, or
 		// revert page), the record's thread total bounds a mirror even when an
 		// earlier compaction left total_token_usage behind thread_token_usage.
-		mirror = cumulative <= s.pendingUsageRecordThreadTotal
+		mirror = cumulative <= s.PendingUsageRecordThreadTotal
 	}
-	s.lastTokenUsageDigest = digest
-	s.lastTokenCountSeen = true
-	s.lastTokenCountTotal = cumulative
-	s.lastTokenCountTotalKnown = hasCumulative
-	s.recordTotalSinceTokenCount = 0
+	s.LastTokenUsageDigest = digest
+	s.LastTokenCountSeen = true
+	s.LastTokenCountTotal = cumulative
+	s.LastTokenCountTotalKnown = hasCumulative
+	s.RecordTotalSinceTokenCount = 0
 	s.expirePendingUsageRecord()
 	if !mirror {
 		s.forgetIDlessUsageRecord()

@@ -122,7 +122,7 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 		{
 			name: "antigravity header", category: "Bash", tool: "run_command",
 			input: `{"CommandLine":"env | grep TOKEN"}`,
-			full:  formatToolHeader("Bash", agyToolDetail("run_command", `{"CommandLine":"env | grep TOKEN"}`)),
+			full:  FormatToolHeader("Bash", AgyToolDetail("run_command", `{"CommandLine":"env | grep TOKEN"}`)),
 			want:  "[Bash: run_command]",
 		},
 		{

@@ -62,9 +62,9 @@ func TestDefaultS3ProviderScannerKeepAndProject(t *testing.T) {
 
 func TestDefaultS3ProviderStatSessionUsesPlainObjectStat(t *testing.T) {
 	const uri = "s3://bucket/laptop/raw/cursor/demo-proj/abc.jsonl"
-	oldStat := statS3Object
-	t.Cleanup(func() { statS3Object = oldStat })
-	statS3Object = func(got string) (S3Object, error) {
+	oldStat := StatS3ObjectFunc
+	t.Cleanup(func() { StatS3ObjectFunc = oldStat })
+	StatS3ObjectFunc = func(got string) (S3Object, error) {
 		require.Equal(t, uri, got)
 		return S3Object{URI: uri, Size: 42}, nil
 	}

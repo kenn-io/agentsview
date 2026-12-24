@@ -56,13 +56,13 @@ func launchedFlagTakesValue(agent, flag string) bool {
 }
 
 var (
-	launchedValidID = regexp.MustCompile(`^` + codexUUIDPattern + `$`)
+	LaunchedValidID = regexp.MustCompile(`^` + CodexUUIDPattern + `$`)
 	// codexBanner matches the header codex exec prints before it starts work.
-	codexBanner = regexp.MustCompile(`(?im)^OpenAI Codex v[^\r\n]*\r?\n--------\r?\n(?:[^\r\n]*\r?\n)*?session id:[ \t]*(` + codexUUIDPattern + `)[ \t]*\r?\n--------(?:\r?\n|$)`)
+	codexBanner = regexp.MustCompile(`(?im)^OpenAI Codex v[^\r\n]*\r?\n--------\r?\n(?:[^\r\n]*\r?\n)*?session id:[ \t]*(` + CodexUUIDPattern + `)[ \t]*\r?\n--------(?:\r?\n|$)`)
 )
 
-// mentionsLauncher skips shell calls that cannot start a run.
-func mentionsLauncher(input string) bool {
+// MentionsLauncher skips shell calls that cannot start a run.
+func MentionsLauncher(input string) bool {
 	lower := strings.ToLower(input)
 	return strings.Contains(lower, "codex") || strings.Contains(lower, "claude")
 }
@@ -71,7 +71,7 @@ func mentionsLauncher(input string) bool {
 // started, when the call's command or output shows that run's own ID. A call
 // with no launch, several launches, or conflicting IDs returns "".
 func LaunchedRunID(input, output string) string {
-	if !mentionsLauncher(input) {
+	if !MentionsLauncher(input) {
 		return ""
 	}
 	commands, ok := ShellInputCommands(input)
@@ -127,7 +127,7 @@ func LaunchedRunID(input, output string) string {
 				switch {
 				case name == "claude" && fixed && (flag == "-r" || flag == "--resume" || flag == "-c" || flag == "--continue"):
 					resumed = true
-				case name == "claude" && flag == "--session-id" && fixed && launchedValidID.MatchString(value):
+				case name == "claude" && flag == "--session-id" && fixed && LaunchedValidID.MatchString(value):
 					ids[strings.ToLower(value)] = true
 				}
 			}
@@ -172,33 +172,33 @@ func launchedOutputIDs(agent, output string) []string {
 		if !strings.HasPrefix(line, "{") || jsonv2.Unmarshal([]byte(line), &event) != nil {
 			continue
 		}
-		if agent == "codex" && event.Type == "thread.started" && launchedValidID.MatchString(event.ThreadID) {
+		if agent == "codex" && event.Type == "thread.started" && LaunchedValidID.MatchString(event.ThreadID) {
 			ids = append(ids, "codex:"+strings.ToLower(event.ThreadID))
 		}
-		if agent == "claude" && (event.Type == "system" || event.Type == "result") && launchedValidID.MatchString(event.SessionID) {
+		if agent == "claude" && (event.Type == "system" || event.Type == "result") && LaunchedValidID.MatchString(event.SessionID) {
 			ids = append(ids, strings.ToLower(event.SessionID))
 		}
 	}
 	return ids
 }
 
-// hasLaunchedOutputID reports whether text shows a run ID either agent prints.
-func hasLaunchedOutputID(text string) bool {
+// HasLaunchedOutputID reports whether text shows a run ID either agent prints.
+func HasLaunchedOutputID(text string) bool {
 	if !strings.Contains(text, "session id:") && !strings.Contains(text, `_id"`) {
 		return false
 	}
 	return len(launchedOutputIDs("codex", text)) > 0 || len(launchedOutputIDs("claude", text)) > 0
 }
 
-// launchedRuns lists the runs a transcript's shell calls started, pairing each
+// LaunchedRuns lists the runs a transcript's shell calls started, pairing each
 // call with the results later messages carry.
-func launchedRuns(messages []ParsedMessage) []string {
+func LaunchedRuns(messages []ParsedMessage) []string {
 	var calls []*ParsedToolCall
 	outputs := map[string]string{}
 	for i := range messages {
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
-			if call.Category == "Bash" && call.ToolUseID != "" && mentionsLauncher(call.InputJSON) {
+			if call.Category == "Bash" && call.ToolUseID != "" && MentionsLauncher(call.InputJSON) {
 				calls = append(calls, call)
 				outputs[call.ToolUseID] = ""
 			}

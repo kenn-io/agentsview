@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/trae"
 )
 
 const doctorDebugLineLimit = 80
@@ -368,7 +369,7 @@ func writeDoctorTraeEncryptedLayouts(w io.Writer, report doctorSyncReport) {
 func collectDoctorTraeEncryptedRoots(ctx context.Context, roots []doctorAgentRoot) []string {
 	var detected []string
 	for _, root := range roots {
-		if root.Agent == parser.AgentTrae && root.Exists && parser.TraeEncryptedLayoutDetected(ctx, root.Path) {
+		if root.Agent == parser.AgentTrae && root.Exists && trae.TraeEncryptedLayoutDetected(ctx, root.Path) {
 			detected = append(detected, root.Path)
 		}
 	}

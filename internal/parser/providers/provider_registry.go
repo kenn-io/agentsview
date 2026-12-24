@@ -10,6 +10,69 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/amp"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/cline"
+	"go.kenn.io/agentsview/internal/parser/codebuddy"
+	"go.kenn.io/agentsview/internal/parser/codebuff"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/commandcode"
+	"go.kenn.io/agentsview/internal/parser/copilot"
+	"go.kenn.io/agentsview/internal/parser/cortex"
+	"go.kenn.io/agentsview/internal/parser/cowork"
+	"go.kenn.io/agentsview/internal/parser/crush"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/deepseekharness"
+	"go.kenn.io/agentsview/internal/parser/deepseektui"
+	"go.kenn.io/agentsview/internal/parser/devin"
+	"go.kenn.io/agentsview/internal/parser/evener"
+	"go.kenn.io/agentsview/internal/parser/factory"
+	"go.kenn.io/agentsview/internal/parser/forge"
+	"go.kenn.io/agentsview/internal/parser/freebuff"
+	"go.kenn.io/agentsview/internal/parser/fx"
+	"go.kenn.io/agentsview/internal/parser/gemini"
+	"go.kenn.io/agentsview/internal/parser/goose"
+	"go.kenn.io/agentsview/internal/parser/gptme"
+	"go.kenn.io/agentsview/internal/parser/grok"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/icodemate"
+	"go.kenn.io/agentsview/internal/parser/iflow"
+	"go.kenn.io/agentsview/internal/parser/junie"
+	"go.kenn.io/agentsview/internal/parser/kilolegacy"
+	"go.kenn.io/agentsview/internal/parser/kimi"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/muse"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/openclaude"
+	"go.kenn.io/agentsview/internal/parser/openclaw"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/opencodereview"
+	"go.kenn.io/agentsview/internal/parser/openhands"
+	"go.kenn.io/agentsview/internal/parser/pi"
+	"go.kenn.io/agentsview/internal/parser/piebald"
+	"go.kenn.io/agentsview/internal/parser/poolside"
+	"go.kenn.io/agentsview/internal/parser/positassistant"
+	"go.kenn.io/agentsview/internal/parser/positron"
+	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/qwen"
+	"go.kenn.io/agentsview/internal/parser/qwenpaw"
+	"go.kenn.io/agentsview/internal/parser/reasonix"
+	"go.kenn.io/agentsview/internal/parser/roocode"
+	"go.kenn.io/agentsview/internal/parser/shelley"
+	"go.kenn.io/agentsview/internal/parser/tau"
+	"go.kenn.io/agentsview/internal/parser/trae"
+	"go.kenn.io/agentsview/internal/parser/vibe"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/vscode"
+	"go.kenn.io/agentsview/internal/parser/warp"
+	"go.kenn.io/agentsview/internal/parser/webchat"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
+	"go.kenn.io/agentsview/internal/parser/workbuddy"
+	"go.kenn.io/agentsview/internal/parser/zcode"
+	"go.kenn.io/agentsview/internal/parser/zed"
+	"go.kenn.io/agentsview/internal/parser/zencoder"
 )
 
 // Factories returns one provider factory for every registered agent.
@@ -33,172 +96,172 @@ func SharesSessionIDs(agent parser.AgentType) bool {
 func OwnsAppStore(agent parser.AgentType, storedPath string) bool {
 	def, ok := parser.AgentByType(agent)
 	return ok && providerFactoryForDef(def).Capabilities().Source.AppOwnedStore == parser.CapabilitySupported &&
-		parser.HermesStoredPathIsAggregateArchive(parser.ResolveSourceFilePath(storedPath))
+		hermes.HermesStoredPathIsAggregateArchive(parser.ResolveSourceFilePath(storedPath))
 }
 
 func providerFactoryForDef(def parser.AgentDef) parser.ProviderFactory {
 	def = parser.CloneAgentDef(def)
 	switch def.Type {
 	case parser.AgentAntigravity:
-		return parser.NewAntigravityProviderFactory(def)
+		return antigravity.NewProviderFactory(def)
 	case parser.AgentAntigravityCLI:
-		return parser.NewAntigravityCLIProviderFactory(def)
+		return antigravity.NewAntigravityCLIProviderFactory(def)
 	case parser.AgentAider:
-		return parser.NewAiderProviderFactory(def)
+		return aider.NewProviderFactory(def)
 	case parser.AgentAmp:
-		return parser.NewAmpProviderFactory(def)
+		return amp.NewProviderFactory(def)
 	case parser.AgentJunie:
-		return parser.NewJunieProviderFactory(def)
+		return junie.NewProviderFactory(def)
 	case parser.AgentClaude:
-		return parser.NewClaudeProviderFactory(def)
+		return claude.NewProviderFactory(def)
 	case parser.AgentOpenClaude:
-		return parser.NewOpenClaudeProviderFactory(def)
+		return openclaude.NewProviderFactory(def)
 	case parser.AgentClaudeAI:
-		return parser.NewImportOnlyProviderFactory(def)
+		return webchat.NewProviderFactory(def)
 	case parser.AgentCommandCode:
-		return parser.NewCommandCodeProviderFactory(def)
+		return commandcode.NewProviderFactory(def)
 	case parser.AgentCrush:
-		return parser.NewCrushProviderFactory(def)
+		return crush.NewProviderFactory(def)
 	case parser.AgentFreebuffDesktop:
-		return parser.NewFreebuffDesktopProviderFactory(def)
+		return freebuff.NewProviderFactory(def)
 	case parser.AgentCodex:
-		return parser.NewCodexProviderFactory(def)
+		return codex.NewProviderFactory(def)
 	case parser.AgentTraeX:
-		return parser.NewTraeXProviderFactory(def)
+		return codex.NewTraeXProviderFactory(def)
 	case parser.AgentAugureCode:
-		return parser.NewAugureCodeProviderFactory(def)
+		return codex.NewAugureCodeProviderFactory(def)
 	case parser.AgentInterpreter:
-		return parser.NewOpenInterpreterProviderFactory(def)
+		return codex.NewOpenInterpreterProviderFactory(def)
 	case parser.AgentCopilot:
-		return parser.NewCopilotProviderFactory(def)
+		return copilot.NewProviderFactory(def)
 	case parser.AgentCowork:
-		return parser.NewCoworkProviderFactory(def)
+		return cowork.NewProviderFactory(def)
 	case parser.AgentCortex:
-		return parser.NewCortexProviderFactory(def)
+		return cortex.NewProviderFactory(def)
 	case parser.AgentCursor:
-		return parser.NewCursorProviderFactory(def)
+		return cursor.NewProviderFactory(def)
 	case parser.AgentCursorIDE:
-		return parser.NewCursorIDEProviderFactory(def)
+		return cursor.NewCursorIDEProviderFactory(def)
 	case parser.AgentChatGPT:
-		return parser.NewImportOnlyProviderFactory(def)
+		return webchat.NewProviderFactory(def)
 	case parser.AgentDeepSeekTUI:
-		return parser.NewDeepSeekTUIProviderFactory(def)
+		return deepseektui.NewProviderFactory(def)
 	case parser.AgentDeepSeekHarness:
-		return parser.NewDeepSeekHarnessProviderFactory(def)
+		return deepseekharness.NewProviderFactory(def)
 	case parser.AgentCodexCloud:
-		return parser.NewCodexCloudProviderFactory(def)
+		return codex.NewCodexCloudProviderFactory(def)
 	case parser.AgentForge:
-		return parser.NewForgeProviderFactory(def)
+		return forge.NewProviderFactory(def)
 	case parser.AgentDevin:
-		return parser.NewDevinProviderFactory(def)
+		return devin.NewProviderFactory(def)
 	case parser.AgentHermes:
-		return parser.NewHermesProviderFactory(def)
+		return hermes.NewProviderFactory(def)
 	case parser.AgentAugureDesktop:
-		return parser.NewAugureDesktopProviderFactory(def)
+		return hermes.NewAugureDesktopProviderFactory(def)
 	case parser.AgentGrok:
-		return parser.NewGrokProviderFactory(def)
+		return grok.NewProviderFactory(def)
 	case parser.AgentFactory:
-		return parser.NewFactoryProviderFactory(def)
+		return factory.NewProviderFactory(def)
 	case parser.AgentGoose:
-		return parser.NewGooseProviderFactory(def)
+		return goose.NewProviderFactory(def)
 	case parser.AgentIflow:
-		return parser.NewIflowProviderFactory(def)
+		return iflow.NewProviderFactory(def)
 	case parser.AgentGptme:
-		return parser.NewGptmeProviderFactory(def)
+		return gptme.NewProviderFactory(def)
 	case parser.AgentGemini:
-		return parser.NewGeminiProviderFactory(def)
+		return gemini.NewProviderFactory(def)
 	case parser.AgentGeminiApps, parser.AgentGrokWeb:
-		return parser.NewImportOnlyProviderFactory(def)
+		return webchat.NewProviderFactory(def)
 	case parser.AgentKimi:
-		return parser.NewKimiProviderFactory(def)
+		return kimi.NewProviderFactory(def)
 	case parser.AgentKimiWork:
-		return parser.NewKimiWorkProviderFactory(def)
+		return kimi.NewKimiWorkProviderFactory(def)
 	case parser.AgentKiro:
-		return parser.NewKiroProviderFactory(def)
+		return kiro.NewProviderFactory(def)
 	case parser.AgentKiroIDE:
-		return parser.NewKiroIDEProviderFactory(def)
+		return kiro.NewKiroIDEProviderFactory(def)
 	case parser.AgentKilo:
-		return parser.NewKiloProviderFactory(def)
+		return opencode.NewKiloProviderFactory(def)
 	case parser.AgentKiloLegacy:
-		return parser.NewKiloLegacyProviderFactory(def)
+		return kilolegacy.NewProviderFactory(def)
 	case parser.AgentMiMoCode:
-		return parser.NewMiMoCodeProviderFactory(def)
+		return opencode.NewMiMoCodeProviderFactory(def)
 	case parser.AgentIcodemate:
-		return parser.NewIcodemateProviderFactory(def)
+		return icodemate.NewProviderFactory(def)
 	case parser.AgentOpenHands:
-		return parser.NewOpenHandsProviderFactory(def)
+		return openhands.NewProviderFactory(def)
 	case parser.AgentOpenCode:
-		return parser.NewOpenCodeProviderFactory(def)
+		return opencode.NewProviderFactory(def)
 	case parser.AgentOpenCodeReview:
-		return parser.NewOpenCodeReviewProviderFactory(def)
+		return opencodereview.NewProviderFactory(def)
 	case parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI:
-		return parser.NewPiProviderFactory(def)
+		return pi.NewProviderFactory(def)
 	case parser.AgentOpenClaw:
-		return parser.NewOpenClawProviderFactory(def)
+		return openclaw.NewProviderFactory(def)
 	case parser.AgentPiebald:
-		return parser.NewPiebaldProviderFactory(def)
+		return piebald.NewProviderFactory(def)
 	case parser.AgentPoolside:
-		return parser.NewPoolsideProviderFactory(def)
+		return poolside.NewProviderFactory(def)
 	case parser.AgentPi:
-		return parser.NewPiProviderFactory(def)
+		return pi.NewProviderFactory(def)
 	case parser.AgentFx:
-		return parser.NewFxProviderFactory(def)
+		return fx.NewProviderFactory(def)
 	case parser.AgentTau:
-		return parser.NewTauProviderFactory(def)
+		return tau.NewProviderFactory(def)
 	case parser.AgentMusePersonal:
-		return parser.NewMusePersonalProviderFactory(def)
+		return muse.NewMusePersonalProviderFactory(def)
 	case parser.AgentMuse:
-		return parser.NewMuseProviderFactory(def)
+		return muse.NewProviderFactory(def)
 	case parser.AgentPrimeAgent:
-		return parser.NewPiProviderFactory(def)
+		return pi.NewProviderFactory(def)
 	case parser.AgentPositron:
-		return parser.NewPositronProviderFactory(def)
+		return positron.NewProviderFactory(def)
 	case parser.AgentPositAssistant:
-		return parser.NewPositAssistantProviderFactory(def)
+		return positassistant.NewProviderFactory(def)
 	case parser.AgentQClaw:
-		return parser.NewQClawProviderFactory(def)
+		return openclaw.NewQClawProviderFactory(def)
 	case parser.AgentQwen:
-		return parser.NewQwenProviderFactory(def)
+		return qwen.NewProviderFactory(def)
 	case parser.AgentQwenPaw:
-		return parser.NewQwenPawProviderFactory(def)
+		return qwenpaw.NewProviderFactory(def)
 	case parser.AgentQoder:
-		return parser.NewQoderProviderFactory(def)
+		return qoder.NewProviderFactory(def)
 	case parser.AgentEvener:
-		return parser.NewEvenerProviderFactory(def)
+		return evener.NewProviderFactory(def)
 	case parser.AgentReasonix:
-		return parser.NewReasonixProviderFactory(def)
+		return reasonix.NewProviderFactory(def)
 	case parser.AgentOmnigent:
-		return parser.NewOmnigentProviderFactory(def)
+		return omnigent.NewProviderFactory(def)
 	case parser.AgentShelley:
-		return parser.NewShelleyProviderFactory(def)
+		return shelley.NewProviderFactory(def)
 	case parser.AgentVSCopilot:
-		return parser.NewVisualStudioCopilotProviderFactory(def)
+		return visualstudio.NewProviderFactory(def)
 	case parser.AgentVSCodeCopilot:
-		return parser.NewVSCodeCopilotProviderFactory(def)
+		return vscode.NewProviderFactory(def)
 	case parser.AgentWindsurf:
-		return parser.NewWindsurfProviderFactory(def)
+		return windsurf.NewProviderFactory(def)
 	case parser.AgentTrae:
-		return parser.NewTraeProviderFactory(def)
+		return trae.NewProviderFactory(def)
 	case parser.AgentVibe:
-		return parser.NewVibeProviderFactory(def)
+		return vibe.NewProviderFactory(def)
 	case parser.AgentZCode:
-		return parser.NewZcodeProviderFactory(def)
+		return zcode.NewProviderFactory(def)
 	case parser.AgentWarp:
-		return parser.NewWarpProviderFactory(def)
+		return warp.NewProviderFactory(def)
 	case parser.AgentWorkBuddy:
-		return parser.NewWorkBuddyProviderFactory(def)
+		return workbuddy.NewProviderFactory(def)
 	case parser.AgentCodeBuddy:
-		return parser.NewCodeBuddyProviderFactory(def)
+		return codebuddy.NewProviderFactory(def)
 	case parser.AgentZencoder:
-		return parser.NewZencoderProviderFactory(def)
+		return zencoder.NewProviderFactory(def)
 	case parser.AgentZed:
-		return parser.NewZedProviderFactory(def)
+		return zed.NewProviderFactory(def)
 	case parser.AgentRooCode:
-		return parser.NewRooCodeProviderFactory(def)
+		return roocode.NewProviderFactory(def)
 	case parser.AgentCline:
-		return parser.NewClineProviderFactory(def)
+		return cline.NewProviderFactory(def)
 	case parser.AgentCodebuff:
-		return parser.NewCodebuffProviderFactory(def)
+		return codebuff.NewProviderFactory(def)
 	default:
 		panic("missing provider factory for " + string(def.Type))
 	}
