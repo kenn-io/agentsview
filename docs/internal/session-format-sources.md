@@ -2272,6 +2272,9 @@ fixtures retain this field; missing identities remain source-local.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/copilot.ts).
 
+- **Working directory:** `data.context.cwd` on `session.start`; subagent
+  sessions inherit the parent's.
+
 - **Subagents:** Reverified 2026-12-14 against local Copilot CLI 1.0.81-9
   through 1.0.125-2 recordings and the read-only session store. A
   `subagent.started` event precedes the child's messages. Its top-level
@@ -2452,6 +2455,9 @@ fixtures retain this field; missing identities remain source-local.
   [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts)
   and
   [session management](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/docs/cli/session-management.md).
+- **Working directory:** The path in `projects.json` whose name or SHA-256 hash
+  matches the recording's `tmp/<project>/` folder. When no mapping exists, the
+  last stored path is kept, or the field is empty if none was stored.
 - **Usage and cost:** Message usage stores input, output, cached, thoughts,
   tool, and total tokens derived from Gemini API usage metadata. Some records
   are cumulative or streamed, so Agentsview normalizes deltas. Model IDs are
@@ -7315,6 +7321,8 @@ schemas keep their existing ordering behavior.
   per-message tokens, cache, reasoning, credits, or USD cost. Aider may
   display runtime cost elsewhere, but Agentsview does not infer it from this
   history.
+- **Working directory:** The folder containing `.aider.chat.history.md`; the
+  parser does not read one from the Markdown.
 - **Agentsview:** `internal/parser/aider.go` and
   `internal/parser/aider_provider.go`; roles and run boundaries are
   reconstructed from Markdown.
