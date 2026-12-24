@@ -684,3 +684,15 @@ func TestAggregate_IndependentSessionKindPeaks(t *testing.T) {
 		}
 	}
 }
+
+func TestWithExplicitTitleTimestampIDs(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"codebuff", "freebuff"} {
+		a := SessionMeta{SessionID: agent + ":webshop:2026-07-15T20-01-32.065Z"}
+		b := SessionMeta{SessionID: agent + ":webshop:2026-07-16T20-01-32.065Z"}
+		first, second := a.WithExplicitTitle("").Title, b.WithExplicitTitle("").Title
+		assert.NotEqual(t, first, second, agent)
+		assert.Len(t, first, 8)
+		assert.Len(t, second, 8)
+	}
+}

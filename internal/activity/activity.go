@@ -6,9 +6,11 @@
 package activity
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,15 +63,14 @@ func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	if s.Title == "" && s.IsSubagent {
 		s.Title = s.Project
 	} else if s.Title == "" {
-		// Skip the host and agent prefixes in host~agent:id.
 		id := s.SessionID[strings.LastIndexAny(s.SessionID, "~:")+1:]
-		id = strings.TrimSuffix(id, "@im.wechat")
-		runes := []rune(id)
+		if stamp, err := time.Parse("2006-01-02T15-04-05.000Z", id); err == nil {
+			id = strconv.FormatInt(stamp.UnixMilli(), 36)
+		}
+		runes := []rune(strings.TrimSuffix(id, "@im.wechat"))
 		s.Title = string(runes[max(0, len(runes)-8):])
 	}
-	if s.Title == "" {
-		s.Title = s.SessionID
-	}
+	s.Title = cmp.Or(s.Title, s.SessionID)
 	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""
 	return s
 }
