@@ -643,7 +643,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide from the session list; the dashboard and Quality page hide only `unknown`, unless selected |
+| `exclude_project`              | comma-separated projects to hide from the session list; dashboard and Quality hide only `unknown`, unless it's selected   |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit
