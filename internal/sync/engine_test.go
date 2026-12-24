@@ -2734,6 +2734,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.ErrorContains(t, err, "watch root reconciliation could not read session files")
+	require.ErrorContains(t, err, path)
 	result := engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)

@@ -497,7 +497,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 		func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error),
 		func(bool, bool) error,
 	) (bool, agentsync.SyncStats, error) {
-		return false, agentsync.SyncStats{}, localFailure
+		return false, agentsync.SyncStats{RebuildRefused: "no original files"}, localFailure
 	}
 	t.Cleanup(func() { coordinateLocalSyncRunner = originalCoordinator })
 	originalArtifact := runArtifactSyncCLI
@@ -523,6 +523,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, localFailure)
+	require.ErrorContains(t, err, "full rebuild refused: no original files")
 	assert.False(t, artifactCalled)
 }
 

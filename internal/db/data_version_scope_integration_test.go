@@ -4267,6 +4267,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(269))
 	ctx := t.Context()
 	root := t.TempDir()
 	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"

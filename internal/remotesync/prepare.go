@@ -506,6 +506,11 @@ func (hs RemoteSync) prepare(
 		return nil, err
 	}
 	logRemoteTargets(hs.Host, targets)
+	if len(targets.UnsupportedAgents) > 0 {
+		detail := fmt.Sprintf("Skipped %s on %s: not supported by remote sync", strings.Join(targets.UnsupportedAgents, ", "), hs.Host)
+		hs.reportProgressDetail(detail)
+		log.Print(detail)
+	}
 	if err := serialize(ctx, func() error { return hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID) }); err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}

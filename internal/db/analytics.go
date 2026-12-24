@@ -994,13 +994,7 @@ func (db *DB) GetAnalyticsSummary(
 				LIMIT 1
 			), '') AS most_active,
 			COALESCE(ROUND((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
+				SELECT MAX(messages) FROM project_totals
 			) * 1.0 / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
 		FROM filtered`
 
@@ -1254,20 +1248,9 @@ func (db *DB) getAnalyticsSummaryGo(
 		}
 	}
 
-	// Concentration: fraction of messages in top 3 projects
 	if s.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		s.Concentration = math.Round(
-			float64(topSum)/float64(s.TotalMessages)*1000,
+			float64(maxMsgs)/float64(s.TotalMessages)*1000,
 		) / 1000
 	}
 

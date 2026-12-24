@@ -1,7 +1,7 @@
 {
   "version": 270,
   "bump": true,
-  "digest": "e244ca8669e4e76f228cc727185a34185a0ae76d320e9cce424f32d76b780bd1",
+  "digest": "956feace5611e6931e998e80e26e4904328e362880c39218f366ec3de1e17dcb",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -96,6 +96,7 @@
       "2026/12/13/rollout-2026-12-13T11-00-00-0198c0de-0000-7000-8000-000000004334.jsonl": "58580dd53a37ed43eb61500f5d24bef137f4eecfc46418d99df6dffb0857ca54",
       "2026/12/21/rollout-2026-12-21T00-00-00-12345678-1234-4234-8234-123456789abc.jsonl": "78392a39b293ff033da9e7888b699f6488f9c064c0f5729cfb0c752073f33b22",
       "2026/12/21/rollout-2026-12-21T01-00-00-12345678-1234-4234-8234-123456789abd.jsonl": "5d08c382a8061f58797d53b72913ac7f5a3704361eedfc03f36697e9fbf2f187",
+      "2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl": "bb118e2cfe4840054c62f986e6db725d4aae401b5c2c7398ac449dd1d091b65e",
       "experiment/case/.codex-run-v1-fixture/sessions/2026/01/01/rollout-2026-01-01T10-00-00-77777777-7777-4777-8777-777777777777.jsonl": "275b260de063c554d8e1ded9d548b4a091e3e2689f11085c8647a259f42a3ddc",
       "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c"
     },
@@ -123,7 +124,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
-      "crush.db#session": "f142506e607bb7aff582e203dc278e9d3f14006d0c8585aa4208becaf98539f5"
+      "crush.db#session": "cbbf5a8962cedad11efecbcf11c3891cf7b451dc3337c33c6bdeb8b40f0a3d64"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "6c3b3caa3f4e60fe73253830a9c2c79417247dfe125c9ff16a2245469a6a3f68"
@@ -132,7 +133,7 @@
       "state.vscdb": "c1c9ccc97aa77f557e666b2867a46ddcb77dc2414d146d2f549ac1b47596e0dc"
     },
     "deepseek-harness": {
-      "--workspace-example--/watch-id/session.v4.jsonl": "3ec5cae58a432711a855e7b33e96351c1757728b1dbe707356c140b4b08de11a"
+      "--workspace-example--/watch-id/session.v4.jsonl": "b5b4297113de078e76576b59b888c07074f929c1f5e3a3cf0545a6778ed34453"
     },
     "deepseek-tui": {
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"

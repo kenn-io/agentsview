@@ -138,7 +138,7 @@ func claudeParseFile(
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
+		return nil, nil, err
 	}
 
 	sessionID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
@@ -164,7 +164,7 @@ func claudeParseFile(
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, nil, err
 	}
 	defer f.Close()
 

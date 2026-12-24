@@ -26,7 +26,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	files := make(map[parser.AgentType][]string)
 	providerExtraFiles := make(map[parser.AgentType][]string)
 	codexIndexFiles := make(map[string][]string)
-	var forbiddenRoots []string
+	var forbiddenRoots, unsupportedAgents []string
 	for _, factory := range parser.ProviderFactories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)
@@ -34,9 +34,14 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 			for _, dir := range resolvedDirs {
 				forbiddenRoots = appendUniqueForbiddenRoot(forbiddenRoots, dir)
 			}
-			continue
 		}
 		if !resolveAgentHasOnDiskSource(def) {
+			for _, dir := range resolvedDirs {
+				if _, err := os.Stat(dir); err == nil {
+					unsupportedAgents = append(unsupportedAgents, def.DisplayName)
+					break
+				}
+			}
 			continue
 		}
 		var metadata parser.CodexMetadata
@@ -212,7 +217,8 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 		}
 	}
 	return filterForbiddenTargets(TargetSet{
-		Dirs: dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
+		UnsupportedAgents: unsupportedAgents,
+		Dirs:              dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
 		CodexIndexFiles:         codexIndexFiles,
 		ForbiddenRoots:          forbiddenRoots,
 		InstallationID:          cfg.InstallationID,
