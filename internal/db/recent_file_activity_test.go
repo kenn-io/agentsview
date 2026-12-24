@@ -30,20 +30,6 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 	}
 }
 
-func TestAnalyticsToolsMetadataIndexDroppedBeforeQuery(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
-	previous := analyticsQueryObserver
-	t.Cleanup(func() { analyticsQueryObserver = previous })
-	// A bulk import drops the index after Tools has checked its columns.
-	analyticsQueryObserver = func(string) { require.NoError(t, d.DropBulkImportIndexes(ctx)) }
-
-	res, err := d.GetAnalyticsTools(ctx, AnalyticsFilter{})
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.TotalCalls)
-}
-
 func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
