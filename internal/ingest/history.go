@@ -774,13 +774,20 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
 }
 
+func qwenPawOutputLength(call db.ToolCall) int {
+	if strings.HasPrefix(call.ResultContent, "[scroll folded]") {
+		return 0
+	}
+	return len(call.ResultContent)
+}
+
 func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
 	calls := slices.Clone(old.ToolCalls)
 	for _, call := range fresh.ToolCalls {
 		i := slices.IndexFunc(calls, func(c db.ToolCall) bool { return c.ToolUseID == call.ToolUseID })
 		if i < 0 {
 			calls = append(calls, call)
-		} else if calls[i].ResultContent == "" {
+		} else if qwenPawOutputLength(call) > qwenPawOutputLength(calls[i]) {
 			calls[i] = call
 		}
 	}

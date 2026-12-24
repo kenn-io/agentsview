@@ -203,15 +203,13 @@ func parseQwenPawMessage(
 		timestamp = strings.Replace(msg.Get("created_at").Str, "T", " ", 1)
 	}
 	pm := ParsedMessage{
-		Ordinal:   ordinal,
-		Role:      role,
-		IsSystem:  isSystem,
-		Timestamp: parseQwenPawTimestamp(timestamp),
+		Ordinal:    ordinal,
+		Role:       role,
+		IsSystem:   isSystem,
+		Timestamp:  parseQwenPawTimestamp(timestamp),
+		SourceUUID: msg.Get("id").Str,
 	}
 
-	if v2 {
-		pm.SourceUUID = msg.Get("id").Str
-	}
 	if v2 && roleStr == "user" {
 		switch msg.Get("metadata.qwenpaw_tag").Str {
 		case "loop_continuation", "auto_continue":

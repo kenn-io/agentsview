@@ -7201,8 +7201,8 @@ schemas keep their existing ordering behavior.
   Sync matches messages by ID. For older messages without IDs, the role,
   timestamp, and tool call IDs must match, and each saved line must appear
   in order in the converted text. Conversion can insert a line for an attached
-  file. Sync uses the latest text and keeps each tool call's first non-empty
-  output. It doesn't read `history.db`.
+  file. Sync uses the latest text and keeps each tool call's longest output,
+  ignoring scroll placeholders. It doesn't read `history.db`.
   Usage-only archives match older rows by role and timestamp. Sync adds messages
   newer than the archived end time to the stored totals, counting only non-system
   user messages toward the user total. Each total is at least the count in the

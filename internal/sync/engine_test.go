@@ -13203,3 +13203,33 @@ func TestQwenPawConvertedHistoryPrefersExactMatch(t *testing.T) {
 	require.Len(t, pins, 1)
 	assert.Equal(t, msgs[1].ID, pins[0].MessageID)
 }
+
+func TestQwenPawDistinctIDsAfterClear(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	require.Len(t, save(`{"agent":{"memory":{"content":[
+		[{"id":"old","role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"hello"}]},[]]
+	]}}}`), 1)
+	save(`{"agent":{"state":{"context":[]}}}`)
+	msgs := save(`{"agent":{"state":{"context":[
+		{"id":"new","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"hello\nnew"}]}
+	]}}}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "old", msgs[0].SourceUUID)
+	assert.Equal(t, "new", msgs[1].SourceUUID)
+}
+
+func TestQwenPawToolOutputGrows(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	const window = `{"agent":{"state":{"context":[
+		{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]},
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"first"}]}
+	]}}}`
+	for _, output := range []string{"[scroll folded] old tool result content cleared", "first", "first line and more"} {
+		msgs := save(strings.Replace(window, "first", output, 1))
+		require.NotEmpty(t, msgs)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, output, msgs[0].ToolCalls[0].ResultContent)
+	}
+}
