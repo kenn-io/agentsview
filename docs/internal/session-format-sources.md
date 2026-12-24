@@ -2546,9 +2546,11 @@ fixtures retain this field; missing identities remain source-local.
   timestamps can be inserted or reordered without changing existing IDs; order
   remains a tie-breaker only for exact timestamp collisions.
   Deleting or reordering records can shift those positions, even when two
-  prompts are identical. Re-import refuses changes as `diverged` if the
-  second occurrence exists, is in Trash, or was permanently deleted and
-  left an exclusion. This includes answer and formatting changes.
+  prompts are identical. At a shared timestamp, re-import updates an answer
+  only if the incoming prompt matches the archived prompt at that position
+  and no other prompt at that second, including those in Trash. A permanent
+  deletion leaves an exclusion without a prompt, so re-import refuses all
+  changes at that second as `diverged`, as it does for ambiguous matches.
   For a lone activity, re-import updates changed messages even if an older
   parser rendered the prompt differently. It keeps a copy in Trash only
   if the update would lose a pin or note.

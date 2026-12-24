@@ -667,3 +667,56 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 		assert.Empty(t, replacedCopies(t, d, id))
 	}
 }
+
+func TestImportGeminiAppsSharedSecondAnswerUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name, third string
+		purge       bool
+		wantUpdate  bool
+	}{
+		{"distinct prompts", "gamma", false, true},
+		{"duplicate in Trash", "beta", false, false},
+		{"permanently deleted sibling", "gamma", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			root := t.TempDir()
+			cell := func(prompt, answer string) string {
+				html := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", prompt)
+				return strings.Replace(html, "<br></div>", "<br><p>"+answer+"</p></div>", 1)
+			}
+			load := func(cells ...string) ImportStats {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsImportDocument(cells...)), 0o644))
+				stats, err := ImportGeminiApps(ctx, d, root, nil)
+				require.NoError(t, err)
+				return stats
+			}
+			first := cell("alpha", "one")
+			require.Equal(t, 3, load(first, cell("beta", "old"), cell(tc.third, "three")).Imported)
+			ids := make(map[string]string)
+			for id := range geminiAppsSessionIDs(t, d) {
+				msgs, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, msgs, 2)
+				ids[msgs[1].Content] = id
+			}
+			require.NoError(t, d.SoftDeleteSession(ctx, ids["three"]))
+			if tc.purge {
+				_, err := d.EmptyTrash(ctx)
+				require.NoError(t, err)
+			}
+			stats := load(first, cell("beta", "new"))
+			msgs, err := d.GetAllMessages(ctx, ids["old"])
+			require.NoError(t, err)
+			if tc.wantUpdate {
+				assert.Equal(t, 1, stats.Updated)
+				assert.Equal(t, []string{"beta", "new"}, messageContents(msgs))
+			} else {
+				assert.Equal(t, []ImportRefusal{{SessionID: ids["old"], Reason: RefusalDiverged}}, stats.Refusals)
+				assert.Equal(t, []string{"beta", "old"}, messageContents(msgs))
+			}
+		})
+	}
+}

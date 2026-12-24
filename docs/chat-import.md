@@ -605,8 +605,11 @@ You can safely re-import the same export file:
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.
   AgentsView skips unchanged records and updates an activity if it has its
-  timestamp to itself. It can't tell activities sharing a timestamp apart,
-  so it refuses changed records at that timestamp as `diverged`. The
+  timestamp to itself. When activities share a timestamp, AgentsView
+  updates an answer only if the prompt matches the activity at that position
+  and no other activity at that second, including those in Trash. It refuses
+  other changes as `diverged`, including all changes at that second if you
+  permanently deleted an activity. The
   `--replace` option doesn't apply to Gemini Apps.
 
 Claude.ai and ChatGPT import results list each conversation that could not be

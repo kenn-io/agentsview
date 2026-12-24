@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -63,20 +64,53 @@ func ImportGeminiApps(
 // could overwrite a different activity after a deletion or reorder.
 func replaceGeminiAppsActivity(ctx context.Context, store db.Store, result parser.ParseResult, msgs []db.Message) error {
 	at := result.Session.StartedAt
-	if result.Session.ID == parser.GeminiAppsTakeoutID(at, 0) {
-		secondID := parser.GeminiAppsTakeoutID(at, 1)
-		second, err := store.GetSessionFull(ctx, secondID)
+	diverged := refuse(RefusalDiverged, errors.New("cannot distinguish Gemini activities with the same timestamp"))
+	exclusions, ok := store.(interface {
+		IsSessionExcluded(context.Context, string) bool
+	})
+	if !ok {
+		return diverged
+	}
+
+	// Positions are consecutive. A permanent deletion leaves an exclusion
+	// but no prompt, so it can't establish either uniqueness or the end.
+	var ids []string
+	for i := 0; ; i++ {
+		id := parser.GeminiAppsTakeoutID(at, i)
+		session, err := store.GetSessionFull(ctx, id)
 		if err != nil {
-			return fmt.Errorf("checking for a second Gemini activity: %w", err)
+			return fmt.Errorf("checking Gemini activity: %w", err)
 		}
-		// A permanent deletion leaves only the exclusion behind.
-		exclusions, ok := store.(interface {
-			IsSessionExcluded(context.Context, string) bool
-		})
-		if second == nil && ok && !exclusions.IsSessionExcluded(ctx, secondID) {
-			_, err = replaceSyncedConversation(ctx, store, result, msgs, false)
-			return err
+		if session == nil {
+			if exclusions.IsSessionExcluded(ctx, id) {
+				return diverged
+			}
+			break
+		}
+		ids = append(ids, id)
+	}
+	if !slices.Contains(ids, result.Session.ID) {
+		return diverged
+	}
+	if len(ids) > 1 {
+		incoming := storedFormMessages(store, msgs)
+		if len(incoming) == 0 || incoming[0].Content == "" {
+			return diverged
+		}
+		for _, id := range ids {
+			archived, err := store.GetAllMessages(ctx, id)
+			if err != nil {
+				return fmt.Errorf("loading Gemini activity: %w", err)
+			}
+			if len(archived) == 0 || archived[0].Content == "" {
+				return diverged
+			}
+			matches := archived[0].Content == incoming[0].Content
+			if matches != (id == result.Session.ID) {
+				return diverged
+			}
 		}
 	}
-	return refuse(RefusalDiverged, errors.New("cannot distinguish Gemini activities with the same timestamp"))
+	_, err := replaceSyncedConversation(ctx, store, result, msgs, false)
+	return err
 }
