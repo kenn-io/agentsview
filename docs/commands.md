@@ -2442,9 +2442,7 @@ checkpoint, and coverage rules, see
 These exports can read an existing index during a scoped parser upgrade, when
 AgentsView re-reads only the affected agents' files. If the daemon is running
 that upgrade, an archive's first export fails with a message to retry after it
-finishes. So can the first `--text-mode visible` export after updating from a
-release older than 0.47.0. A first export without a daemon still needs writable
-access.
+finishes. A first export without a daemon still needs writable access.
 
 ```bash
 agentsview export conversations changes

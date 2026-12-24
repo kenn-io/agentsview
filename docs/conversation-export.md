@@ -22,11 +22,9 @@ through the daemon and finishes even if the command is interrupted; the next
 build, the next call starts it again. Without a daemon, the build runs directly.
 While the daemon re-reads some agents' files after an update, a first `changes`
 call or [live stream](#follow-changes-live) connection fails with a message to
-retry after it finishes. The same can happen to the first `--text-mode visible`
-export or stream connection after updating from a release older than 0.47.0. If
-you try to read a message before that first `changes` call, the command fails
-without returning a checkpoint. Existing session and reporting exports keep
-their current formats.
+retry after it finishes. If you try to read a message before that first
+`changes` call, the command fails without returning a checkpoint. Existing
+session and reporting exports keep their current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run read-only
 exports on an existing archive, let the normal startup resync refresh those
