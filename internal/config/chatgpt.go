@@ -195,19 +195,42 @@ func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 				c.ChatGPT = current
 				return current.Err
 			}
+			before := slices.Clone(current.Projects)
+			skipRegular := current.SkipRegular
 			if err := update(&current); err != nil {
 				return err
 			}
 			if len(current.Projects) == 0 {
 				current.Projects = nil
 			}
+			table, err := configTable(agents, string(parser.AgentChatGPT))
+			if err != nil {
+				return err
+			}
+			if current.SkipRegular != skipRegular {
+				table["include_regular"] = !current.SkipRegular
+			}
+			// Keep the original ID for row matching, and leave implicit defaults
+			// and hand-written whitespace alone unless the field changed.
+			rows, _ := table["projects"].([]map[string]any)
 			projects := make([]map[string]any, len(current.Projects))
 			for i, project := range current.Projects {
-				projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
+				index := slices.IndexFunc(before, func(p ChatGPTProject) bool { return p.ID == project.ID })
+				if index < 0 {
+					projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
+					continue
+				}
+				row := rows[index]
+				if project.Name != before[index].Name {
+					row["name"] = project.Name
+				}
+				if project.Selected != before[index].Selected {
+					row["selected"] = project.Selected
+				}
+				projects[i] = row
 			}
-			agents[string(parser.AgentChatGPT)] = map[string]any{
-				"include_regular": !current.SkipRegular,
-				"projects":        projects,
+			if len(before) != 0 || len(projects) != 0 {
+				table["projects"] = projects
 			}
 			return nil
 		}); err != nil {

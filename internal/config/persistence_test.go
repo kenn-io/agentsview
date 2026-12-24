@@ -69,11 +69,12 @@ func TestConfigWritersKeepComments(t *testing.T) {
 func TestSaveTerminalConfigKeepsOtherFields(t *testing.T) {
 	cfg := Config{DataDir: t.TempDir()}
 	const extra = "# Local option\nother  =  'keep'\n"
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte("[terminal]\nmode = 'auto'\n"+extra), 0o600))
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte("[Terminal]\nMode = 'auto'\n"+extra), 0o600))
 	require.NoError(t, cfg.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}))
 	data, err := os.ReadFile(cfg.configPath())
 	require.NoError(t, err)
 	assert.Contains(t, string(data), extra)
+	assert.NotContains(t, string(data), "auto")
 	assert.Equal(t, "clipboard", readConfigFile(t, cfg.DataDir).Terminal.Mode)
 }
 
@@ -92,7 +93,7 @@ func TestSaveSettingsUnsafeEditLeavesFileAlone(t *testing.T) {
 func TestSaveSettingsDisablesLegacyRemoteAccess(t *testing.T) {
 	dir := setupTestEnv(t)
 	const note = "# Local port\nport  =  9191\n"
-	writeRawConfig(t, dir, note+"remote_access = true\nrequire_auth = true\n")
+	writeRawConfig(t, dir, note+"REMOTE_ACCESS = true\nremote_access = true\nRequire_Auth = true\n")
 	cfg, err := LoadMinimal()
 	require.NoError(t, err)
 	require.True(t, cfg.RequireAuth)
@@ -101,6 +102,7 @@ func TestSaveSettingsDisablesLegacyRemoteAccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), note)
 	assert.NotContains(t, string(data), "remote_access")
+	assert.NotContains(t, string(data), "true")
 	reloaded, err := LoadMinimal()
 	require.NoError(t, err)
 	assert.False(t, reloaded.RequireAuth)

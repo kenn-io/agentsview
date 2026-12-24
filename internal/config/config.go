@@ -3005,8 +3005,10 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 }
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
-	if _, present := existing[key]; present {
-		return c.writeConfigValue(key, value)
+	for name := range existing {
+		if strings.EqualFold(name, key) {
+			return c.writeConfigValue(key, value)
+		}
 	}
 
 	data, err := readSharedFile(c.configPath())
@@ -3030,13 +3032,49 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 
 func (c *Config) writeConfigValue(key string, value any) error {
 	return c.editConfig(func(doc map[string]any) error {
-		doc[key] = value
+		if _, isTable := value.(map[string]any); isTable {
+			for name := range doc {
+				if name != key && strings.EqualFold(name, key) {
+					return fmt.Errorf("rename [%s] to [%s] before saving", name, key)
+				}
+			}
+		}
+		setConfigField(doc, key, value)
 		return nil
 	})
 }
 
-// editConfig runs under the caller's config lock. Check the result with
-// the same decoder used at startup before replacing the file.
+// Unlike provider IDs, table names decoded into struct fields ignore case.
+func configStructTable(doc map[string]any, key string) (map[string]any, error) {
+	found := ""
+	for name := range doc {
+		if strings.EqualFold(name, key) {
+			if found != "" {
+				return nil, fmt.Errorf("multiple spellings of [%s]; combine them before saving", key)
+			}
+			found = name
+		}
+	}
+	if found != "" {
+		key = found
+	}
+	return configTable(doc, key)
+}
+
+// Startup matches struct fields without regard to case. Remove every spelling
+// of a changed field so a stale value can't override the saved one.
+func setConfigField(table map[string]any, key string, value any) {
+	for name := range table {
+		if strings.EqualFold(name, key) {
+			delete(table, name)
+		}
+	}
+	if value != nil {
+		table[key] = value
+	}
+}
+
+// editConfig runs under the caller's config lock.
 func (c *Config) editConfig(change func(map[string]any) error) error {
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
@@ -3052,15 +3090,14 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 	return nil
 }
 
+// ErrConfigEdit marks refusals to parse or safely edit config.toml.
+var ErrConfigEdit = errors.New("cannot edit config.toml")
+
 func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
 	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
 	edited, err := configedit.Edit(data, rules, change)
 	if err != nil {
-		return nil, fmt.Errorf("editing config: %w", err)
-	}
-	var check map[string]any
-	if _, err := toml.Decode(string(edited), &check); err != nil {
-		return nil, fmt.Errorf("invalid edited config: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
 	return edited, nil
 }
@@ -4578,13 +4615,13 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 
 	return c.withConfigLock(func() error {
 		if err := c.editConfig(func(doc map[string]any) error {
-			terminal, err := configTable(doc, "terminal")
+			terminal, err := configStructTable(doc, "terminal")
 			if err != nil {
 				return err
 			}
-			terminal["mode"] = tc.Mode
-			terminal["custom_bin"] = tc.CustomBin
-			terminal["custom_args"] = tc.CustomArgs
+			setConfigField(terminal, "mode", tc.Mode)
+			setConfigField(terminal, "custom_bin", tc.CustomBin)
+			setConfigField(terminal, "custom_args", tc.CustomArgs)
 			return nil
 		}); err != nil {
 			return err
@@ -4688,24 +4725,20 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				return err
 			}
 			if hasFriction {
-				table, err := configTable(existing, "friction")
+				table, err := configStructTable(existing, "friction")
 				if err != nil {
 					return err
 				}
-				table["enabled"] = frictionEnabled
+				setConfigField(table, "enabled", frictionEnabled)
 			}
 			for key, value := range patch {
-				if value == nil {
-					delete(existing, key)
-					continue
-				}
-				existing[key] = value
+				setConfigField(existing, key, value)
 			}
 
 			// When require_auth is written, remove the legacy
 			// remote_access key so it cannot override on next load.
 			if _, ok := patch["require_auth"]; ok {
-				delete(existing, "remote_access")
+				setConfigField(existing, "remote_access", nil)
 			}
 
 			return nil

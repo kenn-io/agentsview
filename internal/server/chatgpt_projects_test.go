@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -153,11 +154,18 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 	}, state())
 
 	// The daemon reads the same table the next time it loads config.toml.
-	data, err := os.ReadFile(filepath.Join(srv.cfg.DataDir, "config.toml"))
+	var file struct {
+		Agents map[string]struct {
+			Projects       []config.ChatGPTProject
+			IncludeRegular *bool `toml:"include_regular"`
+		}
+	}
+	_, err := toml.DecodeFile(filepath.Join(srv.cfg.DataDir, "config.toml"), &file)
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `id = "`+first+`"`)
-	assert.Contains(t, string(data), `name = "Renamed"`)
-	assert.Contains(t, string(data), `include_regular = false`)
+	chat := file.Agents["chatgpt"]
+	assert.Equal(t, []config.ChatGPTProject{{ID: first, Name: "Renamed"}}, chat.Projects)
+	require.NotNil(t, chat.IncludeRegular)
+	assert.False(t, *chat.IncludeRegular)
 
 	// Nothing is selected, so Sync refuses before it reaches Chrome.
 	res := request(http.MethodPost, "/api/v1/import/chatgpt/sync?browser=chrome", "")
@@ -236,5 +244,20 @@ func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
 				assert.Contains(t, res.Body.String(), tc.want, endpoint.method+" "+endpoint.path)
 			}
 		})
+	}
+}
+
+func TestConfigSaveReportsParseError(t *testing.T) {
+	t.Parallel()
+	srv := testServer(t, 5*time.Second)
+	require.NoError(t, os.WriteFile(filepath.Join(srv.cfg.DataDir, "config.toml"), []byte("port = ]"), 0o600))
+	for _, tt := range []struct{ method, path, body string }{
+		{http.MethodPut, "/api/v1/settings", `{"chart_palette":"matplotlib"}`},
+		{http.MethodPost, "/api/v1/config/terminal", `{"mode":"auto"}`},
+		{http.MethodPost, "/api/v1/import/chatgpt/projects", `{"url":"https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project"}`},
+	} {
+		res := chatGPTProjectRequest(t, srv, tt.method, tt.path, tt.body, "")
+		assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
+		assert.Contains(t, res.Body.String(), "config.toml: line 1", tt.path)
 	}
 }
