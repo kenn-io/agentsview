@@ -254,6 +254,7 @@ func TestCursorSourceSetDiscoverEachYieldsS3Sessions(t *testing.T) {
 }
 
 func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
+	t.Parallel()
 	local := t.TempDir()
 	plan, err := newCursorSourceSet([]string{
 		local,

@@ -22,6 +22,7 @@ func jsonNumberPtr(value string) *jsontext.Value {
 }
 
 func TestParseRooCodeSession(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-123")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -117,6 +118,7 @@ func TestParseRooCodeSession(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithPartialMessages(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-456")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -180,6 +182,7 @@ func TestParseRooCodeSessionWithPartialMessages(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithReasoning(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-789")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -236,6 +239,7 @@ func TestParseRooCodeSessionWithReasoning(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithAPIConfigModel(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-model")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -400,6 +404,7 @@ func TestParseRooCodeSessionCostPresence(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithoutAPIConfigName(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-no-config")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -454,6 +459,7 @@ func TestParseRooCodeSessionWithoutAPIConfigName(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithProjectExtraction(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-proj")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -498,6 +504,7 @@ func TestParseRooCodeSessionWithProjectExtraction(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithoutMessages(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-empty")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -529,6 +536,7 @@ func TestParseRooCodeSessionWithoutMessages(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSkipsMetadataMessages(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-meta")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -594,6 +602,7 @@ func TestParseRooCodeSessionSkipsMetadataMessages(t *testing.T) {
 }
 
 func TestParseRooCodeSessionToolCalls(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-tools")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -679,6 +688,7 @@ func TestParseRooCodeSessionToolCalls(t *testing.T) {
 }
 
 func TestParseRooCodeSessionRepeatedToolUseIDsUnique(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-repeat")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -776,6 +786,7 @@ func TestParseRooCodeSessionRepeatedToolUseIDsUnique(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCommandOutput(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cmd")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -839,6 +850,7 @@ func TestParseRooCodeSessionCommandOutput(t *testing.T) {
 }
 
 func TestParseRooCodeSessionEmptyCommandOutputCompletes(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-emptycmd")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -898,6 +910,7 @@ func TestParseRooCodeSessionEmptyCommandOutputCompletes(t *testing.T) {
 }
 
 func TestParseRooCodeSessionResultTimestampExtendsEndedAt(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-rests")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -963,6 +976,7 @@ func TestParseRooCodeSessionResultTimestampExtendsEndedAt(t *testing.T) {
 }
 
 func TestParseRooCodeSessionEmptyReadFileResult(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-emptyread")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1016,6 +1030,7 @@ func TestParseRooCodeSessionEmptyReadFileResult(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithCommandAsk(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-askcmd")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1074,6 +1089,7 @@ func TestParseRooCodeSessionWithCommandAsk(t *testing.T) {
 }
 
 func TestParseRooCodeSessionReasoningSay(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-reasoning-say")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1142,6 +1158,7 @@ func TestParseRooCodeSessionReasoningSay(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSubtaskTree(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-child")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1188,6 +1205,7 @@ func TestParseRooCodeSessionSubtaskTree(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWithoutParentTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-root")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1232,6 +1250,7 @@ func TestParseRooCodeSessionWithoutParentTask(t *testing.T) {
 }
 
 func TestParseRooCodeSessionNewSayTypes(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-new-says")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1310,6 +1329,7 @@ func TestParseRooCodeSessionNewSayTypes(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSkillTool(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-skill")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1366,6 +1386,7 @@ func TestParseRooCodeSessionSkillTool(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSkillToolFallbackName(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-skill-name")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1416,6 +1437,7 @@ func TestParseRooCodeSessionSkillToolFallbackName(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSkillFromReadFile(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-skill-read")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1469,6 +1491,7 @@ func TestParseRooCodeSessionSkillFromReadFile(t *testing.T) {
 }
 
 func TestParseRooCodeSessionMCPServerTool(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-mcp")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1526,6 +1549,7 @@ func TestParseRooCodeSessionMCPServerTool(t *testing.T) {
 }
 
 func TestParseRooCodeSessionNewTaskSubagentLink(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-parent")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1641,6 +1665,7 @@ func TestParseRooCodeSessionNewTaskSubagentLink(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSubtaskResultResolvesNewTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-subtask-end")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1726,6 +1751,7 @@ func TestParseRooCodeSessionSubtaskResultResolvesNewTask(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCompletedByChildResolvesNewTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-completedby")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1794,6 +1820,7 @@ func TestParseRooCodeSessionCompletedByChildResolvesNewTask(t *testing.T) {
 }
 
 func TestParseRooCodeSessionNewTaskNoChildren(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-no-children")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1851,6 +1878,7 @@ func TestParseRooCodeSessionNewTaskNoChildren(t *testing.T) {
 }
 
 func TestParseRooCodeSessionNewTaskBoundsCheck(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-bounds")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -1919,6 +1947,7 @@ func TestParseRooCodeSessionNewTaskBoundsCheck(t *testing.T) {
 }
 
 func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-peakctx")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2005,6 +2034,7 @@ func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 }
 
 func TestParseRooCodeSessionPeakContextNoApiReqs(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-noapi")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2050,6 +2080,7 @@ func TestParseRooCodeSessionPeakContextNoApiReqs(t *testing.T) {
 }
 
 func TestParseRooCodeSessionPeakContextIncludesCacheWrites(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cachewrites")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2100,6 +2131,7 @@ func TestParseRooCodeSessionPeakContextIncludesCacheWrites(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCommandOutputPairing(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cmdpair")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2170,6 +2202,7 @@ func TestParseRooCodeSessionCommandOutputPairing(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCommandOutputError(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cmderr")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2235,6 +2268,7 @@ func TestParseRooCodeSessionCommandOutputError(t *testing.T) {
 }
 
 func TestParseRooCodeSessionMultiPartCommandOutput(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cmdmulti")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2334,6 +2368,7 @@ func TestParseRooCodeSessionMultiPartCommandOutput(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCommandOutputErrorSticky(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cmdsticky")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2405,6 +2440,7 @@ func TestParseRooCodeSessionCommandOutputErrorSticky(t *testing.T) {
 }
 
 func TestParseRooCodeSessionFileToolResult(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-fileresult")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2558,6 +2594,7 @@ func TestParseRooCodeSessionResultBearingReadToolsComplete(t *testing.T) {
 }
 
 func TestParseRooCodeSessionWriteToolContentNotResult(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-writenoresult")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2616,6 +2653,7 @@ func TestParseRooCodeSessionWriteToolContentNotResult(t *testing.T) {
 }
 
 func TestParseRooCodeSessionNewTaskContentNotResult(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-newtask-noresult")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2669,6 +2707,7 @@ func TestParseRooCodeSessionNewTaskContentNotResult(t *testing.T) {
 }
 
 func TestRooCommandOutputIsError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		output string
@@ -2729,6 +2768,7 @@ func TestRooCommandOutputIsError(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorTypes(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-errors")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -2947,6 +2987,7 @@ func TestParseRooCodeSessionToolSpecificErrorPairing(t *testing.T) {
 }
 
 func TestParseRooCodeSessionUserFeedbackIsUserRole(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-feedback")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3010,6 +3051,7 @@ func TestParseRooCodeSessionUserFeedbackIsUserRole(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCompletionResultAskIsAssistant(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-completion-ask")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3060,6 +3102,7 @@ func TestParseRooCodeSessionCompletionResultAskIsAssistant(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorSayTypePairing(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-errsay")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3128,6 +3171,7 @@ func TestParseRooCodeSessionErrorSayTypePairing(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorSayTypeNoPendingCommand(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-errsay-nopending")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3184,6 +3228,7 @@ func TestParseRooCodeSessionErrorSayTypeNoPendingCommand(t *testing.T) {
 }
 
 func TestParseRooCodeSessionErrorEmptyText(t *testing.T) {
+	t.Parallel()
 	// shell_integration_warning with empty text should be skipped
 	// (no content, no tool calls/results → filtered out).
 	tmpDir := t.TempDir()
@@ -3412,6 +3457,7 @@ func TestClassifyRooCodeTermination(t *testing.T) {
 }
 
 func TestRooCodeIsMetadataSay(t *testing.T) {
+	t.Parallel()
 	metadataTypes := []string{
 		"api_req_started",
 		"api_req_deleted",
@@ -3438,6 +3484,7 @@ func TestRooCodeIsMetadataSay(t *testing.T) {
 }
 
 func TestParseRooCodeSessionImageOnlyMessages(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-images")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3511,6 +3558,7 @@ func TestParseRooCodeSessionImageOnlyMessages(t *testing.T) {
 }
 
 func TestParseRooCodeSessionEmptySubtaskResultResolvesNewTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-emptysubtask")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3632,6 +3680,7 @@ func TestParseRooCodeSessionMultibyteSessionName(t *testing.T) {
 }
 
 func TestParseRooCodeSessionSubtaskResultNotPairedToFailedNewTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-failed-newtask")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3702,6 +3751,7 @@ func TestParseRooCodeSessionSubtaskResultNotPairedToFailedNewTask(t *testing.T) 
 }
 
 func TestParseRooCodeSessionChildIDsSkipFailedNewTask(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-childskip")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3782,6 +3832,7 @@ func TestParseRooCodeSessionChildIDsSkipFailedNewTask(t *testing.T) {
 }
 
 func TestParseRooCodeSessionEmptyHistoryIDFallsBackToDirName(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-noid")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -3802,6 +3853,7 @@ func TestParseRooCodeSessionEmptyHistoryIDFallsBackToDirName(t *testing.T) {
 }
 
 func TestParseRooCodeSessionMarksSearchResultsAsToolOutput(t *testing.T) {
+	t.Parallel()
 	taskDir := t.TempDir()
 	historyJSON, err := json.Marshal(rooCodeHistoryItem{
 		ID: "task-search", Task: "find callers", Timestamp: 1688836851000,

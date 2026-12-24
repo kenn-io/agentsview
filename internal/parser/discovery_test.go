@@ -739,6 +739,7 @@ func TestFindGeminiSourceFile(t *testing.T) {
 }
 
 func TestBuildGeminiProjectMap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	projectsJSON := `{"projects":{"/Users/alice/code/my-app":"my-app"}}`
 	require.NoError(t, os.WriteFile(
@@ -785,6 +786,7 @@ func TestBuildGeminiProjectMapScansSharedContainerOnce(t *testing.T) {
 }
 
 func TestBuildGeminiProjectMapMissingFile(t *testing.T) {
+	t.Parallel()
 	m := BuildGeminiProjectMap(t.TempDir())
 	assert.Empty(t, m, "expected empty map")
 }
@@ -839,6 +841,7 @@ func TestResolveGeminiProject(t *testing.T) {
 }
 
 func TestBuildGeminiProjectMapTrustedFolders(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	tfJSON := `{"trustedFolders":["/Users/alice/code/my-app","/Users/alice/code/other"]}`
@@ -856,6 +859,7 @@ func TestBuildGeminiProjectMapTrustedFolders(t *testing.T) {
 }
 
 func TestBuildGeminiProjectMapBothFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	pJSON := `{"projects":{"/Users/alice/code/proj-a":"proj-a"}}`
@@ -879,6 +883,7 @@ func TestBuildGeminiProjectMapBothFiles(t *testing.T) {
 }
 
 func TestBuildGeminiProjectMapProjectsWin(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	pJSON := `{"projects":{"/Users/alice/code/my-app":"my-app"}}`
@@ -1071,6 +1076,7 @@ func TestFindCopilotSourceFile(t *testing.T) {
 // --- Symlink tests ---
 
 func TestIsDirOrSymlink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	realDir := filepath.Join(dir, "real-dir")
@@ -1116,6 +1122,7 @@ func TestIsDirOrSymlink(t *testing.T) {
 }
 
 func TestFindClaudeSourceFile_Symlink(t *testing.T) {
+	t.Parallel()
 	externalDir := t.TempDir()
 	realDir := filepath.Join(externalDir, "real-project")
 	require.NoError(t, os.MkdirAll(realDir, 0o755), "mkdir")
@@ -1313,6 +1320,7 @@ func TestDiscoverCursorSessions_NestedLayout(t *testing.T) {
 }
 
 func TestDiscoverCursorSessions_DedupPrefersJsonl(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	transcripts := filepath.Join(
 		"proj-dir", "agent-transcripts",
@@ -1503,6 +1511,7 @@ func TestIsPiSessionFile(t *testing.T) {
 }
 
 func TestDiscoverVibeSessionsIntegration(t *testing.T) {
+	t.Parallel()
 	// Test discovery with testdata
 	files := discoverVibeTestSessions(t, "testdata/vibe")
 
@@ -1520,6 +1529,7 @@ func TestDiscoverVibeSessionsIntegration(t *testing.T) {
 }
 
 func TestFindVibeSourceFileIntegration(t *testing.T) {
+	t.Parallel()
 	// Test with actual testdata
 	sessionID := "session_basic"
 	result := findVibeTestSourceFile(t, "testdata/vibe", sessionID)

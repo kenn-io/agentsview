@@ -1,0 +1,1 @@
+{"messages":[{"id":"shot","role":"user","content":[{"type":"image","data":"AA==","mimeType":"image/png"}]},{"id":"file","role":"user","content":[{"type":"text","text":"<user_input mode=\"act\">Review</user_input>"},{"type":"file","path":"C:\\work\\notes.txt"}]}]}

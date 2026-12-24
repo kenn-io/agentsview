@@ -105,6 +105,7 @@ func writeKiloLegacyFixture(t *testing.T) (taskDir string) {
 }
 
 func TestParseKiloLegacySessionBasic(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -160,6 +161,7 @@ func TestParseKiloLegacySessionBasic(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionProjectFromWorkspaceDir(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	// task_metadata.json stores only workspace-relative paths, as
 	// Kilo actually does — so the project must come from the
@@ -203,6 +205,7 @@ func TestParseKiloLegacySessionProjectFromWorkspaceDir(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionProjectFromAPIHistoryFallback(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(taskDir, "task_metadata.json"),
@@ -305,6 +308,7 @@ func TestExtractKiloLegacyWorkspaceDir(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionReadFileExtractsEmbeddedResult(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -334,6 +338,7 @@ func TestParseKiloLegacySessionReadFileExtractsEmbeddedResult(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionAppliedDiffKeepsDiff(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -363,6 +368,7 @@ func TestParseKiloLegacySessionAppliedDiffKeepsDiff(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionCommandOutputPairsAndFlagsError(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -429,6 +435,7 @@ func TestParseKiloLegacySessionCommandOutputPairsAndFlagsError(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionEmptyCommandOutputStillCompletes(t *testing.T) {
+	t.Parallel()
 	// An empty but present command_output must complete the
 	// preceding execute_command call rather than leave it pending.
 	taskDir := writeKiloLegacyFixture(t)
@@ -459,6 +466,7 @@ func TestParseKiloLegacySessionEmptyCommandOutputStillCompletes(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionMCPResponsePairs(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -503,6 +511,7 @@ func TestParseKiloLegacySessionMCPResponsePairs(t *testing.T) {
 // qualified name (consistent with Claude/OpenCode/Zencoder) and
 // pair the mcp_server_response back as a result.
 func TestParseKiloLegacySessionMCPUseMcpToolShape(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -543,6 +552,7 @@ func TestParseKiloLegacySessionMCPUseMcpToolShape(t *testing.T) {
 // TestParseKiloLegacyMCPToolCallUnit isolates parseKiloLegacyToolCall on
 // the use_mcp_tool shape, including the no-serverName case.
 func TestParseKiloLegacyMCPToolCallUnit(t *testing.T) {
+	t.Parallel()
 	// With serverName.
 	tc := parseKiloLegacyToolCall(t.Context(),
 		`{"type":"use_mcp_tool","serverName":"srv","toolName":"do_thing","arguments":"{\"a\":1}"}`,
@@ -575,6 +585,7 @@ func TestParseKiloLegacyMCPToolCallUnit(t *testing.T) {
 }
 
 func TestBuildKiloLegacyMCPInputJSONDeterministic(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, `{"a":1,"z":2}`, buildKiloLegacyMCPInputJSON(
 		map[string]any{
 			"arguments": map[string]any{"z": 2, "a": 1},
@@ -590,6 +601,7 @@ func TestBuildKiloLegacyMCPInputJSONDeterministic(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionCompactBoundaryEmitted(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -617,6 +629,7 @@ func TestParseKiloLegacySessionCompactBoundaryEmitted(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionDiffErrorPairsPendingToolCall(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -647,6 +660,7 @@ func TestParseKiloLegacySessionDiffErrorPairsPendingToolCall(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionReasoningEmittedAsThinking(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -673,6 +687,7 @@ func TestParseKiloLegacySessionReasoningEmittedAsThinking(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionSkipsPartialMessages(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -698,6 +713,7 @@ func TestParseKiloLegacySessionSkipsPartialMessages(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	require.NoError(t, os.Remove(
 		filepath.Join(taskDir, "ui_messages.json"),
@@ -710,6 +726,7 @@ func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	api := `[
 		{"role":"user","content":[{"type":"text","text":"hi"}]},
@@ -788,6 +805,7 @@ func TestParseKiloLegacySessionQuantizesEachRequestCostBeforeSumming(
 }
 
 func TestParseKiloLegacySessionInvalidCostPreservesTokenUsage(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{"ts": 1700000000000, "type": "say", "say": "text", "text": "first"},
@@ -807,6 +825,7 @@ func TestParseKiloLegacySessionInvalidCostPreservesTokenUsage(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 
 	// Claude-shaped API history carrying the per-turn <model> inside
@@ -874,6 +893,7 @@ func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
 }
 
 func TestParseKiloLegacyAPIHistoryModelsMissingFile(t *testing.T) {
+	t.Parallel()
 	taskDir := t.TempDir()
 	models, err := parseKiloLegacyAPIHistoryModels(
 		filepath.Join(taskDir, "nope.json"))
@@ -882,6 +902,7 @@ func TestParseKiloLegacyAPIHistoryModelsMissingFile(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionMissingMetadataReturnsNilSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sess, msgs, err := parseKiloLegacySession(t.Context(), dir, "", "h")
 	require.NoError(t, err)
@@ -891,6 +912,7 @@ func TestParseKiloLegacySessionMissingMetadataReturnsNilSession(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionOrphanToolCallTermination(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -912,6 +934,7 @@ func TestParseKiloLegacySessionOrphanToolCallTermination(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionFinishTaskIsClean(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -937,6 +960,7 @@ func TestParseKiloLegacySessionFinishTaskIsClean(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionFinishTaskOnlyIsClean(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -958,6 +982,7 @@ func TestParseKiloLegacySessionFinishTaskOnlyIsClean(t *testing.T) {
 }
 
 func TestKiloLegacyDiscoverAndClassifyPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tasksDir := filepath.Join(root, "tasks")
 	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
@@ -1001,6 +1026,7 @@ func TestKiloLegacyDiscoverAndClassifyPath(t *testing.T) {
 }
 
 func TestKiloLegacyFingerprintComposite(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tasksDir := filepath.Join(root, "tasks")
 	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
@@ -1038,6 +1064,7 @@ func TestKiloLegacyFingerprintComposite(t *testing.T) {
 }
 
 func TestKiloLegacyParseFileReturnsUsageFromUI(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tasksDir := filepath.Join(root, "tasks")
 	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
@@ -1091,6 +1118,7 @@ func mustWriteRaw(t *testing.T, path, raw string) {
 }
 
 func TestParseKiloLegacySessionCostAbsentNoUsageEvents(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "hello"},
@@ -1102,6 +1130,7 @@ func TestParseKiloLegacySessionCostAbsentNoUsageEvents(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionToolUseIDsUnique(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1130,6 +1159,7 @@ func TestParseKiloLegacySessionToolUseIDsUnique(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionResultEventTimestamp(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1161,6 +1191,7 @@ func TestParseKiloLegacySessionResultEventTimestamp(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionImageOnlyMessages(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{
@@ -1196,6 +1227,7 @@ func TestParseKiloLegacySessionImageOnlyMessages(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionSkillDetection(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1221,6 +1253,7 @@ func TestParseKiloLegacySessionSkillDetection(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionMetadataMessageSkipped(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1251,6 +1284,7 @@ func TestParseKiloLegacySessionMetadataMessageSkipped(t *testing.T) {
 }
 
 func TestKiloLegacyFingerprintChangesOnAPIHistoryMutation(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "hello"},
@@ -1276,6 +1310,7 @@ func TestKiloLegacyFingerprintChangesOnAPIHistoryMutation(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionCodebaseSearchResultPairs(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1323,6 +1358,7 @@ func TestParseKiloLegacySessionCodebaseSearchResultPairs(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionCodebaseSearchResultStandalone(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	// Emit a search result with no preceding tool call.
 	msgs := []kiloLegacyMessage{
@@ -1373,6 +1409,7 @@ func TestKiloUnwrapJSONEnvelope(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionFollowupUnwrapsJSON(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1401,6 +1438,7 @@ func TestParseKiloLegacySessionFollowupUnwrapsJSON(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionCompletionResultUnwrapsJSON(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "task"},
@@ -1428,6 +1466,7 @@ func TestParseKiloLegacySessionCompletionResultUnwrapsJSON(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionPartialCostExcluded(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -1469,6 +1508,7 @@ func TestParseKiloLegacySessionPartialCostExcluded(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionWorkspaceDirExcluded(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	msgs := []map[string]any{
 		{
@@ -1502,6 +1542,7 @@ func TestParseKiloLegacySessionWorkspaceDirExcluded(t *testing.T) {
 }
 
 func TestKiloLegacyDiscoverRejectsSymlinkedTaskDir(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink semantics differ on Windows")
 	}
@@ -1535,6 +1576,7 @@ func TestKiloLegacyDiscoverRejectsSymlinkedTaskDir(t *testing.T) {
 }
 
 func TestParseKiloLegacySessionMalformedAPIHistoryContinues(t *testing.T) {
+	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	// Malformed api_conversation_history.json — should not abort import.
 	mustWriteRaw(t,

@@ -168,6 +168,7 @@ func TestArtifactPublicationOriginValidationFollowsWriterReservation(t *testing.
 }
 
 func TestArtifactExportRejectionFinalizesExactGeneration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
@@ -204,6 +205,7 @@ func TestArtifactExportRejectionFinalizesExactGeneration(t *testing.T) {
 }
 
 func TestArtifactExportRejectionCannotConsumeNewerGeneration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
@@ -231,6 +233,7 @@ func TestArtifactExportRejectionCannotConsumeNewerGeneration(t *testing.T) {
 }
 
 func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
@@ -374,6 +377,7 @@ func TestArtifactRequeueLifecycleClearsRejection(t *testing.T) {
 }
 
 func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-artifact-queue.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -420,6 +424,7 @@ func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 }
 
 func TestArtifactPublicationAtomicLifecycle(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -498,6 +503,7 @@ func TestArtifactPublicationAtomicLifecycle(t *testing.T) {
 }
 
 func TestArtifactCheckpointHeadRejectsStalePublicationRevision(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	first, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -583,6 +589,7 @@ func TestArtifactCheckpointHeadRejectsStalePublicationRevision(t *testing.T) {
 }
 
 func TestBootstrapArtifactExportQueueEnqueuesExistingLocalSessions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
 		ID: "existing-local", Project: "project", Machine: "local", Agent: "claude",
@@ -615,6 +622,7 @@ func TestBootstrapArtifactExportQueueEnqueuesExistingLocalSessions(t *testing.T)
 }
 
 func TestArtifactPublicationOwnsConfiguredHostnameSessions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.SetSyncState(t.Context(),
 		"artifact_local_machine_name", "workstation.example",
@@ -649,6 +657,7 @@ func TestArtifactPublicationOwnsConfiguredHostnameSessions(t *testing.T) {
 }
 
 func TestBootstrapArtifactExportQueueOwnsConfiguredHostname(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.SetSyncState(t.Context(),
 		"artifact_local_machine_name", "workstation.example",
@@ -666,6 +675,7 @@ func TestBootstrapArtifactExportQueueOwnsConfiguredHostname(t *testing.T) {
 }
 
 func TestConfigureArtifactLocalMachineRequeuesExistingInstallationSession(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
 		ID: "existing-installation", Project: "project",
@@ -930,6 +940,7 @@ func TestEnsureArtifactOriginRollsBackQueuePopulationFailure(t *testing.T) {
 }
 
 func TestEnsureArtifactOriginSerializesAcrossDatabaseHandles(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "shared.db")
 	const handleCount = 8
 	handles := make([]*DB, handleCount)
@@ -981,6 +992,7 @@ func TestEnsureArtifactOriginSerializesAcrossDatabaseHandles(t *testing.T) {
 }
 
 func TestArtifactExportClaimsSelectsExactPendingSessionSet(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	for _, id := range []string{"alpha", "bravo", "charlie"} {
@@ -1000,6 +1012,7 @@ func TestArtifactExportClaimsSelectsExactPendingSessionSet(t *testing.T) {
 }
 
 func TestArtifactPublicationStaleClaimRollsBackEntireBatch(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1048,6 +1061,7 @@ func TestArtifactPublicationStaleClaimRollsBackEntireBatch(t *testing.T) {
 }
 
 func TestArtifactCheckpointHeadStaleClaimRollsBackHead(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1077,6 +1091,7 @@ func TestArtifactCheckpointHeadStaleClaimRollsBackHead(t *testing.T) {
 }
 
 func TestArtifactPublicationRowsStreamInCanonicalOrder(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1108,6 +1123,7 @@ func TestArtifactPublicationRowsStreamInCanonicalOrder(t *testing.T) {
 }
 
 func TestArtifactPublicationPageUsesCanonicalKeysetCursor(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1157,6 +1173,7 @@ func TestArtifactPublicationPageUsesCanonicalKeysetCursor(t *testing.T) {
 }
 
 func TestArtifactCheckpointHeadRejectsRegressionWithoutAcknowledgingWork(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1187,6 +1204,7 @@ func TestArtifactCheckpointHeadRejectsRegressionWithoutAcknowledgingWork(t *test
 }
 
 func TestArtifactPublicationAcknowledgementCannotConsumeNewerMutation(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1220,6 +1238,7 @@ func TestArtifactPublicationAcknowledgementCannotConsumeNewerMutation(t *testing
 }
 
 func TestArtifactPublicationQueueGenerationSurvivesAcknowledgementABA(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	seedArtifactOrigin(t, database)
@@ -1338,6 +1357,7 @@ func TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce(t *testing.T
 }
 
 func TestArtifactCheckpointFloorReservationIsConcurrentAndNeverLowers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "floor.db")
 	first, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -1394,6 +1414,7 @@ func TestArtifactCheckpointFloorReservationIsConcurrentAndNeverLowers(t *testing
 }
 
 func TestArtifactCheckpointHeadAdvancesSequenceFloor(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.RecordArtifactCheckpointHead(
@@ -1417,6 +1438,7 @@ func TestArtifactCheckpointHeadAdvancesSequenceFloor(t *testing.T) {
 }
 
 func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-head.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -1451,6 +1473,7 @@ func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T
 }
 
 func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source, err := Open(t.Context(), sourcePath)
@@ -1546,6 +1569,7 @@ func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
 // CopySyncStateFrom must re-dirty every copied row so the exporter re-verifies
 // the rebuilt archive. Covers the fresh-insert branch of the queue copy.
 func TestCopySyncStateForcesPendingOnFreshCopiedQueueRows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source, err := Open(t.Context(), sourcePath)
@@ -1598,6 +1622,7 @@ func TestCopySyncStateForcesPendingOnFreshCopiedQueueRows(t *testing.T) {
 }
 
 func TestCopySyncStateQueuesSessionsDiscoveredDuringRebuild(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source, err := Open(t.Context(), sourcePath)
@@ -1648,6 +1673,7 @@ func TestCopySyncStateQueuesSessionsDiscoveredDuringRebuild(t *testing.T) {
 // generation. After the copy the row is pending again and its generation is the
 // advanced maximum of both sources.
 func TestCopySyncStateMergesQueueRowsAsPending(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source, err := Open(t.Context(), sourcePath)
@@ -1699,6 +1725,7 @@ func TestCopySyncStateMergesQueueRowsAsPending(t *testing.T) {
 }
 
 func TestArtifactPublicationStateCopyAcceptsPreRevisionCheckpointHead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "legacy.db")
 	legacy, err := sql.Open("sqlite3", sourcePath)
@@ -1762,6 +1789,7 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 }
 
 func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 
@@ -1807,6 +1835,7 @@ func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
 }
 
 func TestArtifactPublicationQueueKeepsFirstDirtyTimeForFIFO(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -1833,6 +1862,7 @@ func TestArtifactPublicationQueueKeepsFirstDirtyTimeForFIFO(t *testing.T) {
 }
 
 func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -1871,6 +1901,7 @@ func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *t
 }
 
 func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	for _, session := range []Session{
@@ -2000,6 +2031,7 @@ func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *tes
 }
 
 func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -2024,6 +2056,7 @@ func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) 
 // session-kind-only update on an already-published session must re-enqueue
 // its export.
 func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -2043,6 +2076,7 @@ func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
 // origin must never populate artifact_export_queue, regardless of how many
 // locally-owned sessions are inserted, updated, or deleted.
 func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
 		ID: "no-origin", Project: "project", Machine: "local", Agent: "claude",
@@ -2067,6 +2101,7 @@ func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
 // must not populate the queue before an artifact origin exists, and the
 // identical write must enqueue once an origin is seeded.
 func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := SessionBatchWrite{
 		Session: Session{
@@ -2098,6 +2133,7 @@ func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
 // on its own end-of-batch generation check; see
 // TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce).
 func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
@@ -2122,6 +2158,7 @@ func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 // trigger's change-detection list fires "no such column" against an archive
 // created before those columns existed.
 func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-artifact.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)

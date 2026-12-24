@@ -41,6 +41,7 @@ func TestPinMessageOpenAPIParameter(test *testing.T) {
 }
 
 func TestPinMessageByID(test *testing.T) {
+	test.Parallel()
 	env := setup(test)
 	env.seedSession(test, "sample", "project", 2)
 	env.seedMessages(test, "sample", 2)

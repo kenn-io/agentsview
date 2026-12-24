@@ -736,6 +736,7 @@ func TestSessionAnnotationsKeepExactIDs(t *testing.T) {
 }
 
 func TestPrintSessionParentHumanUnapplied(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printSessionParentHuman(&out, "worker", &db.SessionExternalParent{
 		ParentSessionID: "manager", RelationshipType: "subagent", SessionFound: true,
@@ -2540,6 +2541,7 @@ func TestLooksLikePath(t *testing.T) {
 }
 
 func TestPrintSessionParentHumanClearAbsent(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printSessionParentHuman(&out, "worker", &db.SessionExternalParent{}, true)
 	assert.Equal(t, "worker: no launcher parent to remove\n", out.String())
@@ -3624,4 +3626,27 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "server did not observe refresh cancellation")
 	}
+}
+
+func TestSessionSyncLocalRelativePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("session.jsonl", []byte("{}"), 0o644))
+	want, err := filepath.Abs("session.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, want, classifySyncArg("./session.jsonl").Path)
+}
+
+func TestSessionSyncLocalSymlinkParent(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("Windows normalizes parent steps before following symlinks")
+	}
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll("target/child", 0o755))
+	require.NoError(t, os.Symlink("target/child", "link"))
+	require.NoError(t, os.WriteFile("target/session.jsonl", []byte("{}"), 0o644))
+	target, err := filepath.Abs("target/session.jsonl")
+	require.NoError(t, err)
+	want, err := filepath.EvalSymlinks(target)
+	require.NoError(t, err)
+	assert.Equal(t, want, classifySyncArg("link/../session.jsonl").Path)
 }

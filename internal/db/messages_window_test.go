@@ -60,6 +60,7 @@ func ordinalsOf(msgs []Message) []int {
 }
 
 func TestGetMessagesWindow_AroundMidSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sMid")
@@ -74,6 +75,7 @@ func TestGetMessagesWindow_AroundMidSession(t *testing.T) {
 }
 
 func TestGetMessagesWindow_RoleFilterCountsFilteredMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sRoleCount")
@@ -91,6 +93,7 @@ func TestGetMessagesWindow_RoleFilterCountsFilteredMessages(t *testing.T) {
 }
 
 func TestGetMessagesWindow_AnchorIncludedEvenWhenRoleFiltered(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sAnchorFiltered")
@@ -107,6 +110,7 @@ func TestGetMessagesWindow_AnchorIncludedEvenWhenRoleFiltered(t *testing.T) {
 }
 
 func TestGetMessagesWindow_AroundOrdinalZeroHasNoBefore(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sFirst")
@@ -121,6 +125,7 @@ func TestGetMessagesWindow_AroundOrdinalZeroHasNoBefore(t *testing.T) {
 }
 
 func TestGetMessagesWindow_AroundLastOrdinalHasNoAfter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sLast")
@@ -135,6 +140,7 @@ func TestGetMessagesWindow_AroundLastOrdinalHasNoAfter(t *testing.T) {
 }
 
 func TestGetMessagesWindow_LinearModeWithRoles(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sLinearRoles")
@@ -148,6 +154,7 @@ func TestGetMessagesWindow_LinearModeWithRoles(t *testing.T) {
 }
 
 func TestGetMessagesWindow_EmptyRolesEquivalentToGetMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sEquiv")
@@ -165,6 +172,7 @@ func TestGetMessagesWindow_EmptyRolesEquivalentToGetMessages(t *testing.T) {
 }
 
 func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sRev")
@@ -206,6 +214,7 @@ func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 }
 
 func TestGetMessagesWindow_CompactBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedWindowMessages(t, d, "boundary")
 	_, err := d.getWriter().Exec(t.Context(), "UPDATE messages SET is_compact_boundary = 1, is_system = 1 WHERE session_id = ? AND ordinal IN (3, 8)", "boundary")

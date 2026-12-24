@@ -22,6 +22,7 @@ func mappingChangeRow(
 }
 
 func TestWorktreeMappingPublicationRevisionLifecycle(t *testing.T) {
+	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 
@@ -66,6 +67,7 @@ func TestWorktreeMappingPublicationRevisionLifecycle(t *testing.T) {
 }
 
 func TestWorktreeMappingChangeJournalPrefixRename(t *testing.T) {
+	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 
@@ -92,6 +94,7 @@ func TestWorktreeMappingChangeJournalPrefixRename(t *testing.T) {
 }
 
 func TestWorktreeMappingChangeJournalSelfCompacts(t *testing.T) {
+	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 
@@ -121,6 +124,7 @@ func TestWorktreeMappingChangeJournalSelfCompacts(t *testing.T) {
 }
 
 func TestLoadWorktreeMappingPublicationDelta(t *testing.T) {
+	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 
@@ -160,6 +164,7 @@ func TestLoadWorktreeMappingPublicationDelta(t *testing.T) {
 }
 
 func TestListAllWorktreeProjectMappings(t *testing.T) {
+	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 	for _, m := range []WorktreeProjectMapping{

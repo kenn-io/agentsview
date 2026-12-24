@@ -34,6 +34,7 @@ const state = vi.hoisted(() => {
   return {
     serverVersion: { read_only: false, insight_generation_available: true },
     sessions: {
+      filters: { includeOneShot: true },
       agents: [] as Array<{ name: string; session_count: number }>,
       projects: [],
       refreshFilterOptions: mocks.refreshFilterOptions,
@@ -127,6 +128,8 @@ describe("GeneratedInsightsPanel", () => {
     state.store.selectedId = 42;
     state.store.selectedItem = state.store.items[0]!;
     state.sessions.agents = [];
+    state.sessions.filters.includeOneShot = true;
+    state.store.automatedScope = "human";
     ui.activeModal = null;
   });
 
@@ -204,6 +207,29 @@ describe("GeneratedInsightsPanel", () => {
     ]) {
       expect(text).toContain(label);
     }
+  });
+
+  it("shows and applies the single-turn exclusion when generating", async () => {
+    state.sessions.filters.includeOneShot = false;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    const actions = document.querySelector(".scope-actions")!;
+    expect(actions.textContent).toContain("Single-turn hidden");
+    actions.querySelector("button")!.click();
+    expect(mocks.generate).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    ["all", "Single-turn human sessions hidden"],
+    ["automated", ""],
+  ])("describes the single-turn filter for %s sessions", async (scope, notice) => {
+    state.sessions.filters.includeOneShot = false;
+    state.store.automatedScope = scope;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    expect(document.querySelector(".scope-actions p")?.textContent?.trim() ?? "").toBe(notice);
   });
 
   it("does not reorder the shared session agent list", async () => {

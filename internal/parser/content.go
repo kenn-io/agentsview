@@ -881,3 +881,5 @@ func openHandsToolUseRendering(name, inputJSON string) string {
 	}
 	return strings.TrimSpace(formatOpenHandsAction(name, gjson.Parse(input), ""))
 }
+
+const imageMarker = "[image]"

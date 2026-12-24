@@ -758,7 +758,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [11]claudeCompactField
+	top           [12]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -777,6 +777,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "isCompactSummary"},
 			{name: "isSidechain"},
 			{name: "isMeta"},
+			{name: "sourceToolUseID"},
 			{name: "requestId"},
 			{name: "promptSource"},
 			{name: "turnOrigin"},
@@ -1471,6 +1472,33 @@ func isHiddenClaudeMeta(line string) bool {
 		origin != "channel" && origin != "peer"
 }
 
+// recordClaudeSkill reports whether a typed skill expansion needs a parent
+// outside the messages parsed so far. A Skill tool call carries its own ID.
+func recordClaudeSkill(e dagEntry, messages []ParsedMessage) bool {
+	if e.parentUuid == "" || gjson.Get(e.line, "sourceToolUseID").Exists() {
+		return false
+	}
+	if !strings.HasPrefix(gjson.Get(e.line, "message.content.0.text").Str, "Base directory for this skill:") {
+		return false
+	}
+	if messages == nil {
+		return true
+	}
+	i := len(messages) - 1
+	for i >= 0 && messages[i].SourceUUID != e.parentUuid {
+		i--
+	}
+	if i < 0 {
+		return true
+	}
+	parent := &messages[i]
+	text, _ := SplitUserImageLines(parent.Content)
+	if parent.Role == RoleUser && strings.HasPrefix(text, "/") {
+		parent.DirectSkills = []SkillInvocation{{SkillName: strings.TrimPrefix(strings.Fields(text)[0], "/")}}
+	}
+	return false
+}
+
 func claudeSDKPrompt(line string) bool {
 	return gjson.Get(line, "turnOrigin").Str == "sdk" &&
 		gjson.Get(line, "origin.kind").Str != "human"
@@ -1711,6 +1739,9 @@ func extractMessagesFrom(
 
 		if e.entryType == "user" {
 			if isHiddenClaudeMeta(e.line) {
+				if recordClaudeSkill(e, messages) && !slices.ContainsFunc(entries[:i], func(parent dagEntry) bool { return parent.uuid == e.parentUuid }) {
+					return nil, time.Time{}, time.Time{}, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "skill command before append")
+				}
 				continue
 			}
 		}
@@ -1824,7 +1855,7 @@ func extractMessagesFrom(
 
 		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 {
-			classifyClaudeUserText(&msg)
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3230,6 +3261,7 @@ func extractMessagesContext(
 		// Tier 1: skip system-injected user entries.
 		if e.entryType == "user" {
 			if isHiddenClaudeMeta(e.line) {
+				recordClaudeSkill(e, messages)
 				continue
 			}
 		}
@@ -3342,7 +3374,7 @@ func extractMessagesContext(
 
 		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 {
-			classifyClaudeUserText(&msg)
+			classifyClaudeUserText(&msg, originalContent)
 		}
 
 		if e.entryType == "assistant" {
@@ -3804,7 +3836,21 @@ func wrappedText(text, tag string) (string, bool) {
 	return strings.TrimSpace(body), ok
 }
 
-func classifyClaudeUserText(msg *ParsedMessage) {
+func isClaudeLocalCommand(content string) bool {
+	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
+	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
+		text = remainder
+	}
+	text = strings.TrimSpace(text)
+	// Skill prompts put command-message first and expect a reply.
+	if strings.HasPrefix(text, "<command-name>") {
+		return isCommandEnvelope(text)
+	}
+	body, ok := wrappedText(text, "bash-input")
+	return ok && !strings.Contains(body, "</bash-input>")
+}
+
+func classifyClaudeUserText(msg *ParsedMessage, originalContent string) {
 	text := strings.TrimSpace(msg.Content)
 	_, stdout := wrappedText(text, "bash-stdout")
 	_, stderr := wrappedText(text, "bash-stderr")
@@ -3812,6 +3858,8 @@ func classifyClaudeUserText(msg *ParsedMessage) {
 	if stdout || stderr || (combined && strings.HasPrefix(before, "<bash-stdout>") && strings.HasSuffix(after, "</bash-stderr>")) {
 		msg.Role, msg.IsSystem = RoleTool, false
 		msg.SourceSubtype = SourceSubtypeToolResult
+	} else if isClaudeLocalCommand(originalContent) {
+		msg.SourceSubtype = SourceSubtypeLocalCommand
 	} else if isHarnessMessage(msg.Content) {
 		msg.SourceSubtype = SourceSubtypeHarnessMessage
 	}

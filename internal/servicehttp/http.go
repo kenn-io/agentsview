@@ -860,10 +860,21 @@ func (b *httpBackend) Stats(
 	return out, nil
 }
 
+// Older daemons ignore timezone and would return UTC days.
+func (b *httpBackend) requireSearchSupport(ctx context.Context, req service.SearchRequest) error {
+	if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+		return err
+	}
+	if (req.DateFrom == "" && req.DateTo == "") || req.Timezone == "" || req.Timezone == "UTC" {
+		return nil
+	}
+	return b.requireAPIVersion(ctx, service.SearchTimezoneAPIVersion, "dated search in a non-UTC time zone")
+}
+
 func (b *httpBackend) Search(
 	ctx context.Context, req service.SearchRequest,
 ) (*service.SessionSearchResult, error) {
-	if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+	if err := b.requireSearchSupport(ctx, req); err != nil {
 		return nil, err
 	}
 	q := &apiclient.GetAPIV1SearchQuery{}

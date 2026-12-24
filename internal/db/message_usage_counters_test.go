@@ -42,6 +42,7 @@ func readStoredUsageCounters(t *testing.T, d *DB, sessionID string) []storedUsag
 }
 
 func TestOpenFillsMessageUsageCountersOnOlderArchive(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "s", "proj")
@@ -78,6 +79,7 @@ func TestOpenFillsMessageUsageCountersOnOlderArchive(t *testing.T) {
 }
 
 func TestLateMessageUsageStoresUsageCounters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, asstMsg("s1", 0, "reply"))
@@ -100,6 +102,7 @@ func TestLateMessageUsageStoresUsageCounters(t *testing.T) {
 }
 
 func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "s", "proj")
@@ -204,6 +207,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 }
 
 func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "proj")
 	m := asstMsg("s", 0, "needle")
@@ -224,6 +228,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
 }
 
 func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path, replacement := filepath.Join(dir, "archive.db"), filepath.Join(dir, "replacement.db")
 	d := testDBAtPath(t, path, "source")
@@ -252,6 +257,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 }
 
 func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -305,6 +311,7 @@ func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
 }
 
 func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -320,6 +327,7 @@ func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
 }
 
 func TestUsageCounterFillYieldsToUsage(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "s", "proj")
@@ -380,6 +388,7 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 }
 
 func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "proj")
 	m := asstMsg("s", 0, "reply")

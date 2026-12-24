@@ -112,6 +112,13 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 		b.endedAt = ts
 	}
 	switch kind {
+	case "session.compaction_complete":
+		if data.Get("success").Bool() {
+			boundary := compactBoundary(data.Get("summaryContent").Str, ts)
+			boundary.Ordinal = b.ordinal
+			b.messages = append(b.messages, boundary)
+			b.ordinal++
+		}
 	case copilotEventSessionStart:
 		b.handleSessionStart(ctx, data)
 	case copilotEventUserMessage:
@@ -228,13 +235,23 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 			if name == "skill" {
 				skillName = strings.Clone(strings.TrimSpace(gjson.Get(inputJSON, "skill").Str))
 			}
-			toolCalls = append(toolCalls, ParsedToolCall{
+			category := NormalizeToolCategory(name)
+			if name == "create" {
+				category = "Write"
+			}
+			call := ParsedToolCall{
 				ToolUseID: req.Get("toolCallId").Str,
 				ToolName:  name,
-				Category:  NormalizeToolCategory(name),
+				Category:  category,
 				InputJSON: inputJSON,
 				SkillName: skillName,
-			})
+			}
+			if name == "apply_patch" {
+				if paths := ExtractPatchedFiles(inputJSON); len(paths) == 1 {
+					call.FilePath = paths[0]
+				}
+			}
+			toolCalls = append(toolCalls, call)
 			return true
 		},
 	)
@@ -302,14 +319,13 @@ func (b *copilotSessionBuilder) handleToolComplete(
 		return
 	}
 
-	r := data.Get("result")
-	content := r.Str
-	if r.Type != gjson.String && r.Raw != "" {
-		content = r.Raw
-	}
+	content := copilotResultText(data.Get("result"))
 	status := "completed"
 	if success := data.Get("success"); success.Exists() && !success.Bool() {
 		status = "errored"
+		if content == "" {
+			content = data.Get("error.message").Str
+		}
 	}
 	call := b.appendToolExecutionEvent(toolCallID, status, content, ts)
 	if call != nil && call.ToolName == "skill" && status == "completed" && eventID != "" {
@@ -329,6 +345,7 @@ func (b *copilotSessionBuilder) handleToolComplete(
 		ToolResults: []ParsedToolResult{{
 			ToolUseID:     toolCallID,
 			ContentLength: contentLen,
+			ContentText:   content,
 		}},
 	})
 	b.ordinal++
@@ -359,6 +376,24 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 
 	// Slash commands precede the prompt (or the reply for a bare command).
 	b.pendingSkills = append(b.pendingSkills, SkillInvocation{SkillName: name, Timestamp: timeutil.Format(ts)})
+}
+
+func copilotResultText(result gjson.Result) string {
+	if result.Type == gjson.String || result.Type == gjson.Null {
+		return result.Str
+	}
+	if result.IsObject() {
+		detail := result.Get("detailedContent")
+		content := result.Get("content")
+		// A skill call's detailedContent is a summary shorter than its content.
+		if len(detail.Str) > len(content.Str) {
+			return detail.Str
+		}
+		if content.Type == gjson.String || detail.Type == gjson.String {
+			return content.Str
+		}
+	}
+	return result.Raw
 }
 
 func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall {
@@ -610,7 +645,7 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		return nil, fmt.Errorf("stat copilot session store %s: %w", storePath, err)
 	}
-	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: 3000})
+	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: liveStoreBusyTimeoutMS})
 	if err != nil {
 		return nil, fmt.Errorf("opening copilot session store %s: %w", storePath, err)
 	}

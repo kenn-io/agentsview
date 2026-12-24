@@ -8,6 +8,7 @@ import (
 )
 
 func TestSaveLaunchedRunsSkip(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"claude:p", "claude:a", "claude:b", "claude:c", "claude:other"} {
 		insertSession(t, d, id, "project")

@@ -19,10 +19,11 @@ elsewhere made unused.
 
 ## Merge queue checks
 
-Every PR runs the CI suite, except the [race detector](#race-detector), before
-it can join the merge queue, and every push to `main` runs all of it. A merge
-group therefore runs only the checks that two PRs, each green on its own, are
-likely to break together:
+Every PR runs the CI suite, except the
+[checks that wait for `main`](#checks-that-wait-for-main), before it can join
+the merge queue, and every push to `main` runs all of it. A merge group
+therefore runs only the checks that two PRs, each green on its own, are likely
+to break together:
 
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
@@ -37,8 +38,8 @@ them without a conflict. For the SQLite data version, the merge group catches
 this: `TestParsedOutputMatchesDataVersion` fails when one version has two bump
 records, and two `dataVersionScopes` entries for one version do not compile.
 
-Merge groups skip `test-extended` (Windows, macOS, and the x86-64-v2 startup
-check), the race detector, the PostgreSQL, CockroachDB, and ClickHouse
+Merge groups skip `test-extended` (Windows and macOS), the x86-64-v2 startup
+check, the race detector, the PostgreSQL, CockroachDB, and ClickHouse
 integration suites, WebKit e2e, desktop unit tests, and the released-command
 check. PostgreSQL and ClickHouse schema changes therefore rely on the
 integration suites that run on every PR and on `main`. A break that only a
@@ -51,14 +52,14 @@ drop an `include` entry by event, so split queue entries into their own job (as
 matrix values in an expression (as `e2e` does). Branch protection requires
 `CI gate`, not individual CI jobs, so these changes need no ruleset update.
 
-## Race detector
+## Checks that wait for main
 
-The `test-race` jobs repeat the regular Go tests with the race detector. They
-run on pushes to `main`, not on pull requests or merge groups, so a data race
-shows up after the merge. A newer push cancels a running `main` run, and the
-newer run then covers both. Nothing sends an alert: a failure appears as a
-failed `CI` run on the `main` commit. Before merging a change to goroutines or
-locking, run every job on its branch:
+The race detector (`test-race`), WebKit e2e, and the x86-64-v2 startup check
+(`test-startup`) run on pushes to `main`, not on pull requests or merge groups,
+so a failure shows up after the merge. A newer push cancels a running `main`
+run, and the newer run then covers both. Nothing sends an alert: a failure
+appears as a failed `CI` run on the `main` commit. Before merging a change to
+goroutines, locking, or browser-specific behavior, run every job on its branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
@@ -93,7 +94,7 @@ Merge group jobs run on `namespace-profile-linux-4cpu`, so a shortage of
 GitHub-hosted runners cannot stall the queue. Other events stay on GitHub-hosted
 runners because Namespace costs more. Give each job that runs on `merge_group`
 the shared `*linux-runner` value in `ci.yml`. The 4-CPU profile has 8 GB of
-memory, which is too little for `lint (golangci)`, so that job uses
+memory, which is too little for `lint`, so that job uses
 `namespace-profile-linux-8cpu`. The `internal/rawderive` sandbox tests run on
 Namespace but skip on `ubuntu-latest`, where kernel isolation is unavailable, so
 a sandbox failure can first appear in the merge queue. Pull request checks do
@@ -192,8 +193,12 @@ code paths that can dereference nil. It runs as a golangci-lint module plugin
 built into `./custom-gcl`, the same binary that carries the kit analyzers.
 
 - `.custom-gcl.yml` pins the NilAway and kit plugin versions.
-  `make nilaway-golangci-build` rebuilds `./custom-gcl` when that file is
-  newer than the binary.
+  `make nilaway-golangci-build` builds `./custom-gcl` with
+  [fastgcl](https://github.com/kenn-io/fastgcl), and rebuilds it when that
+  file or the `Makefile` is newer than the binary.
+- `FASTGCL_VERSION` in the `Makefile` pins fastgcl. Each release supports one
+  golangci-lint version, so change it together with `version` in
+  `.custom-gcl.yml`.
 - The kit plugin also requires a NilAway version, and Go builds the newer of the
   two. Check the version in use with
   `go version -m custom-gcl | grep nilaway`.

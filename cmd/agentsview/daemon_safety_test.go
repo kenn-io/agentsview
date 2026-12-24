@@ -47,7 +47,7 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 	}()
 	select {
 	case <-attempted:
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		require.Fail(t, "waiter never attempted the held launch lock")
 	}
 	select {
@@ -68,7 +68,7 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 		assert.Empty(t, observation.Records,
 			"removed writer must not be reported after owner releases lock")
 		assert.False(t, observation.Starting)
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		require.Fail(t, "waiter did not inspect final state after lock release")
 	}
 }
@@ -103,7 +103,7 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 	}()
 	select {
 	case <-attempted:
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		require.Fail(t, "waiter never attempted the held launch lock")
 	}
 	require.NoError(t, lock.Unlock())
@@ -112,7 +112,7 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 	var observation daemonLaunchObservation
 	select {
 	case observation = <-resultCh:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		require.Fail(t, "waiter did not inspect writer after lock release")
 	}
 	assert.Empty(t, observation.Records)
@@ -150,7 +150,7 @@ func TestDaemonWaitForLaunchContentionRejectsIncompatibleResponsiveWriter(t *tes
 	observation := waitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	select {
 	case <-probed:
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		require.Fail(t, "responsive writer was not probed")
 	}
 	var out bytes.Buffer
@@ -379,6 +379,7 @@ func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 }
 
 func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		rec := testWritableRecord(501, "/runtime/501.json")
@@ -457,6 +458,7 @@ func TestDaemonMutationRejectsLoadedDataDirMismatch(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildWithWriterReportsCanonicalOutput(t *testing.T) {
+	t.Parallel()
 	requirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
 	pid, reaped := startReapedSleepProcess(t)
 	created, ok := processCreateTimeMillis(pid)

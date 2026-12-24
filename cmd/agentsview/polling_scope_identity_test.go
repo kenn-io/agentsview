@@ -21,6 +21,7 @@ import (
 // one scope per agent, not collapse them to a single scope for whichever agent
 // happens to appear last in the map iteration.
 func TestPollingScopesForDirsEmitsAllAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -52,6 +53,7 @@ func TestPollingScopesForDirsEmitsAllAgents(t *testing.T) {
 // Uses a non-nil results slice so the "no watcher" path is not taken; only the
 // persistent-dir loop runs.
 func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -92,6 +94,7 @@ func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
 // authoritatively on every pass and tombstone its sessions under a
 // lifecycle-owned missing root.
 func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -124,6 +127,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 // resulting obligation. Uses non-nil results so the "no watcher" path is not
 // taken.
 func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -163,6 +167,7 @@ func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
 // agent group instead of Gemini's group, and healthy Claude changes would be
 // frozen.
 func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	claudeDir := filepath.Join(parent, "claude-dir")
 	require.NoError(t, os.Mkdir(claudeDir, 0o755))
@@ -219,6 +224,7 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 // obligation would get Agent:"" and the coordinator could not distinguish the
 // provider's dir from an unowned fallback dir.
 func TestWatchPollingObligationsPersistentDirCarriesAgentFromSymlinkOnlyProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	syncDir := filepath.Join(parent, "copilot-dir")
 	require.NoError(t, os.Mkdir(syncDir, 0o755))
@@ -261,6 +267,7 @@ func TestWatchPollingObligationsPersistentDirCarriesAgentFromSymlinkOnlyProvider
 // current code emits on backend Start failure). After the fix, geminiDir must
 // NOT be reconciled while the nested root is missing; otherDir must still run.
 func TestWatcherStartFailureEmptyAgentBypassesNamedGate(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nestedRoot := filepath.Join(parent, "gemini-nested") // does not exist
 	geminiDir := requireExistingPollRoot(t, parent, "gemini-dir")
@@ -315,6 +322,7 @@ func TestWatcherStartFailureEmptyAgentBypassesNamedGate(t *testing.T) {
 // coordinator must defer only that provider; a second, healthy provider must
 // still be reconciled.
 func TestSymlinkGateNamedProviderDefersOnlyThatProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	claudeDir := requireExistingPollRoot(t, parent, "claude-dir")
 	geminiDir := requireExistingPollRoot(t, parent, "gemini-dir")
@@ -361,6 +369,7 @@ func TestSymlinkGateNamedProviderDefersOnlyThatProvider(t *testing.T) {
 // once the dir is available, regardless of whether the path is in the pending
 // or persistent branch.
 func TestSharedSyncDirBothProvidersReconciled(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := requireExistingPollRoot(t, parent, "shared-sync")
 
@@ -401,6 +410,7 @@ func TestSharedSyncDirBothProvidersReconciled(t *testing.T) {
 //  2. No second reconcile call must start before the captured timer fires.
 //  3. Exactly one second reconcile call must happen after the timer fires.
 func TestUnwatchedPollCooldownIsExactlyOneInterval(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 2)
 	passRelease := make(chan struct{})
 	passStarted := make(chan struct{}, 1)

@@ -17,6 +17,7 @@ import (
 )
 
 func TestDaemonRestartSIGTERMLeavesLaunchedReplacementRunning(t *testing.T) {
+	t.Parallel()
 	cmd := exec.CommandContext(t.Context(),
 		os.Args[0], "-test.v",
 		"-test.run=^TestDaemonRestartSIGTERMHelperProcess$",

@@ -50,7 +50,7 @@ func keptAnalyticsWithLoads[T any](ctx context.Context, s *Store, panel string, 
 	}
 	var savedVersion string
 	if panelVersion := s.keptDashboardVersion(ctx, panel, f); panelVersion != "" {
-		version, savedVersion = panelVersion, panelVersion+"|"+db.TrendsTimezoneKey(f)
+		version, savedVersion = panelVersion, db.SavedPanelVersion(panelVersion, panel, f)
 	}
 	encoded, err := s.runtimeState().analytics.DoSaved(ctx, &s.trendsDisk, slot, version, savedVersion, func(b []byte) ([]byte, error) { return b, nil }, func(b []byte) ([]byte, error) {
 		var result T

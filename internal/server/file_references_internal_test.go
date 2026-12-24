@@ -16,6 +16,7 @@ import (
 )
 
 func TestVersionReportsDocbankConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}
 		if enabled {
@@ -38,6 +39,7 @@ func (unavailableFileReferences) FileReferences(context.Context, string) (servic
 }
 
 func TestFileReferencesRevisionUnavailable(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	s.sessions = unavailableFileReferences{s.sessions}
 	rec := httptest.NewRecorder()

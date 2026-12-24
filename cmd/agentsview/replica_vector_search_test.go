@@ -115,6 +115,7 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 }
 
 func TestReplicaVectorReasons(t *testing.T) {
+	t.Parallel()
 	backend := pgReplica{}
 	assert.Equal(t,
 		"semantic search: PostgreSQL has no embedding generation matching fingerprint "+
@@ -210,6 +211,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 // guard for stores that are not replica stores: tests stub the store opener
 // with a SQLite-backed fake, so the guard must leave such stores untouched.
 func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
+	t.Parallel()
 	fakeStore := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db"))
 	cfg := config.Config{}
 	cfg.Vector.Enabled = true

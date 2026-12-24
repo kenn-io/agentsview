@@ -1,0 +1,1 @@
+Let clients request message digests and fetch only changed rows on refresh.

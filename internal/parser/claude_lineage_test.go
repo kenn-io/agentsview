@@ -935,7 +935,6 @@ func TestClaudeLineageSniffCacheInvalidatedBySameSizeRewrite(t *testing.T) {
 // Model a prior observation whose filesystem metadata collides with a newer
 // same-size head. The full parser must validate bytes before using that memo.
 func TestClaudeLineageSniffCacheRejectsStaleHeadWithMatchingMetadata(t *testing.T) {
-	t.Parallel()
 	original := lineageOriginalContent()
 	origPath, forkPath := writeLineageFixture(t, "orig-1111.jsonl", original, "fork-2222.jsonl", lineageForkContent())
 	warm, _, err := claudeParseFile(t.Context(), forkPath, "my_app", "local", claudeParseOptions{siblingLineage: true})
@@ -1539,5 +1538,156 @@ func TestClaudeLaunchedChildKeepsInFileForksDelegated(t *testing.T) {
 	require.Greater(t, len(results), 1)
 	for _, r := range results {
 		assert.Equal(t, RelSubagent, r.Session.RelationshipType, r.Session.ID)
+	}
+}
+
+func parseLineageFork(t *testing.T, dir, name string) ParseResult {
+	t.Helper()
+	results, excluded, err := claudeParseFile(t.Context(),
+		filepath.Join(dir, name), "my_app", "local",
+		claudeParseOptions{siblingLineage: true},
+	)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Empty(t, excluded)
+	return results[0]
+}
+
+func writeLineageDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	return dir
+}
+
+// lineageBGFork builds a bg fork transcript from row uuids. "u" rows are
+// user turns, "a" rows assistant turns, and "sys" rows uuid-bearing system
+// records outside the chain. Each chain row's parent is the previous chain
+// row, and u1/a1 carry the shared opening's text.
+func lineageBGFork(sessionID string, uuids ...string) string {
+	text := map[string]string{"u1": "first question", "a1": "first answer"}
+	var lines []string
+	parent := ""
+	for _, uuid := range uuids {
+		body, ok := text[uuid]
+		switch {
+		case strings.HasPrefix(uuid, "sys"):
+			lines = append(lines, fmt.Sprintf(
+				`{"type":"system","uuid":%q,"parentUuid":%q,"timestamp":"2026-01-01T10:30:00Z","sessionId":%q,"sessionKind":"bg","subtype":"informational","content":"note"}`,
+				uuid, parent, sessionID))
+			continue
+		case strings.HasPrefix(uuid, "u"):
+			if !ok {
+				body = "question " + uuid
+			}
+			lines = append(lines, lineageUserLine(uuid, parent, "2026-01-01T10:00:00Z", sessionID, "bg", body))
+		default:
+			if !ok {
+				body = "answer " + uuid
+			}
+			lines = append(lines, lineageAssistantLine(uuid, parent, "2026-01-01T10:00:05Z", sessionID, "bg", "msg_"+uuid, body, 5))
+		}
+		parent = uuid
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
+	t.Parallel()
+	// A bg sibling holding uuids outside the fork's replayed leading run can't
+	// be shown to be its ancestor, so content gives no direction. The smaller
+	// stem keeps the full transcript and the larger stem trims against it, so
+	// the shared opening is stored once and its usage counted once.
+	type want struct {
+		uuids       []string
+		parent      string
+		messages    int
+		interactive bool
+	}
+	tests := []struct {
+		name   string
+		files  map[string]want
+		tokens int
+	}{
+		{
+			// Issue #4145: each fork adds its own turns to the shared opening.
+			name: "two forks",
+			files: map[string]want{
+				"fork-2222": {uuids: []string{"u1", "a1", "u-a", "a-a"}, messages: 4},
+				"fork-3333": {uuids: []string{"u1", "a1", "u-b", "a-b"}, parent: "fork-2222", messages: 2},
+			},
+			tokens: 15,
+		},
+		{
+			// A uuid-bearing system record sits at a different position in each.
+			name: "system record at different positions",
+			files: map[string]want{
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "sys1", "a-x"}, messages: 4},
+				"fork-3333": {uuids: []string{"u1", "a1", "sys1", "u2", "a-z"}, parent: "fork-2222", messages: 1},
+			},
+			tokens: 15,
+		},
+		{
+			// A fork that is a prefix of another sits between a stem-elected
+			// divergent sibling and a content-elected extension. The three
+			// parents must not form a cycle that drops the opening everywhere.
+			name: "prefix fork among divergent forks",
+			files: map[string]want{
+				"fork-1111": {uuids: []string{"u1", "a1", "u-x1", "a-x1", "u-x2", "a-x2"}, parent: "fork-3333", messages: 2},
+				"fork-2222": {uuids: []string{"u1", "a1", "u-y", "a-y"}, parent: "fork-1111", messages: 2},
+				"fork-3333": {uuids: []string{"u1", "a1", "u-x1", "a-x1"}, messages: 4},
+			},
+			tokens: 20,
+		},
+		{
+			// An interactive original that kept going stays the parent of a
+			// fork that another fork extends.
+			name: "interactive original with a covering fork",
+			files: map[string]want{
+				"orig-1111": {uuids: []string{"u1", "a1", "u2", "u-o4", "a-o5"}, messages: 5, interactive: true},
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "a-f"}, parent: "orig-1111", messages: 1},
+				"fork-3333": {uuids: []string{"u1", "a1", "u2", "a-f", "u-g", "a-g"}, parent: "fork-2222", messages: 2},
+			},
+			tokens: 20,
+		},
+		{
+			// The ancestor kept going after the fork point, so the fork never
+			// replayed its last turn. The larger stem still links to it.
+			name: "ancestor with unreplayed tail",
+			files: map[string]want{
+				"anc-1111":  {uuids: []string{"u1", "a1", "u2", "a-c"}, messages: 4},
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "a-x"}, parent: "anc-1111", messages: 1},
+			},
+			tokens: 15,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files := make(map[string]string, len(tt.files))
+			for id, w := range tt.files {
+				files[id+".jsonl"] = lineageBGFork(id, w.uuids...)
+				if w.interactive {
+					files[id+".jsonl"] = strings.ReplaceAll(files[id+".jsonl"], `"sessionKind":"bg",`, "")
+				}
+			}
+			dir := writeLineageDir(t, files)
+			var tokens int
+			for id, w := range tt.files {
+				res := parseLineageFork(t, dir, id+".jsonl")
+				assert.Len(t, res.Messages, w.messages, id)
+				assert.Equal(t, w.parent, res.Session.ParentSessionID, id)
+				if w.parent == "" {
+					assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+					assert.Equal(t, "first question", res.Messages[0].Content, id)
+				} else {
+					assert.Equal(t, RelContinuation, res.Session.RelationshipType, id)
+				}
+				tokens += res.Session.TotalOutputTokens
+			}
+			assert.Equal(t, tt.tokens, tokens, "shared usage counted once")
+		})
 	}
 }

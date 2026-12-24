@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
@@ -24,14 +25,14 @@ const deploymentEmbeddingsServer = "deployment"
 // DeploymentMode reports the container deployment mode. set is false when
 // AGENTSVIEW_MODE is unset or blank; then no deployment variable applies.
 // PG_SERVE (1/true/yes/on, any case) selects pg-serve only when set is true.
-func DeploymentMode() (mode string, set bool, err error) {
-	raw := strings.TrimSpace(os.Getenv("AGENTSVIEW_MODE"))
+func (l Loader) DeploymentMode() (mode string, set bool, err error) {
+	raw := strings.TrimSpace(l.env.Get("AGENTSVIEW_MODE"))
 	if raw == "" {
 		return "", false, nil
 	}
 	switch mode := strings.ToLower(raw); mode {
 	case DeploymentModeServe:
-		if pgServeSelected() {
+		if pgServeSelected(l.env) {
 			return DeploymentModePGServe, true, nil
 		}
 		return mode, true, nil
@@ -48,13 +49,13 @@ func DeploymentMode() (mode string, set bool, err error) {
 // Serving rejects an invalid AGENTSVIEW_MODE outright. Other commands report it
 // only when they would read one of names, so a client that needs none of them
 // keeps working, and none applies a deployment value under a mistyped mode.
-func deploymentVarsActive(names ...string) (bool, error) {
-	_, set, err := DeploymentMode()
+func deploymentVarsActive(env environ.Env, names ...string) (bool, error) {
+	_, set, err := From(env).DeploymentMode()
 	if err == nil || !set {
 		return set, nil
 	}
 	for _, name := range names {
-		if _, ok := os.LookupEnv(name); ok {
+		if _, ok := env.Lookup(name); ok {
 			return false, err
 		}
 	}
@@ -62,8 +63,8 @@ func deploymentVarsActive(names ...string) (bool, error) {
 }
 
 // pgServeSelected keeps the image's legacy PG_SERVE selector.
-func pgServeSelected() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("PG_SERVE"))) {
+func pgServeSelected(env environ.Env) bool {
+	switch strings.ToLower(strings.TrimSpace(env.Get("PG_SERVE"))) {
 	case "1", "true", "yes", "on":
 		return true
 	}
@@ -74,10 +75,10 @@ func pgServeSelected() bool {
 // It applies nothing unless AGENTSVIEW_MODE is set. It never sets HostExplicit, so a
 // persistent non-loopback host from the environment still needs auth.
 func (c *Config) applyDeploymentEnv() error {
-	if _, set, err := DeploymentMode(); err != nil || !set {
+	if _, set, err := From(c.env).DeploymentMode(); err != nil || !set {
 		return err
 	}
-	if v, ok := os.LookupEnv("AGENTSVIEW_HOST"); ok {
+	if v, ok := c.env.Lookup("AGENTSVIEW_HOST"); ok {
 		host := strings.TrimSpace(v)
 		if host == "" {
 			return errors.New("AGENTSVIEW_HOST must not be blank")
@@ -87,18 +88,18 @@ func (c *Config) applyDeploymentEnv() error {
 	if err := c.ApplyDeploymentAuth(); err != nil {
 		return err
 	}
-	if v, set, err := lookupEnvBool("AGENTSVIEW_ACCEPT_SESSION_PUSH"); err != nil {
+	if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_ACCEPT_SESSION_PUSH"); err != nil {
 		return err
 	} else if set {
 		c.AcceptSessionPush = v
 	}
-	if v, set, err := lookupEnvBool("AGENTSVIEW_NO_BROWSER"); err != nil {
+	if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_NO_BROWSER"); err != nil {
 		return err
 	} else if set {
 		c.NoBrowser = v
 	}
 	// PG target resolution applies this; serving rejects a bad value at startup.
-	if _, _, err := lookupEnvBool("AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
+	if _, _, err := lookupEnvBool(c.env, "AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
 		return err
 	}
 	return c.ApplyDeploymentEmbeddings()
@@ -107,22 +108,22 @@ func (c *Config) applyDeploymentEnv() error {
 // ApplyDeploymentAuth loads the deployment authentication used by listeners
 // and daemon clients. It applies nothing unless AGENTSVIEW_MODE is valid.
 func (c *Config) ApplyDeploymentAuth() error {
-	if active, err := deploymentVarsActive(
+	if active, err := deploymentVarsActive(c.env,
 		"AGENTSVIEW_REQUIRE_AUTH", "AGENTSVIEW_AUTH_TOKEN_FILE",
 	); err != nil || !active {
 		return err
 	}
-	if v, set, err := lookupEnvBool("AGENTSVIEW_REQUIRE_AUTH"); err != nil {
+	if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_REQUIRE_AUTH"); err != nil {
 		return err
 	} else if set {
 		c.RequireAuth = v
 	}
-	if path, set := os.LookupEnv("AGENTSVIEW_AUTH_TOKEN_FILE"); set {
-		if os.Getenv("AGENTSVIEW_AUTH_TOKEN") != "" {
+	if path, set := c.env.Lookup("AGENTSVIEW_AUTH_TOKEN_FILE"); set {
+		if c.env.Get("AGENTSVIEW_AUTH_TOKEN") != "" {
 			return errors.New(
 				"set only one of AGENTSVIEW_AUTH_TOKEN and AGENTSVIEW_AUTH_TOKEN_FILE")
 		}
-		token, err := readSecretFile("AGENTSVIEW_AUTH_TOKEN_FILE", path)
+		token, err := readSecretFile(c.env, "AGENTSVIEW_AUTH_TOKEN_FILE", path)
 		if err != nil {
 			return err
 		}
@@ -136,17 +137,17 @@ func (c *Config) ApplyDeploymentAuth() error {
 // It applies nothing unless AGENTSVIEW_MODE is valid.
 // A [vector] section owns its recipe and servers, so the two never combine.
 func (c *Config) ApplyDeploymentEmbeddings() error {
-	if active, err := deploymentVarsActive(
+	if active, err := deploymentVarsActive(c.env,
 		"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_EMBEDDINGS_API_KEY",
 		"AGENTSVIEW_EMBEDDINGS_API_KEY_FILE",
 		"AGENTSVIEW_EMBEDDINGS_BATCH_SIZE",
 	); err != nil || !active {
 		return err
 	}
-	endpoint, endpointSet := os.LookupEnv("AGENTSVIEW_EMBEDDINGS_ENDPOINT")
-	key, keySet := os.LookupEnv("AGENTSVIEW_EMBEDDINGS_API_KEY")
-	keyPath, keyPathSet := os.LookupEnv("AGENTSVIEW_EMBEDDINGS_API_KEY_FILE")
-	batchSize, batchSet := os.LookupEnv("AGENTSVIEW_EMBEDDINGS_BATCH_SIZE")
+	endpoint, endpointSet := c.env.Lookup("AGENTSVIEW_EMBEDDINGS_ENDPOINT")
+	key, keySet := c.env.Lookup("AGENTSVIEW_EMBEDDINGS_API_KEY")
+	keyPath, keyPathSet := c.env.Lookup("AGENTSVIEW_EMBEDDINGS_API_KEY_FILE")
+	batchSize, batchSet := c.env.Lookup("AGENTSVIEW_EMBEDDINGS_BATCH_SIZE")
 	if !endpointSet && !keySet && !keyPathSet && !batchSet {
 		return nil
 	}
@@ -184,7 +185,7 @@ func (c *Config) ApplyDeploymentEmbeddings() error {
 		server.apiKey = key
 	}
 	if keyPathSet {
-		fileKey, err := readSecretFile("AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", keyPath)
+		fileKey, err := readSecretFile(c.env, "AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", keyPath)
 		if err != nil {
 			return err
 		}
@@ -203,8 +204,8 @@ func (c *Config) ApplyDeploymentEmbeddings() error {
 // readSecretFile reads a secret selected by variable. A missing,
 // unreadable or blank file is an error; errors name the variable and path,
 // never the value.
-func readSecretFile(variable, path string) (string, error) {
-	expanded, err := pathutil.ExpandHome(strings.TrimSpace(path))
+func readSecretFile(env environ.Env, variable, path string) (string, error) {
+	expanded, err := pathutil.ExpandHomeIn(env, strings.TrimSpace(path))
 	if err != nil {
 		return "", fmt.Errorf("%s: expanding path: %w", variable, err)
 	}
@@ -224,8 +225,8 @@ func readSecretFile(variable, path string) (string, error) {
 
 // lookupEnvBool parses a boolean deployment variable; unset leaves the
 // lower layer in place.
-func lookupEnvBool(name string) (value, set bool, err error) {
-	raw, ok := os.LookupEnv(name)
+func lookupEnvBool(env environ.Env, name string) (value, set bool, err error) {
+	raw, ok := env.Lookup(name)
 	if !ok {
 		return false, false, nil
 	}

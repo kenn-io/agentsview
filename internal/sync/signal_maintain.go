@@ -265,6 +265,9 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 			return nil, nil
 		}
 		appendedHasContextData = true
+		if usage.ContextTokens <= 0 {
+			continue
+		}
 		if lastTokens > 0 &&
 			float64(usage.ContextTokens) < 0.7*float64(lastTokens) {
 			compactionDelta++
@@ -274,7 +277,7 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	}
 	for _, msg := range m.appended {
 		msgIndex++
-		if msg.IsSystem || msg.SourceSubtype == string(parser.SourceSubtypeToolResult) {
+		if msg.IsSystem || msg.SourceSubtype == parser.SourceSubtypeToolResult || msg.SourceSubtype == parser.SourceSubtypeLocalCommand {
 			continue
 		}
 		lastRole, lastContent = msg.Role, msg.Content
@@ -286,6 +289,9 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 		}
 		if msg.Role == "assistant" && msg.HasContextTokens {
 			appendedHasContextData = true
+			if msg.ContextTokens <= 0 {
+				continue
+			}
 			if lastTokens > 0 &&
 				float64(msg.ContextTokens) < 0.7*float64(lastTokens) {
 				compactionDelta++
@@ -489,7 +495,7 @@ func buildSignalStateFromRows(
 	counts, firstSeen, msgIndex := extractModelCounts(msgs)
 	lastTokens, lastTokensOrdinal := 0, 0
 	for _, m := range slices.Backward(msgs) {
-		if m.Role == "assistant" && m.HasContextTokens {
+		if m.Role == "assistant" && m.HasContextTokens && m.ContextTokens > 0 {
 			lastTokens = m.ContextTokens
 			lastTokensOrdinal = m.Ordinal
 			break

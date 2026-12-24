@@ -75,6 +75,11 @@ func (s *Server) handleArtifactExchange(
 
 	result, err := s.artifactExchangeRunner(r.Context(), request)
 	if err != nil {
+		if targetErr, ok := errors.AsType[*artifact.TargetNotEmptyError](err); ok {
+			w.Header().Set("X-Agentsview-Error", "target-not-empty")
+			http.Error(w, targetErr.Error(), http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "artifact exchange failed", http.StatusBadGateway)
 		return
 	}

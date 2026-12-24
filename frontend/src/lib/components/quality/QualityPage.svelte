@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { m } from "../../i18n/index.js";
+  import { formatDayRange, m } from "../../i18n/index.js";
   import { onMount, onDestroy, untrack } from "svelte";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { analyticsPageDates } from "../../stores/analyticsPageDates.js";
@@ -36,7 +36,6 @@
     buildQualityPatterns,
     buildQualitySummary,
     buildRuleBasedRecommendations,
-    formatQualityDate,
   } from "./qualityPatterns.js";
   import QualityEvidencePanel from "./QualityEvidencePanel.svelte";
   import QualityPatternCard from "./QualityPatternCard.svelte";
@@ -297,11 +296,6 @@
     router.navigate("friction");
   }
 
-  function formatDateRange(from: string, to: string): string {
-    if (from === to) return formatQualityDate(from);
-    return m.insights_page_date_range({ from: formatQualityDate(from), to: formatQualityDate(to) });
-  }
-
   function selectedSignalLabel(): string {
     const selected = evidence.selectedSignalId;
     if (!selected) return m.insights_page_signal_examples();
@@ -534,7 +528,10 @@
           <h2 id="facts-title">{m.insights_page_quality_patterns()}</h2>
         </div>
         <p>
-          {m.insights_page_deterministic_counts({ range: formatDateRange(analytics.from, analytics.to) })}
+          <!-- Non-breaking spaces keep the range from wrapping mid-date. -->
+          {m.insights_page_deterministic_counts({
+            range: formatDayRange(analytics.from, analytics.to).replace(/ /g, "\u00a0"),
+          })}
         </p>
       </div>
 
@@ -758,7 +755,6 @@
   }
 
   .section-heading p {
-    max-width: 56ch;
     color: var(--text-muted);
     font-size: 12px;
     line-height: 1.4;

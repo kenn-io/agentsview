@@ -733,7 +733,6 @@ func updateSessionProjectTx(
 		SET project = ?
 		WHERE id = ?
 			AND machine = ?
-			AND deleted_at IS NULL
 			AND cwd = ?
 			AND project = ?`
 	if bumpLocalModifiedAt {
@@ -743,7 +742,6 @@ func updateSessionProjectTx(
 				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			WHERE id = ?
 				AND machine = ?
-				AND deleted_at IS NULL
 				AND cwd = ?
 				AND project = ?`
 	}

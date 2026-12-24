@@ -108,6 +108,7 @@ func assertEqual[T comparable](t *testing.T, want, got T, name string) {
 }
 
 func TestCopilotInterleavedSubagents(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"parent","context":{"cwd":"/projects/shop"}}}`,
 		`{"type":"assistant.message","data":{"toolRequests":[{"name":"task","toolCallId":"one"},{"name":"task","toolCallId":"two"}]}}`,
@@ -141,6 +142,7 @@ func TestCopilotInterleavedSubagents(t *testing.T) {
 }
 
 func TestCopilotInterruptedChildKeepsOutputWithoutReceipt(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"parent"}}`,
 		`{"type":"session.usage_record","data":{"usage":{"model":"gpt-5.4","outputTokens":12}}}`,
@@ -158,6 +160,7 @@ func TestCopilotInterruptedChildKeepsOutputWithoutReceipt(t *testing.T) {
 }
 
 func TestParseCopilotSession_Basic(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"abc-123","context":{"cwd":"/home/alice/code/myproject","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Fix the login bug"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -179,6 +182,7 @@ func TestParseCopilotSession_Basic(t *testing.T) {
 }
 
 func TestParseCopilotSession_ToolCalls(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"tool-test"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Read the config file"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -216,6 +220,37 @@ func TestParseCopilotSession_ToolCalls(t *testing.T) {
 	assertEqual(t, wantTS, trMsg.Timestamp, "tool result timestamp")
 }
 
+func TestParseCopilotSession_ToolCompletions(t *testing.T) {
+	path := "testdata/data-version-corpus/copilot/session-state/tools.jsonl"
+	session, msgs := parseAndValidateHelper(t, path, "m", 4)
+	assert.Equal(t, "copilot:tools", session.ID)
+	assert.Equal(t, path, session.File.Path)
+	require.Len(t, msgs[1].ToolCalls, 2)
+	assert.Equal(t, "Write", msgs[1].ToolCalls[0].Category)
+	for i, want := range []string{"created\ntest.py", "Execution denied"} {
+		call := msgs[1].ToolCalls[i]
+		require.Len(t, call.ResultEvents, 1)
+		assert.Equal(t, want, call.ResultEvents[0].Content)
+		require.Len(t, msgs[i+2].ToolResults, 1)
+		assert.Equal(t, want, msgs[i+2].ToolResults[0].DecodedContent())
+		assert.Equal(t, len(want), msgs[i+2].ContentLength)
+	}
+	assert.Equal(t, "errored", msgs[1].ToolCalls[1].ResultEvents[0].Status)
+}
+
+func TestParseCopilotSession_ApplyPatch(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"patch"}}`,
+		`{"type":"user.message","data":{"content":"Update files"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"toolCallId":"one","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch"},{"toolCallId":"two","name":"apply_patch","arguments":"*** Begin Patch\n*** Add File: b.go\n+package b\n*** Delete File: c.go\n*** End Patch"}]}}`,
+	)
+	_, msgs := parseAndValidateHelper(t, path, "m", 2)
+	calls := msgs[1].ToolCalls
+	require.Len(t, calls, 2, "one request stays one call, so failures and retries count once")
+	assert.Equal(t, "a.go", calls[0].FilePath)
+	assert.Empty(t, calls[1].FilePath)
+}
+
 func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -225,6 +260,9 @@ func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 		{"Object", `{"files":["a.go","b.go"]}`, 25},
 		{"Array", `["one","two","three"]`, 21},
 		{"EmptyString", `""`, 0},
+		{"Content", `{"content":"hello"}`, 5},
+		{"EmptyDetail", `{"detailedContent":"","content":"hello"}`, 5},
+		{"ShorterDetail", `{"detailedContent":"hi","content":"hello"}`, 5},
 	}
 
 	for _, tt := range tests {
@@ -247,6 +285,7 @@ func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
 }
 
 func TestParseCopilotSession_Reasoning(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"reason-test"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Explain the bug"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -266,6 +305,7 @@ func TestParseCopilotSession_Reasoning(t *testing.T) {
 }
 
 func TestParseCopilotSession_ReasoningOnly(t *testing.T) {
+	t.Parallel()
 	// A message with only reasoningText and no visible content or tool calls
 	// should still be emitted with thinking content.
 	path := writeCopilotJSONL(t,
@@ -282,6 +322,7 @@ func TestParseCopilotSession_ReasoningOnly(t *testing.T) {
 }
 
 func TestParseCopilotSession_AssistantReasoningEvent(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"reason-event"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -294,6 +335,7 @@ func TestParseCopilotSession_AssistantReasoningEvent(t *testing.T) {
 }
 
 func TestParseCopilotSession_DirectoryFormat(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "abc-456")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -345,6 +387,7 @@ func writeDirSession(
 }
 
 func TestParseCopilotSession_WorkspaceName(t *testing.T) {
+	t.Parallel()
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-name"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Fix the login bug"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -362,6 +405,7 @@ func TestParseCopilotSession_WorkspaceName(t *testing.T) {
 }
 
 func TestParseCopilotSession_WorkspaceNameUserNamed(t *testing.T) {
+	t.Parallel()
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-user-named"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Original prompt"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -378,6 +422,7 @@ func TestParseCopilotSession_WorkspaceNameUserNamed(t *testing.T) {
 }
 
 func TestParseCopilotSession_WorkspaceNameMissing(t *testing.T) {
+	t.Parallel()
 	// workspace.yaml exists but has no name field (older sessions).
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-no-name"},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -394,6 +439,7 @@ func TestParseCopilotSession_WorkspaceNameMissing(t *testing.T) {
 }
 
 func TestParseCopilotSession_WorkspaceNameWhitespaceOnly(t *testing.T) {
+	t.Parallel()
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-blank"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Do something"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -409,6 +455,7 @@ func TestParseCopilotSession_WorkspaceNameWhitespaceOnly(t *testing.T) {
 }
 
 func TestParseCopilotSession_WorkspaceNoYAMLFile(t *testing.T) {
+	t.Parallel()
 	// Directory format session with no workspace.yaml at all.
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-noyaml"},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -423,6 +470,7 @@ func TestParseCopilotSession_WorkspaceNoYAMLFile(t *testing.T) {
 }
 
 func TestParseCopilotSession_FlatFileNoWorkspaceYAML(t *testing.T) {
+	t.Parallel()
 	// Flat .jsonl format never looks for workspace.yaml.
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"flat-sess"},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -436,6 +484,7 @@ func TestParseCopilotSession_FlatFileNoWorkspaceYAML(t *testing.T) {
 }
 
 func TestParseCopilotSession_WorkspaceNameTruncated(t *testing.T) {
+	t.Parallel()
 	longName := strings.Repeat("a", 350)
 	events := []string{
 		`{"type":"session.start","data":{"sessionId":"ws-long"},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -453,6 +502,7 @@ func TestParseCopilotSession_WorkspaceNameTruncated(t *testing.T) {
 }
 
 func TestParseCopilotSession_DirectoryFormatFallbackID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "def-789")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -473,6 +523,7 @@ func TestParseCopilotSession_DirectoryFormatFallbackID(t *testing.T) {
 }
 
 func TestParseCopilotSession_EmptySession(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"empty"},"timestamp":"2025-01-15T10:00:00Z"}`,
 	)
@@ -484,6 +535,7 @@ func TestParseCopilotSession_EmptySession(t *testing.T) {
 }
 
 func TestParseCopilotSession_NonexistentFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "nonexistent.jsonl")
 
 	sess, msgs, _, err := parseCopilotTestSession(t, path, "m")
@@ -493,6 +545,7 @@ func TestParseCopilotSession_NonexistentFile(t *testing.T) {
 }
 
 func TestParseCopilotSession_ObjectArguments(t *testing.T) {
+	t.Parallel()
 	// arguments is a native JSON object, not a string.
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"obj-args"},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -512,6 +565,7 @@ func TestParseCopilotSession_ObjectArguments(t *testing.T) {
 }
 
 func TestCopilotUserMessageCount(t *testing.T) {
+	t.Parallel()
 	// Tool-result user messages (Content == "") should not count
 	// as user prompts. This was the exact bug: Copilot emits
 	// user-role messages for tool results with empty Content,
@@ -574,6 +628,7 @@ func TestParseCopilotSession_SkipsSyntheticSkillMessages(t *testing.T) {
 }
 
 func TestParseCopilotSession_ModelChange(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"model-test"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"session.model_change","data":{"newModel":"claude-sonnet-4.6"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -588,6 +643,7 @@ func TestParseCopilotSession_ModelChange(t *testing.T) {
 }
 
 func TestParseCopilotSession_AssistantModel(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"assistant-model"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -600,6 +656,7 @@ func TestParseCopilotSession_AssistantModel(t *testing.T) {
 }
 
 func TestParseCopilotSession_NoModel(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"no-model"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -611,6 +668,7 @@ func TestParseCopilotSession_NoModel(t *testing.T) {
 }
 
 func TestParseCopilotSession_ModelMidSessionChange(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"switch-test"},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"session.model_change","data":{"newModel":"claude-sonnet-4.6"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -628,6 +686,7 @@ func TestParseCopilotSession_ModelMidSessionChange(t *testing.T) {
 }
 
 func TestParseCopilotSession_ModelReset(t *testing.T) {
+	t.Parallel()
 	// An empty newModel clears the active model so
 	// subsequent assistant messages have no model.
 	path := writeCopilotJSONL(t,
@@ -687,6 +746,7 @@ func TestSessionIDFromPath(t *testing.T) {
 }
 
 func TestParseCopilotSession_OutputTokens(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"tok-test","context":{"cwd":"/home/alice/proj","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -709,6 +769,7 @@ func TestParseCopilotSession_OutputTokens(t *testing.T) {
 }
 
 func TestParseCopilotSession_OutputTokens_Missing(t *testing.T) {
+	t.Parallel()
 	// When outputTokens is absent, HasOutputTokens must be false.
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"no-tok","context":{"cwd":"/home/alice/proj","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,
@@ -734,6 +795,7 @@ func parseCopilotFull(
 }
 
 func TestParseCopilotSession_ShutdownUsageEvents(t *testing.T) {
+	t.Parallel()
 	shutdownLine := `{"type":"session.shutdown","data":{"totalNanoAiu":1750000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"inputTokens":931647,"outputTokens":7150,"cacheReadTokens":873267,"cacheWriteTokens":51438,"reasoningTokens":432}}}},"timestamp":"2026-06-15T10:01:00Z"}`
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"shut-test","context":{"cwd":"/proj","branch":"main"}},"timestamp":"2026-06-15T10:00:00Z"}`,
@@ -812,6 +874,7 @@ func TestParseCopilotSession_ReportedCostPricingCutoff(t *testing.T) {
 }
 
 func TestParseCopilotSession_ShutdownMultiModel(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"multi-model","context":{"cwd":"/proj","branch":"main"}},"timestamp":"2026-06-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2026-06-15T10:00:01Z"}`,
@@ -851,6 +914,7 @@ func TestParseCopilotSession_ShutdownMultiModel(t *testing.T) {
 }
 
 func TestParseCopilotSession_MultiShutdown_SameModel(t *testing.T) {
+	t.Parallel()
 	// Sessions with compaction have multiple shutdown events for the
 	// same model. All segments must be captured with distinct DedupKeys.
 	path := writeCopilotJSONL(t,
@@ -937,6 +1001,7 @@ func TestParseCopilotSession_MultiShutdown_InvalidTotalPreservesReportedCost(
 }
 
 func TestParseCopilotSession_MultiShutdown_LastZeroIsAuthoritative(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"multi-shut-zero","context":{"cwd":"/proj","branch":"main"}},"timestamp":"2026-06-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2026-06-15T10:00:01Z"}`,
@@ -954,6 +1019,7 @@ func TestParseCopilotSession_MultiShutdown_LastZeroIsAuthoritative(t *testing.T)
 }
 
 func TestParseCopilotSession_ShutdownZeroUsage_Skipped(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"zero-use","context":{"cwd":"/proj","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -966,6 +1032,7 @@ func TestParseCopilotSession_ShutdownZeroUsage_Skipped(t *testing.T) {
 }
 
 func TestParseCopilotSession_NoShutdown_NoUsageEvents(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"no-shut","context":{"cwd":"/proj","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2025-01-15T10:00:01Z"}`,
@@ -979,6 +1046,7 @@ func TestParseCopilotSession_NoShutdown_NoUsageEvents(t *testing.T) {
 }
 
 func TestParseCopilotSession_ShutdownUsageSuppressesMessageFallback(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"shutdown-wins"},"timestamp":"2026-06-15T10:00:00Z"}`,
 		`{"type":"user.message","data":{"content":"Hello"},"timestamp":"2026-06-15T10:00:01Z"}`,
@@ -994,6 +1062,7 @@ func TestParseCopilotSession_ShutdownUsageSuppressesMessageFallback(t *testing.T
 }
 
 func TestCopilotResumedOutputAfterShutdown(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}`,
 		`{"type":"assistant.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"First","model":"gpt-5.4","outputTokens":3}}`,
@@ -1008,6 +1077,7 @@ func TestCopilotResumedOutputAfterShutdown(t *testing.T) {
 }
 
 func TestParseCopilotSession_UsageRecords(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"session.start","timestamp":"2026-05-01T23:58:00Z","data":{"sessionId":"receipts"}}`,
 		`{"type":"user.message","data":{"content":"Hello"}}`,
@@ -1139,6 +1209,7 @@ func collectSkillNames(msgs []ParsedMessage) []string {
 }
 
 func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skill-dedup"}}`,
 		// Standalone user-invoked skill before the first prompt.
@@ -1202,6 +1273,7 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 }
 
 func TestParseCopilotSession_SkillOnlySessionSkipped(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skill-only"}}`,
 		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","trigger":"user-invoked","content":"Body"}}`,
@@ -1213,6 +1285,7 @@ func TestParseCopilotSession_SkillOnlySessionSkipped(t *testing.T) {
 }
 
 func TestParseCopilotSession_SubagentSkillOwnershipAndEmptyChildPruned(t *testing.T) {
+	t.Parallel()
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"parent"}}`,
 		`{"type":"user.message","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"content":"Run both checks"}}`,

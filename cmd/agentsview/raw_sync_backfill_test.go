@@ -105,6 +105,7 @@ func TestRawSyncBackfillRejectsUnreadableCrushRegistry(t *testing.T) {
 }
 
 func TestSelectRawSyncBackfillProvidersBindsConfiguredRoots(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	claudeRoot := filepath.Join(base, "claude")
 	codexHome := filepath.Join(base, "codex-home")
@@ -153,6 +154,7 @@ func TestSelectRawSyncBackfillProvidersRefusesInvalidSelections(t *testing.T) {
 }
 
 func TestSelectRawSyncBackfillProvidersIgnoresUnselectedProviderFailures(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
 		parser.AgentClaude:   {root},
@@ -168,6 +170,7 @@ func TestSelectRawSyncBackfillProvidersIgnoresUnselectedProviderFailures(t *test
 }
 
 func TestWriteRawSyncBackfillProgressFormatsFinalResult(t *testing.T) {
+	t.Parallel()
 	progress := rawcheckpoint.BackfillProgress{
 		RunID: "run-a", Discovery: "sealed", Captured: 2,
 		Acknowledged: 2, Watermark: 2, Failures: map[string]int64{}, Complete: true,
@@ -321,6 +324,7 @@ func TestRawSyncBackfillIncompleteErrorIsSilentAfterProgress(t *testing.T) {
 }
 
 func TestRawSyncBackfillCommandRegistersPublicContract(t *testing.T) {
+	t.Parallel()
 	help, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--help")
 	require.NoError(t, err)
 	for _, want := range []string{

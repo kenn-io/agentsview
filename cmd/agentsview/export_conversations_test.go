@@ -110,6 +110,7 @@ func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
 }
 
 func TestConversationUpgradeHintPreservesOtherErrors(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("conversation read failed")
 	assert.Same(t, cause, conversationUpgradeHint(newRootCommand(), cause))
 }

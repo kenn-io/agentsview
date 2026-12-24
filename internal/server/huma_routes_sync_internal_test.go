@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -382,6 +383,7 @@ func (p *fakePreparedHTTPRebuild) Commit() error {
 }
 
 func TestPreparedHTTPRebuildLeaseForwardsCommitOnce(t *testing.T) {
+	t.Parallel()
 	prepared := &fakePreparedHTTPRebuild{}
 	lease := &preparedHTTPRebuildLease{prepared: prepared, release: func() {}}
 	require.NoError(t, lease.Commit())
@@ -391,6 +393,7 @@ func TestPreparedHTTPRebuildLeaseForwardsCommitOnce(t *testing.T) {
 }
 
 func TestHTTPCoordinatorFailurePrefersContributorOverCleanupHost(t *testing.T) {
+	t.Parallel()
 	contributorCause := errors.New("alpha contributor failed")
 	cleanupCause := errors.New("beta cleanup failed")
 	err := errors.Join(
@@ -833,6 +836,64 @@ func TestRunRemoteSyncRequestHTTPPreparationFailurePreservesArchive(t *testing.T
 	assertSessionCount(t, f.db, 0)
 }
 
+func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		cleanup, attached, noRetry bool
+	}{
+		{name: "file only"},
+		{name: "no retry callback", noRetry: true},
+		{name: "host cleanup fails", cleanup: true},
+		{name: "attached archive fails", attached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+			f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
+			path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+			dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+			cfg := syncpkg.EngineConfig{
+				AgentDirs: f.srv.ingestionConfig().AgentDirs,
+				Machine:   "local",
+			}
+			if !tc.noRetry {
+				cfg.OnRebuildDeferred = func(syncpkg.WatchBatch) bool { return true }
+			}
+			engine := syncpkg.NewEngine(t.Context(), f.db, cfg)
+			prepared := &fakePreparedHTTPRebuild{}
+			if tc.cleanup {
+				prepared.closeErrors = []error{&remotesync.HostError{Host: "alpha", Operation: "cleanup", Err: errors.New("unlock failed")}}
+			}
+			if tc.attached {
+				f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			}
+			stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
+				return prepared, nil
+			})
+
+			response := f.srv.runRemoteSyncRequest(
+				t.Context(), f.db, engine,
+				remoteSyncRequest{
+					Full: true, IncludeLocal: true,
+					Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
+				}, nil,
+			)
+
+			require.NotNil(t, response.LocalStats)
+			require.True(t, response.LocalStats.ArchiveRebuilt)
+			require.Equal(t, !tc.noRetry, response.LocalStats.ProcessingCompleteOrRetrying())
+			assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
+			if tc.cleanup {
+				require.Len(t, response.Failures, 1)
+				assert.Equal(t, "alpha", response.Failures[0].Host.Host)
+			} else {
+				assert.Empty(t, response.Failures)
+			}
+			assert.Equal(t, tc.attached, strings.Contains(response.Error, "local sync failed"), response.Error)
+		})
+	}
+}
+
 func TestRunRemoteSyncRequestAbortedUnifiedRebuildReturnsTopLevelError(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	missingPath := filepath.Join(f.dir, "missing.jsonl")
@@ -880,6 +941,7 @@ func TestRemoteSyncTopLevelErrorDoesNotMislabelLocalFailure(t *testing.T) {
 }
 
 func TestRemoteSyncTopLevelErrorReportsPendingCleanupBeforeWrappedCause(t *testing.T) {
+	t.Parallel()
 	err := &remotesync.PendingCleanupError{Err: &remotesync.StatusError{
 		Code: http.StatusForbidden, Detail: "private retained body",
 	}}
@@ -1126,6 +1188,7 @@ func TestRunRemoteSyncRequestRemoteOnlyKeepsActiveHTTPPath(t *testing.T) {
 }
 
 func TestPrepareHTTPRebuildOmitsOfflineHost(t *testing.T) {
+	t.Parallel()
 	var progress []syncpkg.Progress
 	prepared, err := prepareHTTPRebuild(
 		t.Context(), []remotesync.RemoteSync{{
@@ -1439,6 +1502,7 @@ func TestRunRemoteSyncRequestAutomaticResyncUsesUnifiedHTTPPath(t *testing.T) {
 }
 
 func TestSyncEngineForLocalReusesNoSyncEngineConcurrently(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -1533,6 +1597,7 @@ func TestArchiveMaintenanceNoSyncSharesBarrier(t *testing.T) {
 }
 
 func TestSyncEngineForLocalCarriesUsageOnlyStoragePolicy(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, withUsageOnlyStorage())
 	f.writeClaudeSession(t, "proj/private.jsonl", "private prompt")
 
@@ -1557,6 +1622,7 @@ func TestSyncEngineForLocalCarriesUsageOnlyStoragePolicy(t *testing.T) {
 }
 
 func TestHumaSyncStatusUsesExistingOnDemandEngine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -1582,6 +1648,7 @@ func TestHumaSyncStatusUsesExistingOnDemandEngine(t *testing.T) {
 }
 
 func TestScopedUpgradeQueryErrorKeepsFreshnessWarning(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -1632,6 +1699,7 @@ func (i *pendingRouteIngestion) FlushChanges(context.Context) (bool, error) {
 }
 
 func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	firstPath := f.writeClaudeTranscript(t, "proj/first-session.jsonl", testjsonl.NewSessionBuilder().
 		AddClaudeUser("2026-01-01T00:00:00Z", "first session").
@@ -1669,6 +1737,7 @@ func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
 }
 
 func TestScopedUpgradeSessionSyncRejectsWriterHandoff(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	path := f.writeClaudeSession(t, "proj/session.jsonl", "session during upgrade")
 	require.NoError(t, f.db.Update(t.Context(), func(tx *sql.Tx) error {
@@ -1714,6 +1783,7 @@ func TestScopedUpgradeSessionSyncRejectsWriterHandoff(t *testing.T) {
 }
 
 func TestScopedUpgradeDiagnosticRejectsWriterHandoff(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	require.NoError(t, f.db.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
@@ -1764,6 +1834,7 @@ func TestScopedUpgradeDiagnosticRejectsWriterHandoff(t *testing.T) {
 }
 
 func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	sessionPath := f.writeClaudeSession(t, "proj/session.jsonl", "no sync route")
 	w := postSessionSync(t, f.handler, sessionPath)
@@ -1774,9 +1845,27 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
 }
 
+func TestHumaSyncSessionRemoteID(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	const id = "devbox~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	path := "devbox:/archive/session.jsonl"
+	require.NoError(t, f.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "devbox", Project: "archived", FilePath: &path}))
+	ts := httptest.NewUnstartedServer(nil)
+	f.srv.SetPort(ts.Listener.Addr().(*net.TCPAddr).Port)
+	ts.Config.Handler = f.srv.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	_, err := servicehttp.NewHTTPBackend(ts.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: id})
+	require.ErrorContains(t, err, "agentsview source sync --host devbox")
+	assert.ErrorContains(t, err, "HTTP 409")
+}
+
 // Sync by an ID the archive hasn't stored leaves a --no-sync archive
 // unchanged and answers 409 with code session_not_found.
 func TestHumaSyncSessionUnindexedID(t *testing.T) {
+	t.Parallel()
 	const id = "4d5e6f7a-8b9c-4d0e-8f1a-3b4c5d6e7f80"
 	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
 	f.writeClaudeSession(t, "proj/"+id+".jsonl", "started minutes ago")
@@ -1790,6 +1879,7 @@ func TestHumaSyncSessionUnindexedID(t *testing.T) {
 }
 
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {
+	t.Parallel()
 	srv := testServer(
 		t, 10*time.Millisecond, //nolint:kennlint // deadlinetest: absence check; the unwrapped sync route must outlive the configured write deadline
 		withHandlerDelay(100*time.Millisecond),
@@ -1870,6 +1960,7 @@ func TestHumaWorkerResyncReportsIncompleteArchiveRebuild(t *testing.T) {
 }
 
 func TestHumaResyncCompletesWithDeferredCodexFork(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
@@ -1891,6 +1982,7 @@ func TestHumaResyncCompletesWithDeferredCodexFork(t *testing.T) {
 }
 
 func TestHumaWorkerResyncCompletesWithDeferredFork(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, withLocalResyncRunner(
 		func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
 			return syncpkg.SyncStats{ArchiveRebuilt: true, Deferred: 1}, nil
@@ -1906,6 +1998,7 @@ func TestHumaWorkerResyncCompletesWithDeferredFork(t *testing.T) {
 // /resync and never runs the runner, since the worker refuses to swap the
 // archive under the live daemon.
 func TestHumaTriggerSyncWorkerBackedRejectsStaleArchive(t *testing.T) {
+	t.Parallel()
 	ran := false
 	f := newSyncRouteFixture(t, withStaleDB(), withLocalSyncRunner(
 		func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
@@ -2071,6 +2164,7 @@ func TestForegroundSyncReleasesDeferredStartupMaintenance(t *testing.T) {
 }
 
 func TestCanceledForegroundSyncLeavesStartupFallbackEligible(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
 		Machine:                 "local",
@@ -2090,6 +2184,7 @@ func TestCanceledForegroundSyncLeavesStartupFallbackEligible(t *testing.T) {
 }
 
 func TestHumaSyncSessionRejectsStaleDB(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, withStaleDB())
 	sessionPath := f.writeClaudeSession(t, "proj/session.jsonl",
 		"stale session sync route")
@@ -2103,6 +2198,7 @@ func TestHumaSyncSessionRejectsStaleDB(t *testing.T) {
 }
 
 func TestHumaSyncSessionCanceledServiceSyncReturnsNil(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2228,6 +2324,7 @@ func TestHumaSyncRemotesCompletesRebuildWithDeferredFork(t *testing.T) {
 }
 
 func TestHumaSyncRemotesStreamsRemoteProgress(t *testing.T) {
+	t.Parallel()
 	var mu stdlibsync.Mutex
 	var paths []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2671,6 +2768,7 @@ func TestRunRemoteHostSyncHTTPRequiresExplicitHTTPToken(t *testing.T) {
 }
 
 func TestSyncRemotesRejectsAdHocHTTP(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	w := postRemoteSync(t, f.handler, []config.RemoteHost{{
 		Host:      "devbox",
@@ -2682,6 +2780,7 @@ func TestSyncRemotesRejectsAdHocHTTP(t *testing.T) {
 }
 
 func TestRunRemoteHostSyncHTTPReachesMirrorPath(t *testing.T) {
+	t.Parallel()
 	manifestRequests := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, strconv.Itoa(remotesync.ProtocolVersion),
@@ -2722,6 +2821,7 @@ func TestRunRemoteHostSyncHTTPReachesMirrorPath(t *testing.T) {
 }
 
 func TestRunRemoteHostSyncHTTPImportsLocallyDisabledProvider(t *testing.T) {
+	t.Parallel()
 	remoteRoot := t.TempDir()
 	remoteSession := filepath.Join(
 		remoteRoot, "tmp", "project", "chats", "session-remote.json",
@@ -2790,6 +2890,7 @@ func TestRunRemoteHostSyncHTTPImportsLocallyDisabledProvider(t *testing.T) {
 }
 
 func TestOnDemandSyncEngineExcludesDisabledProvider(t *testing.T) {
+	t.Parallel()
 	geminiDir := filepath.Join(t.TempDir(), "gemini")
 	f := newSyncRouteFixture(t, withDisabledAgents(
 		[]parser.AgentType{parser.AgentGemini},
@@ -2804,6 +2905,7 @@ func TestOnDemandSyncEngineExcludesDisabledProvider(t *testing.T) {
 }
 
 func TestOnDemandSyncEngineKeepsStartupProvidersUntilRestart(t *testing.T) {
+	t.Parallel()
 	geminiDir := filepath.Join(t.TempDir(), "gemini")
 	f := newSyncRouteFixture(t, withDisabledAgents(nil,
 		map[parser.AgentType][]string{parser.AgentGemini: {geminiDir}},
@@ -2862,6 +2964,7 @@ func TestStartupRebuildWriteGate(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/retained/open", `{}`, false, false, http.StatusBadRequest, "opener"},
 		{http.MethodPost, "/api/v1/settings/worktree-mappings/preview", `{"machine":"local","path_prefix":"/work","project":"new-project","enabled":true}`, false, false, http.StatusOK, ""},
 		{http.MethodGet, "/api/v1/sessions", "", false, false, http.StatusOK, ""},
+		{http.MethodPost, "/api/v1/sessions/retained/messages/changes", `{"known":[]}`, false, false, http.StatusOK, `"retained transcript"`},
 		{http.MethodPost, "/api/v1/commits/sessions", `{"shas":["abc1234"]}`, false, false, http.StatusOK, `"sha":"abc1234"`},
 		{http.MethodGet, "/api/v1/sync/status", "", false, true, http.StatusOK, ""},
 	} {
@@ -2916,6 +3019,7 @@ func TestStartupRebuildWriteGate(t *testing.T) {
 }
 
 func TestHandlerErrorsPreserveOnlyWriterClosedCause(t *testing.T) {
+	t.Parallel()
 	for _, convert := range []func(error) error{
 		serverError,
 		func(err error) error { return internalError("test", err) },
@@ -3031,6 +3135,7 @@ func TestUsageRefreshRoute(t *testing.T) {
 }
 
 func TestUsageRefreshValidationPrecedesStartupGate(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := syncpkg.NewEngine(t.Context(), f.db, syncpkg.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
@@ -3104,6 +3209,10 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 						method, path string
 						body         any
 					}{http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil},
+					struct {
+						method, path string
+						body         any
+					}{http.MethodPost, "/api/v1/sessions/example/messages/changes", map[string]any{"known": []string{}}},
 					struct {
 						method, path string
 						body         any
@@ -3199,6 +3308,7 @@ func TestOnDemandSyncDoneFailures(t *testing.T) {
 }
 
 func TestOnDemandSyncDoneSession(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
 	var calls atomic.Int32
 	f.srv.onDemandSyncDone = func() { calls.Add(1) }
@@ -3213,6 +3323,7 @@ func TestOnDemandSyncDoneSession(t *testing.T) {
 }
 
 func TestOnDemandSyncDoneAfterAttachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
 	f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
 	var calls atomic.Int32
@@ -3247,6 +3358,7 @@ func TestOnDemandSyncDoneRemoteCancellation(t *testing.T) {
 }
 
 func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
+	t.Parallel()
 	runner := func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
 		return syncpkg.SyncStats{Synced: 1}, nil
 	}
@@ -3256,4 +3368,11 @@ func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
 	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/resync", nil)
 	require.Contains(t, w.Body.String(), "error")
 	assert.Positive(t, calls.Load())
+}
+
+func TestHumaSyncSessionUnknownPath(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "configured agent folder")
 }
