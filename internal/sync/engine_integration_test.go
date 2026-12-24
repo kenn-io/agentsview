@@ -3746,6 +3746,7 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 }
 
 func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
+	t.Helper()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3824,6 +3825,12 @@ func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 	assert.Equal(t, "asset_library", snapshots[0].Project)
 	assert.Equal(t, remote, snapshots[0].GitRemote)
 
+	// A previous rebuild may have replaced the project with the folder name.
+	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
+		return err
+	}))
+
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 	assertSessionProject(t, env.db, sessionID, "asset_library")
@@ -3832,14 +3839,6 @@ func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
-	// A previous rebuild may have replaced the project with the folder name.
-	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
-		return err
-	}))
-	stats = env.engine.ResyncAll(ctx, nil)
-	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
-	assertSessionProject(t, env.db, sessionID, "asset_library")
 }
 
 func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(

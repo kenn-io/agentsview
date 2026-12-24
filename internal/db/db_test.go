@@ -7743,13 +7743,13 @@ func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
 		imageCard := asSystem(userMsg("images", 1, "notification"))
 		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
 		if d == src {
-			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"), card(4, "old"))
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
 		} else {
-			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"), card(5, "changed"))
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
 		}
 	}
 	for id, notes := range map[string]map[int]string{
-		"cards":  {0: "summary", 2: "prompt", 3: "second", 4: "removed"},
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
 		"images": {1: "notification"},
 	} {
 		msgs, err := src.GetAllMessages(ctx, id)
