@@ -1407,12 +1407,20 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "phrase and path", raw: `"connection refused" OR src/foo-bar.go`, want: `"connection refused" OR "src/foo-bar.go"`},
 		{name: "JSON", raw: `"name": "value"`, want: `"name" "value"`},
 		{name: "unfinished phrase", raw: `"connection refused`, want: `"connection refused"`},
+		{name: "literal symbols", raw: `"one" + * ^two`, want: `"one" "+" "*" "^two"`},
+		{name: "literal near", raw: `"one" NEAR(two three)`, want: `"one" "NEAR" "two" "three"`},
+		{name: "spaced content filter", raw: `"connection refused" AND content : "foo"`, want: `"connection refused" AND content: "foo"`},
+		{name: "spaced rendered filter", raw: `"one" OR rendered : "two"`, want: `"one" OR rendered: "two"`},
+		{name: "empty phrase", raw: `""`, want: `""`},
+		{name: "empty alternative", raw: `"" OR x`, want: `"" OR "x"`},
 		{name: "grouped prefixes", raw: `"one" OR ("two"* NOT three*)`, want: `"one" OR ( "two"* NOT "three"* )`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, PrepareFTSQuery(tt.raw))
+			got := PrepareFTSQuery(tt.raw)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, PrepareFTSQuery(got))
 		})
 	}
 }

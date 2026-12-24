@@ -2501,7 +2501,7 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	for _, query := range []string{
 		"q=" + url.QueryEscape(`"connection refused" (port 5432)`),
 		"q=" + url.QueryEscape(`"connection refused" main.main()`),
-		"q=" + url.QueryEscape(`"connection refused" host *`),
+		"q=" + url.QueryEscape(`"connection refused" host*`),
 		"q=" + url.QueryEscape(`"connection refused" (`),
 		"q=" + url.QueryEscape(`"connection refused" "`),
 		"q=" + url.QueryEscape(`"connection refused" 5"`),

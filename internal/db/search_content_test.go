@@ -972,7 +972,7 @@ func TestSearchContentFTSBooleanSnippetCentersOnMatchedOperand(t *testing.T) {
 		{"quoted star OR", `"beta*" OR "gamma"`, "betamax opens " + filler + "gamma beta closes", "gamma beta closes"},
 		{"quoted star alone", `"beta*" OR "absent"`, "betamax opens " + filler + "beta closes", "beta closes"},
 		// Phrase joins and column filters fall back to substring centering.
-		{"phrase join", `"foo" + "bar" OR "baz"`, filler + "foo bar closes", "foo bar closes"},
+		{"leading phrase", `"foo bar" OR "baz"`, filler + "foo bar closes", "foo bar closes"},
 		{"column filter", `"needle" AND content:needle OR "absent"`, filler + "needle closes", "needle closes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

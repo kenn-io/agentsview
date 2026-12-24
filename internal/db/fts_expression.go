@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -25,6 +26,9 @@ func ParseFTSExpression(pattern string) (*FTSExpr, error) {
 	if err != nil {
 		return nil, err
 	}
+	tokens = slices.DeleteFunc(tokens, func(token ftsToken) bool {
+		return token.kind == "term" && strings.TrimSpace(token.text) == ""
+	})
 	if len(tokens) == 0 {
 		return nil, nil
 	}
@@ -87,9 +91,7 @@ func ftsTokens(input string) ([]ftsToken, error) {
 			term.WriteByte(input[i])
 			i++
 		}
-		if strings.TrimSpace(term.String()) != "" {
-			tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: input[start:i]})
-		}
+		tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: input[start:i]})
 	}
 	return tokens, nil
 }

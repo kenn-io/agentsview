@@ -1186,14 +1186,14 @@ func prepareQuotedFTS(raw string) string {
 		switch {
 		case word == ":":
 			continue // JSON key/value separator
-		case word == "NEAR" && i+1 < len(tokens) && tokens[i+1].kind == "(":
-			return raw
-		case strings.HasPrefix(word, `"`), word == "+", word == "*", strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "rendered:"), strings.HasPrefix(word, "^"):
+		case (word == "content" || word == "rendered") && i+1 < len(tokens) && tokens[i+1].raw == ":":
+			word += ":"
+		case strings.HasPrefix(word, `"`), strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "rendered:"):
 		default:
-			base, prefix := strings.CutSuffix(word, "*")
-			word = `"` + base + `"`
-			if prefix {
-				word += "*"
+			if base, prefix := strings.CutSuffix(word, "*"); prefix && base != "" {
+				word = `"` + base + `"*`
+			} else {
+				word = `"` + word + `"`
 			}
 		}
 		parts = append(parts, word)
