@@ -540,6 +540,12 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 					"use a valid calendar date as YYYY-MM-DD",
 				)
 			}
+			if cmd.Flags().Changed("project") && project == "" {
+				return errors.New("--project must not be empty")
+			}
+			if cmd.Flags().Changed("first-message") && firstMessage == "" {
+				return errors.New("--first-message must not be empty")
+			}
 			var mm *int
 			if maxMessages != -1 {
 				mm = &maxMessages
