@@ -517,6 +517,16 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				}
 			}
 		}
+		// One agent can appear in dozens of version scopes (Claude alone
+		// covers many), so the collected lists carry heavy duplicates. The
+		// cache-invalidation DELETE chains two OR conditions per entry, and
+		// with duplicates that chain crossed SQLite's 1000-node expression
+		// depth limit, rejecting the whole upgrade. Dedupe to the distinct
+		// agents; the DELETE matches the same rows either way.
+		slices.Sort(allAgents)
+		allAgents = slices.Compact(allAgents)
+		slices.Sort(cacheAgents)
+		cacheAgents = slices.Compact(cacheAgents)
 		if len(allAgents) > 0 {
 			if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
 				return err
