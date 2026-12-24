@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	sourceCheckInterval = 500 * time.Millisecond
 	// PollInterval is how often the session monitor checks
 	// the database for changes.
 	PollInterval = 1500 * time.Millisecond
@@ -89,11 +90,8 @@ func New(d db.Store, engine *sync.Engine) *Watcher {
 	return &Watcher{db: d, engine: engine}
 }
 
-// Events polls the database for session changes and signals the
-// returned channel when the session version changes. This is
-// decoupled from file I/O — the file watcher handles syncing
-// files to the database, and this monitor detects the resulting
-// DB changes.
+// Events signals session version changes. For local sessions it also
+// syncs the source file on writes, independently of the archive watcher.
 //
 // As a fallback when file watching or incremental sync misses a
 // DB update, it also monitors the source file's mtime and
@@ -228,27 +226,44 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 
 		ticker := time.NewTicker(pollInterval())
 		defer ticker.Stop()
-
+		var sourceTicks <-chan time.Time
+		// Check once even if a write happened just before the stream opened.
+		var checked os.FileInfo
 		for {
+			if sourcePath == "" {
+				sourceTicks = nil
+			} else if sourceTicks == nil {
+				sourceTicks = time.Tick(sourceCheckInterval)
+			}
+			var syncMtime int64
 			select {
 			case <-ctx.Done():
 				return
+			case <-sourceTicks:
+				info, err := os.Stat(sourcePath)
+				if err != nil || (checked != nil && info.Size() == checked.Size() && info.ModTime().Equal(checked.ModTime())) {
+					continue
+				}
+				checked = info
+				syncMtime = w.engine.SourceMtime(ctx, sessionID)
+				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
+					log.Printf("watch sync error: %v", err)
+					continue
+				}
 			case <-ticker.C:
-				changed := w.checkDBForChanges(ctx,
-					sessionID,
-					&lastCount,
-					&lastDBVersion,
-					&sourcePath,
-					&lastFileMtime,
-					&fileMtimeChangedAt,
-					tree, checkTree,
-				)
-				if changed {
-					select {
-					case ch <- struct{}{}:
-					case <-ctx.Done():
-						return
-					}
+			}
+
+			changed := w.checkDBForChanges(ctx, sessionID, &lastCount, &lastDBVersion,
+				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree)
+			if changed && syncMtime != 0 {
+				// Don't schedule a fallback for the write we just synced.
+				lastFileMtime = syncMtime
+			}
+			if changed {
+				select {
+				case ch <- struct{}{}:
+				case <-ctx.Done():
+					return
 				}
 			}
 		}
@@ -359,6 +374,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	}
 
 	if mtime != *lastFileMtime {
+		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
 		*lastFileMtime = mtime
 		if fileMtimeChangedAt.IsZero() {
 			now := time.Now()

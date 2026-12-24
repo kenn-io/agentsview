@@ -301,6 +301,12 @@ interval. Three things pull changes in sooner:
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
 
+A watch stream checks a local session's main file every half second and starts
+syncing when that file changes. It doesn't check other files that often. Cline
+and Roo Code write replies to a separate file, and some agents keep sessions in
+a shared database. Those replies sync at the usual interval, or after about
+seven seconds if the stream's slower check notices the change first.
+
 A session watch stream keeps its own session current without changing the
 interval for anything else. Polling of live agent activity and of roots that
 cannot be watched follows the same rule: its usual pace while someone is
@@ -2460,6 +2466,12 @@ AgentsView looks for each word you type anywhere in the same message, without
 Chinese word segmentation. For example, `검색 기능` finds messages containing both
 `검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
 use the standard FTS5 index, which can miss words inside unspaced text.
+
+With or without the index, a default `session search` for several words that
+include CJK text lists exact text first, then messages containing every word you
+type. A quoted phrase inside a longer query must appear exactly as written:
+`修复 "login page"` finds messages containing both `修复` and `login page`.
+
 When every word is under three characters, a search may read every message, which
 can take several seconds or longer on a large archive.
 
@@ -2471,8 +2483,8 @@ because ASCII-only queries continue to use the Porter index.
 
 CJK full-text search applies only to SQLite message search, including the HTTP,
 CLI, and MCP search paths. PostgreSQL/CockroachDB and ClickHouse do not load
-this SQLite extension and keep their existing search behavior, and substring and
-regular-expression searches are unchanged. Session search result snippets
+this SQLite extension and keep their existing search behavior. Regular-expression
+searches don't use the CJK index or the per-word rule. Session search snippets
 highlight the segmented matches, while highlighting inside an opened transcript
 uses the original query and may miss separated Chinese words.
 

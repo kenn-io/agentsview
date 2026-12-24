@@ -1793,7 +1793,7 @@ func (e *Engine) syncChangedPathsLocked(
 	summary := e.beginChangedPathPass(paths)
 	prepared := e.prepareChangedPathSync(ctx, paths)
 	summary.sources = len(prepared.files)
-	defer func() { log.Print(summary.finish(e, stats)) }()
+	defer summary.log(ctx, e, &stats)
 	if len(prepared.missingPaths) > 0 && ctx.Value(pollScanSyncContextKey{}) != nil {
 		return SyncStats{}, 0, errPollScanPathMissing
 	}

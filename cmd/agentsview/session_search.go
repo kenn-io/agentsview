@@ -44,7 +44,7 @@ func newSessionSearchCommand() *cobra.Command {
 		Short: "Search message and tool content across sessions",
 		Long: "Search archived message and tool content with redacted snippets. " +
 			"The default is substring search across available sources. " +
-			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; " +
+			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; searches containing Chinese, Japanese, or Korean text require every word on SQLite and match exact text only on PostgreSQL and ClickHouse; " +
 			"a fully quoted search matches its text only. " +
 			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
 			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +

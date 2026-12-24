@@ -2718,9 +2718,9 @@ Use `session search --literal` to match exact, case-sensitive text, including te
 
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
-default multi-word search puts exact-text matches first from every selected
-source, followed by messages containing every word, then messages containing
-fewer words; `matched_words` in JSON counts those words, excluding unquoted
+default multi-word search without Chinese, Japanese, or Korean text puts
+exact-text matches first from every selected source, followed by messages
+containing every word, then messages containing fewer words; `matched_words` in JSON counts those words, excluding unquoted
 stop words. Regular word forms match, so `invoice` also finds `invoices`. A
 single word, a fully quoted query such as `'"rounding of invoices"'`, or a
 search whose `--in` leaves out `messages` matches exact text only, and a
@@ -2728,8 +2728,11 @@ quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
-`'"fix" OR "missing"'`, keeps its FTS5 meaning. Pass repeatable
-`--exclude-session <id>` to drop matches from those sessions before `--limit`.
+`'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
+search containing Chinese, Japanese, or Korean text lists exact text first, then
+only messages containing every word and, exactly as written, every quoted phrase;
+`matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
+text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
