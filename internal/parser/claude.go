@@ -612,9 +612,10 @@ func claudeParseFile(
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 		)
-		if linear || (lineage != nil && !hasAnyUUID) {
-			// Keep fork detection on: an append can resume a withdrawn
-			// branch or attach to a copied ancestor after a trim.
+		if lineage != nil && !hasAnyUUID {
+			// A trim that left no uuid rows says nothing about linearity:
+			// later own branches may hang off a copied ancestor, so keep
+			// fork detection on for appends.
 			for i := range results {
 				results[i].Session.ClaudeLinearParse = new(false)
 			}
@@ -3898,12 +3899,12 @@ func isRealClaudeUserMessage(m ParsedMessage) bool {
 // read usage stats) with no actual prompt. Such sessions carry no
 // conversational content and are skipped during parsing. The notion
 // of a real user turn mirrors firstMessageAndUserCountContext: non-system,
-// role=user, non-empty content. Peer messages prevent exclusion without
+// role=user, non-empty content. Peer messages and withdrawn turns prevent exclusion without
 // counting as real user turns.
 func isUsageProbeSession(messages []ParsedMessage) bool {
 	sawUsage := false
 	for _, m := range messages {
-		if m.SourceSubtype == "peer_message" {
+		if m.SourceSubtype == "peer_message" || m.SourceSubtype == SourceSubtypeWithdrawn {
 			return false
 		}
 		if !isRealClaudeUserMessage(m) {

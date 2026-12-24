@@ -19138,7 +19138,7 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestIncrementalSync_ClaudeRewindResume(t *testing.T) {
+func TestIncrementalSync_ClaudeRewindMarker(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
@@ -19152,7 +19152,4 @@ func TestIncrementalSync_ClaudeRewindResume(t *testing.T) {
 	appendClaudeSplitLines(t, path, marker)
 	env.engine.SyncPaths([]string{path})
 	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
-	appendClaudeSplitLines(t, path, `{"type":"user","uuid":"back","parentUuid":"first","timestamp":"2026-06-01T00:00:02Z","message":{"content":"resume"}}`)
-	env.engine.SyncPaths([]string{path})
-	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 3, s.UserMessageCount) })
 }

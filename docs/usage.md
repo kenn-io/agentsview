@@ -509,7 +509,9 @@ When you rewind a Claude Code, Gemini CLI, Qwen Code, or Codex session to an ear
 
 AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too. So do the session's tool list, tool sequences, the Friction Log, the repeated calls and large results in `agentsview session diagnose`, and counts of skills run by tool calls in `agentsview export conversations` tool summaries. A failed call in a hidden turn doesn't lower the session's health score. Recent Edits still lists file edits from hidden turns, because a rewind in the conversation doesn't always undo them on disk.
 
-AgentsView automatically detects conversation forks in Claude Code sessions, for
+When AgentsView hides turns after a recorded Claude Code rewind, it keeps the whole file in one session. If you continue the discarded branch, only the new messages appear.
+
+In other Claude Code sessions, AgentsView detects conversation forks, for
 example when you use "retry from here" to branch a conversation. Large forks
 (more than 3 user turns) appear as separate session entries grouped with their
 parent, while small retries fold into the main session.

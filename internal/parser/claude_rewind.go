@@ -13,8 +13,8 @@ func isClaudeRewind(line []byte) bool {
 }
 
 type claudeRecord struct {
-	id, parent              string
-	prompt, command, queued bool
+	id, parent      string
+	prompt, command bool
 }
 
 type claudeRewinds struct {
@@ -38,11 +38,8 @@ func (r *claudeRewinds) observe(line []byte, kind string) {
 		parent = gjson.GetBytes(line, "logicalParentUuid").Str
 	}
 	row := claudeRecord{id: id, parent: parent}
-	switch kind {
-	case "user":
+	if kind == "user" {
 		row.prompt, row.command = claudeRewindUser(line)
-	case "attachment":
-		row.queued = gjson.GetBytes(line, "attachment.type").Str == "queued_command"
 	}
 	r.records = append(r.records, row)
 }
@@ -75,39 +72,22 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 	if len(r.markers) == 0 {
 		return false, nil
 	}
-	withdrawn, linear := make(map[string]bool), false
+	withdrawn := make(map[string]bool)
 	for _, marker := range r.markers {
 		replacement := r.replacement(marker)
 		if replacement < 0 {
 			continue
 		}
 		parent := r.records[replacement].parent
-		// Label each descendant by the first child under the fork point.
-		// Missing links leave the branch unknown, so keep those rows.
-		branch := make(map[string]string)
-		resumed := make(map[string]bool)
-		for i, row := range r.records {
+		// Keep rows whose links don't lead back to this fork point.
+		descendants := make(map[string]bool)
+		for i, row := range r.records[:replacement] {
 			if err := contextErrEvery(ctx, i); err != nil {
 				return false, err
 			}
-			child := branch[row.parent]
-			if row.parent == parent {
-				child = row.id
-			}
-			if child == "" {
-				continue
-			}
-			branch[row.id] = child
-			if i >= marker && (row.prompt || row.queued) {
-				resumed[child] = true
-			}
-		}
-		for _, row := range r.records[:replacement] {
-			if child := branch[row.id]; child != "" {
-				linear = true
-				if !resumed[child] {
-					withdrawn[row.id] = true
-				}
+			if row.parent == parent || descendants[row.parent] {
+				descendants[row.id] = true
+				withdrawn[row.id] = true
 			}
 		}
 	}
@@ -117,5 +97,5 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 	for i, a := range attachments {
 		attachments[i].rewound = withdrawn[a.sourceUUID]
 	}
-	return linear, nil
+	return len(withdrawn) > 0, nil
 }

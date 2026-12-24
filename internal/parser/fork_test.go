@@ -563,8 +563,6 @@ func TestClaudeRewind(t *testing.T) {
 {"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<local-command-stdout>changed</local-command-stdout>"}}
 `
 	const prompt = `{"type":"user","uuid":"new","parentUuid":"out","message":{"content":"replacement"}}` + "\n"
-	const queued = `{"type":"attachment","uuid":"queued","parentUuid":"old","attachment":{"type":"queued_command","prompt":"back"}}
-`
 	const queuedOnNew = `{"type":"attachment","uuid":"queued","parentUuid":"new","attachment":{"type":"queued_command","prompt":"back"}}
 `
 
@@ -575,17 +573,17 @@ func TestClaudeRewind(t *testing.T) {
 		{"ordinary", opening + old + timedReplacement + marker, []string{"discard", "old reply"}, []string{"start", "replacement"}},
 		{"first", opening + old + `{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
 ` + marker, []string{"start", "discard", "old reply"}, []string{"replacement"}},
+		{"usage after first", opening + old + `{"type":"user","uuid":"usage","parentUuid":null,"message":{"content":"<command-name>/usage</command-name>"}}
+` + marker, []string{"start", "discard", "old reply"}, []string{"/usage"}},
 		{"compact before", base + compact + replacement + marker, []string{"old", "summary"}, []string{"start", "replacement"}},
 		{"attachments", base + `{"type":"attachment","uuid":"queued","parentUuid":"old","attachment":{"type":"queued_command","prompt":"queued"}}
 {"type":"attachment","uuid":"hook","parentUuid":"queued","attachment":{"type":"hook_success","stdout":"hook"}}
 ` + replacement + marker, []string{"old", "queued", "Output:\nhook"}, []string{"start", "replacement"}},
-		{"resumed", base + replacement + marker + `{"type":"user","uuid":"back","parentUuid":"old","message":{"content":"back"}}`, nil, []string{"start", "old", "replacement", "back"}},
 		{"missing link", base + `{"type":"assistant","uuid":"orphan","parentUuid":"missing","message":{"content":"kept"}}
 ` + replacement + marker, []string{"old"}, []string{"start", "kept", "replacement"}},
 		{"ordinary last prompt", base + replacement + `{"type":"last-prompt","leafUuid":"old"}`, nil, nil},
 		{"command before", prefix + marker + prompt, []string{"discard"}, nil},
 		{"command after", prefix + prompt + marker, []string{"discard"}, nil},
-		{"queued resumes branch", base + replacement + marker + queued, nil, []string{"start", "old", "replacement", "back"}},
 		{"never replaces prompt", base + replacement + queuedOnNew + marker, []string{"old"}, []string{"start", "replacement", "back"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
