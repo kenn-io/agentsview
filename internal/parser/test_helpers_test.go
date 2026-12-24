@@ -264,12 +264,16 @@ func parseClaudeAIExport(
 	if !ok {
 		return errors.New("claude.ai provider does not support exports")
 	}
-	return exporter.ParseClaudeAIExport(r, func(result ParseResult, err error) error {
+	return exporter.ParseClaudeAIExport(r, failOnClaudeAIError(onConversation))
+}
+
+func failOnClaudeAIError(onConversation func(ParseResult) error) func(ParseResult, error) error {
+	return func(result ParseResult, err error) error {
 		if err != nil {
 			return err
 		}
 		return onConversation(result)
-	})
+	}
 }
 
 // Timestamp constants for test data.

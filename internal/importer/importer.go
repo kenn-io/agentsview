@@ -187,7 +187,7 @@ func ImportClaudeAIWithOptions(
 		}
 		stats.record(result.Session.ID, status, err)
 		cb.progress(stats)
-		return ctx.Err()
+		return nil
 	})
 
 	retErr = err

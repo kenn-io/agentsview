@@ -87,16 +87,28 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	}
 
 	for dec.PeekKind() != jsontext.KindEndArray {
-		var conv claudeAIConversation
-		if err := json.UnmarshalDecode(dec, &conv); err != nil {
+		raw, err := dec.ReadValue()
+		if err != nil {
 			return fmt.Errorf("decoding conversation: %w", err)
 		}
 
-		if len(conv.Messages) == 0 {
-			continue
+		var conv claudeAIConversation
+		var result ParseResult
+		err = json.Unmarshal(raw, &conv)
+		if err == nil {
+			if len(conv.Messages) == 0 {
+				continue
+			}
+			result, err = convertClaudeAIConversation(conv)
+		} else if conv.UUID == "" {
+			// The invalid field may precede the UUID.
+			var id struct {
+				UUID string `json:"uuid"`
+			}
+			if json.Unmarshal(raw, &id) == nil {
+				conv.UUID = id.UUID
+			}
 		}
-
-		result, err := convertClaudeAIConversation(conv)
 		if err != nil {
 			result.Session.ID = claudeAISessionID(conv.UUID)
 		}

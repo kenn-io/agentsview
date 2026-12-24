@@ -175,6 +175,7 @@ func TestImportClaudeAIContinuesPastUnreadableConversation(t *testing.T) {
 	lastChat := strings.Replace(first, "import-test-001", "after", 1)
 	for _, tt := range []struct{ name, date, replacement string }{
 		{"empty created_at", `"2026-02-01T09:00:00.000000Z"`, `""`},
+		{"numeric created_at", `"2026-02-01T09:00:00.000000Z"`, `123`},
 		{"null updated_at", `"2026-02-01T09:15:00.000000Z"`, `null`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
