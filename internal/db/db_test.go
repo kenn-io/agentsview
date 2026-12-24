@@ -2122,6 +2122,29 @@ func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
 	}
 }
 
+func TestReplaceSessionMessagesSystemPin(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "p")
+	card := asSystem(asstMsg("s", 0, "same"))
+	insertMessages(t, d, card, asstMsg("s", 1, "same"))
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("card"))
+	require.NoError(t, err)
+	reply := asstMsg("s", 0, "rendered")
+	reply.PriorContent = "same"
+	card.Ordinal = 1
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{reply, card}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("card"), pins[0].Note)
+}
+
 // TestReplaceSessionMessagesPinFallsBackToOrdinal verifies that
 // when a pin's source_uuid is empty (legacy row from before the
 // column existed) the restore falls back to ordinal matching.
@@ -7702,6 +7725,54 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 			assert.Equal(t, tt.wantOrdinal, pins[0].Ordinal)
 			assert.Equal(t, &note, pins[0].Note)
 		})
+	}
+}
+
+func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	src := testDBAtPath(t, path, "src")
+	dst := testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSession(t, d, "cards", "p")
+		insertSession(t, d, "images", "p")
+		card := func(i int, text string) Message {
+			return asSystem(userMsg("cards", i, text))
+		}
+		imageCard := asSystem(userMsg("images", 1, "notification"))
+		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
+		if d == src {
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
+		} else {
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
+		}
+	}
+	for id, notes := range map[string]map[int]string{
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
+		"images": {1: "notification"},
+	} {
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		for i, note := range notes {
+			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, src.Close())
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]map[int]string{
+		"cards":  {1: "summary", 3: "second", 4: "prompt"},
+		"images": {1: "notification"},
+	} {
+		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		got := map[int]string{}
+		for _, pin := range pins {
+			require.NotNil(t, pin.Note)
+			got[pin.Ordinal] = *pin.Note
+		}
+		assert.Equal(t, want, got, id)
 	}
 }
 
