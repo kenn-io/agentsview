@@ -156,7 +156,7 @@ configure_path() {
                 if [ -f "$HOME/$profile" ] && [ -r "$HOME/$profile" ]; then break; fi
             done
             set -- "$HOME/.bashrc" "$HOME/$profile" ;;
-        zsh) set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "${ZDOTDIR:-$HOME}/.zshrc" ;;
+        zsh) set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "${ZDOTDIR:-$HOME}/.zshrc" "${ZDOTDIR:-$HOME}/.zlogin" ;;
         fish)
             quoted=$(printf '%s' "$install_dir" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
             line="fish_add_path --append --path '$quoted'"
@@ -165,7 +165,7 @@ configure_path() {
     esac
     manual=
     for profile do
-        if grep -qxF -- "$line" "$profile" 2>/dev/null; then continue; fi
+        if [ "$(tail -n 1 "$profile" 2>/dev/null)" = "$line" ]; then continue; fi
         if enabled "${AGENTSVIEW_NO_MODIFY_PATH:-}"; then
             manual=1
         elif mkdir -p "$(dirname "$profile")" && printf '\n%s\n' "$line" >> "$profile"; then
