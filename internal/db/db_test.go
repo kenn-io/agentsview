@@ -2127,8 +2127,7 @@ func TestReplaceSessionMessagesSystemPin(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s", "p")
-	card := asstMsg("s", 0, "same")
-	card.IsSystem = true
+	card := asSystem(asstMsg("s", 0, "same"))
 	insertMessages(t, d, card, asstMsg("s", 1, "same"))
 	msgs, err := d.GetAllMessages(ctx, "s")
 	require.NoError(t, err)
@@ -7739,12 +7738,9 @@ func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
 		insertSession(t, d, "cards", "p")
 		insertSession(t, d, "images", "p")
 		card := func(i int, text string) Message {
-			m := userMsg("cards", i, text)
-			m.IsSystem = true
-			return m
+			return asSystem(userMsg("cards", i, text))
 		}
-		imageCard := userMsg("images", 1, "notification")
-		imageCard.IsSystem = true
+		imageCard := asSystem(userMsg("images", 1, "notification"))
 		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
 		if d == src {
 			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"), card(4, "old"))
