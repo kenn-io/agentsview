@@ -183,6 +183,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	270: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	271: {parser.AgentAider},
 	272: {parser.AgentGemini, parser.AgentQwen},
+	273: {parser.AgentAntigravityCLI, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentZed, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -551,8 +552,6 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 // invalidateAgentParseCaches deletes entries for affected agents and
 // unqualified entries, which could belong to any provider.
 func invalidateAgentParseCaches(ctx context.Context, tx *sql.Tx, table, key string, agents []parser.AgentType) error {
-	slices.Sort(agents)
-	agents = slices.Compact(agents)
 	where := []string{"instr(" + key + ", ?) = 0"}
 	args := []any{ProviderAgentSkipMarker}
 	// Repeated agents across versions can exceed SQLite's expression depth.
