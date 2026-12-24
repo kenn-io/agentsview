@@ -228,13 +228,13 @@ func (db *DB) sessionOutcomeStats(ctx context.Context, f StatsFilter, tz *time.L
 // Strip Z for the exact comparisons so 00Z precedes 00.25Z.
 func statsWindowSQL(col string, from, to time.Time) (string, []any) {
 	from, to = from.UTC(), to.UTC()
-	instant := "rtrim(" + col + ", 'Z')"
+	instant, bound := sqliteInstant(col), sqliteInstant("?")
 	return col + " >= ? AND " + col + " <= ? AND " +
-		instant + " >= ? AND " + instant + " < ?", []any{
+		instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
 		from.Format("2006-01-02T15:04:05"),
 		to.Format(time.RFC3339),
-		strings.TrimSuffix(from.Format(time.RFC3339Nano), "Z"),
-		strings.TrimSuffix(to.Format(time.RFC3339Nano), "Z"),
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
 	}
 }
 

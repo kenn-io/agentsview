@@ -21,38 +21,27 @@ func TestGetSessionStats_WindowInstantBoundaries(t *testing.T) {
 		"2026-04-01T00:00:00.999999999Z",
 		"2026-04-01T00:00:01Z",
 	}
+	d := testDB(t)
 	for _, startedAt := range starts {
-		t.Run(startedAt, func(t *testing.T) {
-			t.Parallel()
-			d := testDB(t)
-			insertSessionFixture(t, d, sessionFixture{
-				id: "s", userMsgs: 3, startedAt: startedAt,
-			})
-
-			previous, err := d.GetSessionStats(t.Context(), StatsFilter{
-				Since: "2026-03-31", Until: "2026-04-01T00:00:00Z",
-				ApplyDefaultVisibility: true,
-			})
-			require.NoError(t, err)
-			assert.Zero(t, previous.Totals.SessionsAll,
-				"session starting on April 1 must not be counted on March 31")
-
-			current, err := d.GetSessionStats(t.Context(), StatsFilter{
-				Since: "2026-04-01", Until: "2026-04-02T00:00:00Z",
-				ApplyDefaultVisibility: true,
-			})
-			require.NoError(t, err)
-			assert.Equal(t, 1, current.Totals.SessionsAll,
-				"session starting on April 1 must be counted on April 1")
-
-			following, err := d.GetSessionStats(t.Context(), StatsFilter{
-				Since: "2026-04-02", Until: "2026-04-03T00:00:00Z",
-				ApplyDefaultVisibility: true,
-			})
-			require.NoError(t, err)
-			assert.Zero(t, following.Totals.SessionsAll,
-				"session starting on April 1 must not be counted on April 2")
+		insertSessionFixture(t, d, sessionFixture{
+			id: startedAt, userMsgs: 3, startedAt: startedAt,
 		})
+	}
+
+	for _, window := range []struct {
+		since, until string
+		want         int
+	}{
+		{"2026-03-31", "2026-04-01T00:00:00Z", 0},
+		{"2026-04-01", "2026-04-02T00:00:00Z", len(starts)},
+		{"2026-04-02", "2026-04-03T00:00:00Z", 0},
+	} {
+		stats, err := d.GetSessionStats(t.Context(), StatsFilter{
+			Since: window.since, Until: window.until,
+			ApplyDefaultVisibility: true,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, window.want, stats.Totals.SessionsAll, window.since)
 	}
 }
 
