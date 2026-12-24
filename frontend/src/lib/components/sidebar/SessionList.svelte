@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import { oneOf } from "../../utils/settings.js";
   import { desktopSetting } from "../../api/desktopPreferences.js";
   import { m } from "../../i18n/index.js";
@@ -589,16 +589,19 @@
 
 {#if messageCountLabel}
   <div class="list-filters">
-    <button
+    <Chip
       class="message-range-chip"
-      onclick={() => sessions.clearMessageCountFilter()}
+      tone="info"
+      interactive
+      uppercase={false}
       title={m.sidebar_clear_message_count_filter()}
+      onclick={() => sessions.clearMessageCountFilter()}
     >
       {messageCountLabel}
-      <span class="chip-x">
+      {#snippet trailing()}
         <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-      </span>
-    </button>
+      {/snippet}
+    </Chip>
   </div>
 {/if}
 
@@ -789,32 +792,6 @@
     padding: 6px 14px;
     border-bottom: 1px solid var(--border-muted);
     flex-shrink: 0;
-  }
-
-  /* Matches the removable chips in the pages' active filter bars. */
-  .message-range-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 22px;
-    padding: 0 6px;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--accent-blue);
-    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: background 0.1s;
-  }
-
-  .message-range-chip:hover {
-    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
-  }
-
-  .chip-x {
-    display: inline-flex;
-    align-items: center;
-    opacity: 0.65;
   }
 
   /* The filter popover spans the sidebar at any width, inset 8px from
