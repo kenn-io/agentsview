@@ -78,24 +78,17 @@ type chatGPTMeta struct {
 }
 
 func (m chatGPTMeta) withAttachments(content string) string {
-	var out strings.Builder
 	for _, file := range m.Attachments {
 		name := strings.TrimSpace(file.Name)
 		if name == "" || strings.HasPrefix(strings.ToLower(file.MIMEType), "image/") {
 			continue
 		}
-		if out.Len() == 0 {
-			out.WriteString(content)
+		if content != "" {
+			content += "\n"
 		}
-		if out.Len() > 0 {
-			out.WriteByte('\n')
-		}
-		fmt.Fprintf(&out, "[Attachment: %s]", name)
+		content += fmt.Sprintf("[Attachment: %s]", name)
 	}
-	if out.Len() == 0 {
-		return content
-	}
-	return out.String()
+	return content
 }
 
 // ChatGPTExportParser is implemented by the ChatGPT import-only provider to

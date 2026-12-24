@@ -317,13 +317,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 		return importSkipped, err
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
-	keepChatGPTResultImages(result, archived)
-	for _, message := range result.Messages {
-		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
-			result.Session.FirstMessage = message.Content
-			break
-		}
-	}
+	keepChatGPTResultImages(&result, archived)
 	msgs := identityMessages(result.Session.ID, result.Messages)
 	keepArchivedChatGPTModels(msgs, archived)
 	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
@@ -476,12 +470,19 @@ func fillChatGPTImages(content string, kept []string) string {
 }
 
 // keepChatGPTResultImages carries over archived images, also finding messages
-// that were archived before voice transcripts were read.
-func keepChatGPTResultImages(result parser.ParseResult, archived []db.Message) {
+// that were archived before voice transcripts were read, and updates the
+// session's first message to match.
+func keepChatGPTResultImages(result *parser.ParseResult, archived []db.Message) {
 	keepChatGPTImages(result.Messages, archived)
 	if result.ChatGPTUnvoiced != nil {
 		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
 		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
+	}
+	for _, message := range result.Messages {
+		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
+			result.Session.FirstMessage = message.Content
+			break
+		}
 	}
 }
 

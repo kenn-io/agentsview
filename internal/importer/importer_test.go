@@ -3301,6 +3301,10 @@ func TestImportChatGPTReimportMissingImageWithDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after, 1)
 	assert.Equal(t, before[0].Content+"\n[Attachment: report.pdf]", after[0].Content)
+	session, err := d.GetSession(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.NotNil(t, session.FirstMessage)
+	assert.Equal(t, after[0].Content, *session.FirstMessage)
 }
 
 // A later export can hold only some of a turn's uploads. Each image comes

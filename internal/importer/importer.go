@@ -492,9 +492,9 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
-	// Keep archived images when a later export adds file names or voice
-	// replies but omits the image files.
-	keepChatGPTResultImages(result, archived)
+	if !sync { // Sync has already restored the archived images.
+		keepChatGPTResultImages(&result, archived)
+	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
 	msgs := identityMessages(s.ID, aligned.Messages)
