@@ -1097,9 +1097,12 @@ describe("AnalyticsPage refresh behavior", () => {
     await vi.waitFor(() => expect(button.disabled).toBe(false));
   });
 
-  it("drops the selected day when the sidebar clears its dates", async () => {
+  it.each([
+    ["/sessions", false],
+    ["/", true],
+  ])("reloads when the sidebar clears the selected day on %s", async (_path, isRootPath) => {
     router.route = "sessions";
-    router.isRootPath = false;
+    router.isRootPath = isRootPath;
     const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     for (const panel of [

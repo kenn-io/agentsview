@@ -561,7 +561,7 @@
         }
         lastAnalyticsDateUrlSignature = "root-landing";
         analyticsDateUrlInitRan = false;
-        analyticsDateUrlInitComplete = false;
+        analyticsDateUrlInitComplete = true;
         sessionDateIntentEstablished = false;
         return;
       }
