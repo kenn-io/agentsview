@@ -2545,9 +2545,6 @@ fixtures retain this field; missing identities remain source-local.
   index among `Prompted` records sharing that timestamp. Records with other
   timestamps can be inserted or reordered without changing existing IDs; order
   remains a tie-breaker only for exact timestamp collisions.
-  If the prompt differs beyond whitespace, AgentsView refuses to replace
-  the archived activity and reports `diverged`. The `--replace` option
-  doesn't apply to Gemini Apps.
 - **Timestamps:** English rendering such as `Nov 9, 2026, 9:15:42 PM PST`, with
   a plain or narrow no-break space before `AM`/`PM`. The zone is an
   abbreviation for the account's zone when the export ran, so a summer
