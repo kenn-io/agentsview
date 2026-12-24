@@ -382,7 +382,7 @@
     {
       "session_id": "path-current",
       "project_key": "pl1:sha256:a998e358fa5132eaf9ac2cb16ee752c99400d52800c8e5c43eb8905909a05106",
-      "title": "path-project",
+      "title": "-current",
       "project": "path-project",
       "agent": "grok",
       "primary_model": "fixture-model-reported",
@@ -403,7 +403,7 @@
     {
       "session_id": "remote-current",
       "project_key": "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753",
-      "title": "remote_project",
+      "title": "-current",
       "project": "remote_project",
       "agent": "codex",
       "primary_model": "fixture-model-computed",
