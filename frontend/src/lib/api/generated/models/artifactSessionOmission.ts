@@ -4,5 +4,5 @@
 
 export interface ArtifactSessionOmission {
   reason: string;
-  session_id: string;
+  session_id?: string;
 }

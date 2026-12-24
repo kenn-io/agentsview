@@ -32393,8 +32393,8 @@ func (a ArtifactExchangeRequest) Validate() error {
 }
 
 type ArtifactSessionOmission struct {
-	Reason    string `json:"reason" validate:"required"`
-	SessionID string `json:"session_id" validate:"required"`
+	Reason    string  `json:"reason" validate:"required"`
+	SessionID *string `json:"session_id,omitempty"`
 }
 
 func (a ArtifactSessionOmission) Validate() error {

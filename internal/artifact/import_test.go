@@ -610,6 +610,7 @@ func TestStoreImportCoordinatorQuarantinesInvalidCheckpointAndContinues(
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Quarantined)
+	assert.Equal(t, []SessionOmission{{Reason: invalidOrigin + "/cp-0000000001.json: invalid import checkpoint"}}, result.Omitted)
 	assert.Equal(t, 1, result.Sessions)
 	_, err = store.Stat(t.Context(), invalidRef)
 	require.ErrorIs(t, err, ErrArtifactNotFound)

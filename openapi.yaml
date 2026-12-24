@@ -579,7 +579,6 @@ components:
         session_id:
           type: string
       required:
-        - session_id
         - reason
       type: object
     ArtifactSessionPushEnvelope:

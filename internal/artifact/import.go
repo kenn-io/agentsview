@@ -685,9 +685,8 @@ func (c *StoreImportCoordinator) finishCheckpointQuarantine(
 	ref Ref,
 	result *ImportResult,
 ) error {
-	err := c.store.Quarantine(
-		ctx, ref, "invalid import checkpoint",
-	)
+	const reason = "invalid import checkpoint"
+	err := c.store.Quarantine(ctx, ref, reason)
 	if err != nil && !errors.Is(err, ErrArtifactNotFound) {
 		return err
 	}
@@ -696,5 +695,6 @@ func (c *StoreImportCoordinator) finishCheckpointQuarantine(
 		return err
 	}
 	result.Quarantined++
+	result.Omitted = append(result.Omitted, SessionOmission{Reason: fmt.Sprintf("%s/%s: %s", work.Origin, work.Name, reason)})
 	return nil
 }
