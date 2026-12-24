@@ -1004,8 +1004,10 @@ first-use requirements, and exclusions. You cannot combine `--target` with
 
 If AgentsView refuses a `--full` rebuild, for example because the session files
 are gone, it keeps the existing archive, runs an incremental sync, prints the
-reason, and exits non-zero. With `--target`, it exchanges artifacts with the
-folder only if the incremental sync succeeds.
+reason, and exits non-zero. Without a daemon, `agentsview source sync` also
+exits non-zero if AgentsView refuses an automatic rebuild after a data version
+change. With `--target`, it exchanges artifacts with the folder only if the
+incremental sync succeeds.
 
 If a sync can't read a session file, the error names the first one that failed,
 and `GET /api/v1/sync/status` lists it under `stats.warnings`.
