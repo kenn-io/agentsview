@@ -2164,13 +2164,11 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	}
 	if database.NeedsResync() && !hosted {
 		if !allowScoped || !database.ScopedUpgradeReadable() {
-			archiveOnly, _ := database.IsArchiveOnly(ctx)
 			database.Close()
 			err := errors.New("opening read-only database: archive data needs resync")
-			rt := FindWritableDaemonRuntime(ctx, writeLockDataDir(cfg), cfg.AuthToken)
-			// Archive-only daemons disable source sync but can still rebuild the archive.
-			if rt != nil && (!rt.NoSync || archiveOnly) {
-				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes.", err)}
+			dataDir := writeLockDataDir(cfg)
+			if isExternalDaemonOwnerLockHeld(dataDir) && FindWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) != nil {
+				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`.", err)}
 			}
 			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
 		}

@@ -3386,39 +3386,36 @@ var staleArchiveExportCommands = [][]string{
 	{"export", "conversations", "changes"},
 }
 
-func TestConversationExportDuringFullRebuild(t *testing.T) {
-	const retry = "Try again once the archive rebuild finishes."
+func TestConversationExportStaleArchiveAdvice(t *testing.T) {
+	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`."
 	for _, tc := range []struct {
-		name        string
-		opts        []runtimeRecordOption
-		archiveOnly bool
-		wantRetry   bool
+		name   string
+		daemon bool
+		opts   []runtimeRecordOption
+		want   string
 	}{
-		{name: "current daemon", wantRetry: true},
-		{name: "older daemon", opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}},
-		{name: "no sync", opts: []runtimeRecordOption{withRuntimeNoSync(true)}},
-		{name: "archive only", opts: []runtimeRecordOption{withRuntimeNoSync(true)}, archiveOnly: true, wantRetry: true},
+		{name: "no daemon", want: "daemon restart"},
+		{name: "older daemon", daemon: true, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
+		{name: "running daemon with automatic sync disabled", daemon: true, opts: []runtimeRecordOption{withRuntimeNoSync(true)}, want: retry},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			path := filepath.Join(dataDir, "sessions.db")
-			database := seedExportSessionsArchiveAt(t, path)
-			if tc.archiveOnly {
-				require.NoError(t, database.EnableArchiveOnly(t.Context()))
-			}
-			require.NoError(t, database.Close())
+			dataDir, path := staleExportArchive(t)
 			markArchiveStale(t, path)
-			writeLiveRuntime(t, dataDir, false, tc.opts...)
+			if tc.daemon {
+				startExternalDaemonStartLockHelper(t, daemonOwnerLockPath(dataDir))
+				writeLiveRuntime(t, dataDir, false, tc.opts...)
+			} else if runtime.GOOS != "windows" {
+				require.NoError(t, os.Chmod(dataDir, 0o750))
+			}
 
 			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 			require.Error(t, err)
 			assert.Empty(t, stdout)
-			if tc.wantRetry {
-				assert.ErrorContains(t, err, retry)
-				assert.NotContains(t, err.Error(), "daemon restart")
-			} else {
-				assert.ErrorContains(t, err, "daemon restart")
-				assert.NotContains(t, err.Error(), retry)
+			assert.ErrorContains(t, err, tc.want)
+			if !tc.daemon && runtime.GOOS != "windows" {
+				info, err := os.Stat(dataDir)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
 			}
 		})
 	}
