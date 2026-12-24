@@ -546,9 +546,7 @@ for (const width of [320, 390]) {
       const offMain = assistants.find((m) => m.has_tool_use);
       for (const message of assistants) {
         message.model =
-          message === offMain
-            ? "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-            : "claude-sonnet-4-5";
+          message === offMain ? "us.anthropic.claude-haiku-4-5-20251001-v1:0" : "claude-sonnet-4-5";
         message.context_tokens = 182_300;
         message.output_tokens = 12_400;
         message.has_context_tokens = true;
