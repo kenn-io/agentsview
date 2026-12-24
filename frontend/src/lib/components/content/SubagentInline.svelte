@@ -52,13 +52,11 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   onDestroy(() => nestedRead.cancel());
 
   let subagentSession = $derived(sessions.childSessions.get(sessionId) ?? null);
-  // Collapsed, nothing refetches metadata, so the live child row is newer.
-  let tokenSourceSession = $derived(
-    expanded ? (sessionMeta ?? subagentSession) : (subagentSession ?? sessionMeta),
-  );
+  let tokenSourceSession = $derived(sessionMeta ?? subagentSession);
 
   // A direct child refetches only when its own revision changes. A subagent
   // launched by another subagent is not in the list, so any reload refetches it.
+  // Collapsed, a changed row is newer than the fetched details, so they go.
   let childRevision = $derived(
     subagentSession?.transcript_revision ?? sessions.childSessions,
   );
@@ -66,6 +64,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     void childRevision;
     untrack(() => {
       if (expanded) void load();
+      else if (subagentSession) sessionMeta = null;
     });
   });
 

@@ -390,8 +390,22 @@ describe("SubagentInline", () => {
     unmount(component);
   });
 
-  it("updates the header counts after collapsing", async () => {
-    childSessions.set("subagent-session-id", makeSession());
+  it("keeps the fetched counts after collapsing without a row change", async () => {
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
+    getMessages.mockResolvedValueOnce(reply("first step", 401));
+    getSession.mockResolvedValue(makeSession({ message_count: 2, total_output_tokens: 950 }));
+    const { component, toggle } = await mountExpanded();
+    await vi.waitFor(() => expect(toggle.textContent).toContain("2 messages"));
+    toggle.click();
+    await tick();
+
+    expect(toggle.textContent).toContain("2 messages");
+    expect(toggle.querySelector(".toggle-tokens")?.textContent).toContain("950 out");
+    unmount(component);
+  });
+
+  it("updates the header counts when the row changes while collapsed", async () => {
+    childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
     getMessages.mockResolvedValueOnce(reply("first step", 401));
     getSession.mockResolvedValue(makeSession());
     const { component, toggle } = await mountExpanded();
@@ -400,7 +414,7 @@ describe("SubagentInline", () => {
 
     childSessions.set(
       "subagent-session-id",
-      makeSession({ message_count: 3, total_output_tokens: 950 }),
+      makeSession({ transcript_revision: "2", message_count: 3, total_output_tokens: 950 }),
     );
     await tick();
 
