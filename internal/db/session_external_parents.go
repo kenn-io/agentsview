@@ -238,6 +238,9 @@ func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID st
 	); err != nil {
 		return SessionExternalParent{}, fmt.Errorf("deleting session parent: %w", err)
 	}
+	if err := enqueueArtifactExportTx(tx, sessionID); err != nil {
+		return SessionExternalParent{}, err
+	}
 	// An explicit unlink also drops the spawn record the link left, unless a
 	// spawn edge still names the session.
 	cleared, err := tx.ExecContext(ctx, `

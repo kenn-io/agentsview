@@ -239,13 +239,11 @@ func validateImportedClosure(m manifest, messages []db.Message) error {
 		return errors.New("manifest user message count is invalid")
 	}
 	ordinals := make(map[int]struct{}, len(messages))
-
 	for _, message := range messages {
 		if _, exists := ordinals[message.Ordinal]; exists {
 			return errors.New("session closure has duplicate message ordinal")
 		}
 		ordinals[message.Ordinal] = struct{}{}
-
 	}
 	usageKeys := make(map[string]struct{}, len(m.UsageEvents))
 	for _, event := range m.UsageEvents {

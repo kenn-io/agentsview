@@ -26,6 +26,23 @@ func seedArtifactOrigin(t *testing.T, database *DB) {
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_origin_id", "desktop-a1b2c3"))
 }
 
+func TestClearMissingExternalParentQueuesExport(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	seedArtifactOrigin(t, database)
+	ctx := t.Context()
+	require.NoError(t, database.UpsertSession(ctx, Session{
+		ID: "worker", Project: "project", Machine: "local", Agent: "claude",
+	}))
+	_, err := database.SetSessionExternalParent(ctx, "worker", "missing-manager")
+	require.NoError(t, err)
+	clearArtifactExportQueue(t, database)
+
+	_, err = database.ClearSessionExternalParent(ctx, "worker")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
+}
+
 func TestArtifactPublicationChangesRejectMismatchedPersistedOrigin(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
