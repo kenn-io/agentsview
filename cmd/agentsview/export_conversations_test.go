@@ -17,21 +17,32 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/server"
 )
 
 func TestExportConversationsMaintenanceAdvice(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	dir := filepath.Dir(database.Path())
-	ln, port := listenLoopback(t)
-	cfg := config.Config{DataDir: dir, Host: "127.0.0.1", Port: port}
-	startTestServer(t, ln, server.New(cfg, database, nil).Handler())
-	writeDaemonRuntimeForTest(t, dir, cfg.Host, port, "test", false)
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "alpha-new", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
+	runtime := daemonRuntimeFromTestURL(t, startPlanUsageTestDaemon(t, dir, database))
+	writeDaemonRuntimeForTest(t, dir, runtime.Host, runtime.Port, "test", false)
 	require.NoError(t, database.CloseWriter())
-	defer func() { assert.NoError(t, database.ReopenWriter()) }()
 
 	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-	require.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
+	assert.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
+
+	require.NoError(t, database.ReopenWriter())
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.NoError(t, err)
+	var page struct {
+		Changes []struct {
+			SessionID string `json:"session_id"`
+		} `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "alpha-new", page.Changes[0].SessionID)
 }
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
