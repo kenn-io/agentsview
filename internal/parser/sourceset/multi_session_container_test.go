@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/parsertest"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
@@ -139,7 +137,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, collected.Results)
 
-			outcome, got, err := parsertest.CollectParseEach(t, provider, req)
+			outcome, got, err := collectEach(t, provider, req)
 			require.NoError(t, err)
 			assert.Equal(t, collected.Results, got)
 			for _, r := range got {
@@ -162,7 +160,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	t.Run("zero yields with the container present", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
-		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
@@ -174,7 +172,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
 		require.NoError(t, os.Remove(container))
-		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
@@ -197,7 +195,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 				return outcome, nil
 			},
 		))
-		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 		assert.Equal(t, want, outcome)
@@ -271,4 +269,16 @@ func TestSQLiteContainerPathForEventIgnoresFramelessWAL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func collectEach(
+	t *testing.T, provider parser.Provider, req parser.ParseRequest,
+) (parser.ParseOutcome, []parser.ParseResultOutcome, error) {
+	t.Helper()
+	var got []parser.ParseResultOutcome
+	outcome, err := ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
+		got = append(got, r)
+		return nil
+	})
+	return outcome, got, err
 }
