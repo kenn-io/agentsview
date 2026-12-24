@@ -58,7 +58,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 				JOIN sessions s ON s.id = tc.session_id
 				` + toolCallMessageJoin + `
 				WHERE it.source_kind = 'tool_call' AND it.push_version >= s.content_version
-					AND ` + toolCallWithoutEvents + `
+					AND ` + toolCallWithoutEvents(scopeWhere) + `
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callPredicate, `
 				SELECT DISTINCT it.session_id AS session_id, s.project AS project, s.agent AS agent,
@@ -79,8 +79,11 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 
 // toolCallWithoutEvents excludes tool calls whose result events are stored
 // separately, so a result is not reported twice.
-const toolCallWithoutEvents = `(tc.session_id, tc.message_ordinal, tc.call_index) NOT IN (
-				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events WHERE content <> '')`
+func toolCallWithoutEvents(scopeWhere string) string {
+	return `(tc.session_id, tc.message_ordinal, tc.call_index) NOT IN (
+				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events
+				WHERE session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND content <> '')`
+}
 
 // chImageTextSearched mirrors SQLite: image text records no result status.
 // Tool filters apply through the owning call or event.
@@ -590,6 +593,7 @@ func (s *Store) collectContentSubstringPass(
 		case "tool_result":
 			if !f.FailedOnly {
 				contentPred := addSearchArgs("tc.result_content")
+				args = append(args, scopeArgs...)
 				branches = append(branches, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
@@ -602,7 +606,7 @@ func (s *Store) collectContentSubstringPass(
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE `+contentPred+`
-					AND `+toolCallWithoutEvents+`
+					AND `+toolCallWithoutEvents(scopeWhere)+`
 					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
 				args = append(args, callArgs...)
 			}
@@ -623,6 +627,7 @@ func (s *Store) collectContentSubstringPass(
 					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL)
 			args = append(args, eventArgs...)
 			if chImageTextSearched(f) {
+				args = append(args, scopeArgs...)
 				args = append(args, scopeArgs...)
 				callImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + callSQL
 				args = append(args, callArgs...)
@@ -831,6 +836,7 @@ func (s *Store) collectContentSource(
 		var parts []string
 		if !f.FailedOnly {
 			args = append(args, scopeArgs...)
+			args = append(args, scopeArgs...)
 			resultFilter := prefixFilter("tc.result_content")
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, callArgs...)
@@ -845,7 +851,7 @@ func (s *Store) collectContentSource(
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+`
-					AND `+toolCallWithoutEvents+resultFilter+callSQL)
+					AND `+toolCallWithoutEvents(scopeWhere)+resultFilter+callSQL)
 		}
 		args = append(args, scopeArgs...)
 		eventFilter := prefixFilter("tre.content")
@@ -864,6 +870,7 @@ func (s *Store) collectContentSource(
 				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
 		if chImageTextSearched(f) {
 			callSQL, callArgs := chToolCallFilter(f)
+			args = append(args, scopeArgs...)
 			args = append(args, scopeArgs...)
 			callImageFilter := prefixFilter("it.text") + callSQL
 			args = append(args, callArgs...)
