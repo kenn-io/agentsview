@@ -18,8 +18,6 @@ import (
 	"go.kenn.io/kit/htmltext"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
-
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type GeminiAppsParseSummary struct{ Skipped, Errors int }

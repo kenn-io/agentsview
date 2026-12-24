@@ -564,17 +564,6 @@ func jsonStreamResponse(value any) *huma.StreamResponse {
 	}}
 }
 
-func (s *Server) notifyImport(stats importer.ImportStats) {
-	// Even a failed import can commit title-only changes counted as skipped.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
-	if stats.Imported+stats.Updated > 0 {
-		s.notifySessionMutation()
-		s.notifyRecallCorpusMutation()
-	}
-}
-
 type importPathRequest struct {
 	Type    string   `json:"type"`
 	Path    string   `json:"path" minLength:"1"`
@@ -624,7 +613,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 			}, in.Body.Replace...)
 			return err
 		})
-		s.notifyImport(stats)
+		s.announceArchiveImport(stats, true)
 		if err != nil {
 			stream.SendJSON("progress", stats)
 			stream.SendJSON("error", map[string]string{"error": err.Error()})

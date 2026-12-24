@@ -47,7 +47,7 @@ func TestImportGeminiApps(t *testing.T) {
 	assert.Equal(t, "test-machine", sessions.Sessions[0].Machine)
 
 	rejectSessionUpdates(t, d)
-	stats, err = ImportGeminiApps(t.Context(), d, root, nil, "test-machine")
+	stats, err = importGeminiApps(t.Context(), d, root, time.UTC, nil, "test-machine")
 	require.NoError(t, err)
 	assert.Zero(t, stats.Errors)
 	assert.Equal(t, 5, stats.Skipped)
@@ -220,12 +220,12 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.first, tc.second)), 0o644))
 
 			d := testDB(t)
-			initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+			initial, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 			require.NoError(t, err)
 			require.Equal(t, 2, initial.Imported)
 
 			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.second)), 0o644))
-			reimport, err := ImportGeminiApps(t.Context(), d, root, nil)
+			reimport, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 			require.NoError(t, err)
 			assert.Zero(t, reimport.Imported)
 			assert.Zero(t, reimport.Updated)
@@ -272,11 +272,11 @@ func TestImportGeminiAppsReimportAfterStorageSettingChange(t *testing.T) {
 				return d
 			}
 			d := open(tc.first)
-			_, err := ImportGeminiApps(t.Context(), d, root, nil)
+			_, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 			require.NoError(t, err)
 
 			d = open(tc.second)
-			stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+			stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 			require.NoError(t, err)
 			assert.Zero(t, stats.Errors)
 			assert.Equal(t, 1, stats.Updated)
@@ -533,17 +533,18 @@ func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing
 	middle := strings.Repeat(geminiAppsImportPromptedCell(timestamp, "middle"), lastPosition-1)
 	last := strings.Replace(prompt, "<br></div>", "<br><p>last answer</p></div>", 1)
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, last)), 0o644))
-	initial, err := ImportGeminiApps(ctx, d, root, nil)
+	initial, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	require.Equal(t, lastPosition+1, initial.Imported)
 	at := time.Date(2025, time.January, 2, 19, 4, 5, 0, time.UTC)
 	require.NoError(t, d.DeleteSession(ctx, parser.GeminiAppsTakeoutID(at, lastPosition)))
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
-	reimport, err := ImportGeminiApps(ctx, d, root, nil)
+	reimport, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
 	firstID := parser.GeminiAppsTakeoutID(at, 0)
-	assert.Equal(t, []ImportRefusal{{SessionID: firstID, Reason: RefusalDiverged}}, reimport.Refusals)
+	assert.Equal(t, []ImportRefusal{{SessionID: firstID, Reason: RefusalDiverged,
+		Detail: "content changed for an ambiguous Gemini activity"}}, reimport.Refusals)
 	messages, err := d.GetAllMessages(ctx, firstID)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
@@ -703,7 +704,7 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 		cell := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", prompt)
 		cell = strings.Replace(cell, "<br></div>", "<br><p>"+answer+"</p></div>", 1)
 		require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(cell)), 0o644))
-		stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+		stats, err := importGeminiApps(t.Context(), d, root, time.UTC, nil)
 		require.NoError(t, err)
 		require.Zero(t, stats.Errors)
 		return stats
