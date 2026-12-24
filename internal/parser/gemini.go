@@ -464,11 +464,17 @@ func extractGeminiContent(
 			tcID := tc.Get("id").Str
 			rendering := formatGeminiToolCall(tc)
 			if name != "" {
+				args := tc.Get("args")
+				var skillName string
+				if name == "activate_skill" {
+					skillName = args.Get("name").Str
+				}
 				parsed = append(parsed, ParsedToolCall{
+					SkillName: skillName,
 					ToolName:  name,
 					Category:  NormalizeToolCategory(name),
 					ToolUseID: tcID,
-					InputJSON: tc.Get("args").Raw,
+					InputJSON: args.Raw,
 					Rendering: rendering,
 				})
 				tc.Get("result").ForEach(

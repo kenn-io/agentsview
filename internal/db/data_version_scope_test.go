@@ -155,7 +155,7 @@ func TestCompactionUpgradeScope(t *testing.T) {
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {
-	assert.Contains(t, ScopedDataVersionProviders(271, 272), parser.AgentTau)
+	assert.Contains(t, ScopedDataVersionProviders(272, 273), parser.AgentTau)
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(265, 266))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(269, 270))
@@ -192,6 +192,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentKimi, parser.AgentKimiWork}, ScopedDataVersionProviders(241, 242))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentKimi, parser.AgentKimiWork}, ScopedDataVersionProviders(258, 259))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentQwen}, ScopedDataVersionProviders(244, 245))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentQwen}, ScopedDataVersionProviders(271, 272))
 	assert.ElementsMatch(t, []parser.AgentType{
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,

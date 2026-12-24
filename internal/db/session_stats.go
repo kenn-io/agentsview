@@ -223,6 +223,21 @@ func (db *DB) sessionOutcomeStats(ctx context.Context, f StatsFilter, tz *time.L
 	return stats, nil
 }
 
+// Keep the raw range indexable. Within a UTC second, the bare second
+// sorts before every fraction and the Z suffix sorts after every fraction.
+// Strip Z for the exact comparisons so 00Z precedes 00.25Z.
+func statsWindowSQL(col string, from, to time.Time) (string, []any) {
+	from, to = from.UTC(), to.UTC()
+	instant, bound := sqliteInstant(col), sqliteInstant("?")
+	return col + " >= ? AND " + col + " <= ? AND " +
+		instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
+		from.Format("2006-01-02T15:04:05"),
+		to.Format(time.RFC3339),
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
+	}
+}
+
 func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents bool) (string, []any) {
 	// Use the same COALESCE(NULLIF(started_at, ''), created_at)
 	// expression as the rest of the analytics code so sessions whose
@@ -241,16 +256,12 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 		// Keep the same wide-window scan plan as buildWhereWithDate.
 		dateCol = "+" + dateCol
 	}
+	window, args := statsWindowSQL(dateCol, from, to)
 	preds := []string{
 		"message_count > 0",
 		RelationshipExclusionSQL(includeSubagents, false, ""),
 		"deleted_at IS NULL",
-		dateCol + " >= ?",
-		dateCol + " < ?",
-	}
-	args := []any{
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
+		window,
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
@@ -1227,10 +1238,8 @@ func (db *DB) accumulateHourlyUTC(
 	perHour map[string]*TemporalHourlyUTCEntry,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	args = append(args,
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
-	)
+	window, bounds := statsWindowSQL("m.timestamp", from, to)
+	args = append(args, bounds...)
 	q := `SELECT
 			strftime('%Y-%m-%dT%H:00:00Z', m.timestamp) AS utc_hour,
 			m.session_id
@@ -1241,8 +1250,7 @@ func (db *DB) accumulateHourlyUTC(
 			AND ` + CountsAsPromptSQL("m.source_subtype") + `
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
-			AND m.timestamp >= ?
-			AND m.timestamp < ?`
+			AND ` + window
 	rows, err := db.getReader().QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying temporal hourly_utc: %w", err)

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { serveTranscript, transcriptMessage } from "./helpers/mock-transcript";
+import type { DbMessage } from "../src/lib/api/generated/index.js";
 
 const LOC = {
   listScroll: ".message-list-scroll",
@@ -533,3 +534,61 @@ test("opens only the linked system message in the transcript", async ({ page }) 
   await expect(transcript.getByText("other system message", { exact: true })).toHaveCount(0);
   await expect(transcript.locator(".virtual-row.selected")).toContainText("linked system message");
 });
+
+for (const width of [320, 390]) {
+  test(`the message header stays on screen at ${width}px`, async ({ page }) => {
+    // Token counts beside a timed tool turn are more than one phone-width
+    // line can hold, and a gateway's model ID can be wider than the card.
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { messages?: DbMessage[] };
+      const assistants = (body.messages ?? []).filter((m) => m.role === "assistant");
+      const offMain = assistants.find((m) => m.has_tool_use);
+      for (const message of assistants) {
+        message.model =
+          message === offMain
+            ? "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+            : "claude-sonnet-4-5";
+        message.context_tokens = 182_300;
+        message.output_tokens = 12_400;
+        message.has_context_tokens = true;
+        message.has_output_tokens = true;
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/sessions/test-session-duration-showcase");
+    const header = page
+      .locator(".message-header")
+      .filter({ has: page.locator(".message-model") })
+      .first();
+    await expect(header.locator(".message-tokens")).toBeVisible();
+    await expect(header.locator(".turn-summary")).toBeVisible();
+
+    const offscreen = () =>
+      header.evaluate((element) => {
+        const card = element.closest(".message")!.getBoundingClientRect();
+        return [...element.querySelectorAll<HTMLElement>("span, button")]
+          .filter((item) => {
+            const box = item.getBoundingClientRect();
+            return box.width > 0 && (box.left < card.left - 0.5 || box.right > card.right + 0.5);
+          })
+          .map((item) => item.textContent?.trim() || item.className);
+      });
+    expect(await offscreen()).toEqual([]);
+    const icon = await header.locator(".role-icon").boundingBox();
+    const meta = await header.locator(".header-meta").boundingBox();
+    expect(meta!.x).toBeCloseTo(icon!.x, 0);
+
+    // A date with its year can be wider than the line at the largest zoom.
+    await page.evaluate(() => {
+      localStorage.setItem("agentsview-zoom-level", "200");
+      localStorage.setItem("agentsview-always-show-year", "true");
+    });
+    await page.reload();
+    await expect(header.locator(".timestamp")).toContainText(/\d{4}/);
+    await expect(header.locator(".turn-summary")).toBeVisible();
+    expect(await offscreen()).toEqual([]);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}

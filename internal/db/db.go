@@ -857,10 +857,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (269: distinguish Codex shell commands from unanswered prompts.)
 // (270: record interrupted Codex turns as system messages.)
 // (271: interpret Aider history headers as local time.)
-// (272: recover native inline images in Goose, Tau, Pi-format, OpenClaw, and QClaw tool results.)
+// (272: record Gemini and Qwen skill names.)
+// (273: recover native inline images in Goose, Tau, Pi-format, OpenClaw, and QClaw tool results.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 272
+	dataVersion                         = 273
 )
 
 const archiveOnlyVersionBase = 1 << 20
