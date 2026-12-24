@@ -248,9 +248,12 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			assert.Equal(t, RoleAssistant, a.Role)
 			assert.Equal(t, "That's the file.", a.Content)
 			require.True(t, a.HasToolUse)
-			require.Len(t, a.ToolCalls, 1)
+			require.Len(t, a.ToolCalls, 2)
 			assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
 			assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
+			assert.Equal(t, "skill", a.ToolCalls[1].ToolName)
+			assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
+			assert.Equal(t, "review", a.ToolCalls[1].SkillName)
 			require.Len(t, a.ToolResults, 1)
 			tr := a.ToolResults[0]
 			assert.Equal(t, "c1", tr.ToolUseID)
