@@ -92,6 +92,11 @@ verify_checksum() {
 
 
 install_release() {
+    trim_slashes "$install_dir"
+    if [ -e "$trimmed" ] && [ ! -d "$trimmed" ]; then
+        printf 'Cannot install: %s is not a directory. Move or delete it, then try again.\n' "$install_dir" >&2
+        return 1
+    fi
     tmpdir=$(mktemp -d) || return 1
     version=
     if [ -z "$version" ]; then
@@ -165,6 +170,10 @@ configure_path() {
         *) printf 'Add agentsview to PATH in your shell startup file. For POSIX shells, add:\n  %s\n' "$line"; return 0 ;;
     esac
     manual=
+    if [ -z "$HOME" ]; then
+        manual=1
+        set --
+    fi
     for profile do
         if [ "$(tail -n 1 "$profile" 2>/dev/null)" = "$line" ]; then continue; fi
         if enabled "${AGENTSVIEW_NO_MODIFY_PATH:-}"; then
