@@ -17,7 +17,7 @@ import (
 // at this version and scan messages for the rest, so a row from an older
 // writer stays correct. Bump it when a fact's definition changes; the next
 // push from each archive then republishes every session.
-const dashboardFactsVersion = 4
+const dashboardFactsVersion = 5
 
 // chFactsKnown selects sessions rows whose dashboard facts are current.
 var chFactsKnown = "dashboard_facts_version = " + strconv.Itoa(dashboardFactsVersion)
@@ -46,7 +46,14 @@ func dashboardToolCalls(m db.Message) int {
 	if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
 		return 0
 	}
-	return len(m.ToolCalls)
+	patches := signals.SeenPatches{}
+	count := 0
+	for _, call := range m.ToolCalls {
+		if !patches.Duplicate(int64(m.Ordinal), call.ToolName, call.ToolUseID) {
+			count++
+		}
+	}
+	return count
 }
 
 func computeDashboardFacts(msgs []db.Message) dashboardFacts {

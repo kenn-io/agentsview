@@ -105,6 +105,7 @@ type AnalyticsFilter struct {
 	To             string // ISO date YYYY-MM-DD, inclusive
 	Machine        string // optional machine filter
 	Project        string // optional project filter
+	ExcludeProject string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
@@ -122,12 +123,8 @@ type AnalyticsFilter struct {
 	AutomatedScope     string // "", "human", "all", or "automated"
 	ActiveSince        string // ISO timestamp cutoff
 	Termination        string // "", "clean", or "unclean"
-	// IncludeSubagents counts subagent sessions (including workflow
-	// subagents) in token/session aggregates. It is opt-in and set only
-	// on the sum/count surfaces GetAnalyticsSummary and
-	// GetAnalyticsProjects. Distribution surfaces (session-shape,
-	// velocity, timing) leave it false so short subagent sessions do not
-	// skew them.
+	// IncludeSubagents counts independent subagent work in totals and
+	// their drilldowns. Leave it false for session distributions.
 	IncludeSubagents bool
 	// IncludeForks counts fork sessions (rewound conversation branches
 	// split out by the claude and piebald parsers). Fork sessions hold
@@ -1333,7 +1330,7 @@ func (db *DB) getModelScopedToolCallCounts(
 	if err := queryChunked(sessionIDs, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), COUNT(*)
+			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), `+sqliteToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
 				ON m.session_id = tc.session_id
@@ -1646,7 +1643,7 @@ func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*s
 }
 
 func analyticsToolCountsSQL(ph string) string {
-	return `SELECT tc.session_id, COUNT(*) FROM tool_calls tc` + analyticsToolMessageJoin + `
+	return `SELECT tc.session_id, ` + sqliteToolCallCount + ` FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
 		GROUP BY tc.session_id`
 }
@@ -1661,7 +1658,7 @@ func (db *DB) mergeActivityToolCalls(
 	model string,
 ) error {
 	ph, args := InPlaceholders(chunk)
-	q := `SELECT tc.session_id, COUNT(*)
+	q := `SELECT tc.session_id, ` + sqliteToolCallCount + `
 		FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
@@ -3059,7 +3056,7 @@ func analyticsToolsQuery(
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id") +
+			TRIM(tc.tool_name), ` + sqliteToolCallCount +
 		`, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	query += `
 		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
@@ -3159,6 +3156,7 @@ const (
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
 func (db *DB) GetAnalyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	if TerminationUsesTime(f.Termination) {
 		return db.analyticsTools(ctx, f)
 	}
@@ -3385,6 +3383,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
 ) (SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
@@ -4329,6 +4328,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 	defer release()
 
 	if IsToolMetric(signal) {
+		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := db.analyticsToolRows(ctx, f)
 		if err != nil {

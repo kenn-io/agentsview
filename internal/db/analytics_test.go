@@ -6010,3 +6010,44 @@ func TestVelocityThinkingCharacters(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyticsSubagentToolsAndSkills(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	const ts = "2024-06-02T10:00:00Z"
+	for _, id := range []string{"subagent", "fork"} {
+		insertSession(t, d, id, "project-alpha", func(s *Session) {
+			s.StartedAt = new(ts)
+			s.RelationshipType = id
+			s.UserMessageCount = 1
+			if id == "fork" {
+				s.UserMessageCount = 2
+			}
+			s.MessageCount = s.UserMessageCount + 1
+		})
+		m := asstMsgAt(id, 1, "skill call", ts)
+		m.HasToolUse = true
+		m.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: id + "-scan"}}
+		insertMessages(t, d, m)
+		updateSignals(t, d, id, SessionSignalUpdate{
+			ToolObservations: []ToolObservation{{MessageOrdinal: 1, Outcome: "empty", Repeat: "none"}},
+			QualitySignals:   QualitySignals{Version: CurrentQualitySignalVersion},
+		})
+	}
+
+	f := baseFilter()
+	f.ExcludeOneShot = true
+	tools, err := d.GetAnalyticsTools(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, 1, tools.TotalCalls)
+	evidence, err := d.GetAnalyticsSignalSessions(ctx, f, "tool_empty_rate", 10)
+	require.NoError(t, err)
+	if assert.Len(t, evidence.Sessions, 1) {
+		assert.Equal(t, "subagent", evidence.Sessions[0].SessionID)
+	}
+	skills, err := d.GetAnalyticsSkills(ctx, f, "week")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "subagent-scan", skills.BySkill[0].SkillName)
+}

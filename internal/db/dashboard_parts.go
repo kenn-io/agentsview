@@ -14,7 +14,7 @@ import (
 )
 
 // Increment when dashboard counts, ComputeSessionVelocity, or parser.IsClaudeHookSubtype changes.
-const dashboardPartsVersion = 6
+const dashboardPartsVersion = 7
 
 var dashboardPartsReadObserver func([]string)
 

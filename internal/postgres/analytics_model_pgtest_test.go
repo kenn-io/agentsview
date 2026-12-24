@@ -1108,28 +1108,42 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 	require.NoError(t, err, "insert messages")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO tool_calls (
-			session_id, tool_name, category, call_index, message_ordinal
+			session_id, tool_name, category, call_index, message_ordinal, tool_use_id
 		) VALUES
-			('velocity-model-rows-001', 'Read', 'Read', 0, 1),
-			('velocity-model-rows-001', 'Bash', 'Bash', 1, 1),
-			('velocity-model-rows-001', 'Grep', 'Grep', 2, 1),
-			('velocity-model-rows-001', 'Edit', 'Edit', 0, 3),
-			('velocity-model-rows-001', 'Write', 'Write', 1, 3)`)
+			('velocity-model-rows-001', 'Read', 'Read', 0, 1, ''),
+			('velocity-model-rows-001', 'Bash', 'Bash', 1, 1, ''),
+			('velocity-model-rows-001', 'Grep', 'Grep', 2, 1, ''),
+			('velocity-model-rows-001', 'apply_patch', 'Edit', 0, 3, 'patch#0'),
+			('velocity-model-rows-001', 'apply_patch', 'Edit', 2, 3, 'patch#1'),
+			('velocity-model-rows-001', 'Write', 'Write', 1, 3, 'w')`)
 	require.NoError(t, err, "insert tool_calls")
 
-	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{
-		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
-		Model: "gpt-4o",
-	})
-	require.NoError(t, err, "GetAnalyticsVelocity")
-	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50,
-		"FirstResponse P50")
-	assert.Equal(t, 2.0, resp.Overall.MsgsPerActiveMin,
-		"MsgsPerActiveMin")
-	assert.Equal(t, 5.0, resp.Overall.CharsPerActiveMin,
-		"CharsPerActiveMin")
-	assert.Equal(t, 2.0, resp.Overall.ToolCallsPerActiveMin,
-		"ToolCallsPerActiveMin")
+	for _, tc := range []struct {
+		model string
+		calls int
+		rate  float64
+	}{{"gpt-4o", 2, 2}, {"", 5, 0.8}} {
+		f := db.AnalyticsFilter{
+			From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+			Model: tc.model,
+		}
+		activity, err := store.GetAnalyticsActivity(ctx, f, "day")
+		require.NoError(t, err)
+		require.Len(t, activity.Series, 1)
+		assert.Equal(t, tc.calls, activity.Series[0].ToolCalls)
+		resp, err := store.GetAnalyticsVelocity(ctx, f)
+		require.NoError(t, err, "GetAnalyticsVelocity")
+		assert.Equal(t, tc.rate, resp.Overall.ToolCallsPerActiveMin)
+		if tc.model == "" {
+			continue
+		}
+		assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50,
+			"FirstResponse P50")
+		assert.Equal(t, 2.0, resp.Overall.MsgsPerActiveMin,
+			"MsgsPerActiveMin")
+		assert.Equal(t, 5.0, resp.Overall.CharsPerActiveMin,
+			"CharsPerActiveMin")
+	}
 }
 
 func TestStoreGetAnalyticsVelocityModelFilterPreservesSubsecondTimestamps(

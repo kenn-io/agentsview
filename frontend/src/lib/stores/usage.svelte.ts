@@ -11,6 +11,7 @@ import {
   type UsageSummaryResponse,
 } from "../api/generated/index";
 import { ApiError, isAbortError, responseTimingOf } from "../api/runtime.js";
+import { shouldExcludeUnknownProject } from "./sessionFilters.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { moneyFromMicrodollars, type Money } from "../money.js";
@@ -390,7 +391,7 @@ class UsageStore {
   // Project names the page leaves out, as a comma-separated list.
   private excludedProjectNames(): string {
     const filters = sessions.filters;
-    return filters.hideUnknownProject && filters.project !== "unknown"
+    return shouldExcludeUnknownProject(filters)
       ? joinCsvParts(this.excludedProjects, "unknown")
       : this.excludedProjects;
   }
