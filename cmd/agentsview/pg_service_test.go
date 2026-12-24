@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -855,9 +855,9 @@ func refusingServiceManager(loaded bool) cmdRunner {
 	return func(_ context.Context, _ string, args ...string) (string, error) {
 		switch {
 		case !loaded:
-			return "no such service", errors.New("exit status 3")
+			return "no such service", &exec.ExitError{}
 		case slices.Contains(args, "bootout"), slices.Contains(args, "disable"):
-			return "operation not permitted", errors.New("exit status 1")
+			return "operation not permitted", &exec.ExitError{}
 		}
 		return "", nil
 	}
@@ -886,6 +886,12 @@ func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
 			assert.FileExists(t, unit, "a service that still runs keeps its file")
 			if tt.name == "launchd" {
 				require.ErrorContains(t, tt.mgr.stop(t.Context()), "operation not permitted")
+
+				tt.setRun(func(context.Context, string, ...string) (string, error) {
+					return "", exec.ErrNotFound
+				})
+				require.ErrorIs(t, tt.mgr.uninstall(t.Context()), exec.ErrNotFound)
+				assert.FileExists(t, unit, "the job's state is unknown")
 
 				// A plist that was never loaded can be removed.
 				tt.setRun(refusingServiceManager(false))

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -137,17 +139,19 @@ func (m *launchdManager) stop(ctx context.Context) error {
 	// bootout unloads the job so KeepAlive cannot restart it. It also fails
 	// when the job is not loaded, which is success here.
 	out, err := m.run(ctx, "launchctl", "bootout", m.target())
-	if err != nil && (ctx.Err() != nil || m.loaded(ctx)) {
+	if err != nil && (ctx.Err() != nil || m.mayBeLoaded(ctx)) {
 		return fmt.Errorf("launchctl bootout: %w: %s", err, out)
 	}
 	return nil
 }
 
-// loaded reports whether launchd knows the job; launchctl print fails for a
-// job that is not loaded.
-func (m *launchdManager) loaded(ctx context.Context) bool {
+// mayBeLoaded reports whether launchd can still know the job. launchctl print
+// exits with an error for a job that is not loaded; a launchctl that cannot run
+// says nothing about the job.
+func (m *launchdManager) mayBeLoaded(ctx context.Context) bool {
 	_, err := m.run(ctx, "launchctl", "print", m.target())
-	return err == nil
+	_, exited := errors.AsType[*exec.ExitError](err)
+	return !exited
 }
 
 func (m *launchdManager) status(ctx context.Context) (string, error) {
