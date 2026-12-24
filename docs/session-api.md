@@ -1161,7 +1161,7 @@ or assistant messages with no tool name or status. Substring, literal, and regex
 searches return that output as `tool_result`, so `--in tool_result` finds it and
 `--in messages` does not. `--failed`, `--tool`, `--operation`, `--fts`,
 `--semantic`, `--hybrid`, and HTTP `mode=terms` skip it. A command typed with
-`!` in Pi is a message; only its printed output is a `tool_result`.
+`!` in Pi stays searchable as a message and doesn’t count as a prompt.
 
 Attached files, and shell output that some agents save under the `tool` role,
 count as messages. Substring, literal, regex, `--fts`, and `mode=terms` searches

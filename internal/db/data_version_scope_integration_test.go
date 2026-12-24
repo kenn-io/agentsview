@@ -3955,6 +3955,16 @@ func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
 				assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
 				assert.Equal(t, 30+1+8, output)
 			case "shell":
+				session, err := reopened.GetSession(ctx, tc.id)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, 1, session.UserMessageCount)
+				for _, mode := range []string{"", "fts"} {
+					command, err := reopened.SearchContent(ctx, db.ContentSearchFilter{Pattern: "releasecheck", Sources: []string{"messages"}, Mode: mode, IncludeOneShot: true, Limit: 10})
+					require.NoError(t, err)
+					require.Len(t, command.Matches, 1, "mode %q", mode)
+					assert.Equal(t, tc.id, command.Matches[0].SessionID)
+				}
 				page, err := reopened.Search(ctx, db.SearchFilter{Query: "blockedviolet", Limit: 10})
 				require.NoError(t, err)
 				require.Len(t, page.Results, 1)

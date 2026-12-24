@@ -171,7 +171,7 @@ func parsePiLikeSessionContext(
 					rows = parsePiUserMessages(line, ordinal, entryID, parent)
 				}
 				for _, row := range rows {
-					if !row.IsSystem && row.SourceSubtype != SourceSubtypeToolResult && row.SourceSubtype != SourceSubtypeLocalCommand {
+					if !row.IsSystem && row.SourceSubtype != SourceSubtypeToolResult {
 						if firstMessage == "" && row.Content != "" {
 							firstMessage = truncate(
 								strings.ReplaceAll(row.Content, "\n", " "),
@@ -529,7 +529,8 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	}
 	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
 	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
-	input.SourceSubtype = SourceSubtypeLocalCommand
+	input.Role = RoleTool
+	input.SourceSubtype = SourceSubtypeToolResult
 	result.SourceSubtype = SourceSubtypeToolResult
 	return []ParsedMessage{input, result}
 }
