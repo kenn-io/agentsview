@@ -1098,6 +1098,8 @@ describe("AnalyticsPage refresh behavior", () => {
   });
 
   it("drops the selected day when the sidebar clears its dates", async () => {
+    router.route = "sessions";
+    router.isRootPath = false;
     const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     for (const panel of [

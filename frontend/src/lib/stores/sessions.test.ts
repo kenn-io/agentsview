@@ -524,7 +524,7 @@ describe("SessionsStore", () => {
       );
       const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
       expect(saved.dateFrom).toBe("2026-01-01");
-      expect(sessions.hasActiveFilters).toBe(true);
+      expect(sessions.hasSessionListOnlyFilters).toBe(true);
 
       sessions.initFromParams({ date_from: "2026-01-01", date_to: "2026-01-31" });
       expect(sessions.listDay).toBe("2026-01-15");

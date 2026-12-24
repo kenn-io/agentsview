@@ -175,12 +175,6 @@ describe("AnalyticsStore.selectDate", () => {
     expect(analytics.selectedDate).toBe("2024-01-15");
   });
 
-  it("should deselect when clicking the same date", () => {
-    analytics.selectDate("2024-01-15");
-    analytics.selectDate("2024-01-15");
-    expect(analytics.selectedDate).toBeNull();
-  });
-
   it("should switch to a different date", () => {
     analytics.selectDate("2024-01-15");
     analytics.selectDate("2024-01-20");
@@ -243,7 +237,16 @@ describe("AnalyticsStore.selectDate", () => {
 });
 
 describe("AnalyticsStore heatmap date in the session list", () => {
-  it("narrows the list to the selected day, keeps its dates and loads once", () => {
+  // A new range and the Quality page leave the load to whatever changes the
+  // list's dates or reopens it.
+  it.each([
+    ["clicking the day again", () => analytics.selectDate("2024-01-15"), 1],
+    ["the date chip", () => analytics.clearDate(), 1],
+    ["Clear all", () => analytics.clearAllFilters(), 1],
+    ["the Quality page", () => void analytics.fetchSignalsForQuality(), 0],
+    ["a new page range", () => analytics.setDateRange("2024-02-01", "2024-02-28"), 0],
+    ["a new rolling window", () => analytics.applyRollingWindow(7), 0],
+  ])("ends the day after %s", (_name, clear, loads) => {
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
     const dates = [sessions.filters.dateFrom, sessions.filters.dateTo];
 
@@ -252,20 +255,6 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     expect(sessions.listDay).toBe("2024-01-15");
     expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(loadSessions).toHaveBeenCalledOnce();
-  });
-
-  // A new range and the Quality page leave the load to whatever changes the
-  // list's dates or reopens it.
-  it.each([
-    ["clicking the day again", () => analytics.selectDate("2024-01-15"), 1],
-    ["the date chip", () => analytics.clearDate(), 1],
-    ["Clear all", () => analytics.clearAllFilters(), 1],
-    ["the Quality page", () => void analytics.fetchSignalsForQuality(), 0],
-    ["a new page range", () => analytics.applyDateRange("2024-02-01", "2024-02-28"), 0],
-    ["a new rolling window", () => analytics.applyRollingWindow(7), 0],
-  ])("ends the day after %s", (_name, clear, loads) => {
-    const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
-    analytics.selectDate("2024-01-15");
     loadSessions.mockClear();
 
     clear();
@@ -291,12 +280,6 @@ describe("AnalyticsStore heatmap date in the session list", () => {
 });
 
 describe("AnalyticsStore.setDateRange", () => {
-  it("should clear selectedDate", () => {
-    analytics.selectDate("2024-01-15");
-    analytics.setDateRange("2024-02-01", "2024-02-28");
-    expect(analytics.selectedDate).toBeNull();
-  });
-
   it("should fetch all panels with new range params", () => {
     analytics.setDateRange("2024-02-01", "2024-02-28");
 

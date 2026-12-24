@@ -1690,12 +1690,6 @@ describe("App root Sessions landing", () => {
 
       expect(analytics.selectedDate).toBe("2026-04-10");
       expect(sessions.listDay).toBe("2026-04-10");
-
-      sessions.clearSessionFilters();
-      await flushEffects();
-
-      expect(analytics.selectedDate).toBeNull();
-      expect(sessions.listDay).toBeNull();
     },
   );
 

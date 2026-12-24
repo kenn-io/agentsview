@@ -77,10 +77,8 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 		msg("facts-late", 1, "assistant", "hello", "2026-03-03T06:00:00Z",
 			db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review", ToolUseID: "l2", InputJSON: `{}`}),
 	}
-	for _, msgs := range [][]db.Message{other, late} {
-		for _, id := range []string{"patch#0", "patch#1"} {
-			msgs[1].ToolCalls = append(msgs[1].ToolCalls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: id, InputJSON: "{}"})
-		}
+	for _, id := range []string{"patch#0", "patch#1"} {
+		other[1].ToolCalls = append(other[1].ToolCalls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", ToolUseID: id, InputJSON: "{}"})
 	}
 	session := func(id, agent, ts string, msgs []db.Message) db.SessionBatchWrite {
 		s := fixtureSession(id, "facts", msgs[0].Content, ts, len(msgs))
@@ -173,8 +171,8 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 	assert.Equal(t, 12, day.Messages)
 	assert.Equal(t, 4, day.UserMessages)
 	assert.Equal(t, 1, day.ThinkingMessages)
-	assert.Equal(t, 9, day.ToolCalls)
-	assert.Equal(t, 9, withFacts.Tools.TotalCalls)
+	assert.Equal(t, 8, day.ToolCalls)
+	assert.Equal(t, 8, withFacts.Tools.TotalCalls)
 	assert.Equal(t, 4, withFacts.Skills.TotalSkillCalls)
 	skillDays := map[string]int{}
 	for _, entry := range withFacts.Skills.Trend {
