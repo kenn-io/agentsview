@@ -494,6 +494,12 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 	if item.State.Status == "pending" || item.State.Status == "streaming" {
 		call.InputJSON = ""
 	}
+	switch item.Name {
+	case "subagent":
+		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionID")
+	case "task":
+		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionId")
+	}
 	if item.Name == "skill" {
 		call.SkillName = gjson.Get(call.InputJSON, "name").Str
 	} else {

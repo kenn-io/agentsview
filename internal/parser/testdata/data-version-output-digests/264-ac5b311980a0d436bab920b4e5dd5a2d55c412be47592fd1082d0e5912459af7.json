@@ -1,9 +1,0 @@
-{
-  "version": 264,
-  "digest": "ac5b311980a0d436bab920b4e5dd5a2d55c412be47592fd1082d0e5912459af7",
-  "providers": {
-    "codex": {
-      "2026/09/02/rollout-2026-09-02T10-03-00-12345678-1234-4234-8234-12345678abcd.jsonl": "c65f0cf5c04c9ff8a0e8cd94661042f9a917c7d30d97160fc47a03d7e7cc27a4"
-    }
-  }
-}
