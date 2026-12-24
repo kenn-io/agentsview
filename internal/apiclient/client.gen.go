@@ -26668,6 +26668,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26781,6 +26784,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26874,6 +26880,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -26978,6 +26987,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -27882,6 +27894,9 @@ type GetAPIV1TrendsTermsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`

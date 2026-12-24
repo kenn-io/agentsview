@@ -43,6 +43,7 @@ type AnalyticsFilterInput struct {
 	Timezone         string           `query:"timezone" doc:"IANA timezone name"`
 	Machine          string           `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
 	Project          string           `query:"project" doc:"Filter by project"`
+	ExcludeProject   string           `query:"exclude_project" doc:"Exclude a project"`
 	GitBranch        string           `query:"git_branch" doc:"Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted"`
 	Agent            string           `query:"agent" doc:"Filter by agent"`
 	Model            string           `query:"model" doc:"Comma-separated model filter"`
@@ -125,6 +126,7 @@ func (s *Server) analyticsFilterFromInput(ctx context.Context, in AnalyticsFilte
 		To:               to,
 		Machine:          machine,
 		Project:          in.Project,
+		ExcludeProject:   in.ExcludeProject,
 		GitBranch:        in.GitBranch,
 		Agent:            in.Agent,
 		Model:            s.modelGroups.Expand(in.Model),

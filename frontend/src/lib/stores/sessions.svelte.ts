@@ -34,6 +34,7 @@ import {
   loadSavedFilters,
   parseFiltersFromParams,
   saveFilters,
+  shouldExcludeUnknownProject,
   type Filters,
 } from "./sessionFilters.js";
 import {
@@ -246,7 +247,7 @@ class SessionsStore {
     const f = this.filters;
     const exclude = joinCsvParts(
       ...f.excludeProjects,
-      f.hideUnknownProject && f.project !== "unknown" ? "unknown" : "",
+      shouldExcludeUnknownProject(f) ? "unknown" : "",
     );
     return {
       project: f.project || undefined,

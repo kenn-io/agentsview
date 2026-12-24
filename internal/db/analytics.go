@@ -105,6 +105,7 @@ type AnalyticsFilter struct {
 	To             string // ISO date YYYY-MM-DD, inclusive
 	Machine        string // optional machine filter
 	Project        string // optional project filter
+	ExcludeProject string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
