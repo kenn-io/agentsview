@@ -246,6 +246,15 @@ func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 	assert.Equal(t, "shelley:cMAIN1", sess.ID)
 }
 
+func deleteShelleyConvo(t *testing.T, path, id string) {
+	t.Helper()
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE conversation_id = ?; DELETE FROM conversations WHERE conversation_id = ?", id, id)
+	require.NoError(t, conn.Close())
+	require.NoError(t, err)
+}
+
 func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
 	for _, reset := range []string{"cleared", "recreated"} {
@@ -266,14 +275,6 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 				engine, database := newShelleyEngine(t, dir, liveDir)
 				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 
-				deleteConversation := func(id string) {
-					t.Helper()
-					conn, err := sql.Open("sqlite3", path)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE conversation_id = ?; DELETE FROM conversations WHERE conversation_id = ?", id, id)
-					require.NoError(t, conn.Close())
-					require.NoError(t, err)
-				}
 				assertArchived := func(id string) *db.Session {
 					t.Helper()
 					sess, err := database.GetSessionFull(t.Context(), id)
@@ -282,7 +283,7 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 					assertSessionMessageCount(t, database, id, 2)
 					return sess
 				}
-				deleteConversation("cGONE1")
+				deleteShelleyConvo(t, path, "cGONE1")
 				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
 				assertArchived("shelley:cGONE1")
 
@@ -290,7 +291,7 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 					require.NoError(t, os.Remove(path))
 					createShelleyDB(t, dir)
 				} else {
-					deleteConversation("cMAIN1")
+					deleteShelleyConvo(t, path, "cMAIN1")
 				}
 
 				switch method {
@@ -378,13 +379,7 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 	// Remove cGONE1 from the source DB entirely, then verify a full resync
 	// rebuilds present conversations and preserves the removed conversation
 	// from the old archive.
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `DELETE FROM messages WHERE conversation_id = 'cGONE1'`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `DELETE FROM conversations WHERE conversation_id = 'cGONE1'`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
+	deleteShelleyConvo(t, dbPath, "cGONE1")
 
 	stats = engine.ResyncAll(t.Context(), nil)
 	assert.False(t, stats.Aborted, "resync aborted: %+v", stats)
