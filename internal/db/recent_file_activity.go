@@ -190,6 +190,10 @@ func filePathSearchClause(search string, b *QueryBuilder) string {
 
 // BuildRecentFileActivityQuery renders normalized parameters with the backend-owned message join.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin, callKey, callJoin string) string {
+	return buildRecentFileActivityQuery(p, b, messageJoin, callKey, callJoin, "")
+}
+
+func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
 	categoryClause := "tc.category IN ('Edit','Write')"
 	if p.Category != "" {
 		categoryClause = "tc.category = " + b.Add(p.Category)
@@ -198,6 +202,48 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
 		projectClause = "AND " + pred
 	}
+	return `WHERE ` + categoryClause + `
+    AND tc.file_path IS NOT NULL AND tc.file_path <> ''
+    AND s.deleted_at IS NULL
+    ` + projectClause
+}
+
+// ResolveActivityPaths supplies mirror queries with only the path pairs that
+// need rewriting. Neither mirror can call the SQLite path function.
+func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
+	query func(context.Context, string, ...any) (*sql.Rows, error),
+	add func(cwd, recorded, resolved string) error,
+) error {
+	b := NewQueryBuilder(dialect, 0)
+	rows, err := query(ctx, `SELECT DISTINCT COALESCE(s.cwd, ''), tc.file_path
+	  FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+	  `+fileActivityFilters(p, b), b.Args()...)
+	if err != nil {
+		return fmt.Errorf("querying recorded paths: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cwd, recorded string
+		if err := rows.Scan(&cwd, &recorded); err != nil {
+			return err
+		}
+		if resolved := ResolveRecordedPath(recorded, cwd); resolved != recorded {
+			if err := add(cwd, recorded, resolved); err != nil {
+				return err
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// MirrorFileActivityQuery joins the mirror's resolved paths before ranking.
+func MirrorFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
+	return buildRecentFileActivityQuery(p, b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id",
+		"input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index", paths)
+}
+
+func buildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin, callKey, callJoin, paths string) string {
+	filters := fileActivityFilters(p, b)
 	searchClause := filePathSearchClause(p.Search, b)
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
@@ -212,9 +258,12 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
-	filePath := "tc.file_path"
+	filePath, pathJoin := "tc.file_path", ""
 	if b.dialect.name == "sqlite" {
 		filePath = "agentsview_resolve_path(tc.file_path, s.cwd)"
+	} else if paths != "" {
+		pathJoin = "LEFT JOIN " + paths + " ON paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path"
+		filePath = "COALESCE(NULLIF(paths.resolved, ''), tc.file_path)"
 	}
 	query := `
 WITH activity AS (
@@ -226,10 +275,8 @@ WITH activity AS (
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
-  WHERE ` + categoryClause + `
-    AND tc.file_path IS NOT NULL AND tc.file_path <> ''
-    AND s.deleted_at IS NULL
-    ` + projectClause + `
+  ` + pathJoin + `
+  ` + filters + `
 ),
 ranked AS (
   SELECT tc.*,

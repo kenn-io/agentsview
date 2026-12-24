@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/ext"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -15,7 +18,19 @@ func (s *Store) RecentFileActivity(
 ) (db.RecentFileActivityResult, error) {
 	p = db.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	query := db.BuildRecentFileActivityQuery(p, b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id", "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index")
+	table, err := ext.NewTable("activity_paths", ext.Column("cwd", "String"), ext.Column("recorded", "String"), ext.Column("resolved", "String"))
+	if err != nil {
+		return db.RecentFileActivityResult{}, err
+	}
+	err = db.ResolveActivityPaths(ctx, p, db.ClickHouseQueryDialect(), s.queryContext, func(dir, path, full string) error {
+		return table.Append(dir, path, full)
+	})
+	if err != nil {
+		return db.RecentFileActivityResult{}, err
+	}
+	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
+	paths := "activity_paths AS paths"
+	query := db.MirrorFileActivityQuery(p, b, paths)
 	rows, err := s.queryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return db.RecentFileActivityResult{}, fmt.Errorf("querying clickhouse recent file activity: %w", err)

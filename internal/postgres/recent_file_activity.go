@@ -14,7 +14,21 @@ func (s *Store) RecentFileActivity(
 ) (db.RecentFileActivityResult, error) {
 	p = db.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
-	query := db.BuildRecentFileActivityQuery(p, b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id", "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index")
+	var dirs, recorded, resolved []string
+	err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(dir, path, full string) error {
+		dirs = append(dirs, dir)
+		recorded = append(recorded, path)
+		resolved = append(resolved, full)
+		return nil
+	})
+	if err != nil {
+		return db.RecentFileActivityResult{}, err
+	}
+	paths := ""
+	if len(dirs) > 0 {
+		paths = "unnest(" + b.Add(dirs) + "::text[], " + b.Add(recorded) + "::text[], " + b.Add(resolved) + "::text[]) AS paths(cwd, recorded, resolved)"
+	}
+	query := db.MirrorFileActivityQuery(p, b, paths)
 	rows, err := s.pg.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return db.RecentFileActivityResult{}, fmt.Errorf("pg recent file activity: %w", err)
