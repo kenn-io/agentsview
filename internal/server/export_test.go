@@ -250,6 +250,38 @@ func TestFormatContentForExport_ParsedFences(t *testing.T) {
 	}
 }
 
+func TestFormatContentForExport_MarkersAtLineStart(t *testing.T) {
+	t.Parallel()
+	for _, prose := range []string{
+		"Our log prints [Thinking] before every reply. Remove that prefix.",
+		"See [Task 12] and [Read more] first.",
+	} {
+		assert.Equal(t, prose, formatContentForExport(prose))
+	}
+	legacy := "Intro\n[Thinking]\nplan\n\n[Bash] ls\n\n[Read a.go]\nbody\n\nanswer"
+	want := "Intro\n" + `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan</div>` +
+		`<div class="tool-block">[Bash] ls</div>` +
+		`<div class="tool-block">[Read a.go]` + "\nbody</div>answer"
+	assert.Equal(t, want, formatContentForExport(legacy))
+}
+
+func TestGenerateExportHTML_ShowsTypedMarkers(t *testing.T) {
+	t.Parallel()
+	for _, prompt := range []string{
+		"Our log prints [Thinking] before every reply. Remove that prefix.",
+		"[Thinking] is in every reply. Remove it.",
+		"[Thinking]literal[/Thinking] stays",
+		"Do this:\n[Task 12] rename `x`",
+	} {
+		msg := exportUserMsg(0)
+		msg.Content = prompt
+		out := generateExportHTML(testSession(func(*db.Session) {}), []db.Message{msg})
+		shown := strings.ReplaceAll(prompt, "`x`", "<code>x</code>")
+		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
+		assert.NotContains(t, out, `class="message user focused-hidden"`)
+	}
+}
+
 func TestFormatContentForExport_Escaping(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
