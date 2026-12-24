@@ -1,7 +1,6 @@
-package server
+package publish
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
 	"html"
@@ -16,21 +15,21 @@ import (
 	"go.kenn.io/kit/textcut"
 )
 
-type exportMarkdownOptions struct {
+type MarkdownOptions struct {
 	Depth   string
 	Hide    map[string]bool
 	Visible bool
 }
 
-func (o exportMarkdownOptions) filtering() bool {
+func (o MarkdownOptions) filtering() bool {
 	return o.Visible || len(o.Hide) > 0
 }
 
-type exportSessionTree struct {
+type SessionTree struct {
 	Session          *db.Session
 	Messages         []db.Message
-	AnchoredChildren map[string]*exportSessionTree
-	AppendedChildren []*exportSessionTree
+	AnchoredChildren map[string]*SessionTree
+	AppendedChildren []*SessionTree
 }
 
 type markdownSegmentType string
@@ -55,60 +54,6 @@ type markdownMatch struct {
 	Start   int
 	End     int
 	Segment markdownSegment
-}
-
-func (s *Server) loadExportSessionTree(
-	ctx context.Context,
-	sessionID string,
-	depth string,
-	reveal bool,
-	visited map[string]bool,
-	level int,
-) (*exportSessionTree, error) {
-	if visited[sessionID] {
-		return nil, nil
-	}
-	visited[sessionID] = true
-
-	sess, err := s.db.GetSession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if sess == nil {
-		return nil, nil
-	}
-	msgs, err := s.db.GetAllMessages(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	tree := &exportSessionTree{
-		Session:          sess,
-		Messages:         exportMessages(msgs, reveal),
-		AnchoredChildren: map[string]*exportSessionTree{},
-	}
-	if !shouldLoadMarkdownChildren(depth, level) {
-		return tree, nil
-	}
-	children, err := s.db.GetChildSessions(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	anchored := markdownAnchoredChildIDs(msgs)
-	for _, child := range children {
-		childTree, err := s.loadExportSessionTree(ctx, child.ID, depth, reveal, visited, level+1)
-		if err != nil {
-			return nil, err
-		}
-		if childTree == nil || childTree.Session == nil {
-			continue
-		}
-		if anchored[child.ID] {
-			tree.AnchoredChildren[child.ID] = childTree
-			continue
-		}
-		tree.AppendedChildren = append(tree.AppendedChildren, childTree)
-	}
-	return tree, nil
 }
 
 func shouldLoadMarkdownChildren(depth string, level int) bool {
@@ -177,18 +122,18 @@ var (
 func generateExportMarkdown(
 	session *db.Session,
 	msgs []db.Message,
-	opts exportMarkdownOptions,
+	opts MarkdownOptions,
 ) string {
-	return generateExportMarkdownTree(&exportSessionTree{
+	return SessionMarkdown(&SessionTree{
 		Session:          session,
 		Messages:         msgs,
-		AnchoredChildren: map[string]*exportSessionTree{},
+		AnchoredChildren: map[string]*SessionTree{},
 	}, opts)
 }
 
-func generateExportMarkdownTree(
-	tree *exportSessionTree,
-	opts exportMarkdownOptions,
+func SessionMarkdown(
+	tree *SessionTree,
+	opts MarkdownOptions,
 ) string {
 	if tree == nil || tree.Session == nil {
 		return ""
@@ -203,8 +148,8 @@ func generateExportMarkdownTree(
 
 func renderMarkdownSession(
 	b *strings.Builder,
-	tree *exportSessionTree,
-	opts exportMarkdownOptions,
+	tree *SessionTree,
+	opts MarkdownOptions,
 	root bool,
 ) {
 	if tree == nil || tree.Session == nil {
@@ -240,8 +185,8 @@ func renderMarkdownSession(
 
 func renderMarkdownChildSession(
 	b *strings.Builder,
-	child *exportSessionTree,
-	opts exportMarkdownOptions,
+	child *SessionTree,
+	opts MarkdownOptions,
 	anchored bool,
 ) {
 	if child == nil || child.Session == nil {
@@ -272,9 +217,9 @@ func renderMarkdownChildSession(
 
 func renderMarkdownMessage(
 	b *strings.Builder,
-	tree *exportSessionTree,
+	tree *SessionTree,
 	msg *db.Message,
-	opts exportMarkdownOptions,
+	opts MarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
 	if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || opts.filtering() && markdownHiddenRow(*msg) {
@@ -351,9 +296,9 @@ func renderMarkdownMessage(
 
 func renderMarkdownToolSegment(
 	b *strings.Builder,
-	tree *exportSessionTree,
+	tree *SessionTree,
 	seg markdownSegment,
-	opts exportMarkdownOptions,
+	opts MarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
 	name, category := markdownToolIdentity(seg)
@@ -705,7 +650,7 @@ func sortedJSONKeys(m map[string]any) []string {
 	return keys
 }
 
-func markdownSessionAttrs(s *db.Session, root bool, opts exportMarkdownOptions) map[string]string {
+func markdownSessionAttrs(s *db.Session, root bool, opts MarkdownOptions) map[string]string {
 	attrs := map[string]string{
 		"id":      s.ID,
 		"project": s.Project,
@@ -1209,8 +1154,8 @@ func normalizeMarkdownToolName(name string) string {
 	return name
 }
 
-func sortedExportChildren(children []*exportSessionTree) []*exportSessionTree {
-	out := append([]*exportSessionTree(nil), children...)
+func sortedExportChildren(children []*SessionTree) []*SessionTree {
+	out := append([]*SessionTree(nil), children...)
 	sort.SliceStable(out, func(i, j int) bool {
 		ai, aj := out[i], out[j]
 		if ai == nil || ai.Session == nil {
