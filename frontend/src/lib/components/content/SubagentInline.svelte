@@ -207,7 +207,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <div class="subagent-status">{m.docbank_subagent_open_session()}</div>
       {/if}
       {#if cutOffLabel}
-        <div class="subagent-status">{cutOffLabel}</div>
+        <div class="subagent-status subagent-cut-off">{cutOffLabel}</div>
       {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
@@ -369,9 +369,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     color: var(--text-muted);
   }
 
+  /* These share the left edge of the message rows shown under them. */
+  .subagent-cut-off,
+  .subagent-error {
+    padding-inline: 16px;
+  }
+
   .subagent-error {
     color: var(--accent-red);
-    /* Shares the left edge of the message rows shown under it. */
-    padding-inline: 16px;
   }
 </style>
