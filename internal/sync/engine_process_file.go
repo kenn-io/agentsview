@@ -1359,10 +1359,7 @@ func (e *Engine) processProviderFile(
 	var stagedGCRelease func()
 	stageCodex := unknownSourceSize || sourceBytes > e.stagedCodexMin
 	if file.Agent == parser.AgentCodex && !stageCodex && !e.forceParse {
-		reader := e.db
-		if archive, ok := e.archiveStore.(*db.DB); ok {
-			reader = archive
-		}
+		reader := e.historyDB()
 		stageCodex, err = reader.HasCodexForkToolHistory(ctx, string(file.Agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
 		if err != nil {
 			lease.Release()
@@ -1566,7 +1563,9 @@ func (e *Engine) processProviderFile(
 				parser.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
 			sharedContainerExists := (file.Agent == parser.AgentTrae ||
-				file.Agent == parser.AgentCursorIDE) &&
+				file.Agent == parser.AgentCursorIDE ||
+				file.Agent == parser.AgentShelley ||
+				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
 			sourceFileMissing := false
 			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
@@ -1579,7 +1578,7 @@ func (e *Engine) processProviderFile(
 					sourceFileMissing) {
 				// The provider re-resolved this exact virtual member against a
 				// still-present shared container, or authoritatively parsed an
-				// empty Omnigent, Trae, or Cursor IDE container, or the backing
+				// empty shared container, or the backing
 				// source itself is gone. Carry the stored ownership to the
 				// recoverable source-missing seam instead of treating absence
 				// as a parser exclusion.

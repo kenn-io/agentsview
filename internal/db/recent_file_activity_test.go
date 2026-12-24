@@ -21,10 +21,35 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			t.Parallel()
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
-			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
+			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
+			plan := queryPlanOf(t, d, query, b.Args()...)
+			assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*recorded=\?`, plan)
+			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
 		})
 	}
+}
+
+func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	// Before importing many folders with shared filenames, most names were unique.
+	_, err := d.getWriter().Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE idx = 'idx_tool_calls_category_file_path';
+		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+			('tool_calls', 'idx_tool_calls_category_file_path', '400000 80000 2 1 1 1 1 1'),
+			('sessions', 'idx_sessions_project', '16000 4000');
+		ANALYZE sqlite_schema;`)
+	require.NoError(t, err)
+	reader, err := OpenReadOnly(ctx, d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
+	plan := queryPlanOf(t, reader, query, b.Args()...)
+	assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan)
 }
 
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
@@ -359,4 +384,112 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[0].CallFingerprint)
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
+}
+
+func TestRecentFileActivityRecordedDirectories(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "one", 1, 0, "package.json", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "two", 1, 0, "package.json", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "absolute", 1, 0, "/proj/one/package.json", "2026-06-24T12:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/' || id")
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.True(t, page.HasMore)
+	file := page.Files[0]
+	assert.Equal(t, "/proj/one/package.json", file.FilePath)
+	assert.Equal(t, 2, file.CallCount)
+	assert.Equal(t, 2, file.SessionCount)
+	require.Len(t, file.Calls, 2)
+	assert.Equal(t, "absolute", file.Calls[0].SessionID)
+	assert.Equal(t, "one", file.Calls[1].SessionID)
+
+	page, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "/proj/two/"})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "/proj/two/package.json", page.Files[0].FilePath)
+	assert.Equal(t, 1, page.Files[0].CallCount)
+}
+
+func TestRecentFileActivityFullWindowsSearch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "win", 1, 0, "src/App.tsx", "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = ? WHERE id = 'win'", `C:\Work`)
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `c:\work\src\app.tsx`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "C:/Work/src/App.tsx", page.Files[0].FilePath)
+}
+
+func TestRecentFileActivityWindowsPath(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "older", 1, 0, "c:/work/src/app.tsx", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "newer", 1, 0, `src\App.tsx`, "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = ? WHERE id = 'newer'", `C:\Work`)
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `src\App.tsx`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "C:/Work/src/App.tsx", page.Files[0].FilePath)
+	assert.Equal(t, 2, page.Files[0].CallCount)
+	assert.Len(t, page.Files[0].Calls, 2)
+}
+
+func TestRecentFileActivityLiteralBackslash(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "unix", 1, 0, `a\b.go`, "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "unix", 2, 0, "a/b.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "unknown", 1, 0, `src\app.py`, "2026-06-24T12:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'unix'")
+	require.NoError(t, err)
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `a\b.go`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, `/repo/a\b.go`, page.Files[0].FilePath)
+	page, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `src\app.py`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, `src\app.py`, page.Files[0].FilePath)
+}
+
+func TestRecentFileActivitySearchIncludesAbsoluteEdits(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "other", "other-absolute", 1, 0, "/proj/a.go", "2026-06-24T12:00:00Z")
+	seedEdit(t, d, "proj", "relative", 1, 0, "../a.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "absolute", 1, 0, "/proj/a.go", "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/sub' WHERE id = 'relative'")
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "../"})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	file := page.Files[0]
+	assert.Equal(t, "/proj/a.go", file.FilePath)
+	assert.Equal(t, 2, file.CallCount)
+	assert.Equal(t, 2, file.SessionCount)
+	assert.Equal(t, "2026-06-24T11:00:00Z", file.LastActivityAt)
+	require.Len(t, file.Calls, 2)
+	assert.Equal(t, "absolute", file.Calls[0].SessionID)
+	assert.Equal(t, "relative", file.Calls[1].SessionID)
+}
+
+func TestResolveRecordedPathLiteralTilde(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "/repo"))
+	assert.Equal(t, "c:/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "C:/repo"))
 }

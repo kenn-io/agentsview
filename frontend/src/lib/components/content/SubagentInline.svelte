@@ -25,7 +25,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
 
   interface Props {
     sessionId: string;
@@ -54,40 +54,58 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let subagentSession = $derived(sessions.childSessions.get(sessionId) ?? null);
   let tokenSourceSession = $derived(sessionMeta ?? subagentSession);
 
-  async function toggleExpand() {
+  // A direct child refetches only when its own revision changes. A subagent
+  // launched by another subagent is not in the list, so any reload refetches it.
+  // A changed row is newer than the fetched details, so they go, even if the
+  // refetch is collapsed away before it replies.
+  let childRevision = $derived(
+    subagentSession?.transcript_revision ?? sessions.childSessions,
+  );
+  $effect(() => {
+    void childRevision;
+    untrack(() => {
+      if (subagentSession) sessionMeta = null;
+      if (expanded) void load();
+    });
+  });
+
+  function toggleExpand() {
     expanded = !expanded;
     if (!expanded) {
       nestedRead.cancel();
       loading = false;
       return;
     }
-    if (expanded && !messages) {
-      const signal = nestedRead.begin();
-      loading = true;
-      error = null;
-      try {
-        const [resp, meta] = await Promise.all([
-          SessionsService.getApiV1SessionsByIdMessages(
-                { id: sessionId },
-                { limit: 1000 },
-                { signal },
-              ),
-          (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
-            if (isAbortError(e)) throw e;
-            return null;
-          }),
-        ]);
-        if (!nestedRead.isCurrent(signal)) return;
-        messages = resp.messages;
-        sessionMeta = meta;
-      } catch (e) {
-        if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
-        error = e instanceof Error
-          ? e.message
-          : m.subagent_inline_failed_to_load();
-      } finally {
-        if (nestedRead.finish(signal)) loading = false;
-      }
+    void load();
+  }
+
+  async function load() {
+    const signal = nestedRead.begin();
+    // Rows already on screen stay until the new ones arrive.
+    loading = !messages;
+    error = null;
+    try {
+      const [resp, meta] = await Promise.all([
+        SessionsService.getApiV1SessionsByIdMessages(
+              { id: sessionId },
+              { limit: 1000 },
+              { signal },
+            ),
+        (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
+          if (isAbortError(e)) throw e;
+          return null;
+        }),
+      ]);
+      if (!nestedRead.isCurrent(signal)) return;
+      messages = resp.messages;
+      sessionMeta = meta;
+    } catch (e) {
+      if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
+      error = e instanceof Error
+        ? e.message
+        : m.subagent_inline_failed_to_load();
+    } finally {
+      if (nestedRead.finish(signal)) loading = false;
     }
   }
 
@@ -97,7 +115,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     router.navigateToSession(sessionId);
   }
 
-  let agentLabel = $derived(sessionMeta?.agent ?? null);
+  let agentLabel = $derived(tokenSourceSession?.agent ?? null);
   let messageCountLabel = $derived(
     tokenSourceSession
       ? m.subagent_inline_message_count({
@@ -106,8 +124,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       : null,
   );
   let subagentModel = $derived(
-    messages && sessionMeta &&
-    messages.length >= sessionMeta.message_count
+    messages && tokenSourceSession &&
+    messages.length >= tokenSourceSession.message_count
       ? computeMainModel(messages, modelAliases.map)
       : "",
   );
@@ -176,28 +194,31 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
-      {:else if error}
-        <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
-      {:else if messages && messages.length > 0}
-        {#each messages as message}
-          {#if isHookSuccessMessage(message)}
-            {#if ui.isBlockVisible("hook")}
-              <SystemBoundaryCard
-                subtype={message.source_subtype!}
-                content={message.content}
-                timestamp={message.timestamp}
+      {:else}
+        {#if error}
+          <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
+        {/if}
+        {#if messages && messages.length > 0}
+          {#each messages as message}
+            {#if isHookSuccessMessage(message)}
+              {#if ui.isBlockVisible("hook")}
+                <SystemBoundaryCard
+                  subtype={message.source_subtype!}
+                  content={message.content}
+                  timestamp={message.timestamp}
+                />
+              {/if}
+            {:else}
+              <MessageContent
+                {message}
+                session={tokenSourceSession}
+                isSubagentContext={true}
               />
             {/if}
-          {:else}
-            <MessageContent
-              {message}
-              session={tokenSourceSession}
-              isSubagentContext={true}
-            />
-          {/if}
-        {/each}
-      {:else if messages}
-        <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+          {/each}
+        {:else if messages && !error}
+          <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -333,5 +354,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   .subagent-error {
     color: var(--accent-red);
+    /* Shares the left edge of the message rows shown under it. */
+    padding-inline: 16px;
   }
 </style>

@@ -14,7 +14,7 @@ import (
 
 // RulesVersion identifies the finding rule set. Bump it whenever the
 // persisted output can change for the same input.
-const RulesVersion = "friction-v7"
+const RulesVersion = "friction-v8"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.

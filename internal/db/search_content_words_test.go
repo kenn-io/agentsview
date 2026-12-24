@@ -118,6 +118,8 @@ func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
 		[3]string{"stemmed", "round of invoice decision", ""},
 		[3]string{"curly", "alpha beta gamma", ""},
 		[3]string{"separated", "alpha beta then gamma", ""},
+		[3]string{"both", "connection refused server.example", ""},
+		[3]string{"partial", "connection refused", ""},
 	)
 	for _, tc := range []struct {
 		pattern, mode string
@@ -127,6 +129,7 @@ func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
 		{`decision "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 4}}},
 		{`decision "rounding of invoices"`, "hybrid", []wordHit{{"phrase", "message", 4}}},
 		{`"rounding of invoices" decision`, "fts", []wordHit{{"phrase", "message", 4}}},
+		{`"connection refused" server.example`, "fts", []wordHit{{"both", "message", 3}, {"partial", "message", 2}}},
 		{`missing "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 3}}},
 		{"alpha “beta gamma”", "", []wordHit{{"curly", "message", 3}}},
 	} {

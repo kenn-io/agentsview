@@ -16,6 +16,7 @@
     branchTokenLabel,
     BRANCH_LIST_SEP,
   } from "../../branchFilters.js";
+  import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
 
   interface Props {
     // False on a page that doesn't apply the model filter and has its own
@@ -58,23 +59,8 @@
   );
 
   const selectedStatuses = $derived(
-    analytics.termination
-      ? unique(analytics.termination.split(",").filter((s) => s.length > 0))
-      : [],
+    parseTerminationStatuses(analytics.termination),
   );
-
-  function statusLabel(status: string): string {
-    switch (status) {
-      case "active":
-        return m.analytics_status_active();
-      case "stale":
-        return m.analytics_status_stale();
-      case "unclean":
-        return m.analytics_status_unclean();
-      default:
-        return status;
-    }
-  }
 
   const DAY_LABELS = [
     "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
@@ -293,9 +279,9 @@
       <button
         class="filter-chip"
         onclick={() => analytics.toggleTerminationStatus(status)}
-        title={m.analytics_filters_remove_status({ status: statusLabel(status) })}
+        title={m.analytics_filters_remove_status({ status: terminationStatusLabel(status) })}
       >
-        {m.analytics_filters_status({ status: statusLabel(status) })}
+        {m.analytics_filters_status({ status: terminationStatusLabel(status) })}
         <span class="chip-x">
           <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
         </span>

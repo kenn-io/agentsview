@@ -293,7 +293,7 @@ func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	assert.False(t, f.ingestion.Pending(), "a finished wake pass clears pending even when a source fails")
 	// The watcher can finish before the wake flush starts, leaving the failed
 	// file waiting for retry. Its callback reports the failure in either order.
-	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failures")
+	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failure")
 }
 
 func TestIdleManualWakeRunsOneFullPass(t *testing.T) {

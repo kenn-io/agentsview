@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -775,6 +776,7 @@ func TestGetSessionStats_WindowOffsets(t *testing.T) {
 	for _, fixture := range []sessionFixture{
 		{id: "before", startedAt: "2026-03-08T04:59:59Z", userMsgs: 1},
 		{id: "start", startedAt: "2026-03-08T05:00:00Z", userMsgs: 2},
+		{id: "fraction", startedAt: "2026-03-08T05:00:00.25Z", userMsgs: 4},
 		{id: "inside", startedAt: "2026-03-09T03:59:59Z", userMsgs: 9},
 		{id: "end", startedAt: "2026-03-09T04:00:00Z", userMsgs: 32},
 	} {
@@ -792,8 +794,8 @@ func TestGetSessionStats_WindowOffsets(t *testing.T) {
 		Until: "2026-03-09T04:00:00Z",
 		Days:  1,
 	}, stats.Window)
-	assert.Equal(t, 2, stats.Totals.SessionsAll)
-	assert.Equal(t, 11, stats.Totals.UserMessagesTotal)
+	assert.Equal(t, 3, stats.Totals.SessionsAll)
+	assert.Equal(t, 15, stats.Totals.UserMessagesTotal)
 }
 
 func TestGetSessionStats_Distributions(t *testing.T) {
@@ -2548,9 +2550,29 @@ func TestGetSessionStats_Temporal_HookRowsExcluded(t *testing.T) {
 		"hourly_utc want 1 entry: %+v", stats.Temporal.HourlyUTC)
 	got := stats.Temporal.HourlyUTC[0]
 	assert.Equal(t, utcHourBoundary(now, 5), got.TS, "hourly_utc TS")
-	assert.Equal(t, 3, got.UserMessages,
-		"real prompt, queued command, and non-hook system row still count")
+	assert.Equal(t, 2, got.UserMessages, "only the real prompt and queued command count")
 	assert.Equal(t, 1, got.Sessions, "sessions want 1")
+}
+
+func TestGetSessionStats_Temporal_InterruptionsExcluded(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	now := time.Now()
+	insertSessionFixture(t, d, sessionFixture{
+		id: "s1", userMsgs: 1, startedAt: hoursAgo(6),
+	})
+	prompt := userMsgAt("s1", 0, "Explain this function", hoursAgoAt(now, 5, 5, 0))
+	stop := userMsgAt("s1", 1, "[Request interrupted by user]", hoursAgoAt(now, 5, 6, 0))
+	stop.SourceSubtype = "interrupted"
+	stop.IsSystem = true
+	delivery := userMsgAt("s1", 2, "Background task completed", hoursAgoAt(now, 5, 7, 0))
+	delivery.SourceSubtype = "harness_message"
+	insertMessages(t, d, prompt, stop, delivery)
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	require.Len(t, stats.Temporal.HourlyUTC, 1)
+	assert.Equal(t, 1, stats.Temporal.HourlyUTC[0].UserMessages)
 }
 
 func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
@@ -3514,4 +3536,54 @@ func TestOutcomeStatsRetriesLinkedCheckoutAfterLogFailure(t *testing.T) {
 	assert.Equal(t, "log", out.Skipped[0].Op)
 	assert.Equal(t, 1, out.ReposActive)
 	assert.Equal(t, 1, out.Commits)
+}
+
+func TestGetSessionStatsExcludesWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSessionFixture(t, d, sessionFixture{
+		id: "rewind", agent: "codex", userMsgs: 2, messageCount: 4,
+		startedAt: hoursAgo(5), durationMin: 10,
+	})
+	kept := asstMsg("rewind", 1, "edited two files")
+	kept.ToolCalls = []ToolCall{
+		{ToolName: "apply_patch", ToolUseID: "edit#0", Category: "Edit"},
+		{ToolName: "apply_patch", ToolUseID: "edit#1", Category: "Edit"},
+	}
+	undone := asstMsg("rewind", 3, "read file")
+	undone.IsSystem, undone.SourceSubtype = true, "withdrawn"
+	read := ToolCall{ToolName: "Read", Category: "Read", InputJSON: `{"path":"a.go"}`}
+	undone.ToolCalls = []ToolCall{read, read, read}
+	messages := []Message{kept, undone}
+	insertMessages(t, d, messages...)
+	health := signals.ComputeToolHealth(ExtractToolCallRows(messages))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "rewind", SessionSignalUpdate{ToolRetryCount: health.RetryCount}))
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.ToolMix.TotalCalls)
+	assert.Equal(t, map[string]int{"Edit": 1}, stats.ToolMix.ByCategory)
+	assert.InDelta(t, 1, stats.Distributions.ToolsPerTurn.ScopeAll.Mean, 1e-9)
+	require.NotNil(t, stats.Outcomes)
+	assert.Zero(t, stats.Outcomes.ToolRetryRate)
+}
+
+func TestAccumulateToolMixBindsEachSessionOnce(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	start := hoursAgo(1)
+	ids := []string{"a", "b", "c"}
+	facts := sessionStatsFactsByID{}
+	for _, id := range ids {
+		facts[id] = &sessionStatsFacts{id: id, tools: map[string]int{}}
+		insertSessionFixture(t, d, sessionFixture{
+			id: id, agent: "claude", userMsgs: 1, startedAt: start,
+		})
+		seedToolCallsByCategory(t, d, id, []string{"Read"})
+	}
+	forceReaderVarLimit(t, d, len(ids))
+
+	require.NoError(t, accumulateToolMix(t.Context(), d.rawReader(), facts, ids))
+	for _, id := range ids {
+		assert.Equal(t, 1, facts.session(id).tools["Read"], id)
+	}
 }

@@ -1595,12 +1595,13 @@ type machineListResponse struct {
 }
 
 type syncResultResponse struct {
-	TotalSessions int      `json:"total_sessions"`
-	Synced        int      `json:"synced"`
-	Skipped       int      `json:"skipped"`
-	Failed        int      `json:"failed"`
-	Aborted       bool     `json:"aborted,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+	RebuildRefused string   `json:"rebuild_refused,omitempty"`
+	TotalSessions  int      `json:"total_sessions"`
+	Synced         int      `json:"synced"`
+	Skipped        int      `json:"skipped"`
+	Failed         int      `json:"failed"`
+	Aborted        bool     `json:"aborted,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
 }
 
 // --- Tests ---
@@ -2488,26 +2489,62 @@ func TestSearch_InvalidParams(t *testing.T) {
 	}
 }
 
-// A query that starts with a quote reaches FTS5 as written, so a malformed one
-// is the caller's mistake, as it is in content search, not a server failure.
-func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
+func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
 	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
 		m.Role = "user"
-		m.Content = "fix the invoice rounding"
+		m.Content = "fix the invoice rounding on localhost:5432; connection refused on port 5432 in main.main() at attempt 5 resolving hostnames; edit content of src/main.go"
 		m.ContentLength = len(m.Content)
 	})
+
+	for _, query := range []string{
+		"q=" + url.QueryEscape(`"connection refused" (port 5432)`),
+		"q=" + url.QueryEscape(`"connection refused" main.main()`),
+		"q=" + url.QueryEscape(`"connection refused" host*`),
+		"q=" + url.QueryEscape(`"connection refused" (`),
+		"q=" + url.QueryEscape(`"connection refused" "`),
+		"q=" + url.QueryEscape(`"connection refused" 5"`),
+		"q=%22invoice%20rounding%22%20localhost:5432",
+		"q=%22invoice%20rounding%22%20(localhost)",
+		"q=%22invoice",
+		"q=%22invoice&sort=recency",
+		"q=%22invoice%22%20OR%20(",
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT:hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT : hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" content:`),
+		"q=" + url.QueryEscape(`"connection refused" content :`),
+		"q=" + url.QueryEscape(`"connection refused" content:(`),
+	} {
+		t.Run(query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?"+query)
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s1"`)
+		})
+	}
+
+	// A half-typed second phrase must not change which session names match.
+	te.seedSession(t, "s2", "my-app", 1, func(s *db.Session) {
+		s.FirstMessage = new("debug connection refused")
+	})
+	te.seedMessages(t, "s2", 1, func(_ int, m *db.Message) {
+		m.Content = "unrelated"
+		m.ContentLength = len(m.Content)
+	})
+	for _, query := range []string{`"connection refused"`, `"connection refused" "`} {
+		t.Run("name only "+query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?q="+url.QueryEscape(query))
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s2"`)
+		})
+	}
 
 	tests := []struct {
 		name  string
 		query string
 	}{
-		{"UnclosedQuote", "q=%22invoice"},
-		{"UnclosedQuoteNewestFirst", "q=%22invoice&sort=recency"},
 		{"DanglingAnd", "q=%22invoice%22%20AND"},
-		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -5727,6 +5764,7 @@ func TestResyncEndpointFallsBackToIncrementalWhenResyncAborts(t *testing.T) {
 
 	require.NoError(t, os.Remove(sessionPath), "remove session file")
 	resyncStats := te.resyncSSE(t)
+	assert.Contains(t, resyncStats.RebuildRefused, "kept the existing archive")
 	assert.False(t, resyncStats.Aborted,
 		"route should return the incremental fallback result")
 	assert.Empty(t, resyncStats.Warnings,

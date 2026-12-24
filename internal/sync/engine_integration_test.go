@@ -3574,6 +3574,13 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
+	t.Helper()
+	gitDir := filepath.Join(mainRepo, ".git", "worktrees", name)
+	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+}
+
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3581,15 +3588,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
 	worktree := filepath.Join(root, "agentsview-worktree-tool-call-arguments")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
-
-	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"),
-		[]byte("gitdir: "+worktreeGitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(worktreeGitDir, "commondir"),
-		[]byte("../..\n"))
-
-	// Create a standard main repository marker.
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755), "mkdir main .git")
+	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Main repo", mainRepo).
@@ -3732,8 +3731,44 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
+func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	root := t.TempDir()
+	cwd := filepath.Join(root, "scratch-notes")
+	billing := filepath.Join(root, "billing-service")
+	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
+	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
+
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "take notes", cwd).
+		AddClaudeAssistant(tsEarlyS5, "ok").
+		String()
+	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+
+	require.NoError(t, os.RemoveAll(billing))
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+}
+
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct{ name, remote string }{
+		{"with remote", "https://github.com/example/asset-library.git"},
+		{"without remote", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testDeletedLinkedWorktreeProject(t, tc.remote)
+		})
+	}
+}
+
+func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
+	t.Helper()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3757,13 +3792,11 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 		filepath.Join(worktreeGitDir, "commondir"),
 		[]byte("../..\n"),
 	)
-	dbtest.WriteTestFile(
-		t,
-		filepath.Join(mainRoot, ".git", "config"),
-		[]byte("[core]\n\tbare = false\n"+
-			"[remote \"origin\"]\n"+
-			"\turl = https://github.com/example/asset-library.git\n"),
-	)
+	config := "[core]\n\tbare = false\n"
+	if remote != "" {
+		config += "[remote \"origin\"]\n\turl = " + remote + "\n"
+	}
+	dbtest.WriteTestFile(t, filepath.Join(mainRoot, ".git", "config"), []byte(config))
 
 	const sessionUUID = "019faa49-a61a-7282-8376-12dd025a5f0c"
 	initial := testjsonl.NewSessionBuilder().
@@ -3787,10 +3820,8 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		initialSnapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, initialSnapshots[0].GitRemote)
+	assert.Equal(t, export.WorktreeLinked, initialSnapshots[0].WorktreeRelationship)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)
@@ -3814,10 +3845,13 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		snapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, snapshots[0].GitRemote)
+
+	// A previous rebuild may have replaced the project with the folder name.
+	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
+		return err
+	}))
 
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
