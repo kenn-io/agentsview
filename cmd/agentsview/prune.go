@@ -54,6 +54,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return err
 	}
 	if len(candidates) == 0 && len(cfg.Filter.KeepIDs) > 0 {
+		fmt.Fprintln(p.Out, "No sessions to delete: every match is being kept.")
 		return nil
 	}
 	if len(candidates) == 0 {
@@ -99,6 +100,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return err
 	}
 	if len(candidates) == 0 {
+		fmt.Fprintln(p.Out, "No sessions to delete: every match is being kept.")
 		return nil
 	}
 	if len(candidates) < confirmed {

@@ -559,10 +559,59 @@ func TestPrunerKeepsStarsAndPins(t *testing.T) {
 	}
 }
 
+func TestPrunerSaysNothingToDeleteWhenAllKept(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"star", "pin", "changed", "changed during prompt"} {
+		for _, dryRun := range []bool{true, false} {
+			if dryRun && reason == "changed during prompt" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/dryRun=%t", reason, dryRun), func(t *testing.T) {
+				t.Parallel()
+				d := dbtest.OpenTestDB(t)
+				path := filepath.Join(t.TempDir(), "kept.jsonl")
+				dbtest.WriteTestFile(t, path, []byte("old"))
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				dbtest.SeedSession(t, d, "kept", "test", func(s *db.Session) {
+					s.FilePath, s.FileMtime = new(path), new(info.ModTime().UnixNano())
+				})
+				p, out := newTestPruner(t, d, "")
+				change := func() {
+					later := info.ModTime().Add(time.Minute)
+					require.NoError(t, os.Chtimes(path, later, later))
+				}
+				switch reason {
+				case "star":
+					_, err = d.StarSession(t.Context(), "kept")
+					require.NoError(t, err)
+				case "pin":
+					dbtest.SeedMessages(t, d, dbtest.UserMsg("kept", 0, "keep this"))
+					msgs, err := d.GetMessages(t.Context(), "kept", 0, 1, true)
+					require.NoError(t, err)
+					require.Len(t, msgs, 1)
+					_, err = d.PinMessage(t.Context(), "kept", msgs[0].ID, nil)
+					require.NoError(t, err)
+				case "changed":
+					change()
+				case "changed during prompt":
+					p.In = pruneConfirmation(change)
+				}
+				require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: dryRun}))
+				assert.Equal(t, 1, strings.Count(out.String(), "No sessions to delete: every match is being kept.\n"), out.String())
+				session, err := d.GetSession(t.Context(), "kept")
+				require.NoError(t, err)
+				assert.NotNil(t, session)
+				assert.FileExists(t, path)
+			})
+		}
+	}
+}
+
 func TestPrunerAgentKeepsTrashedStar(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "star", "test", func(s *db.Session) { s.Agent = "claude" })
+	dbtest.SeedSession(t, d, "star", "test")
 	_, err := d.StarSession(t.Context(), "star")
 	require.NoError(t, err)
 	deleted, err := d.SoftDeleteSessions(t.Context(), []string{"star"})
@@ -836,7 +885,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 					stale := filepath.Join(t.TempDir(), "stale.jsonl")
 					dbtest.WriteTestFile(t, stale, []byte("old"))
 					dbtest.SeedSession(t, d, "stale", "test", func(s *db.Session) {
-						s.Agent, s.FilePath, s.FileMtime = "claude", new(stale), new(int64(1))
+						s.FilePath, s.FileMtime = new(stale), new(int64(1))
 					})
 				}
 				if stage == "prompt" || stage == "both" {
