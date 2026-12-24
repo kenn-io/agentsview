@@ -60,7 +60,7 @@ func claudeRewindUser(line []byte) (prompt, command bool) {
 	content := gjson.GetBytes(line, "message.content")
 	if content.Type == gjson.String {
 		_, command = extractCommandText(content.Str)
-		command = command || strings.HasPrefix(trimClaudeSystemMessagePrefix(content.Str), "<local-command-")
+		command = command || strings.HasPrefix(trimClaudeSystemMessagePrefix(content.Str), "<local-command-") || strings.HasPrefix(trimClaudeSystemMessagePrefix(content.Str), "<bash-")
 	}
 	return !gjson.GetBytes(line, "isMeta").Bool() &&
 		!gjson.GetBytes(line, "isCompactSummary").Bool() && !gjson.GetBytes(line, "isSidechain").Bool() &&

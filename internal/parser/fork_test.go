@@ -594,6 +594,9 @@ func TestClaudeRewind(t *testing.T) {
 		{"missing link", base + `{"type":"assistant","uuid":"orphan","parentUuid":"missing","message":{"content":"kept"}}
 ` + replacement + marker, []string{"old"}, []string{"start", "kept", "replacement"}},
 		{"ordinary last prompt", base + replacement + `{"type":"last-prompt","leafUuid":"old"}`, nil, nil},
+		{"bash before prompt", opening + old + `{"type":"user","uuid":"cmd","parentUuid":"time","message":{"content":"<bash-input>git status</bash-input>"}}
+{"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<bash-stdout>clean</bash-stdout>"}}
+` + prompt + marker, []string{"discard", "old reply"}, nil},
 		{"command before", prefix + marker + prompt, []string{"discard"}, nil},
 		{"command after", prefix + prompt + marker, []string{"discard"}, nil},
 		{"never replaces prompt", base + replacement + queuedOnNew + marker, []string{"old"}, []string{"start", "replacement", "back"}},
