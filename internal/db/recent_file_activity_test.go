@@ -207,6 +207,7 @@ func TestRecentFileActivityCodexPatchProjections(t *testing.T) {
 		{"blank", "codex", "apply_patch", "", "", "", "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "s", Project: "proj", Machine: defaultMachine, Agent: tc.agent}))
 			calls := []ToolCall{
@@ -666,6 +667,7 @@ func TestRecentFileActivityArchivedCodexOutcomes(t *testing.T) {
 		{"explicit failure", "codex", "apply_patch", "custom_tool_call_output", "errored", "ok", "errored"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "archived", Project: "proj", Machine: defaultMachine, Agent: tc.agent}))
 			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "archived", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: tc.tool, Category: "Edit", FilePath: "file.txt", ResultEvents: []ToolResultEvent{{Source: tc.source, Status: tc.status, Content: tc.content}}}}}}))
