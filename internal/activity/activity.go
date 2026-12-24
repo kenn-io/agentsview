@@ -63,6 +63,7 @@ func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	} else if s.Title == "" {
 		// Skip the host and agent prefixes in host~agent:id.
 		id := s.SessionID[strings.LastIndexAny(s.SessionID, "~:")+1:]
+		id = strings.TrimSuffix(id, "@im.wechat")
 		runes := []rune(id)
 		s.Title = string(runes[max(0, len(runes)-8):])
 	}

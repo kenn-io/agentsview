@@ -1670,6 +1670,8 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	want := map[string]string{
 		"remote~codex:019b1df2-99e1-7a65-abc1-281612345678": "12345678",
 		"remote~codex:019b1df2-a095-7975-91f5-0fdd89abcdef": "89abcdef",
+		"qwenpaw:workspace:10011223344@im.wechat":           "11223344",
+		"qwenpaw:workspace:10055667788@im.wechat":           "55667788",
 	}
 	for id := range want {
 		insertSession(t, d, id, "safe-project", func(s *Session) {
