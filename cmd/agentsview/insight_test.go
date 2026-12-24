@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -643,6 +644,33 @@ func TestInsightHTTPErrorPreservesServerMessage(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Equal(t, "access denied", err.Error())
+}
+
+func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"invalid timezone: Nope/Nowhere"}`))
+		}))
+		t.Cleanup(srv.Close)
+		want := cliValidationExitCode
+		if status == http.StatusInternalServerError {
+			want = 1
+		}
+		for _, args := range [][]string{
+			{"insight", "list", "--type", "bogus"},
+			{"insight", "generate", "--timezone", "Nope/Nowhere"},
+		} {
+			t.Run(fmt.Sprintf("%s %d", args[1], status), func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				err := executeCLIWithLegacyFlagCompat(append(args, "--server", srv.URL), &stdout, &stderr)
+				require.Error(t, err)
+				assert.Equal(t, want, reportCLIError(err, &stderr))
+				assert.Empty(t, stdout.String())
+				assert.Contains(t, stderr.String(), "invalid timezone: Nope/Nowhere")
+			})
+		}
+	}
 }
 
 func TestInsightContextCancellation(t *testing.T) {

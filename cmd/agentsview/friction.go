@@ -92,7 +92,7 @@ func newFrictionRunCommand() *cobra.Command {
 				return err
 			}
 			if format != "human" && format != "json" {
-				return errors.New("--format must be human or json")
+				return cliValidationError(errors.New("--format must be human or json"), "")
 			}
 			if pgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
@@ -100,7 +100,7 @@ func newFrictionRunCommand() *cobra.Command {
 			// Reject a malformed date before asking or saving anything.
 			if req.Date != "" {
 				if err := review.CheckDateFormat(req.Date); err != nil {
-					return err
+					return cliValidationError(err, "")
 				}
 			}
 			// A dry run writes nothing and JSON output is for scripts.
@@ -476,7 +476,7 @@ func newFrictionDigestCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "md" && format != "json" {
-				return errors.New("--format must be md or json")
+				return cliValidationError(errors.New("--format must be md or json"), "")
 			}
 			if date != "" && (from != "" || to != "") {
 				return errors.New("--date cannot be combined with --from/--to")
@@ -543,7 +543,7 @@ func newFrictionFindingsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return errors.New("--format must be table or json")
+				return cliValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -581,7 +581,7 @@ func newFrictionPatternsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return errors.New("--format must be table or json")
+				return cliValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {

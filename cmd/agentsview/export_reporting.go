@@ -179,22 +179,22 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			}
 			from, err := export.ParseReportingDate(fromValue)
 			if err != nil {
-				return fmt.Errorf("invalid --from: %w", err)
+				return cliValidationError(fmt.Errorf("invalid --from: %w", err), "use a valid UTC date as YYYY-MM-DD")
 			}
 			to, err := export.ParseReportingDate(toValue)
 			if err != nil {
-				return fmt.Errorf("invalid --to: %w", err)
+				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid UTC date as YYYY-MM-DD")
 			}
 			if from.After(to) {
-				return errors.New("--from must not be after --to")
+				return cliValidationError(errors.New("--from must not be after --to"), "")
 			}
 			dayCount := int(to.Sub(from)/(24*time.Hour)) + 1
 			if dayCount > maxReportingDigestDays {
-				return fmt.Errorf(
+				return cliValidationError(fmt.Errorf(
 					"digest range contains %d dates; maximum is %d",
 					dayCount,
 					maxReportingDigestDays,
-				)
+				), "")
 			}
 
 			database, cleanup, err := deps.openDatabase(cmd)
