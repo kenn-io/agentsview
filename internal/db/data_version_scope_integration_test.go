@@ -4032,7 +4032,9 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	files := make(map[string]string)
 	for _, file := range edits.Files {
 		require.NotEmpty(t, file.Calls)
-		files[file.FilePath] = file.Calls[0].SessionID
+		rel, err := filepath.Rel(root, filepath.FromSlash(file.FilePath))
+		require.NoError(t, err)
+		files[rel] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
