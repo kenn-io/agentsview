@@ -30,17 +30,17 @@ func hermesLongTranscriptName(i int) string {
 }
 
 // hermesByteLimitTranscripts long-named transcripts beside state.db exceed
-// the 1 MiB canonical manifest with an entry count well below the shared
+// the canonical byte limit with an entry count well below the shared
 // count limit. requireHermesCanonicalByteRejection proves that with the exact
 // shared upload validator.
-const hermesByteLimitTranscripts = 3000
+const hermesByteLimitTranscripts = 50
 
 // requireHermesCanonicalByteRejection runs one check of the exact shared
 // upload validator on alpha's first-capture shape: placeholder objects as
 // rawcapture's full assessment builds them, and the production source key.
 func requireHermesCanonicalByteRejection(t *testing.T, sourceKey string) {
 	t.Helper()
-	limits := rawsync.DefaultManifestLimits()
+	limits := hermesTestLimits()
 	modTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC).UnixNano()
 	entry := func(index int, path string, length int64) rawsync.Entry {
 		return rawsync.Entry{
@@ -117,7 +117,7 @@ func TestHermesRawBackfillCanonicalByteLimitKeepsSiblingProgress(t *testing.T) {
 		Providers: []parser.AgentType{parser.AgentHermes}, Roots: h.roots,
 	}
 	run := func() (rawcheckpoint.BackfillProgress, error) {
-		return RunBackfill(t.Context(), h.store, rawcapture.New(h.store), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider}, BatchSize: 1})
+		return RunBackfill(t.Context(), h.store, rawcapture.NewWithLimits(h.store, hermesTestLimits()), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider}, BatchSize: 1})
 	}
 
 	progress, err := run()
@@ -163,12 +163,12 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, store.Close()) })
 		require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-		hermes, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: roots})
+		hermes, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{RawCaptureMaxEntries: hermesManifestMaxEntries, Roots: roots})
 		require.True(t, ok)
 		codex, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{codexRoot}})
 		require.True(t, ok)
 		transport := newBackfillCustody(t)
-		capturer := rawcapture.New(store)
+		capturer := rawcapture.NewWithLimits(store, hermesTestLimits())
 		// A small bounded audit makes siblings depend on resuming the same
 		// scan after the rejected home. Planning alpha reports traversal
 		// progress per entry, so a budget of 1 would spend thousands of

@@ -11,6 +11,7 @@ import (
 )
 
 func TestInsights_InsertAndGet(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -39,6 +40,7 @@ func TestInsights_InsertAndGet(t *testing.T) {
 }
 
 func TestInsights_CannedMetadataAndCacheLookup(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -78,6 +80,7 @@ func TestInsights_CannedMetadataAndCacheLookup(t *testing.T) {
 }
 
 func TestInsights_InsertDateRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -101,6 +104,7 @@ func TestInsights_InsertDateRange(t *testing.T) {
 }
 
 func TestInsights_GetNonexistent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -306,6 +310,7 @@ func TestListInsights(t *testing.T) {
 }
 
 func TestListInsights_DateFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.InsertInsight(ctx, Insight{
@@ -328,6 +333,7 @@ func TestListInsights_DateFilter(t *testing.T) {
 }
 
 func TestListInsights_DistinguishesByDateTo(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// A single-day insight and a week insight sharing the same date_from.
 	_, err := d.InsertInsight(t.Context(), Insight{
@@ -350,6 +356,7 @@ func TestListInsights_DistinguishesByDateTo(t *testing.T) {
 }
 
 func TestInsights_Delete(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

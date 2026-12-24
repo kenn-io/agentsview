@@ -1130,15 +1130,24 @@ type geminiTrustedFoldersFile struct {
 	TrustedFolders []string `json:"trustedFolders"`
 }
 
-// buildGeminiProjectMap reads ~/.gemini/projects.json and
-// ~/.gemini/trustedFolders.json to build a map from directory
-// name to resolved project name.
-// BuildGeminiProjectMap reads Gemini config files and returns
-// a map from directory name to resolved project name.
+type GeminiProject struct {
+	Project string
+	Cwd     string
+}
+
+func mappedGeminiProject(ctx context.Context, cwd string) GeminiProject {
+	project := ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
+	if project == "" {
+		project = "unknown"
+	}
+	return GeminiProject{Project: project, Cwd: cwd}
+}
+
+// BuildGeminiProjectMap maps Gemini directory names and hashes to their original folders and project names.
 func BuildGeminiProjectMap(
 	geminiDir string,
-) map[string]string {
-	result := make(map[string]string)
+) map[string]GeminiProject {
+	result := make(map[string]GeminiProject)
 	// Deleted project paths that share an existing ancestor resolve through
 	// the same sibling scan, so one memo keeps a long, stale project list
 	// from rescanning that ancestor for every path.
@@ -1177,7 +1186,7 @@ func BuildGeminiProjectMap(
 // absolute paths.
 func addProjectPaths(
 	ctx context.Context,
-	result map[string]string,
+	result map[string]GeminiProject,
 	paths map[string]string,
 ) {
 	sorted := make([]string, 0, len(paths))
@@ -1188,10 +1197,7 @@ func addProjectPaths(
 
 	for _, absPath := range sorted {
 		name := paths[absPath]
-		project := ExtractProjectFromCwdWithBranchContext(ctx, absPath, "")
-		if project == "" {
-			project = "unknown"
-		}
+		project := mappedGeminiProject(ctx, absPath)
 		hash := geminiPathHash(absPath)
 		if _, exists := result[hash]; !exists {
 			result[hash] = project
@@ -1221,21 +1227,15 @@ func isHexHash(s string) bool {
 	return err == nil
 }
 
-// resolveGeminiProject maps a tmp/ subdirectory name to a
-// project name.
-// ResolveGeminiProject maps a tmp/ subdirectory name to a
-// project name using the project map.
-func ResolveGeminiProject(
-	dirName string,
-	projectMap map[string]string,
-) string {
-	if p := projectMap[dirName]; p != "" {
+// ResolveGeminiProject looks up a Gemini tmp directory, falling back to its name.
+func ResolveGeminiProject(dirName string, projectMap map[string]GeminiProject) GeminiProject {
+	if p, ok := projectMap[dirName]; ok {
 		return p
 	}
 	if isHexHash(dirName) {
-		return "unknown"
+		return GeminiProject{Project: "unknown"}
 	}
-	return NormalizeName(dirName)
+	return GeminiProject{Project: NormalizeName(dirName)}
 }
 
 // IsPiSessionFile reads the first non-blank line of path and returns true
@@ -1517,4 +1517,9 @@ func extractIflowBaseSessionID(sessionID string) string {
 
 	// If we didn't find 5 hyphens, this is not a fork ID
 	return sessionID
+}
+
+// OpenCodeDatabaseEntry recognizes session databases and their write-ahead logs.
+func OpenCodeDatabaseEntry(name string) bool {
+	return openCodeFmt.matchesDBName(strings.TrimSuffix(name, "-wal"))
 }

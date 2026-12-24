@@ -81,6 +81,7 @@ func TestClaudeProviderPeerUserMessages(t *testing.T) {
 }
 
 func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
+	t.Parallel()
 	var transcript strings.Builder
 	transcript.WriteString("{\"type\":\"user\",\"uuid\":\"root\",\"message\":{\"content\":\"start\"}}\n")
 	parent := "root"
@@ -101,6 +102,7 @@ func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
 }
 
 func TestClaudePeerRewindPreservesLegacyBranches(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/peer_nonmeta_rewind.jsonl")
 	path := createTestFile(t, "rewind.jsonl", content)
 	results, err := parseClaudeSession(path, "project", "local")

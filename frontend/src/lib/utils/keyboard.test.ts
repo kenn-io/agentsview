@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
-import { dismissable } from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
+import * as kit from "@kenn-io/kit-ui";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
 import { starred } from "../stores/starred.svelte.js";
@@ -9,6 +10,7 @@ import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { SessionsService, SyncService } from "../api/generated/index";
+import * as runtime from "../api/runtime.js";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
 import SidebarToggleButton from "../components/layout/SidebarToggleButton.svelte";
@@ -101,6 +103,18 @@ describe("registerShortcuts", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(resume).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("does not build a resume command when the transcript is gone", async () => {
+    const flash = vi.spyOn(kit, "showFlash");
+    sessions.sessions = [{ id: "gone", agent: "claude" } as (typeof sessions.sessions)[number]];
+    sessions.activeSessionId = "gone";
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
+      new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
+    );
+    fireKey("c");
+    await vi.waitFor(() => expect(flash).toHaveBeenCalledOnce());
     expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
@@ -245,7 +259,7 @@ describe("registerShortcuts", () => {
       // listens on document and is registered when the popover opens,
       // after the app shortcuts.
       const dismiss = vi.fn();
-      const stop = dismissable({ owners: () => [], dismiss });
+      const stop = kit.dismissable({ owners: () => [], dismiss });
       try {
         fireKey("Escape", { cancelable: true });
         expect(dismiss).toHaveBeenCalledOnce();
@@ -1235,19 +1249,61 @@ describe("go to session shortcut", () => {
   });
 });
 
-describe("export shortcut telemetry", () => {
-  it("reports export_run html when e opens the active session's export", () => {
+describe("export shortcut", () => {
+  let cleanup: () => void;
+  let previousToken: string;
+
+  beforeEach(() => {
+    previousToken = runtime.getAuthToken();
+    runtime.setAuthToken("test-token");
+    sessions.activeSessionId = "deepseek-harness:child%7E/%25?#";
+    cleanup = registerShortcuts({ navigateMessage: vi.fn(), navigateUserPrompt: vi.fn() });
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessions.activeSessionId = null;
+    runtime.setAuthToken(previousToken);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("downloads the active session with authentication and reports one HTML export", async () => {
     vi.mocked(reportTelemetry).mockClear();
-    vi.spyOn(window, "open").mockReturnValue(null);
-    const cleanup = registerShortcuts({ navigateMessage: vi.fn(), navigateUserPrompt: vi.fn() });
-    sessions.activeSessionId = "session-1";
-    try {
-      fireKey("e");
-      expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format: "html" });
-    } finally {
-      cleanup();
-      sessions.activeSessionId = null;
-      vi.restoreAllMocks();
-    }
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("html"));
+    vi.stubGlobal("fetch", request);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = () => "blob:export";
+        static override revokeObjectURL = vi.fn();
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
+    fireKey("e");
+    await vi.waitFor(() =>
+      expect(flash).toHaveBeenCalledExactlyOnceWith(m.export_html_includes_output()),
+    );
+    expect(click).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/sessions/deepseek-harness%3Achild%257E%2F%2525%3F%23/export",
+      expect.anything(),
+    );
+    const headers = new Headers(request.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer test-token");
+    expect(open).not.toHaveBeenCalled();
+    expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format: "html" });
+  });
+
+  it("shows the server error when the HTML export fails", async () => {
+    const response = new Response("Export unavailable", { status: 503 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
+    fireKey("e");
+    await vi.waitFor(() => {
+      expect(flash).toHaveBeenCalledWith("Export unavailable", { tone: "danger" });
+    });
   });
 });

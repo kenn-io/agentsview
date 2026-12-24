@@ -22,6 +22,7 @@ func musePersonalPropertyFile(t *testing.T) string {
 }
 
 func TestMusePersonalHegelDuplicateAndGapAccounting(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		seq := hegel.Draw(ht, hegel.Integers[int64](0, math.MaxInt64))
@@ -43,6 +44,7 @@ func TestMusePersonalHegelDuplicateAndGapAccounting(t *testing.T) {
 }
 
 func TestMusePersonalHegelOrderedParts(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		before := hegel.Draw(ht, hegel.Text().MaxSize(256))
@@ -79,6 +81,7 @@ func TestMusePersonalHegelOrderedParts(t *testing.T) {
 }
 
 func TestMusePersonalHegelRejectsNegativeSequence(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		seq := hegel.Draw(ht, hegel.Integers[int64](math.MinInt64, -1))
@@ -94,6 +97,7 @@ func TestMusePersonalHegelRejectsNegativeSequence(t *testing.T) {
 }
 
 func TestMusePersonalHegelFutureBodyShapes(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		scope := hegel.Draw(ht, hegel.Integers(0, 3))
@@ -141,6 +145,7 @@ func TestMusePersonalHegelFutureBodyShapes(t *testing.T) {
 }
 
 func TestMusePersonalHegelRejectsInvalidTimestamps(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		invalid, err := json.Marshal("invalid_" + hegel.Draw(ht, hegel.Text().MaxSize(256)))
@@ -169,6 +174,7 @@ func TestMusePersonalHegelRejectsInvalidTimestamps(t *testing.T) {
 }
 
 func TestMusePersonalHegelOpaqueBodiesStayOpaque(t *testing.T) {
+	t.Parallel()
 	path := musePersonalPropertyFile(t)
 	hegel.Test(t, func(ht *hegel.T) {
 		suffix := hegel.Draw(ht, hegel.Text().MaxSize(256))

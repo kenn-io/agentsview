@@ -213,52 +213,61 @@ func TestParseQwenSession_TrailingToolCallOnlyAssistants(t *testing.T) {
 	assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
 }
 
-// TestParseQwenSession_ToolUseRoundTrip verifies that an assistant
-// turn made up of `[thought, functionCall]` parts followed by a
-// tool-result user entry (parts: `[functionResponse]`) and a final
-// text-bearing assistant entry is coalesced into a single assistant
-// message carrying both the ToolCalls and the matching ToolResults.
-// The synthetic tool-result user entry is folded into the assistant
-// turn rather than counted as a user message.
+func TestQwenExtractToolResults_Error(t *testing.T) {
+	t.Parallel()
+
+	parts := gjson.Parse(`[{"functionResponse":{"id":"c1","response":{"error":"permission denied"}}}]`)
+	results := qwenExtractToolResults(parts)
+	require.Len(t, results, 1)
+	assert.Equal(t, "permission denied", DecodeContent(results[0].ContentRaw))
+	assert.Equal(t, len("permission denied"), results[0].ContentLength)
+}
+
 func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	content := `{"uuid":"u1","sessionId":"sess-tools","timestamp":"2026-05-15T10:00:00.000Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"text":"Read a.go"}]}}
-{"uuid":"u2","sessionId":"sess-tools","timestamp":"2026-05-15T10:00:01.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Calling read_file.","thought":true},{"functionCall":{"id":"c1","name":"read_file","args":{"path":"a.go"}}}]},"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":5,"cachedContentTokenCount":10}}
-{"uuid":"u3","sessionId":"sess-tools","timestamp":"2026-05-15T10:00:02.000Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"package main\n"}}}]}}
-{"uuid":"u4","sessionId":"sess-tools","timestamp":"2026-05-15T10:00:03.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"That's the file."}]},"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":7,"cachedContentTokenCount":20}}`
-
-	path := createTestFile(t, "tools.jsonl", content)
-
-	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
+	fixture, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-tools.jsonl")
 	require.NoError(t, err)
-	require.Len(t, msgs, 2,
-		"tool-result user entry should fold into the assistant turn")
-	assert.Equal(t, 1, sess.UserMessageCount,
-		"only the typed user prompt counts as a user message")
+	for _, recordType := range []string{"tool_result", "user"} {
+		t.Run(recordType, func(t *testing.T) {
+			t.Parallel()
 
-	a := msgs[1]
-	assert.Equal(t, RoleAssistant, a.Role)
-	assert.Equal(t, "That's the file.", a.Content)
-	require.True(t, a.HasToolUse)
-	require.Len(t, a.ToolCalls, 1)
-	assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
-	assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
-	require.Len(t, a.ToolResults, 1)
-	tr := a.ToolResults[0]
-	assert.Equal(t, "c1", tr.ToolUseID)
-	// The paired tool result must decode to the underlying output text,
-	// not be left empty by mismatched object-shape handling.
-	assert.Equal(t, "package main\n", DecodeContent(tr.ContentRaw))
-	assert.Equal(t, len("package main\n"), tr.ContentLength)
-	// Peak prompt (150) becomes ContextTokens. Normalized input/cache
-	// usage sums across the two iterations so multi-call turns don't
-	// drop the earlier API call's tokens:
-	//   input_tokens = (100-10) + (150-20) = 220
-	//   cache_read_input_tokens = 10 + 20 = 30
-	assert.Equal(t, 150, a.ContextTokens)
-	assert.Equal(t, int64(220), gjson.GetBytes(a.TokenUsage, "input_tokens").Int())
-	assert.Equal(t, int64(30), gjson.GetBytes(a.TokenUsage, "cache_read_input_tokens").Int())
+			content := strings.Replace(string(fixture), `"type":"tool_result"`, `"type":"`+recordType+`"`, 1)
+			path := createTestFile(t, "tools.jsonl", content)
+			sess, msgs, err := parseQwenTestSession(t, path, "project", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, "qwen:sess-tools", sess.ID)
+			assert.Equal(t, path, sess.File.Path)
+			require.Len(t, msgs, 2,
+				"tool result should fold into the assistant turn")
+			assert.Equal(t, 1, sess.UserMessageCount,
+				"only the typed user prompt counts as a user message")
+
+			a := msgs[1]
+			assert.Equal(t, RoleAssistant, a.Role)
+			assert.Equal(t, "That's the file.", a.Content)
+			require.True(t, a.HasToolUse)
+			require.Len(t, a.ToolCalls, 1)
+			assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
+			assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
+			require.Len(t, a.ToolResults, 1)
+			tr := a.ToolResults[0]
+			assert.Equal(t, "c1", tr.ToolUseID)
+			// The paired tool result must decode to the underlying output text,
+			// not be left empty by mismatched object-shape handling.
+			assert.Equal(t, "package main\n", DecodeContent(tr.ContentRaw))
+			assert.Equal(t, len("package main\n"), tr.ContentLength)
+			// Peak prompt (150) becomes ContextTokens. Normalized input/cache
+			// usage sums across the two iterations so multi-call turns don't
+			// drop the earlier API call's tokens:
+			//   input_tokens = (100-10) + (150-20) = 220
+			//   cache_read_input_tokens = 10 + 20 = 30
+			assert.Equal(t, 150, a.ContextTokens)
+			assert.Equal(t, int64(220), gjson.GetBytes(a.TokenUsage, "input_tokens").Int())
+			assert.Equal(t, int64(30), gjson.GetBytes(a.TokenUsage, "cache_read_input_tokens").Int())
+		})
+	}
 }
 
 // TestParseQwenSession_TextWithFunctionCallCoalesces verifies that an
@@ -415,4 +424,94 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 			assert.Equal(t, "First question", sess.FirstMessage)
 		})
 	}
+}
+
+func TestQwenStandaloneToolResult(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	reply := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[{"text":"Reading it."}]}}`
+	result := `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`
+	path := createTestFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.False(t, msgs[2].IsSystem)
+}
+
+func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
+	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, RoleUser, msgs[1].Role)
+}
+
+func TestQwenRewind(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-rewind.jsonl")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		parent  string
+		count   int
+		preview string
+	}{
+		{`"first"`, 2, "kept"}, {`null`, 1, "replacement"},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			content := strings.Replace(string(data), `"parentUuid":"first"`, `"parentUuid":`+tc.parent, 1)
+			content += "\n" + `{"type":"system","subtype":"rewind","parentUuid":"second"}`
+			sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, 4)
+			assert.Equal(t, tc.count, sess.UserMessageCount)
+			assert.Equal(t, tc.preview, sess.FirstMessage)
+			assert.Equal(t, 12, sess.TotalOutputTokens)
+
+			assert.Equal(t, "withdrawn", msgs[1].Content)
+			assert.True(t, msgs[2].IsSystem)
+			assert.Len(t, msgs[2].ToolCalls, 1)
+			assert.True(t, msgs[2].HasToolUse)
+		})
+	}
+
+	_, msgs, err := parseQwenTestSession(t, "testdata/qwen-rewind-tool.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[1].SourceSubtype)
+	assert.Equal(t, "replacement", msgs[2].Content)
+
+	content := `{"sessionId":"rewind","uuid":"first","type":"user","message":{"role":"user","parts":[{"text":"kept"}]}}
+{"uuid":"call","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]}}
+{"uuid":"prompt","type":"user","message":{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}
+{"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn"}]}}
+{"type":"system","subtype":"rewind","parentUuid":"call"}`
+	sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(msgs), 3)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Len(t, msgs[1].ToolCalls, 1)
+	assert.False(t, msgs[1].IsSystem)
+	assert.True(t, msgs[len(msgs)-1].IsSystem)
+}
+
+func TestQwenImagePrompt(t *testing.T) {
+	s, msgs, err := parseQwenTestSession(t, "testdata/data-version-corpus/qwen/project/chats/session-images.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+}
+
+func TestQwenImageWithFileReference(t *testing.T) {
+	path := createTestFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+{"type":"user","message":{"role":"user","parts":[{"text":"review @notes.txt"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}}`)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
 }

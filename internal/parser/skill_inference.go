@@ -77,7 +77,7 @@ func inferCodexSkillName(ctx context.Context, toolName, inputJSON string) string
 	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, "")
 }
 
-// inferCodexSkillNameWithBase infers a Codex skill name, resolving
+// inferCodexSkillNameWithBase infers a Codex skill read, resolving
 // relative SKILL.md paths against the tool call's own workdir/cwd
 // hint when present, otherwise against fallbackBaseDir (typically
 // the session working directory from session_meta).
@@ -297,7 +297,7 @@ func isCursorSkillReadTool(toolName string) bool {
 
 func isCodexShellTool(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "exec_command", "shell_command", "shell", "bash":
+	case "exec_command", "shell_command", "local_shell", "shell", "bash":
 		return true
 	default:
 		return false

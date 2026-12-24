@@ -104,6 +104,7 @@ export function isHookSuccessMessage(m: Message): boolean {
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
+// Keep row visibility in sync with markdownHiddenRow in internal/server/export_markdown_filter.go.
 export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
   const subtype = delegationSubtype(m);
@@ -244,8 +245,8 @@ export function previewMessage(text: string | null | undefined): MessagePreview 
 }
 
 // Claude Code stores a shell shortcut's output as its own user row that
-// opens with its stdout or stderr block.
-const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
+// wraps the entire output in a stdout or stderr block.
+const SHELL_OUTPUT_RE = /^<bash-(stdout|stderr)>[\s\S]*<\/bash-\1>$/;
 
 /**
  * Reports whether a message is a prompt someone typed: not injected
@@ -255,8 +256,20 @@ const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
 export function isPromptMessage(m: Message): boolean {
   if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
   if (m.source_subtype === "tool_result") return false;
-  if (SHELL_OUTPUT_START_RE.test(stripLeadingReminderEnvelopes(m.content))) return false;
+  if (SHELL_OUTPUT_RE.test(stripLeadingReminderEnvelopes(m.content).trim())) return false;
   return !isSystemMessage(m);
+}
+
+/**
+ * Reports whether the transcript can show a message's text literally: a
+ * prompt other than a `!` shell command, which is one complete wrapper tag.
+ */
+export function isTypedPrompt(m: Message): boolean {
+  if (!isPromptMessage(m)) return false;
+  const source = stripLeadingReminderEnvelopes(splitUserImageLines(m.content).text);
+  const text = source.trim();
+  const close = "</bash-input>";
+  return !(text.startsWith("<bash-input>") && text.indexOf(close) === text.length - close.length);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

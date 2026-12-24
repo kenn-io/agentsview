@@ -11,6 +11,7 @@ import (
 )
 
 func TestQwenProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "-Users-alice-code-sample-project")
 	sourcePath := filepath.Join(projectDir, "chats", "session-123.jsonl")
@@ -71,6 +72,7 @@ func TestQwenProviderSourceMethods(t *testing.T) {
 }
 
 func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
@@ -100,6 +102,7 @@ func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestQwenProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
@@ -129,6 +132,7 @@ func TestQwenProviderParse(t *testing.T) {
 }
 
 func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
@@ -161,6 +165,7 @@ func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
 // recover the project as ProjectHint, so a reparse keeps the canonical
 // qwen:<stem> ID instead of failing with "provider source not found".
 func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
+	t.Parallel()
 	storedRoot := t.TempDir()
 	sourcePath := filepath.Join(
 		storedRoot, "-Users-alice-code-sample-project", "chats", "session-123.jsonl",
@@ -192,6 +197,14 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 	assert.Equal(t, "qwen:session-123", outcome.Results[0].Result.Session.ID)
 	assert.Equal(t, "sample_project", outcome.Results[0].Result.Session.Project)
 
+	childPath := filepath.Join(storedRoot, "atlas", "subagents", "parent01", "agent-a.jsonl")
+	writeSourceFile(t, childPath, qwenProviderFixture("parent01"))
+	child, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, childPath, child.DisplayPath)
+	assert.Equal(t, "atlas", child.ProjectHint)
+
 	// A stored path that is not a valid Qwen source shape stays unresolved.
 	_, ok, err = provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath: filepath.Join(storedRoot, "loose.jsonl"),
@@ -205,4 +218,60 @@ func qwenProviderFixture(sessionID string) string {
 		`{"uuid":"u1","sessionId":"` + sessionID + `","timestamp":"2026-05-05T11:08:38.572Z","type":"user","cwd":"/Users/alice/code/sample-project","message":{"role":"user","parts":[{"text":"Calculate .089 * 7.85788"}]}}`,
 		`{"uuid":"u2","sessionId":"` + sessionID + `","timestamp":"2026-05-05T11:08:46.529Z","type":"assistant","cwd":"/Users/alice/code/sample-project","model":"qwen","message":{"role":"model","parts":[{"text":"The user wants multiplication.","thought":true},{"text":"0.089 times 7.85788 is 0.69935132"}]},"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"cachedContentTokenCount":5}}`,
 	}, "\n")
+}
+
+func TestQwenSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "atlas", "subagents", "parent01")
+	usage := `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}` + "\n"
+	tool := `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"name":"read","args":{}}}]}}` + "\n"
+	path := filepath.Join(dir, "agent-a.jsonl")
+	meta := filepath.Join(dir, "agent-a.meta.json")
+	writeSourceFile(t, path, usage+tool)
+	writeSourceFile(t, path+".stream", usage)
+	writeSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
+	p, ok := NewProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	raw := "parent01:subagent:agent-a"
+	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	r := out.Results[0].Result
+	assert.Equal(t, "qwen:"+raw, r.Session.ID)
+	assert.Equal(t, RelSubagent, r.Session.RelationshipType)
+	assert.Equal(t, "atlas", r.Session.Project)
+	require.Len(t, r.Messages, 1)
+	msg := r.Messages[0]
+	assert.Empty(t, msg.Model)
+	assert.Equal(t, 12, msg.OutputTokens)
+	assert.True(t, msg.HasToolUse)
+	assert.False(t, msg.IsSystem)
+	before, err := p.Fingerprint(t.Context(), refs[0])
+	require.NoError(t, err)
+	for _, tc := range []struct{ body, model, parent string }{
+		{`{"persistedCliFlags":{"model":"fallback"}}`, "fallback", "qwen:parent01"},
+		{`{"parentAgentId":"bad/id"}`, "", "qwen:parent01:subagent:agent-bad_id"},
+		{`{"parentAgentId":"b","model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary", "qwen:parent01:subagent:agent-b"},
+	} {
+		writeSourceFile(t, meta, tc.body)
+		changed, err := p.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: meta, WatchRoot: root})
+		require.NoError(t, err)
+		require.Equal(t, []string{path}, sourceDisplayPaths(changed))
+		fp, err := p.Fingerprint(t.Context(), changed[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, before.Hash, fp.Hash)
+		out, err := p.Parse(t.Context(), ParseRequest{Source: changed[0], Fingerprint: fp})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		r := out.Results[0].Result
+		require.Len(t, r.Messages, 1)
+		assert.Equal(t, tc.parent, r.Session.ParentSessionID)
+		assert.Equal(t, tc.model, r.Messages[0].Model)
+		assert.Equal(t, fp.Size, r.Session.File.Size)
+		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
+		before = fp
+	}
 }

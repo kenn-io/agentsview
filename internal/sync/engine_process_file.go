@@ -1698,6 +1698,17 @@ func (e *Engine) processProviderFile(
 		stagedGCRelease()
 		stagedGCRelease = nil
 	}
+	// Aider changed prompt boundaries in data version 246.
+	aiderUpgrade := false
+	if file.Agent == parser.AgentAider {
+		for _, r := range parsedResults {
+			id := applyIDPrefixToID(e.idPrefix, r.Session.ID)
+			if version := e.db.GetSessionDataVersion(ctx, id); version > 0 && version < 246 {
+				aiderUpgrade = true
+				break
+			}
+		}
+	}
 	res := processResult{
 		results:              filteredResults,
 		excludedSessionIDs:   excludedSessionIDs,
@@ -1711,7 +1722,8 @@ func (e *Engine) processProviderFile(
 		forceReplace:         outcome.ForceReplace || incForceReplace,
 		// Splitting a previously flat Copilot transcript can move a pinned
 		// message out of the parent. Use the existing pin-loss recovery path.
-		ordinalDrift: incRes.ordinalDrift || (file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
+		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || file.Agent == parser.AgentVSCodeCopilot || file.Agent == parser.AgentPositron ||
+			(file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
 		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,

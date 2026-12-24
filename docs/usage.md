@@ -180,10 +180,17 @@ tokens**.
 
 #### Click-to-filter
 
-Click any cell in the heatmap to filter every chart and the session list to that
-single day. The selected cell gets a highlighted border, and an active filter
-chip appears in the toolbar. Click the same cell again or dismiss the filter
-chip to clear the filter.
+Click any cell in the heatmap to filter the dashboard and the session list to
+that single day. The heatmap, activity timeline, and hour of week heatmap keep
+showing the full date range. The selected cell gets a highlighted border, and an
+active filter chip appears in the toolbar. Click the same cell again or dismiss
+the filter chip to clear the filter.
+
+The session list shows every session active on that day, while the dashboard
+counts a session on the day it started.
+
+While a day is selected, [Export CSV](#csv-export) downloads only that day's
+data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -212,6 +219,11 @@ volume. Session counts stay a separate metric.
 
 This ranked list shows your largest sessions by message count, duration, or
 output tokens. Click any session to open it in the message viewer.
+
+When sorted by duration, each row shows active time, then the whole session's
+length in parentheses. With a model filter on, active time counts only the
+selected models' turns, while the total in parentheses still covers the whole
+session.
 
 ![Top sessions](/docs/assets/generated/screenshots/top-sessions.png)
 
@@ -279,7 +291,8 @@ lets you switch between day, week, and month buckets or hide individual series.
 Both views follow your active Analytics date and session filters.
 
 AgentsView counts explicit skill tool calls, inferred loads such as a Codex
-read of `SKILL.md`, and direct uses such as Copilot slash commands and Pi skill
+read of `SKILL.md`, and direct uses such as Copilot slash commands, Claude Code
+skills started by typing their name (for example, `/deploy-it`), and Pi skill
 expansions. A tool call and its matching invocation event count once. Direct
 uses have no associated model, so selecting a model excludes them. They do
 not add to tool execution counts.
@@ -445,6 +458,10 @@ tooltip explaining the current state.
 | Unclean | Red               | Same flagged state as Stale, but idle for more than an hour                                                             |
 | Quiet   | Hidden            | Cleanly-ended sessions older than 10 minutes; no dot is rendered                                                        |
 
+When you filter the session list by **Status**, recent activity in a subagent
+counts as activity in the session that started it. The same filter on the
+dashboard looks only at each session's own activity.
+
 The flagged tier (**Stale** and **Unclean**) highlights sessions where an agent
 looks like it crashed mid-tool-call or had its session file truncated, so you
 can tell them apart from sessions that have not been touched in a while.
@@ -483,6 +500,10 @@ multi-agent workflows easier to navigate without leaving the session list.
 ![Sub-agent tree view](/docs/assets/generated/screenshots/subagent-tree.png)
 
 ### Forks and subagent sessions
+
+When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
+
+AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too.
 
 AgentsView automatically detects conversation forks in Claude Code sessions, for
 example when you use "retry from here" to branch a conversation. Large forks
@@ -622,7 +643,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide (e.g. `unknown`)                                                                         |
+| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit
@@ -1195,6 +1216,8 @@ To move a session to the trash:
 - Or right-click the session and select **Delete** to move it to the trash
   directly.
 
+In the local app and plain `pg serve`, moving a session to Trash also moves its subagents that have already synced. Restoring or permanently deleting it includes only subagents still linked to it that went to Trash at the same time.
+
 An undo toast appears briefly so you can recover the session right away. Trashed
 sessions are hidden from all listings and analytics.
 
@@ -1366,10 +1389,13 @@ ______________________________________________________________________
 
 To download the current session as a standalone HTML file, press `e`, or open
 the **More actions** menu in the header and choose **Download HTML export**. The
-exported file includes styled message rendering and works offline. It also
-includes a **Normal / Focused** radio toggle in the document header so the
-recipient can switch to [focused mode](#focused-transcript-mode) (only user
-prompts and final assistant responses) without re-running the export.
+exported file includes styled message rendering and works offline. Each tool
+call is a collapsed block that opens to show its input, such as a diff or
+command, and its output; Focused mode hides these blocks. The file includes each
+command's output and written file contents, with only detected secrets masked.
+The file also includes a **Normal / Focused** radio toggle in the document
+header so the recipient can switch to [focused mode](#focused-transcript-mode)
+(only user prompts and final assistant responses) without re-running the export.
 
 The same menu also includes **Copy markdown export link**, which copies a URL
 for the session's markdown export endpoint. You can use that link in scripts,
@@ -1432,8 +1458,10 @@ ______________________________________________________________________
 ## Publish to Gist
 
 To share a session on GitHub Gist, press `p` or open the **More actions** menu
-in the header. The menu offers **Publish public Gist** and **Publish secret
-Gist**; pressing `p` publishes publicly.
+in the header. The menu offers **Publish public Gist** and
+**Publish secret Gist**; pressing `p` publishes publicly. A dialog first asks
+you to confirm, because the Gist includes each command's output and written file
+contents, with only detected secrets masked.
 
 ![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
 
@@ -1533,7 +1561,7 @@ into three groups:
 | Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
-| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images and compact the archive |
+| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images, compact the archive, and turn automatic update checks on or off |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
 | Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
 | Connections | GitHub             | Personal access token for Gist publishing and Outcomes pull-request totals                                                                                |

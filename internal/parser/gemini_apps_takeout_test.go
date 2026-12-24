@@ -82,6 +82,7 @@ func geminiAppsMessageContents(result ParseResult) []string {
 }
 
 func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentGeminiApps, ProviderConfig{})
 	require.True(t, ok)
 	exporter, ok := provider.(GeminiAppsExportParser)
@@ -111,7 +112,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 	assert.Equal(t, RoleAssistant, first.Messages[1].Role)
 	assert.Equal(t, 1, first.Messages[1].Ordinal)
 	assert.Equal(t,
-		"Use ls with the size flag:\n\nls -lS\n\n\nAdd -r to reverse the order.\n\nAdd -h for readable sizes.",
+		"Use ls with the size flag:\n\nls -lS\n\nAdd -r to reverse the order.\nAdd -h for readable sizes.",
 		first.Messages[1].Content,
 	)
 	assert.Equal(t, first.Session.StartedAt, first.Messages[1].Timestamp)
@@ -137,6 +138,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 }
 
 func TestParseGeminiAppsFixtureTimestampsUseExportedZone(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("testdata", "gemini-apps", "MyActivity.html")
 	got := parseGeminiAppsRoot(t, path, time.UTC)
 	require.NoError(t, got.err)
@@ -147,6 +149,7 @@ func TestParseGeminiAppsFixtureTimestampsUseExportedZone(t *testing.T) {
 }
 
 func TestParseGeminiAppsTakeoutDirectoryLayout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	fixture, err := os.ReadFile(filepath.Join("testdata", "gemini-apps", "MyActivity.html"))
 	require.NoError(t, err)
@@ -166,6 +169,7 @@ func TestParseGeminiAppsTakeoutDirectoryLayout(t *testing.T) {
 }
 
 func TestParseGeminiAppsIDsIgnoreUnrelatedRecordOrder(t *testing.T) {
+	t.Parallel()
 	a := geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM EDT", "first", "")
 	b := geminiAppsPromptedCellHTML("Jan 3, 2025, 3:04:05 PM EDT", "second", "")
 	c := geminiAppsPromptedCellHTML("Jan 4, 2025, 3:04:05 PM EDT", "prepended", "")
@@ -185,7 +189,29 @@ func TestParseGeminiAppsIDsIgnoreUnrelatedRecordOrder(t *testing.T) {
 	assert.Equal(t, initial["second"], reordered["second"])
 }
 
+func TestParseGeminiAppsImageOnlyPromptKeepsLaterID(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	image := geminiAppsPromptedCellHTML(timestamp, `<img alt="diagram">`, "")
+	later := geminiAppsPromptedCellHTML(timestamp, "later", "answer")
+	want := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(later))
+	got := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(image, later))
+	assert.Equal(t, want, got)
+}
+
+func TestParseGeminiAppsTimestampOnlyCodeReplyKeepsLaterID(t *testing.T) {
+	t.Parallel()
+	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
+	first := geminiAppsPromptedCellHTML(timestamp, "first", "answer")
+	later := geminiAppsPromptedCellHTML(timestamp, "later", "answer")
+	want := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(first, later))
+	code := geminiAppsPromptedCellHTML(timestamp, "first", "<pre><code>Jan 1, 2025, 1:02:03 PM EDT</code></pre>")
+	got := geminiAppsIDsByPrompt(t, geminiAppsPromptedDocument(code, later))
+	assert.Equal(t, want, got)
+}
+
 func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
+	t.Parallel()
 	timestamp := "Jan 2, 2025, 3:04:05 PM EDT"
 	fixture := geminiAppsPromptedDocument(
 		geminiAppsPromptedCellHTML(timestamp, "first", ""),
@@ -200,6 +226,7 @@ func TestParseGeminiAppsIDsDisambiguateSameTimestampOccurrences(t *testing.T) {
 }
 
 func TestParseGeminiAppsEquivalentNumericZonesKeepStableIdentity(t *testing.T) {
+	t.Parallel()
 	cell := func(zone string) string {
 		return geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM "+zone, "prompt", "")
 	}
@@ -223,6 +250,10 @@ func TestParseGeminiAppsSplitsPromptAndResponse(t *testing.T) {
 		{
 			name: "multi-line prompt", prompt: "line one<br>line two", response: "<p>answer</p>",
 			want: []string{"line one\nline two", "answer"},
+		},
+		{
+			name: "prompt table and list", prompt: "<table><tr><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>",
+			want: []string{"A\tB\none\ntwo"},
 		},
 		{
 			name: "prompt whitespace", prompt: "  prompt   with  gaps ", response: "<p> answer </p>",
@@ -280,8 +311,11 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 		{name: "duplicate boundary space", response: `<span>left </span> <strong>right</strong>`, want: "left right"},
 		{name: "link", response: `<p>See <a href="https://example.invalid">source</a> for details</p>`, want: "See source for details"},
 		{name: "nested inline", response: `<p>Read <span><strong>this</strong></span> now</p>`, want: "Read this now"},
-		{name: "list", response: `<ul><li>first <a href="https://example.invalid">link</a></li><li><span>second</span> item</li></ul>`, want: "first link\n\nsecond item"},
-		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\n\nquote\n\nkey\n\nvalue"},
+		{name: "list", response: `<ul><li>first <a href="https://example.invalid">link</a></li><li><span>second</span> item</li></ul>`, want: "first link\nsecond item"},
+		{name: "table rows", response: `<table><tr><th>City</th><th>Temp</th></tr><tr><td>Paris</td><td>12</td></tr></table>`, want: "City\tTemp\nParis\t12"},
+		{name: "table cell keeps trailing code tab", response: "<table><tr><td><pre><code>x\t</code></pre></td></tr></table>", want: "x\t"},
+		{name: "heading quote table", response: `<h2>Heading</h2><blockquote>quote</blockquote><table><tr><th>key</th><td>value</td></tr></table>`, want: "Heading\n> quote\nkey\tvalue"},
+		{name: "table with blank top-left cell", response: `<p>intro</p><table><tr><th> </th><th>Temp</th></tr><tr><td>Paris</td><td>12</td></tr></table>`, want: "intro\n\n\u200b\tTemp\nParis\t12"},
 		{name: "br inside paragraph", response: `<p>line one<br>line two</p><p>next</p>`, want: "line one\nline two\n\nnext"},
 		{name: "inline code", response: `<p>Use <code>go test</code> now</p>`, want: "Use go test now"},
 		{name: "nested code collapses spaces", response: `<span><code>  x  y  </code></span>`, want: "x y"},
@@ -290,6 +324,7 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 			response: "<p>intro</p><pre><code>  line one\n\tline  two  \n`one` and ```three```  \n</code></pre><p>inline <code>  x  </code></p>",
 			want:     "intro\n\n  line one\n\tline  two  \n`one` and ```three```  \n\n\ninline x",
 		},
+		{name: "encoded carriage return", response: "<pre>a&#13;\nb</pre>", want: "a\nb"},
 		{name: "boundary preformatted whitespace", response: "<pre><code>  leading\n\tbody\n  </code></pre>", want: "  leading\n\tbody\n  "},
 		{name: "boundary preformatted newlines", response: "<pre><code>\nbody\n</code></pre>", want: "\nbody\n"},
 		{
@@ -316,6 +351,7 @@ func TestParseGeminiAppsResponseRenderingIsPlainText(t *testing.T) {
 }
 
 func TestParseGeminiAppsSkipsActivityThatIsNotAPrompt(t *testing.T) {
+	t.Parallel()
 	valid := geminiAppsPromptedCellHTML("Jan 2, 2025, 3:04:05 PM EDT", "prompt", "<p>answer</p>")
 	fixture := geminiAppsPromptedDocument(
 		valid,
@@ -594,6 +630,7 @@ func TestParseGeminiAppsTimestampResolvesHostZoneAbbreviations(t *testing.T) {
 }
 
 func TestParseGeminiAppsExportResolvesHostZoneEndToEnd(t *testing.T) {
+	t.Parallel()
 	kolkata, err := time.LoadLocation("Asia/Kolkata")
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "MyActivity.html")

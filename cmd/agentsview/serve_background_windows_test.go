@@ -11,6 +11,7 @@ import (
 const testDetachedProcess = 0x00000008
 
 func TestConfigureServeBackgroundCommandWindowsHidesConsole(t *testing.T) {
+	t.Parallel()
 	attr := requireConfiguredServeBackgroundSysProcAttr(t)
 	assertWindowsCreationFlags(
 		t,

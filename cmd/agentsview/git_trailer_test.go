@@ -193,6 +193,7 @@ func TestGitTrailerCommits(t *testing.T) {
 }
 
 func TestGitTrailerAmend(t *testing.T) {
+	t.Parallel()
 	f := newGitTrailerFixture(t)
 	f.hook(t, "install")
 	f.git(t, "commit", "--allow-empty", "-m", "first")
@@ -237,6 +238,7 @@ func TestGitHookRejectsUnknownAction(t *testing.T) {
 }
 
 func TestGitHookInstallExecutableError(t *testing.T) {
+	t.Parallel()
 	want := errors.New("executable unavailable")
 	err := installGitHooks(t.TempDir(), func() (string, error) { return "", want })
 	require.ErrorIs(t, err, want)
@@ -274,6 +276,7 @@ func linkTestBinary(t *testing.T, path string) {
 }
 
 func TestGitHookChosenBinary(t *testing.T) {
+	t.Parallel()
 	f := newGitTrailerFixture(t)
 	root := filepath.Dir(f.repo)
 	chosen := filepath.Join(root, "it's here", "agentsview")
@@ -290,6 +293,7 @@ func TestGitHookChosenBinary(t *testing.T) {
 }
 
 func TestGitHookUpgradeBinary(t *testing.T) {
+	t.Parallel()
 	f := newGitTrailerFixture(t)
 	hooks := filepath.Join(f.repo, ".git", "hooks")
 	for name, line := range map[string]string{

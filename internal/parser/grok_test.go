@@ -52,11 +52,13 @@ func parseGrokGolden(t *testing.T, generation string) ParseResult {
 }
 
 func TestGrokProviderGoldenCurrentPrefersGeneratedTitle(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "current")
 	assert.Equal(t, "Audit Grok compatibility", result.Session.SessionName)
 }
 
 func TestGrokProviderGoldenCurrentTranscriptSemantics(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "current")
 	assert.Equal(t, "Review parser compatibility", result.Session.FirstMessage)
 	assert.Equal(t, 2, result.Session.UserMessageCount)
@@ -74,6 +76,7 @@ func TestGrokProviderGoldenCurrentTranscriptSemantics(t *testing.T) {
 }
 
 func TestGrokProviderGoldenCurrentMetadata(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "current")
 	session := result.Session
 	assert.Equal(t, "/workspace/grok-worktrees/parser-audit", session.Cwd)
@@ -88,6 +91,7 @@ func TestGrokProviderGoldenCurrentMetadata(t *testing.T) {
 }
 
 func TestGrokProviderGoldenLegacyTranscript(t *testing.T) {
+	t.Parallel()
 	result := parseGrokGolden(t, "legacy")
 	assert.Equal(t, TranscriptFidelityFull, result.Session.TranscriptFidelity)
 	assert.Equal(t, "Review parser compatibility", result.Session.FirstMessage)
@@ -103,6 +107,7 @@ func TestGrokProviderGoldenLegacyTranscript(t *testing.T) {
 }
 
 func TestGrokTimestampLookingPrompt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "grok-timestamp")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -123,6 +128,7 @@ func TestGrokTimestampLookingPrompt(t *testing.T) {
 }
 
 func TestGrokProviderParsesMixedTranscriptFormats(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "mixed-formats"
 	writeGrokFixtureFile(t, grokSummaryPath(root, "cwd-key", sessionID), `{
@@ -154,6 +160,7 @@ func TestGrokProviderParsesMixedTranscriptFormats(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryUnknownTypeFallsBackToLegacyRole(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "chat_history.jsonl")
 	writeGrokFixtureFile(
 		t,
@@ -232,6 +239,7 @@ func TestParseGrokChatHistoryReasoningShapes(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryInlineReasoningOverridesPending(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "chat_history.jsonl")
 	writeGrokFixtureFile(t, path, strings.Join([]string{
 		`{"type":"reasoning","summary":[{"type":"summary_text","text":"pending"}]}`,
@@ -245,6 +253,7 @@ func TestParseGrokChatHistoryInlineReasoningOverridesPending(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryDeduplicatesRawBackendToolCalls(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "chat_history.jsonl")
 	writeGrokFixtureFile(t, path, strings.Join([]string{
 		`{"type":"backend_tool_call","kind":{"tool_type":"web_search","id":"ws_same","status":"completed","action":{"type":"search","query":"same query","sources":[]}}}`,
@@ -260,6 +269,7 @@ func TestParseGrokChatHistoryDeduplicatesRawBackendToolCalls(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryPreservesCodeInterpreterInput(t *testing.T) {
+	t.Parallel()
 	code := strings.Repeat("print('counterfactual')\n", 20)
 	codeJSON, err := json.Marshal(code)
 	require.NoError(t, err)
@@ -435,6 +445,7 @@ func TestGrokProviderStreamingDiscoveryPropagatesDirectorySymlinkErrors(t *testi
 }
 
 func TestGrokProviderSummarySource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeGrokFixtureFile(t, grokSummaryPath(root, "cwd-key", "sess-1"), `{
 			"summary": "Fix parser regression",
@@ -484,6 +495,7 @@ func TestGrokProviderSummarySource(t *testing.T) {
 }
 
 func TestGrokProviderPreservesSignalPeakOverCumulativeUsageInput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "sess-1")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -547,6 +559,7 @@ func parseGrokUsageFixtureWithSummary(
 }
 
 func TestGrokProviderPerTurnUsageEvents(t *testing.T) {
+	t.Parallel()
 	// Usage payloads are per-turn measurements, not cumulative snapshots:
 	// every turn must produce its own event, and cachedReadTokens moving
 	// down between turns (10 -> 13 with a lower input) must be preserved
@@ -573,6 +586,7 @@ func TestGrokProviderPerTurnUsageEvents(t *testing.T) {
 }
 
 func TestGrokProviderPerTurnUsageDedupsByPromptID(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, strings.Join([]string{
 		`{"timestamp":1784575476,"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":"p-aaa","usage":{"modelUsage":{"grok-4.5":{"inputTokens":1100,"outputTokens":10,"cachedReadTokens":1000}}}}}}`,
 		`{"timestamp":1784575500,"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":"p-bbb","usage":{"modelUsage":{"grok-4.5":{"inputTokens":200,"outputTokens":20,"cachedReadTokens":128},"grok-4.5-build":{"inputTokens":50,"outputTokens":5,"cachedReadTokens":0}}}}}}`,
@@ -591,6 +605,7 @@ func TestGrokProviderPerTurnUsageDedupsByPromptID(t *testing.T) {
 }
 
 func TestGrokProviderPerTurnUsageLastWinsOnDuplicatePromptID(t *testing.T) {
+	t.Parallel()
 	// Retry/replay lines re-emit a turn's payload under the same
 	// prompt_id. They must collapse to a single event (the DB enforces a
 	// unique (session_id, source, dedup_key) index — a duplicate would
@@ -610,6 +625,7 @@ func TestGrokProviderPerTurnUsageLastWinsOnDuplicatePromptID(t *testing.T) {
 }
 
 func TestGrokProviderPerTurnUsageDatesByTurnTimestamp(t *testing.T) {
+	t.Parallel()
 	// A session spanning several days must bucket each turn's usage on
 	// the day the turn happened, not the session's end date.
 	result := parseGrokUsageFixture(t, strings.Join([]string{
@@ -626,6 +642,7 @@ func TestGrokProviderPerTurnUsageDatesByTurnTimestamp(t *testing.T) {
 }
 
 func TestGrokProviderUpdatesWithoutUsageEmitNoEvents(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, strings.Join([]string{
 		`{"type":"unrelated"}`,
 		`not json`,
@@ -636,6 +653,7 @@ func TestGrokProviderUpdatesWithoutUsageEmitNoEvents(t *testing.T) {
 }
 
 func TestGrokProviderRetainsUsageAcrossUnrelatedJSON(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, strings.Join([]string{
 		`{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":20,"cachedReadTokens":10,"reasoningTokens":4}}}}`,
 		`{"type":"unrelated","payload":{"ok":true}}`,
@@ -651,6 +669,7 @@ func TestGrokProviderRetainsUsageAcrossUnrelatedJSON(t *testing.T) {
 }
 
 func TestGrokProviderUpdatesUsageByModel(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, `{"params":{"update":{"usage":{"inputTokens":999,"outputTokens":999,"costUsdTicks":9999999999,"modelUsage":{"grok-a":{"inputTokens":10,"outputTokens":2,"costUsdTicks":10000000000},"grok-b":{"inputTokens":20,"outputTokens":3,"costUsdTicks":2500000000}}}}}}`)
 
 	require.Len(t, result.UsageEvents, 2)
@@ -668,6 +687,7 @@ func TestGrokProviderUpdatesUsageByModel(t *testing.T) {
 }
 
 func TestGrokProviderUpdatesUsageTopLevelFallback(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, `{"params":{"update":{"usage":{"inputTokens":12,"outputTokens":4,"costUsdTicks":424128000,"modelUsage":{}}}}}`)
 
 	require.Len(t, result.UsageEvents, 1)
@@ -680,6 +700,7 @@ func TestGrokProviderUpdatesUsageTopLevelFallback(t *testing.T) {
 }
 
 func TestGrokProviderUpdatesUsageTopLevelFallbackWithoutSummaryModel(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixtureWithSummary(t, `{
 		"summary":"Usage fixture",
 		"firstPrompt":"test usage",
@@ -694,6 +715,7 @@ func TestGrokProviderUpdatesUsageTopLevelFallbackWithoutSummaryModel(t *testing.
 }
 
 func TestGrokProviderUpdatesUsageReportedZeroCost(t *testing.T) {
+	t.Parallel()
 	result := parseGrokUsageFixture(t, `{"params":{"update":{"usage":{"inputTokens":12,"outputTokens":4,"costUsdTicks":0,"modelUsage":{}}}}}`)
 
 	require.Len(t, result.UsageEvents, 1)
@@ -702,12 +724,14 @@ func TestGrokProviderUpdatesUsageReportedZeroCost(t *testing.T) {
 }
 
 func TestGrokUsageCostRejectsNegativeCharge(t *testing.T) {
+	t.Parallel()
 	_, err := grokUsageCost(gjson.Parse(`{"costUsdTicks":-1}`))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, money.ErrNegative)
 }
 
 func TestGrokProviderCurrentBuildSummarySchema(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cwdKey := "%2FUsers%2Fdev%2Frepos%2Fwp-devops"
 	sessionID := "019f542b-45b0-7720-8184-e790ac116d20"
@@ -774,6 +798,7 @@ func TestGrokProviderCurrentBuildSummarySchema(t *testing.T) {
 }
 
 func TestGrokProviderParsesChatHistoryTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cwdKey := "%2FUsers%2Fdev%2Frepos%2Fwp-devops"
 	sessionID := "019f5483-db23-74c1-9d35-7df33f1c3ddc"
@@ -845,6 +870,7 @@ func TestGrokProviderParsesChatHistoryTranscript(t *testing.T) {
 }
 
 func TestGrokProviderEnrichesTranscriptWithUpdateTimestamps(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "workspace-key", "session-timing")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -893,6 +919,7 @@ func TestGrokProviderEnrichesTranscriptWithUpdateTimestamps(t *testing.T) {
 }
 
 func TestGrokProviderUpdateTimestampsFollowToolBoundaries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "workspace-key", "session-tools")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -952,6 +979,7 @@ func TestGrokProviderUpdateTimestampsFollowToolBoundaries(t *testing.T) {
 }
 
 func TestGrokProviderUpdateTimestampsRejectMismatchedToolIDs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "workspace-key", "session-tool-mismatch")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -993,6 +1021,7 @@ func TestGrokProviderUpdateTimestampsRejectMismatchedToolIDs(t *testing.T) {
 }
 
 func TestGrokProviderUpdateTimestampsSeparateParallelBackendTools(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "workspace-key", "session-parallel-tools")
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "summary.json"), `{
@@ -1043,6 +1072,7 @@ func TestGrokProviderUpdateTimestampsSeparateParallelBackendTools(t *testing.T) 
 }
 
 func TestGrokProviderUnwrapsOpenAIStyleToolArguments(t *testing.T) {
+	t.Parallel()
 	// OpenAI-style tool calls nest name/arguments under "function" and encode
 	// arguments as a JSON string. InputJSON must be the decoded object so
 	// path extraction and skill inference can read fields.
@@ -1082,6 +1112,7 @@ func TestGrokProviderUnwrapsOpenAIStyleToolArguments(t *testing.T) {
 }
 
 func TestGrokProviderKeepsUserPromptBesideMetadata(t *testing.T) {
+	t.Parallel()
 	// Mixed context-injection + real prompt must keep the prompt instead of
 	// dropping the whole user turn when any meta marker is present.
 	root := t.TempDir()
@@ -1128,6 +1159,7 @@ Please fix the flaky test in grok_test.go`
 }
 
 func TestGrokProviderFindSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeGrokFixtureFile(t, grokSummaryPath(root, "cwd-key", "sess-1"), `{
 		"summary": "Find source",
@@ -1151,6 +1183,7 @@ func TestGrokProviderFindSource(t *testing.T) {
 }
 
 func TestGrokProviderFirstPromptKeepsSessionVisibleWithoutNumMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeGrokFixtureFile(t, grokSummaryPath(root, "cwd-key", "sess-1"), `{
 		"summary": "Find source",
@@ -1178,6 +1211,7 @@ func TestGrokProviderFirstPromptKeepsSessionVisibleWithoutNumMessages(t *testing
 }
 
 func TestGrokProviderPromptContextClassifiesNonInteractive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	summary := grokSummaryPath(root, "cwd-key", "sess-1")
 	writeGrokFixtureFile(t, summary, `{
@@ -1205,6 +1239,7 @@ func TestGrokProviderPromptContextClassifiesNonInteractive(t *testing.T) {
 }
 
 func TestGrokProviderFingerprintTracksParsedFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	summary := grokSummaryPath(root, "cwd-key", "sess-1")
 	signals := filepath.Join(root, "cwd-key", "sess-1", "signals.json")
@@ -1261,6 +1296,7 @@ func TestGrokProviderFingerprintTracksParsedFiles(t *testing.T) {
 }
 
 func TestGrokProviderChangedPathTracksParsedFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	summary := grokSummaryPath(root, "cwd-key", "sess-1")
 	writeGrokFixtureFile(t, summary, `{"summary":"Changed path","firstPrompt":"hello","createdAt":"2026-07-08T10:00:00Z"}`)
@@ -1289,6 +1325,7 @@ func TestGrokProviderChangedPathTracksParsedFiles(t *testing.T) {
 }
 
 func TestGrokProviderWatchPlanIncludesParsedCompanions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider := newGrokTestProvider(t, root)
 
@@ -1312,6 +1349,7 @@ func TestGrokProviderWatchPlanIncludesParsedCompanions(t *testing.T) {
 }
 
 func TestGrokProviderArtifactBoundaries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeGrokFixtureFile(t, grokSummaryPath(root, "cwd-key", "sess-1"), `{
 		"summary": "Valid",
@@ -1349,6 +1387,7 @@ func TestGrokProviderArtifactBoundaries(t *testing.T) {
 }
 
 func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("allocates a line larger than maxLineSize")
 	}

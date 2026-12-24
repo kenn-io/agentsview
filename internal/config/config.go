@@ -29,6 +29,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -223,6 +224,8 @@ func init() {
 // VectorConfig holds settings for the optional local semantic-search
 // vector index (embeddings + vectors.db).
 type VectorConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Enabled bool   `toml:"enabled" json:"enabled"`
 	DBPath  string `toml:"db_path" json:"db_path,omitempty"`
 	// IncludeAutomated controls whether automated (e.g. roborev) sessions'
@@ -311,6 +314,8 @@ type VectorEmbeddingsConfig struct {
 // and capacity settings only; the model identity lives on
 // VectorEmbeddingsConfig.
 type VectorEmbeddingsServerConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Endpoint string `toml:"endpoint" json:"endpoint"`
 	API      string `toml:"api" json:"api,omitempty"`
 	Local    bool   `toml:"local" json:"local,omitempty"`
@@ -670,7 +675,7 @@ func resolveVectorSecrets(c *VectorConfig) error {
 		if strings.TrimSpace(server.APIKeyFile) == "" {
 			continue
 		}
-		key, err := readSettingSecretFile(
+		key, err := readSettingSecretFile(c.env,
 			fmt.Sprintf("[vector.embeddings.servers.%s] api_key_file", name),
 			server.APIKeyFile)
 		if err != nil {
@@ -741,12 +746,12 @@ func (c VectorEmbeddingsServerConfig) APIKey() (string, error) {
 		return c.apiKey, nil
 	}
 	if strings.TrimSpace(c.APIKeyFile) != "" {
-		return readSettingSecretFile("api_key_file", c.APIKeyFile)
+		return readSettingSecretFile(c.env, "api_key_file", c.APIKeyFile)
 	}
 	if c.APIKeyEnv == "" {
 		return "", nil
 	}
-	return os.Getenv(c.APIKeyEnv), nil
+	return c.env.Get(c.APIKeyEnv), nil
 }
 
 // validateServers checks available servers, their default and transport
@@ -972,6 +977,8 @@ type AgentConfig struct {
 // InsightsConfig controls an optional OpenAI-compatible chat-completions
 // endpoint for generated insights.
 type InsightsConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Endpoint  string `json:"endpoint,omitempty" toml:"endpoint"`
 	Model     string `json:"model,omitempty" toml:"model"`
 	APIKeyEnv string `json:"api_key_env,omitempty" toml:"api_key_env"`
@@ -1031,7 +1038,7 @@ func (c InsightsConfig) APIKey() string {
 	if strings.TrimSpace(c.APIKeyEnv) == "" {
 		return ""
 	}
-	return os.Getenv(strings.TrimSpace(c.APIKeyEnv))
+	return c.env.Get(strings.TrimSpace(c.APIKeyEnv))
 }
 
 // resolveInsightsSecrets validates the section and reads APIKeyFile.
@@ -1042,7 +1049,7 @@ func resolveInsightsSecrets(c *InsightsConfig) error {
 	if strings.TrimSpace(c.APIKeyFile) == "" {
 		return nil
 	}
-	key, err := readSettingSecretFile("[insights] api_key_file", c.APIKeyFile)
+	key, err := readSettingSecretFile(c.env, "[insights] api_key_file", c.APIKeyFile)
 	if err != nil {
 		return err
 	}
@@ -1297,6 +1304,8 @@ type sessionSourceConfig struct {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Config struct {
+	env environ.Env
+
 	RawSync RawSyncConfig `json:"raw_sync" toml:"raw_sync"`
 	// CodexCloud is the [agents.codex-cloud] table, read from config.toml
 	// only.
@@ -1709,8 +1718,8 @@ func validateRemoteHTTPURL(raw string) error {
 }
 
 // Default returns a Config with default values.
-func Default() (Config, error) {
-	home, err := os.UserHomeDir()
+func (l Loader) Default() (Config, error) {
+	home, err := l.env.HomeDir()
 	if err != nil {
 		return Config{}, fmt.Errorf(
 			"determining home directory: %w", err,
@@ -1733,7 +1742,7 @@ func Default() (Config, error) {
 		dirs := make([]string, 0, len(def.DefaultDirs))
 		root := ""
 		if def.DefaultRootEnvVar != "" {
-			root = os.Getenv(def.DefaultRootEnvVar)
+			root = l.env.Get(def.DefaultRootEnvVar)
 		}
 		for _, rel := range def.DefaultDirs {
 			if root != "" {
@@ -1743,30 +1752,30 @@ func Default() (Config, error) {
 			dirs = append(dirs, filepath.Join(home, rel))
 		}
 		if def.Type == parser.AgentCodeBuddy && runtime.GOOS == "windows" {
-			if localAppData := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
+			if localAppData := l.env.Get("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
 				dirs[0] = filepath.Join(localAppData, "CodeBuddyExtension", "Data")
 			}
 		}
 		// CODEBUDDY_CONFIG_DIR relocates the CodeBuddy CLI and IDE 5.x home,
 		// as it does for CodeBuddy itself.
 		if def.Type == parser.AgentCodeBuddy {
-			if home := os.Getenv("CODEBUDDY_CONFIG_DIR"); strings.TrimSpace(home) != "" && filepath.IsAbs(home) {
+			if home := l.env.Get("CODEBUDDY_CONFIG_DIR"); strings.TrimSpace(home) != "" && filepath.IsAbs(home) {
 				dirs[len(dirs)-1] = filepath.Join(home, "projects")
 			}
 		}
 		// XDG_STATE_HOME replaces the state directory, including both .local
 		// and state components of the home-relative default.
 		if def.Type == parser.AgentEvener {
-			if stateHome := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
+			if stateHome := l.env.Get("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
 			}
 		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.
 		if def.Type == parser.AgentCrush && root == "" {
-			if crushGlobal := os.Getenv("CRUSH_GLOBAL_DATA"); crushGlobal != "" && filepath.IsAbs(crushGlobal) {
+			if crushGlobal := l.env.Get("CRUSH_GLOBAL_DATA"); crushGlobal != "" && filepath.IsAbs(crushGlobal) {
 				dirs = []string{crushGlobal}
-			} else if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" && filepath.IsAbs(xdgData) {
+			} else if xdgData := l.env.Get("XDG_DATA_HOME"); xdgData != "" && filepath.IsAbs(xdgData) {
 				dirs = []string{filepath.Join(xdgData, "crush")}
 			}
 		}
@@ -1780,7 +1789,7 @@ func Default() (Config, error) {
 			)
 		}
 		if root == "" {
-			extra := resolveMetaHarnessDefaultDirs(def.Type, home)
+			extra := resolveMetaHarnessDefaultDirs(l.env, def.Type, home)
 			if def.Type == parser.AgentAntigravity {
 				localOrcaDirs = extra
 			}
@@ -1791,8 +1800,9 @@ func Default() (Config, error) {
 		agentDirSource[def.Type] = dirDefault
 	}
 
-	return Config{
-		T3StateDB:                      T3CodeStateDB(home),
+	cfg := Config{
+		env:                            l.env,
+		T3StateDB:                      T3CodeStateDB(l.env, home),
 		Host:                           "127.0.0.1",
 		Port:                           8080,
 		ChartPalette:                   DefaultChartPalette,
@@ -1835,7 +1845,9 @@ func Default() (Config, error) {
 		},
 		Friction: FrictionConfig{BackfillDays: DefaultFrictionBackfillDays},
 		Kata:     defaultKataConfig(),
-	}, nil
+	}
+	cfg.shareEnv()
+	return cfg, nil
 }
 
 func reRootDefaultDir(root, rel, defaultRoot string) string {
@@ -1885,8 +1897,8 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 // Load builds a Config by layering: defaults < config file < env < flags.
 // The provided FlagSet must already be parsed by the caller.
 // Only flags that were explicitly set override the lower layers.
-func Load(fs *flag.FlagSet) (Config, error) {
-	cfg, err := loadConfigLayers(0)
+func (l Loader) Load(fs *flag.FlagSet) (Config, error) {
+	cfg, err := l.loadConfigLayers(0)
 	if err != nil {
 		return cfg, err
 	}
@@ -1898,18 +1910,18 @@ func Load(fs *flag.FlagSet) (Config, error) {
 }
 
 // LoadPFlags builds a Config from a parsed Cobra/pflag FlagSet.
-func LoadPFlags(fs *pflag.FlagSet) (Config, error) {
-	return LoadPFlagsFor(fs, 0)
+func (l Loader) LoadPFlags(fs *pflag.FlagSet) (Config, error) {
+	return l.LoadPFlagsFor(fs, 0)
 }
 
 // LoadSettingsRestartConfig keeps a successful Settings auth save authoritative
 // across Settings restarts while reading later edits to the saved config.
-func LoadSettingsRestartConfig(current Config, fs *pflag.FlagSet) (Config, error) {
-	cfg, err := LoadPFlags(fs)
+func (l Loader) LoadSettingsRestartConfig(current Config, fs *pflag.FlagSet) (Config, error) {
+	cfg, err := l.LoadPFlags(fs)
 	if err != nil || !current.AuthSettingsSaved {
 		return cfg, err
 	}
-	saved, err := loadReadOnlyFor(ScopeLocal, current.DataDir)
+	saved, err := l.loadReadOnlyFor(ScopeLocal, current.DataDir)
 	if err != nil {
 		return cfg, err
 	}
@@ -1919,8 +1931,8 @@ func LoadSettingsRestartConfig(current Config, fs *pflag.FlagSet) (Config, error
 }
 
 // LoadPFlagsFor loads a command's config, warning about invalid unused sections.
-func LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
-	cfg, err := loadConfigLayers(scope)
+func (l Loader) LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
+	cfg, err := l.loadConfigLayers(scope)
 	if err != nil {
 		return cfg, err
 	}
@@ -1935,8 +1947,8 @@ func LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
 // replica or mirror instead of the local archive, from a parsed Cobra/pflag
 // FlagSet. It uses isolated serve defaults so the remote serve never picks up
 // the local archive path.
-func LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
-	cfg, err := loadPGServeBase()
+func (l Loader) LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
+	cfg, err := l.loadPGServeBase()
 	if err != nil {
 		return cfg, err
 	}
@@ -1947,8 +1959,8 @@ func LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
 	return cfg, nil
 }
 
-func loadPGServeBase() (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadPGServeBase() (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -1979,13 +1991,13 @@ func loadPGServeBase() (Config, error) {
 // LoadMinimal builds a Config from defaults, env, and config file,
 // without parsing CLI flags. Use this for subcommands that manage
 // their own flag sets.
-func LoadMinimal() (Config, error) {
-	return LoadMinimalFor(0)
+func (l Loader) LoadMinimal() (Config, error) {
+	return l.LoadMinimalFor(0)
 }
 
 // LoadMinimalFor loads a command's config without flags. Zero scope is strict.
-func LoadMinimalFor(scope ValidationScope) (Config, error) {
-	cfg, err := loadConfigLayers(scope)
+func (l Loader) LoadMinimalFor(scope ValidationScope) (Config, error) {
+	cfg, err := l.loadConfigLayers(scope)
 	if err != nil {
 		return cfg, err
 	}
@@ -1996,8 +2008,8 @@ func LoadMinimalFor(scope ValidationScope) (Config, error) {
 }
 
 // loadConfigLayers leaves runtime roots unresolved until flags are applied.
-func loadConfigLayers(scope ValidationScope) (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadConfigLayers(scope ValidationScope) (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -2034,23 +2046,23 @@ func finishLoadedConfig(cfg *Config) error {
 // LoadReadOnly builds a Config from defaults, env, and config.toml without
 // writing config migrations or generated secrets. Use it for diagnostic
 // commands that must not mutate user state.
-func LoadReadOnly() (Config, error) {
-	return LoadReadOnlyFor(0)
+func (l Loader) LoadReadOnly() (Config, error) {
+	return l.LoadReadOnlyFor(0)
 }
 
 // LoadReadOnlyFor loads scoped config without migrations or generated secrets.
-func LoadReadOnlyFor(scope ValidationScope) (Config, error) {
-	return loadReadOnlyFor(scope, "")
+func (l Loader) LoadReadOnlyFor(scope ValidationScope) (Config, error) {
+	return l.loadReadOnlyFor(scope, "")
 }
 
 // LoadReadOnlyAt validates the complete config in dataDir, including deployment
 // environment, without migrations or generated secrets.
-func LoadReadOnlyAt(dataDir string) (Config, error) {
-	return loadReadOnlyFor(0, dataDir)
+func (l Loader) LoadReadOnlyAt(dataDir string) (Config, error) {
+	return l.loadReadOnlyFor(0, dataDir)
 }
 
-func loadReadOnlyFor(scope ValidationScope, dataDir string) (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadReadOnlyFor(scope ValidationScope, dataDir string) (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -2136,7 +2148,7 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
-	envHosted, envSet, envErr := hostedRawEnv()
+	envHosted, envSet, envErr := hostedRawEnv(c.env)
 	canMigrate := migrate && envErr == nil
 	if canMigrate {
 		if err := c.migrateJSONToTOML(); err != nil {
@@ -2340,7 +2352,7 @@ func (c *Config) applyConfigTOML(data string) error {
 			}
 		}
 	}
-	c.WorktreeMappings, err = normalizeWorktreeMappings(file.WorktreeMappings)
+	c.WorktreeMappings, err = normalizeWorktreeMappings(c.env, file.WorktreeMappings)
 	if err != nil {
 		return err
 	}
@@ -2802,7 +2814,7 @@ func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
 	if dirs, ok := c.fileAgentDirs[agent]; ok {
 		cleaned := make([]string, 0, len(dirs))
 		for _, dir := range dedupeTrimmedStrings(dirs) {
-			if !containsSessionRoot(cleaned, dir) {
+			if !containsSessionRoot(c.env, cleaned, dir) {
 				cleaned = append(cleaned, dir)
 			}
 		}
@@ -2842,10 +2854,10 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 			if dir == "" {
 				continue
 			}
-			if containsSessionRoot(cleaned, dir) {
+			if containsSessionRoot(c.env, cleaned, dir) {
 				return nil, fmt.Errorf("scan_dirs: folder %q is already listed", dir)
 			}
-			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
+			if _, _, err := normalizeRuntimeSessionRoot(c.env, agent, dir); err != nil {
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
 			}
 			if rest, isS3 := strings.CutPrefix(dir, "s3://"); isS3 {
@@ -2879,9 +2891,9 @@ func canonicalS3Scheme(dir string) string {
 
 // containsSessionRoot reports whether roots holds a spelling of dir that the
 // config compares as the same root, so the first spelling stays.
-func containsSessionRoot(roots []string, dir string) bool {
+func containsSessionRoot(env environ.Env, roots []string, dir string) bool {
 	key := func(root string) string {
-		expanded, err := normalizeSessionSourceDir(root)
+		expanded, err := normalizeSessionSourceDir(env, root)
 		if err != nil {
 			return root
 		}
@@ -2910,7 +2922,7 @@ func (c *Config) SettingInFile(key string) bool {
 // homes. It rejects agents without home support and empty or S3 entries,
 // trims whitespace, and drops repeated spellings while keeping order.
 func NormalizeAgentHomes(
-	values map[string][]string,
+	env environ.Env, values map[string][]string,
 ) (map[parser.AgentType][]string, error) {
 	normalized := make(map[parser.AgentType][]string, len(values))
 	for rawAgent, homes := range values {
@@ -2932,7 +2944,7 @@ func NormalizeAgentHomes(
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
 			home := strings.TrimSpace(raw)
-			if _, err := normalizeAgentHomeDir(home); err != nil {
+			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
 			}
@@ -2967,8 +2979,7 @@ func (c *Config) ensureCursorSecret() error {
 			return fmt.Errorf("generating secret: %w", err)
 		}
 		secret := base64.StdEncoding.EncodeToString(b)
-		existing["cursor_secret"] = secret
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "cursor_secret", secret); err != nil {
 			return err
 		}
 		c.CursorSecret = secret
@@ -2990,6 +3001,31 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 		}
 	}
 	return existing, nil
+}
+
+func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
+	if _, present := existing[key]; present {
+		existing[key] = value
+		return c.writeConfigMap(existing)
+	}
+
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config: %w", err)
+	}
+	var buf bytes.Buffer
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
+	}
+
+	// Insert before any table, keeping the original TOML and its comments intact.
+	fmt.Fprintf(&buf, "%s = %q\n", key, value)
+	buf.Write(data)
+	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
 }
 
 // writeConfigMap encodes a map as TOML and writes it to the
@@ -3041,16 +3077,16 @@ func (c *Config) withFileLock(lockPath string, fn func() error) error {
 // dataDirFromEnv returns the data directory from the environment, preferring
 // AGENTSVIEW_DATA_DIR and falling back to the legacy AGENT_VIEWER_DATA_DIR.
 // Returns "" when neither is set.
-func dataDirFromEnv() string {
-	if v := os.Getenv("AGENTSVIEW_DATA_DIR"); v != "" {
+func dataDirFromEnv(env environ.Env) string {
+	if v := env.Get("AGENTSVIEW_DATA_DIR"); v != "" {
 		return v
 	}
-	return os.Getenv("AGENT_VIEWER_DATA_DIR")
+	return env.Get("AGENT_VIEWER_DATA_DIR")
 }
 
 func (c *Config) loadEnv() {
 	for _, def := range parser.Registry {
-		if v := firstEnv(def.EnvVar, def.NativeEnvVar); v != "" {
+		if v := firstEnv(c.env, def.EnvVar, def.NativeEnvVar); v != "" {
 			if def.Type == parser.AgentGoose {
 				v = parser.ResolveGoosePathRoot(v)
 				if v == "" {
@@ -3064,57 +3100,57 @@ func (c *Config) loadEnv() {
 			c.envAgentDirs[def.Type] = []string{v}
 		}
 	}
-	if v := dataDirFromEnv(); v != "" {
+	if v := dataDirFromEnv(c.env); v != "" {
 		c.DataDir = v
 	}
-	if v := os.Getenv("AGENTSVIEW_AUTH_TOKEN"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_AUTH_TOKEN"); v != "" {
 		c.AuthToken = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_URL"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_URL"); v != "" {
 		c.pgEnvOverrides.URL = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_SCHEMA"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_SCHEMA"); v != "" {
 		c.pgEnvOverrides.Schema = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_MACHINE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_MACHINE"); v != "" {
 		c.pgEnvOverrides.MachineName = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_URL"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_URL"); v != "" {
 		c.clickHouseEnvOverrides.URL = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_DATABASE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_DATABASE"); v != "" {
 		c.clickHouseEnvOverrides.Database = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_MACHINE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_MACHINE"); v != "" {
 		c.clickHouseEnvOverrides.MachineName = v
 	}
 	for i, s := range clickHouseTuningSpecs {
-		if v := os.Getenv(s.envVar); v != "" {
+		if v := c.env.Get(s.envVar); v != "" {
 			c.clickHouseEnvOverrides.Tuning[i] = v
 		}
 	}
-	if v := firstEnv(
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_API_KEY",
 		"CURSOR_ADMIN_API_KEY",
 	); v != "" {
 		c.CursorAdminAPIKey = v
 	}
-	if v := firstEnv(
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_EMAIL",
 		"CURSOR_ADMIN_EMAIL",
 	); v != "" {
 		c.CursorAdminEmail = v
 	}
-	if v := firstEnv(
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_USER_ID",
 		"CURSOR_ADMIN_USER_ID",
 	); v != "" {
 		c.CursorAdminUserID = v
 	}
-	if v := os.Getenv("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
 		c.DisableUpdateCheck = v == "1" || v == "true"
 	}
-	if v := os.Getenv("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
 		if policy, err := ParseArchiveContent(v); err == nil {
 			c.ArchiveContent = policy
 		} else {
@@ -3125,9 +3161,9 @@ func (c *Config) loadEnv() {
 	}
 }
 
-func firstEnv(names ...string) string {
+func firstEnv(env environ.Env, names ...string) string {
 	for _, name := range names {
-		if v := os.Getenv(name); v != "" {
+		if v := env.Get(name); v != "" {
 			return v
 		}
 	}
@@ -3376,7 +3412,33 @@ func splitFlagList(value string) []string {
 	return out
 }
 
+// shareEnv gives each section that reads a secret the environment the config
+// was loaded from.
+func (c *Config) shareEnv() {
+	if c.env == (environ.Env{}) {
+		return
+	}
+	c.Insights.env = c.env
+	c.Kata.env = c.env
+	c.Integrations.Docbank.env = c.env
+	c.RawSync.env = c.env
+	c.Vector.env = c.env
+	for name, server := range c.Vector.Embeddings.Servers {
+		server.env = c.env
+		c.Vector.Embeddings.Servers[name] = server
+	}
+	if c.DeploymentEmbeddings != nil {
+		c.DeploymentEmbeddings.env = c.env
+	}
+	c.Recall.Extract.env = c.env
+	for name, server := range c.Recall.Extract.Servers {
+		server.env = c.env
+		c.Recall.Extract.Servers[name] = server
+	}
+}
+
 func finalize(cfg *Config) error {
+	cfg.shareEnv()
 	if err := expandLocalPaths(cfg); err != nil {
 		return err
 	}
@@ -3426,7 +3488,7 @@ func (c *Config) resolveSessionSources() error {
 			if value == "" {
 				continue
 			}
-			value, metadataDir, err := normalizeRuntimeSessionRoot(def.Type, value)
+			value, metadataDir, err := normalizeRuntimeSessionRoot(c.env, def.Type, value)
 			if err != nil {
 				return fmt.Errorf("resolve %s session source %q: %w", def.Type, rawDir, err)
 			}
@@ -3470,14 +3532,14 @@ func (c *Config) resolveSessionSources() error {
 			rootsByAgent[def.Type] = seen
 		}
 		for i, rawHome := range homes {
-			home, err := normalizeAgentHomeDir(rawHome)
+			home, err := normalizeAgentHomeDir(c.env, rawHome)
 			if err != nil {
 				problems = append(problems,
 					fmt.Sprintf("agents.%s.homes: entry %d: %v", def.Type, i+1, err))
 				continue
 			}
 			for _, rawDir := range AgentHomeDirs(def, home) {
-				dir, metadataDir, err := normalizeRuntimeSessionRoot(def.Type, rawDir)
+				dir, metadataDir, err := normalizeRuntimeSessionRoot(c.env, def.Type, rawDir)
 				if err != nil {
 					problems = append(problems, fmt.Sprintf("agents.%s.homes: entry %d: %v", def.Type, i+1, err))
 					continue
@@ -3535,7 +3597,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): dir %q is an S3 root; session_sources supports filesystem roots only, so configure S3 through the existing per-agent directory setting", entry, agent, input.Dir))
 			continue
 		}
-		dir, metadataDir, err := normalizeRuntimeSessionRoot(agent, input.Dir)
+		dir, metadataDir, err := normalizeRuntimeSessionRoot(c.env, agent, input.Dir)
 		if err != nil {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): %v", entry, agent, err))
@@ -3554,7 +3616,7 @@ func (c *Config) resolveSessionSources() error {
 					fmt.Sprintf("entry %d (%s): identities %q contains a NUL byte", entry, agent, input.Identities))
 				continue
 			}
-			expanded, err := pathutil.ExpandHome(raw)
+			expanded, err := pathutil.ExpandHomeIn(c.env, raw)
 			if err != nil {
 				problems = append(problems,
 					fmt.Sprintf("entry %d (%s): expanding identities %q: %v", entry, agent, input.Identities, err))
@@ -3666,11 +3728,11 @@ func sessionSourceComparisonKey(dir string) (string, error) {
 // Runtime scan roots are canonical absolute paths. The original home's
 // absolute path is kept separately for sidecars when only its session
 // directory is linked into another home.
-func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
+func normalizeRuntimeSessionRoot(env environ.Env, agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
 		return raw, "", nil
 	}
-	expanded, err := normalizeSessionSourceDir(raw)
+	expanded, err := normalizeSessionSourceDir(env, raw)
 	if err != nil {
 		return "", "", err
 	}
@@ -3680,7 +3742,7 @@ func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metad
 // normalizeAgentHomeDir validates and expands one alternate agent home.
 // Homes are local directories only: the derived session roots must be
 // watched and read through the filesystem provider paths.
-func normalizeAgentHomeDir(raw string) (string, error) {
+func normalizeAgentHomeDir(env environ.Env, raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", errors.New("home is required")
@@ -3688,10 +3750,10 @@ func normalizeAgentHomeDir(raw string) (string, error) {
 	if strings.HasPrefix(strings.ToLower(value), "s3://") {
 		return "", fmt.Errorf("home %q is an S3 root; homes must be local directories, so configure S3 through the per-agent directory setting", raw)
 	}
-	return normalizeSessionSourceDir(value)
+	return normalizeSessionSourceDir(env, value)
 }
 
-func normalizeSessionSourceDir(raw string) (string, error) {
+func normalizeSessionSourceDir(env environ.Env, raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", errors.New("dir is required")
@@ -3704,7 +3766,7 @@ func normalizeSessionSourceDir(raw string) (string, error) {
 	// root is never scanned and cannot deduplicate against, or relabel, the
 	// equivalent expanded legacy root. This resolves the path only; separator
 	// and case spelling are still left exactly as configured.
-	expanded, err := pathutil.ExpandHome(value)
+	expanded, err := pathutil.ExpandHomeIn(env, value)
 	if err != nil {
 		return "", fmt.Errorf("expanding dir %q: %w", raw, err)
 	}
@@ -3982,12 +4044,12 @@ func parseClickHouseConfigSection(value any) (ClickHouseConfig, map[string]Click
 // defaults and environment overrides, without reading any files.
 // Use this to determine where migration should target before
 // calling Load or LoadMinimal.
-func ResolveDataDir() (string, error) {
-	cfg, err := Default()
+func (l Loader) ResolveDataDir() (string, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return "", err
 	}
-	if v := dataDirFromEnv(); v != "" {
+	if v := dataDirFromEnv(l.env); v != "" {
 		cfg.DataDir = v
 	}
 	if err := expandDataDir(&cfg); err != nil {
@@ -4110,10 +4172,10 @@ func (c *Config) resolvePGConfig(
 		if c.pgEnvOverrides.MachineName != "" {
 			pg.MachineName = c.pgEnvOverrides.MachineName
 		}
-		if active, err := deploymentVarsActive("AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
+		if active, err := deploymentVarsActive(c.env, "AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
 			return pg, err
 		} else if active {
-			if v, set, err := lookupEnvBool("AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
+			if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
 				return pg, err
 			} else if set {
 				pg.AllowInsecure = v
@@ -4121,7 +4183,7 @@ func (c *Config) resolvePGConfig(
 		}
 	}
 	if pg.URL != "" {
-		expanded, err := expandBracedEnv(pg.URL)
+		expanded, err := expandBracedEnv(c.env, pg.URL)
 		if err != nil {
 			return pg, fmt.Errorf("expanding url: %w", err)
 		}
@@ -4302,7 +4364,7 @@ func (c *Config) resolveClickHouseConfig(
 		return ch, err
 	}
 	if ch.URL != "" {
-		expanded, err := expandBracedEnv(ch.URL)
+		expanded, err := expandBracedEnv(c.env, ch.URL)
 		if err != nil {
 			return ch, fmt.Errorf("expanding url: %w", err)
 		}
@@ -4412,7 +4474,7 @@ func (c *Config) ResolveCursorAdminAPIKey() (string, error) {
 	if c.CursorAdminAPIKey != "" || c.CursorAdminAPIKeyFile == "" {
 		return c.CursorAdminAPIKey, nil
 	}
-	return readSettingSecretFile("cursor_admin_api_key_file", c.CursorAdminAPIKeyFile)
+	return readSettingSecretFile(c.env, "cursor_admin_api_key_file", c.CursorAdminAPIKeyFile)
 }
 
 var (
@@ -4444,9 +4506,9 @@ var bareEnvWarned sync.Map
 // expanded as a whole-string shortcut. Bare $VAR references embedded
 // in a larger string (e.g. "postgres://$USER@host") are NOT expanded;
 // use ${VAR} syntax instead.
-func expandBracedEnv(s string) (string, error) {
+func expandBracedEnv(env environ.Env, s string) (string, error) {
 	if parts := bareEnvPattern.FindStringSubmatch(s); parts != nil {
-		val, ok := os.LookupEnv(parts[1])
+		val, ok := env.Lookup(parts[1])
 		if !ok {
 			return "", fmt.Errorf("environment variable %s is not set", parts[1])
 		}
@@ -4456,7 +4518,7 @@ func expandBracedEnv(s string) (string, error) {
 	// Warn about bare $VAR references that won't be expanded.
 	if remaining := bracedEnvPattern.ReplaceAllString(s, ""); partialBareEnvPattern.MatchString(remaining) {
 		for _, m := range partialBareEnvPattern.FindAllStringSubmatch(remaining, -1) {
-			if _, set := os.LookupEnv(m[1]); set {
+			if _, set := env.Lookup(m[1]); set {
 				if _, warned := bareEnvWarned.LoadOrStore(m[1], true); !warned {
 					log.Printf("warning: pg.url contains bare $%s which will NOT be expanded; use ${%s} syntax instead", m[1], m[1])
 				}
@@ -4467,7 +4529,7 @@ func expandBracedEnv(s string) (string, error) {
 	var missingVars []string
 	result := bracedEnvPattern.ReplaceAllStringFunc(s, func(match string) string {
 		name := bracedEnvPattern.FindStringSubmatch(match)[1]
-		val, ok := os.LookupEnv(name)
+		val, ok := env.Lookup(name)
 		if !ok {
 			missingVars = append(missingVars, name)
 			return ""
@@ -4484,7 +4546,7 @@ func expandBracedEnv(s string) (string, error) {
 // SaveTerminalConfig persists terminal settings to the config file.
 func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live := tc
-	expanded, err := pathutil.ExpandHome(live.CustomBin)
+	expanded, err := pathutil.ExpandHomeIn(c.env, live.CustomBin)
 	if err != nil {
 		return fmt.Errorf("expanding terminal custom binary: %w", err)
 	}
@@ -4573,7 +4635,7 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		for agent, dirs := range homes {
 			raw[string(agent)] = dirs
 		}
-		normalized, err := NormalizeAgentHomes(raw)
+		normalized, err := NormalizeAgentHomes(c.env, raw)
 		if err != nil {
 			return err
 		}
@@ -4684,6 +4746,9 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				c.ToolResultImages = policy
 			}
 		}
+		if v, ok := patch["disable_update_check"].(bool); ok {
+			c.DisableUpdateCheck = v
+		}
 		if v, ok := patch["disabled_agents"]; ok {
 			if agents, ok := v.([]parser.AgentType); ok {
 				c.DisabledAgents = append([]parser.AgentType(nil), agents...)
@@ -4777,8 +4842,7 @@ func (c *Config) EnsureAuthToken() error {
 			return fmt.Errorf("generating auth token: %w", err)
 		}
 		token := base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(b)
-		existing["auth_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "auth_token", token); err != nil {
 			return err
 		}
 		c.AuthToken = token
@@ -5116,7 +5180,7 @@ func (c *Config) vectorSetupCandidateFrom(
 	if err != nil {
 		return nil, Config{}, err
 	}
-	candidate, err := Default()
+	candidate, err := From(c.env).Default()
 	if err != nil {
 		return nil, Config{}, err
 	}
@@ -5124,6 +5188,7 @@ func (c *Config) vectorSetupCandidateFrom(
 	if err := candidate.applyConfigTOML(string(encoded)); err != nil {
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
+	candidate.shareEnv()
 	if err := resolveVectorSecrets(&candidate.Vector); err != nil {
 		return nil, Config{}, invalidVectorSetupError{err}
 	}

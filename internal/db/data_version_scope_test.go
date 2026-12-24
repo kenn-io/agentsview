@@ -148,7 +148,15 @@ func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 	}
 }
 
+func TestCompactionUpgradeScope(t *testing.T) {
+	providers := ScopedDataVersionProviders(256, 257)
+	assert.Contains(t, providers, parser.AgentKimiWork)
+	assert.Contains(t, providers, parser.AgentIcodemate)
+}
+
 func TestScopedDataVersionProviders(t *testing.T) {
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
+	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(265, 266))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
@@ -176,8 +184,20 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(228, 229))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent}, ScopedDataVersionProviders(229, 230))
 	assert.Equal(t, []parser.AgentType{parser.AgentPi}, ScopedDataVersionProviders(237, 238))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf}, ScopedDataVersionProviders(254, 255))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(232, 233))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentKimi, parser.AgentKimiWork}, ScopedDataVersionProviders(241, 242))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentKimi, parser.AgentKimiWork}, ScopedDataVersionProviders(258, 259))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentQwen}, ScopedDataVersionProviders(244, 245))
+	assert.ElementsMatch(t, []parser.AgentType{
+		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,
+	}, ScopedDataVersionProviders(243, 244))
+	assert.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, ScopedDataVersionProviders(249, 250))
+	assert.Equal(t, []parser.AgentType{parser.AgentCline}, ScopedDataVersionProviders(259, 260))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline}, ScopedDataVersionProviders(257, 260))
+	assert.Equal(t, []parser.AgentType{parser.AgentGptme}, ScopedDataVersionProviders(261, 262))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -189,7 +209,23 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	)
 }
 
+func TestScopedUpgradeFromOldestVersion(t *testing.T) {
+	t.Parallel()
+	oldest := dataVersion - 1
+	for oldest > 0 && ScopedDataVersionProviders(oldest-1, dataVersion) != nil {
+		oldest--
+	}
+	d := testDB(t)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if err := writeUserVersion(t.Context(), tx, oldest); err != nil {
+			return err
+		}
+		return advanceDataVersion(t.Context(), tx, dataVersion)
+	}), "upgrading from version %d", oldest)
+}
+
 func TestCommitLinkUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
@@ -206,6 +242,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 }
 
 func TestImageTextCompatibilityVersion(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, 173, ImageTextDataVersion)
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(170, 171))
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentCursorIDE}, ScopedDataVersionProviders(171, 172))
@@ -279,6 +316,8 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
+	// Isolate the dialogue upgrade. Version 261 reparses Vibe for shell exit codes.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")
 	for _, agent := range []string{"codex", "pi", "vibe"} {
@@ -476,6 +515,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 }
 
 func TestScopedUpgradePending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -506,6 +546,7 @@ func TestScopedUpgradePending(t *testing.T) {
 }
 
 func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -582,6 +623,7 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
@@ -607,6 +649,7 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -686,5 +729,23 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
 			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
 		})
+	}
+}
+
+func TestRewindVersionScope(t *testing.T) {
+	d := testDB(t)
+	for agent, marker := range map[string]string{"codex": "thread_rolled_back", "gemini": "$rewindTo", "qwen": "rewind"} {
+		texts := []string{"ordinary"}
+		if agent != "qwen" {
+			texts = append(texts, marker)
+		}
+		for _, text := range texts {
+			path := filepath.Join(t.TempDir(), "example.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+			var matched bool
+			query := "SELECT " + dataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
+			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
+		}
 	}
 }

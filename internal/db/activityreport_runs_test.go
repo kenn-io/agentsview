@@ -119,6 +119,7 @@ func seedActivityRunSessions(t *testing.T, d *DB, rng *rand.Rand, hot []time.Tim
 // Sweeping the kept runs gives the report that sweeping every candidate of
 // the same pairing scan gives, from a cold memo and from a kept one.
 func TestSQLiteActivityRunsMatchCandidateSweep(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	later := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	queries := []struct {
@@ -179,6 +180,7 @@ func TestSQLiteActivityRunsMatchCandidateSweep(t *testing.T) {
 // Message counts compare a stored time below a microsecond against the
 // effective end, and an offset past +14:00 through its stored string.
 func TestSQLiteActivityMessageCountsAtStoredTimeEdges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "p", func(s *Session) {
 		s.StartedAt = Ptr("2026-06-16T09:00:00Z")

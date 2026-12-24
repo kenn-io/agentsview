@@ -92,13 +92,13 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 				}
 				continue
 			}
-			if def.Type == parser.AgentAntigravityCLI {
-				cliDirs, err := resolveAntigravityCLITargets(dir)
+			if def.Type == parser.AgentAntigravity || def.Type == parser.AgentAntigravityCLI {
+				homes, err := resolveAntigravityTargets(def.Type, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
-				if len(cliDirs) > 0 {
-					dirs[def.Type] = append(dirs[def.Type], cliDirs...)
+				if len(homes) > 0 {
+					dirs[def.Type] = append(dirs[def.Type], homes...)
 				}
 				continue
 			}
@@ -449,20 +449,20 @@ func appendUniqueForbiddenRoot(roots []string, root string) []string {
 	return append(roots, root)
 }
 
-func resolveAntigravityCLITargets(root string) ([]string, error) {
-	expanded, err := parser.ExpandAntigravityCLIRoot(root)
-	if err != nil {
+func resolveAntigravityTargets(agent parser.AgentType, root string) ([]string, error) {
+	expand := parser.ExpandAntigravityRoot
+	if agent == parser.AgentAntigravityCLI {
+		expand = parser.ExpandAntigravityCLIRoot
+	}
+	homes, err := expand(root)
+	// IDE sync keeps readable homes when a sibling cannot be inspected.
+	if err != nil && (agent == parser.AgentAntigravityCLI || len(homes) == 0) {
 		return nil, err
 	}
-	var dirs []string
-	for _, candidate := range expanded {
-		info, statErr := os.Stat(candidate)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		dirs = append(dirs, candidate)
-	}
-	return dirs, nil
+	return slices.DeleteFunc(homes, func(path string) bool {
+		info, err := os.Stat(path)
+		return err != nil || !info.IsDir()
+	}), nil
 }
 
 func resolveHermesTargets(root string) ([]string, []string) {
@@ -1523,7 +1523,7 @@ func selectAllowedFile(
 				// literal path outside the allowed root.
 				continue
 			}
-			if _, ok := remoteArchiveRel(dir, file); ok {
+			if _, ok := remoteArchiveRel(dir, file); ok && sessionEntry(agent, dir, file, false) {
 				if symlinkEscapesRoot(dir, file) {
 					return "", false
 				}
@@ -1617,4 +1617,32 @@ func isAbsRemotePath(p string) bool {
 		return true
 	}
 	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
+}
+
+// Match paths without stat: a listed WAL can disappear before the delta request.
+func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
+	switch agent {
+	case parser.AgentGemini, parser.AgentOpenCode, parser.AgentAntigravity, parser.AgentAntigravityCLI:
+	default:
+		return true
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return dir
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	switch agent {
+	case parser.AgentGemini:
+		return parser.GeminiSessionEntry(parts, dir)
+	case parser.AgentOpenCode:
+		if parts[0] == "storage" {
+			return dir || len(parts) > 1
+		}
+		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
+	default:
+		return parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
+	}
 }

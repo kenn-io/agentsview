@@ -14,7 +14,7 @@ import (
 )
 
 // Increment when dashboard counts, ComputeSessionVelocity, or parser.IsClaudeHookSubtype changes.
-const dashboardPartsVersion = 3
+const dashboardPartsVersion = 7
 
 var dashboardPartsReadObserver func([]string)
 
@@ -260,7 +260,7 @@ func (db *DB) fillDashboardParts(ctx context.Context, f AnalyticsFilter, ids []s
 }
 
 func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), content_length FROM messages WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), `+VelocityCharsSQL+` FROM messages INDEXED BY idx_messages_velocity WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 			}
 			v.Hours[((int(t.Weekday())+6)%7)*24+t.Hour()]++
 		}
-		if !parser.IsClaudeHookSubtype(subtype) {
+		if !parser.IsClaudeHookSubtype(subtype) && !hiddenUsageRow(role, system, length) {
 			timings = append(timings, TimingMessage{Role: role, Time: t, Valid: valid, ContentLength: length})
 		}
 		parts[id] = p
@@ -312,7 +312,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 }
 
 func (db *DB) fillDashboardToolParts(ctx context.Context, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, COUNT(*) FROM tool_calls WHERE session_id IN `+ph+` GROUP BY session_id`, args...)
+	rows, err := db.getReader().QueryContext(ctx, analyticsToolCountsSQL(ph), args...)
 	if err != nil {
 		return err
 	}

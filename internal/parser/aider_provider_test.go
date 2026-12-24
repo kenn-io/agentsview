@@ -19,7 +19,7 @@ func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		require.NoError(t, os.WriteFile(
 			filepath.Join(dir, aiderHistoryFile),
-			[]byte("# aider chat started at 2026-07-14 12:00:00\n#### hello\nworld\n"),
+			[]byte("# aider chat started at 2026-07-14 12:00:00\n#### hello  \nworld\n"),
 			0o600,
 		))
 	}
@@ -54,13 +54,14 @@ func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 }
 
 func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	historyPath := filepath.Join(repo, AiderHistoryFileName())
 	require.NoError(t, os.WriteFile(historyPath, []byte(strings.Join([]string{
 		"# aider chat started at 2026-06-09 14:01:00",
-		"#### canonical prompt",
+		"#### canonical prompt  ",
 		"canonical answer",
 	}, "\n")+"\n"), 0o644))
 

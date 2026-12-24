@@ -9,6 +9,7 @@ import (
 )
 
 func TestAssignBucketDurationEdges(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		v    float64
 		want int
@@ -33,6 +34,7 @@ func TestAssignBucketDurationEdges(t *testing.T) {
 }
 
 func TestAssignBucketUserMessagesAll(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		v    float64
 		want int // index into userMessagesEdgesAll (7 edges → 6 buckets)
@@ -59,6 +61,7 @@ func TestAssignBucketUserMessagesAll(t *testing.T) {
 }
 
 func TestBuildEmptyBucketsTopIsUnbounded(t *testing.T) {
+	t.Parallel()
 	b := buildEmptyBuckets(durationMinutesEdges)
 	require.Len(t, b, 6)
 	top := b[len(b)-1]
@@ -71,6 +74,7 @@ func TestBuildEmptyBucketsTopIsUnbounded(t *testing.T) {
 // and guards against accidental reordering. Each entry also catches the
 // unused-linter on edge lists whose first consumer lives in a later task.
 func TestEdgeListsShape(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		edges       []float64

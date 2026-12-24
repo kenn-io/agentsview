@@ -9,6 +9,7 @@ import (
 )
 
 func TestInsightAgentConfigMapsBinaryOverrides(t *testing.T) {
+	t.Parallel()
 	got := insightAgentConfig(map[string]config.AgentConfig{
 		"claude": {Binary: "/opt/claude"},
 		"gemini": {

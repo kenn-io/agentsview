@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 // reporting Running: true and starts reporting a bounded duration, matching
 // what every other provider's live sessions already do.
 func TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 9, 8, 18, 0, 0, 0, time.UTC)
 	startedAt := "2026-09-08T14:39:23Z"
 	newestMessage := "2026-09-08T17:00:00Z"
@@ -35,6 +37,24 @@ func TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning(t *testing.
 		"head's shape: EndedAt back-filled to the newest message time reports Running false")
 	assert.Equal(t, millisBetween(startedAt, newestMessage),
 		backfilledTiming.TotalDurationMs)
+}
+
+func TestAssembleTimingExcludesWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	start, end := "2026-04-26T10:00:00Z", "2026-04-26T10:00:10Z"
+	sess := &Session{StartedAt: &start, EndedAt: &end}
+	turns := []TurnRow{
+		{MessageID: 1, Role: "user", ContentLength: 3, Timestamp: start},
+		{MessageID: 2, Ordinal: 1, Role: "assistant", HasToolUse: true, Timestamp: start, IsSystem: true, SourceSubtype: "withdrawn"},
+	}
+	calls := []CallRow{{MessageID: 2, Category: "Bash", ToolName: "Bash", ExecutionStart: start, ExecutionEnd: end}}
+	got := AssembleTiming(sess, turns, calls, time.Now())
+	assert.Empty(t, got.Turns)
+	assert.Zero(t, got.TurnCount)
+	assert.Zero(t, got.ToolCallCount)
+	assert.Zero(t, got.ToolDurationMs)
+	assert.Empty(t, got.ByCategory)
+	assert.Nil(t, got.SlowestCall)
 }
 
 func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
@@ -251,6 +271,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 }
 
 func TestGetSessionTiming_LegacyPrefixAndChildPrecedence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	timingInsertSession(t, d, "prefix-child",
@@ -291,6 +312,7 @@ func TestGetSessionTiming_LegacyPrefixAndChildPrecedence(t *testing.T) {
 // gap cap against drifting apart: the velocity metric uses the seconds
 // form and the active-duration SQL uses the milliseconds form.
 func TestActiveGapCapConstantsAgree(t *testing.T) {
+	t.Parallel()
 	assert.Equal(
 		t, ActiveGapCapMs, int(ActiveGapCapSec*1000),
 		"ActiveGapCapMs must equal ActiveGapCapSec in milliseconds",
@@ -303,8 +325,17 @@ func TestMakeInputPreview(t *testing.T) {
 		category  string
 		toolName  string
 		inputJSON string
+		filePath  string
 		want      string
 	}{
+		{
+			name:      "stored path identifies the file in a shared patch",
+			category:  "Edit",
+			toolName:  "apply_patch",
+			inputJSON: `{"patchText":"*** Begin Patch\n*** Delete File: a.go\n*** Delete File: b.go\n*** End Patch"}`,
+			filePath:  "b.go",
+			want:      "b.go",
+		},
 		{
 			name:      "claude bash uses command key",
 			category:  "Bash",
@@ -380,7 +411,7 @@ func TestMakeInputPreview(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := makeInputPreview(
-				tc.category, tc.toolName, tc.inputJSON,
+				tc.category, tc.toolName, tc.inputJSON, tc.filePath,
 			)
 			assert.Equal(t, tc.want, got)
 		})
@@ -474,4 +505,21 @@ func timingInsertToolResultEvent(
 		eventIndex)
 	require.NoError(t, err, "timingInsertToolResultEvent %s/%d", sessionID,
 		eventIndex)
+}
+
+func TestAssembleTimingPatchPaths(t *testing.T) {
+	t.Parallel()
+	turns := []TurnRow{{MessageID: 1, HasToolUse: true}}
+	calls := make([]CallRow, 2)
+	for i := range calls {
+		calls[i] = CallRow{MessageID: 1, ToolName: "apply_patch", Category: "Edit", ToolUseID: fmt.Sprintf("patch#%d", i), FilePath: fmt.Sprintf("file%d.go", i)}
+	}
+	got := AssembleTiming(&Session{}, turns, calls, time.Now())
+	assert.Equal(t, 1, got.ToolCallCount)
+	require.Len(t, got.ByCategory, 1)
+	assert.Equal(t, CategoryTotal{Category: "Edit", CallCount: 1}, got.ByCategory[0])
+	require.Len(t, got.Turns, 1)
+	require.Len(t, got.Turns[0].Calls, 1)
+	assert.False(t, got.Turns[0].Calls[0].IsParallel)
+	assert.Equal(t, "file0.go, file1.go", got.Turns[0].Calls[0].InputPreview)
 }

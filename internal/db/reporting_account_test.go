@@ -89,6 +89,7 @@ func TestCursorAccountReassignmentAndClearing(t *testing.T) {
 }
 
 func TestCursorAccountReporting(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "cursor-account:12"))
@@ -262,6 +263,7 @@ func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
 }
 
 func TestCursorAccountLedgerRebuildsBuckets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "host-a"))
@@ -312,6 +314,7 @@ func TestCursorAccountLedgerRebuildsBuckets(t *testing.T) {
 }
 
 func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.rawWriter().ExecContext(ctx, `INSERT INTO cursor_usage_events(agent, occurred_at, model, output_tokens, dedup_key) VALUES
@@ -331,6 +334,7 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 }
 
 func TestCursorAccountConversationIdentity(t *testing.T) {
+	t.Parallel()
 	xaiKey := "xai:" + strings.Repeat("a", 60) + ":item"
 	assert.Equal(t, xaiKey, CursorUsageFingerprint(xaiKey))
 	d := testDB(t)

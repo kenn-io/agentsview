@@ -257,6 +257,9 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 		return embedlocal.Installation{}, nil
 	}
 	onBattery = func() bool { return false }
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -405,6 +408,9 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 	onBattery = func() bool { return false }
 	// An index built with another model is replaced, not reused.
 	buildTestVectorsDB(t, cfg)
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -594,6 +600,9 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 }
 
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	cases := []struct {
 		name string
 		// start blocks the first start, returns the owner, and returns a
@@ -943,6 +952,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 }
 
 func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint
@@ -1152,6 +1164,7 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 }
 
 func TestEmbeddingsSetupStatusReportsRecallAutoSetting(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		for _, pending := range []bool{false, true} {
 			cfg := config.Config{}

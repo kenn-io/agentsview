@@ -115,6 +115,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(automation_audit) WHERE automation_audit = 1`,
 	},
 	{
+		"idx_sessions_signals_pending",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_signals_pending
+		 ON sessions(signals_pending_since) WHERE signals_pending_since IS NOT NULL`,
+	},
+	{
 		"idx_sessions_parentless_workers",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_parentless_workers
 		 ON sessions(id) WHERE ` + ParentlessWorkerSQL,
@@ -129,6 +134,16 @@ var deferredPartialIndexSpecs = []struct {
 		"idx_sessions_activity",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_activity
 		 ON sessions(` + SQLiteQueryDialect().cursorActivityExpr + ` DESC, id DESC)`,
+	},
+	{
+		"idx_sessions_recent_utc",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
+		 ON sessions(` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC)`,
+	},
+	{
+		"idx_sessions_without_end",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_without_end
+		 ON sessions(id) WHERE ended_at IS NULL OR ended_at = ''`,
 	},
 	{
 		"idx_sessions_id_tail",
@@ -156,6 +171,12 @@ var deferredMigrationIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL`,
 	},
 	{
+		"idx_tool_calls_category_file_path",
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_category_file_path
+		 ON tool_calls(category, file_path, session_id, message_id, call_index, tool_name, tool_use_id)
+		 WHERE file_path IS NOT NULL AND file_path <> ''`,
+	},
+	{
 		"idx_tool_calls_session_tool_use",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
 		 ON tool_calls(session_id, tool_use_id)
@@ -179,6 +200,8 @@ var deferredMigrationIndexSpecs = []struct {
 	},
 }
 
+var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending", "tool_use_id"}
+
 // widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
 // createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
 var widenedArchiveIndexSpecs = []struct {
@@ -186,6 +209,12 @@ var widenedArchiveIndexSpecs = []struct {
 	columns []string
 	ddl     string
 }{
+	{
+		"idx_tool_calls_session_category",
+		toolCategoryIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_category
+		 ON tool_calls(session_id, category, tool_name, message_id, observed_outcome, observed_repeat, sequence_ending, tool_use_id)`,
+	},
 	{
 		"idx_messages_session_role",
 		messageSessionRoleIndexColumns,
@@ -197,7 +226,7 @@ var widenedArchiveIndexSpecs = []struct {
 		messageVelocityIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
 		 ON messages(session_id, ordinal, role, timestamp, content_length,
-		             model, is_system, source_subtype)`,
+	             model, is_system, source_subtype, source_type, has_thinking, ` + VelocityCharsSQL + `)`,
 	},
 	{
 		"idx_sessions_search_recency",

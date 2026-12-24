@@ -1548,13 +1548,13 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
-		"[Other: execute_bash]",
+		"[Bash: execute_bash]",
 	)
 	assertMessageContent(t, env.db, "kiro:virtual-path-session",
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
-		"[Other: execute_bash]",
+		"[Bash: execute_bash]",
 	)
 
 	// A second full sync with the Kiro DB unchanged must not rewrite the row
@@ -3171,7 +3171,7 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
-	const rows = 300
+	const rows = 40
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	shadowPath := storage.addSession(
@@ -3220,7 +3220,7 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
 		"an unchanged trusted shared container must gate every row before parse")
-	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, 256)
+	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 }
 
 func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
@@ -3252,7 +3252,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		wantProviderBuffer int
 	}{
 		{count: 3, wantMaxPage: 3, wantProviderBuffer: 3},
-		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
+		{count: 80, wantMaxPage: sync.PageSizeForTest, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
 			t.Parallel()
@@ -3309,7 +3309,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 		coldFiles int
 	}{
 		{name: "small", coldFiles: 3},
-		{name: "large", coldFiles: 300},
+		{name: "large", coldFiles: 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3386,9 +3386,9 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			result := env.engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
-			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 			assert.LessOrEqual(t, result.Metrics.MaxProviderBuffered, 64)
-			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, sync.PageSizeForTest)
 			// Up to 8 senders, 16 buffered results, and one received result
 			// awaiting the collector's metric decrement can be counted at once.
 			assert.LessOrEqual(t, result.Metrics.MaxWorkerResults, 25)
@@ -6502,57 +6502,37 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 	)
 }
 
-// TestSyncAllGeminiProjectMetadataChangeReparsesProject guards that a scheduled
-// SyncAll is not fooled by the pre-fingerprint fast skip when only Gemini's
-// projects.json changed. The session transcript's own size and mtime are left
-// untouched, so the removed AgentGemini fast skip (which compared just the
-// session stat) would have kept the stale project; the composite fingerprint,
-// which folds in projects.json, must drive a reparse on the periodic full sync.
 func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
-
-	sessionID := "gem-syncall-refresh"
-	projectsPath := filepath.Join(env.geminiDir, "projects.json")
-	writeProject := func(name string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(
-			projectsPath,
-			fmt.Appendf(nil,
-				`{"projects":{"/Users/alice/code/%s":"alias"}}`,
-				name,
-			),
-			0o644,
-		), "write projects")
-	}
-	writeProject("one")
-	env.writeGeminiSession(
-		t,
-		filepath.Join("tmp", "alias", "chats", "session-001.json"),
-		testjsonl.GeminiSessionJSON(
-			sessionID, "alias", tsEarly, tsEarlyS5,
-			[]map[string]any{
-				testjsonl.GeminiUserMsg("m1", tsEarly, "Hello Gemini"),
-				testjsonl.GeminiAssistantMsg("m2", tsEarlyS5, "Hi there!", nil),
-			},
-		),
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory"),
+		}),
 	)
 
+	// The folder becomes known and then moves, without any edits to the chat.
+	for _, cwd := range []string{"", "/projects/shop", "/work/shop"} {
+		if cwd != "" {
+			data := fmt.Appendf(nil, `{"projects":{%q:"shop"}}`, cwd)
+			require.NoError(t, os.WriteFile(filepath.Join(env.geminiDir, "projects.json"), data, 0o600))
+		}
+		env.engine.SyncAll(t.Context(), nil)
+		assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+			assert.Equal(t, "shop", sess.Project)
+			assert.Equal(t, cwd, sess.Cwd)
+		})
+	}
+	require.NoError(t, os.Remove(filepath.Join(env.geminiDir, "projects.json")))
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory again"),
+		}),
+	)
 	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "one", sess.Project)
-	})
-
-	// Change only the project metadata, then advance its mtime so the composite
-	// fingerprint moves forward. The session transcript is left untouched, so a
-	// fast skip keyed on the transcript stat alone would keep the stale "one".
-	writeProject("two")
-	later := time.Now().Add(48 * time.Hour)
-	require.NoError(t, os.Chtimes(projectsPath, later, later), "bump projects mtime")
-	env.engine.SyncAll(t.Context(), nil)
-
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "two", sess.Project)
+	assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+		assert.Equal(t, "/work/shop", sess.Cwd)
+		assert.Equal(t, "Check inventory again", *sess.FirstMessage)
 	})
 }
 
@@ -15391,6 +15371,7 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),

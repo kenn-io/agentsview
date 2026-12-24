@@ -25,6 +25,7 @@ func fixtureAider() string {
 // its own StartedAt and FirstMessage. The header-only trailing run
 // contributes no session.
 func TestParseAiderRunsPerRun(t *testing.T) {
+	t.Parallel()
 	results, err := parseAiderRuns(fixtureAider(), "testmachine")
 	require.NoError(t, err)
 	// Three runs in the file, but the trailing header-only run has no
@@ -43,13 +44,16 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 	assert.NotEqual(t, r0.Session.ID, r1.Session.ID,
 		"distinct runs get distinct session IDs")
 
-	// Run 0: header 14:01:00, first prompt "add a retry to the webhook",
-	// two user prompts ("add a retry..." and "Step 1").
+	// Run 0 has one prompt and an assistant heading.
 	assert.Equal(t, time.Date(2026, 6, 9, 14, 1, 0, 0, time.UTC), r0.Session.StartedAt)
 	assert.Equal(t, r0.Session.StartedAt, r0.Session.EndedAt,
 		"a run has no separate end time")
-	assert.Contains(t, r0.Session.FirstMessage, "add a retry to the webhook")
-	assert.Equal(t, 2, r0.Session.UserMessageCount)
+	assert.Equal(t, "add a retry to the webhook", r0.Session.FirstMessage)
+	assert.Equal(t, 1, r0.Session.UserMessageCount)
+	rawID, ok := AiderRawIDAt(fixtureAider(), 0)
+	require.True(t, ok)
+	assert.Equal(t, aiderIDPrefix+rawID, r0.Session.ID)
+	assert.Equal(t, AiderVirtualPath(fixtureAider(), 0), r0.Session.File.Path)
 
 	// Run 1: header 15:30:00, its own first prompt and message stream.
 	assert.Equal(t, time.Date(2026, 6, 9, 15, 30, 0, 0, time.UTC), r1.Session.StartedAt)
@@ -63,24 +67,21 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 		assert.NotContains(t, m.Content, "add a retry to the webhook")
 	}
 
-	// Run 0 roles, in order. "#### Step 1" is an aider USER prompt (a fresh
-	// user channel), not an assistant heading: aider only ever writes
-	// "#### " for user input. The "> " lines are tool output, surfaced as
-	// assistant transcript content (agentsview has no tool role).
 	roles := make([]RoleType, len(r0.Messages))
 	for i, m := range r0.Messages {
 		roles[i] = m.Role
 	}
 	assert.Equal(t, []RoleType{
+		RoleUser,      // Empty prompt.
 		RoleUser,      // add a retry to the webhook
-		RoleAssistant, // I'll add exponential backoff ... Here is the plan:
-		RoleUser,      // Step 1
-		RoleAssistant, // Wrap the call in a loop.
+		RoleAssistant, // The reply includes the Step 1 heading.
 		RoleAssistant, // > Applied edit ... (tool block, surfaced as assistant)
 	}, roles)
-	assert.Equal(t, "add a retry to the webhook", r0.Messages[0].Content)
-	assert.Contains(t, r0.Messages[1].Content, "exponential backoff")
-	assert.Contains(t, r0.Messages[1].Content, "Here is the plan:")
+	require.Len(t, r0.Messages, 4)
+	assert.Empty(t, r0.Messages[0].Content)
+	assert.Equal(t, "add a retry to the webhook", r0.Messages[1].Content)
+	assert.Contains(t, r0.Messages[2].Content, "exponential backoff")
+	assert.Contains(t, r0.Messages[2].Content, "Here is the plan:\n\n#### Step 1\nWrap the call in a loop.")
 
 	// No per-message timestamps in aider's markdown format.
 	for _, r := range results {
@@ -92,6 +93,7 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 
 // TestParseAiderRunSingle parses one run out of a file by index.
 func TestParseAiderRunSingle(t *testing.T) {
+	t.Parallel()
 	sess, msgs, err := parseAiderRun(fixtureAider(), 1, "m")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -117,15 +119,16 @@ func TestParseAiderRunSingle(t *testing.T) {
 // later runs when an early run is removed; hashing the header plus an
 // equal-header ordinal keeps each ID pinned to its own run.
 func TestAiderSessionIDStableOnAppend(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, ".aider.chat.history.md")
 
 	base := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n" +
+		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 	require.NoError(t, os.WriteFile(path, []byte(base), 0o644))
 
 	before, err := parseAiderRuns(path, "m")
@@ -136,7 +139,7 @@ func TestAiderSessionIDStableOnAppend(t *testing.T) {
 	// Append a third run with a fresh timestamp.
 	appended := base +
 		"# aider chat started at 2026-06-09 16:45:00\n" +
-		"#### third prompt\nanswer three\n"
+		"#### third prompt  \nanswer three\n"
 	require.NoError(t, os.WriteFile(path, []byte(appended), 0o644))
 
 	after, err := parseAiderRuns(path, "m")
@@ -155,15 +158,16 @@ func TestAiderSessionIDStableOnAppend(t *testing.T) {
 // run does not re-key the runs that follow it (the bare-positional-index
 // failure mode).
 func TestAiderSessionIDStableOnEarlyRemoval(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, ".aider.chat.history.md")
 
 	run0 := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n"
+		"#### first prompt  \nanswer one\n"
 	run1 := "# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 	require.NoError(t, os.WriteFile(path, []byte(run0+run1), 0o644))
 
 	before, err := parseAiderRuns(path, "m")
@@ -185,15 +189,16 @@ func TestAiderSessionIDStableOnEarlyRemoval(t *testing.T) {
 // runs with identical header timestamps: they must get distinct, stable
 // IDs disambiguated by their ordinal among equal-header runs.
 func TestAiderEqualHeaderRunsGetStableDistinctIDs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, ".aider.chat.history.md")
 
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### prompt a\nanswer a\n" +
+		"#### prompt a  \nanswer a\n" +
 		"# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### prompt b\nanswer b\n"
+		"#### prompt b  \nanswer b\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
 	r1, err := parseAiderRuns(path, "m")
@@ -218,10 +223,11 @@ func TestAiderEqualHeaderRunsGetStableDistinctIDs(t *testing.T) {
 // file physically lives, while the plain on-disk parse (local behavior)
 // produces DIFFERENT IDs for the two locations.
 func TestAiderSessionIDStableAcrossExtractionDirs(t *testing.T) {
+	t.Parallel()
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt\nanswer one\n" +
+		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt\nanswer two\n"
+		"#### second prompt  \nanswer two\n"
 
 	// Two distinct on-disk locations standing in for two sync runs that
 	// extract the same remote file under different random temp dirs.
@@ -283,15 +289,16 @@ func TestAiderSessionIDStableAcrossExtractionDirs(t *testing.T) {
 // IDs. A same-second collision in one repo is rare; this test exists so the
 // behavior is explicit and any future change to the scheme is a conscious one.
 func TestAiderSameHeaderEarlyRemovalRekeysSiblings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, ".aider.chat.history.md")
 
 	hdr := "# aider chat started at 2026-06-09 14:01:00\n"
-	runA := hdr + "#### prompt a\nanswer a\n"
-	runB := hdr + "#### prompt b\nanswer b\n"
-	runC := hdr + "#### prompt c\nanswer c\n"
+	runA := hdr + "#### prompt a  \nanswer a\n"
+	runB := hdr + "#### prompt b  \nanswer b\n"
+	runC := hdr + "#### prompt c  \nanswer c\n"
 	require.NoError(t, os.WriteFile(path, []byte(runA+runB+runC), 0o644))
 
 	before, err := parseAiderRuns(path, "m")
@@ -318,12 +325,13 @@ func TestAiderSameHeaderEarlyRemovalRekeysSiblings(t *testing.T) {
 // the root must be discovered, while one a level deeper must not. A `>=`
 // test skipped the max-depth directory before its files were seen.
 func TestDiscoverAiderFindsFilesAtMaxDepth(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	atCap := filepath.Join(root, "a", "b", "c", "d")        // parent depth 4
 	tooDeep := filepath.Join(root, "a", "b", "c", "d", "e") // parent depth 5
 	require.NoError(t, os.MkdirAll(atCap, 0o755))
 	require.NoError(t, os.MkdirAll(tooDeep, 0o755))
-	hist := "# aider chat started at 2026-06-09 14:01:00\n#### p\nans\n"
+	hist := "# aider chat started at 2026-06-09 14:01:00\n#### p  \nans\n"
 	atCapFile := filepath.Join(atCap, ".aider.chat.history.md")
 	tooDeepFile := filepath.Join(tooDeep, ".aider.chat.history.md")
 	require.NoError(t, os.WriteFile(atCapFile, []byte(hist), 0o644))
@@ -345,13 +353,14 @@ func TestDiscoverAiderFindsFilesAtMaxDepth(t *testing.T) {
 // re-resolves to the run's new index by raw ID (the engine fast-path
 // correctness fix).
 func TestAiderRawIDAtDetectsShiftedIndex(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	path := filepath.Join(repo, ".aider.chat.history.md")
 
-	run0 := "# aider chat started at 2026-06-09 14:01:00\n#### first\nans1\n"
-	run1 := "# aider chat started at 2026-06-09 15:30:00\n#### second\nans2\n"
+	run0 := "# aider chat started at 2026-06-09 14:01:00\n#### first  \nans1\n"
+	run1 := "# aider chat started at 2026-06-09 15:30:00\n#### second  \nans2\n"
 	require.NoError(t, os.WriteFile(path, []byte(run0+run1), 0o644))
 
 	// run1's raw ID, as stored under the virtual path "<path>#1".
@@ -402,13 +411,14 @@ func TestParseAiderTimestamp(t *testing.T) {
 }
 
 func TestSplitAiderRuns(t *testing.T) {
+	t.Parallel()
 	content := "junk before any header\n" +
 		"# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### hi\n" +
+		"#### hi  \n" +
 		"answer\n" +
 		"# aider chat started at 2026-06-09 15:00:00\n" +
 		"# aider chat started at 2026-06-09 16:00:00\n" +
-		"#### again\n"
+		"#### again  \n"
 
 	runs := splitAiderRuns(content)
 	require.Len(t, runs, 3, "empty middle run keeps its slot")
@@ -427,7 +437,8 @@ func TestSplitAiderRuns(t *testing.T) {
 }
 
 func TestParseAiderTurnsToolAndEditedFiles(t *testing.T) {
-	body := "#### fix the bug\n" +
+	t.Parallel()
+	body := "#### fix the bug  \n" +
 		"Here is the fix.\n" +
 		"Some prose.\n" +
 		"> Applied edit to src/a.py\n" +
@@ -460,7 +471,8 @@ func TestParseAiderTurnsToolAndEditedFiles(t *testing.T) {
 }
 
 func TestParseAiderTurnsBlankLinesDoNotSplit(t *testing.T) {
-	body := "#### q\n" +
+	t.Parallel()
+	body := "#### q  \n" +
 		"para one\n" +
 		"\n" +
 		"para two\n"
@@ -485,13 +497,13 @@ func TestParseAiderRunsEmptyAndGarbage(t *testing.T) {
 		{"header-only run, no body", "# aider chat started at 2026-06-09 14:01:00\n", 0},
 		{
 			name:      "garbage header timestamp still indexed",
-			content:   "# aider chat started at not-a-real-date\n#### hello\nhi\n",
+			content:   "# aider chat started at not-a-real-date\n#### hello  \nhi\n",
 			wantCount: 1,
 		},
 		{
 			name: "crlf line endings",
 			content: "# aider chat started at 2026-06-09 14:01:00\r\n" +
-				"#### crlf prompt\r\nanswer\r\n",
+				"#### crlf prompt  \r\nanswer\r\n",
 			wantCount: 1,
 		},
 	}
@@ -510,6 +522,7 @@ func TestParseAiderRunsEmptyAndGarbage(t *testing.T) {
 }
 
 func TestAiderVirtualPathRoundTrip(t *testing.T) {
+	t.Parallel()
 	hist := filepath.Join("repo", ".aider.chat.history.md")
 	vp := AiderVirtualPath(hist, 3)
 	assert.Equal(t, hist+"#3", vp)
@@ -535,6 +548,7 @@ func TestAiderVirtualPathRoundTrip(t *testing.T) {
 }
 
 func TestDiscoverAiderSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// A repo with a history file at its root.
@@ -564,6 +578,7 @@ func TestDiscoverAiderSessions(t *testing.T) {
 }
 
 func TestAiderShouldSkipProtectedHomeDirsOnlyOnDarwinHomeRoot(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(string(os.PathSeparator), "home", "user")
 
 	assert.True(t, aiderShouldSkipProtectedHomeDirs(home, home, "darwin"))
@@ -574,6 +589,7 @@ func TestAiderShouldSkipProtectedHomeDirsOnlyOnDarwinHomeRoot(t *testing.T) {
 }
 
 func TestAiderBroadHomeWalkRootsExcludeMacOSProtectedDirs(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	for _, name := range []string{"Code", "Documents", "Downloads"} {
 		require.NoError(t, os.Mkdir(filepath.Join(home, name), 0o755))
@@ -634,6 +650,7 @@ func TestDiscoverAiderSessionsAllowsExplicitProtectedRoot(t *testing.T) {
 // discovery walk completes well within it. The budget is checked inside
 // the WalkDir callback and returns filepath.SkipAll once exceeded.
 func TestAiderWalkBudget(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, 2*time.Second, aiderWalkBudget,
 		"budget mirrors the Rust adapter's WALK_BUDGET_SECS")
 
@@ -643,7 +660,7 @@ func TestAiderWalkBudget(t *testing.T) {
 	require.NoError(t, os.MkdirAll(deep, 0o755))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(deep, ".aider.chat.history.md"),
-		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### hi\nok\n"),
+		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### hi  \nok\n"),
 		0o644))
 
 	files := discoverAiderSessions(root)
@@ -651,14 +668,15 @@ func TestAiderWalkBudget(t *testing.T) {
 }
 
 func TestFindAiderSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
 	hist := filepath.Join(repo, ".aider.chat.history.md")
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first\nanswer one\n" +
+		"#### first  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second\nanswer two\n"
+		"#### second  \nanswer two\n"
 	require.NoError(t, os.WriteFile(hist, []byte(content), 0o644))
 
 	// Parse the runs to learn the real per-run raw IDs.
@@ -692,9 +710,9 @@ func TestAiderTrailingWhitespaceHeaderKeepsOneIdentity(t *testing.T) {
 	path := filepath.Join(dir, "project", ".aider.chat.history.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := "# aider chat started at 2024-01-02 03:04:05 \n" +
-		"\n#### first prompt\nfirst answer\n" +
+		"\n#### first prompt  \nfirst answer\n" +
 		"# aider chat started at 2024-01-02 03:04:05 \n" +
-		"\n#### second prompt\nsecond answer\n"
+		"\n#### second prompt  \nsecond answer\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
 	full, err := parseAiderRuns(path, "local")
@@ -721,5 +739,35 @@ func TestAiderTrailingWhitespaceHeaderKeepsOneIdentity(t *testing.T) {
 	for idx, want := range full {
 		assert.Equal(t, want.Session.ID, aiderIDPrefix+streamed[idx],
 			"streamed discovery must derive the same identity as the full split")
+	}
+}
+
+func TestParseAiderPromptLines(t *testing.T) {
+	const reply = "Plan:\n#### Step 1\n```\n####\n#### banner \n```"
+	msgs, _ := parseAiderTurns("#### <blank>  \r\n> Ready\n\n#### explain  \n#### <blank>  \n#### this  \n" + reply)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, RoleUser, msgs[0].Role)
+	assert.Empty(t, msgs[0].Content)
+	assert.Equal(t, RoleUser, msgs[2].Role)
+	assert.Equal(t, "explain\n<blank>\nthis", msgs[2].Content)
+	assert.Equal(t, RoleAssistant, msgs[3].Role)
+	assert.Equal(t, reply, msgs[3].Content)
+}
+
+func TestAiderHistoryCwd(t *testing.T) {
+	t.Parallel()
+	path, err := filepath.Abs(fixtureAider())
+	require.NoError(t, err)
+	for _, tc := range []struct{ identity, want string }{
+		{"", filepath.Dir(path)},
+		{"host:/home/user/repo/.aider.chat.history.md", "/home/user/repo"},
+		{`host:C:\repo\.aider.chat.history.md`, `C:\repo`},
+		{"/.aider.chat.history.md", "/"},
+		{`C:\.aider.chat.history.md`, `C:\`},
+	} {
+		sess, _, err := parseAiderRunWithID(path, tc.identity, 0, "host")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, tc.want, sess.Cwd, tc.identity)
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/kept"
 )
 
-const trendsPartsVersion = 1
+const trendsPartsVersion = 2
 
 type trendDay struct {
 	Messages int

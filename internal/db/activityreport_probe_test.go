@@ -11,6 +11,7 @@ import (
 )
 
 func TestActivityReportSourceProbeChangesWithReportInputs(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	initial, err := database.ActivityReportSourceProbe(ctx)
@@ -59,6 +60,7 @@ func TestActivityReportSourceProbeChangesWithReportInputs(t *testing.T) {
 }
 
 func TestActivityReportSourceProbeIgnoresPricingMeta(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	// The OpenRouter ownership list is a JSON array, which sorts above every
@@ -76,6 +78,7 @@ func TestActivityReportSourceProbeIgnoresPricingMeta(t *testing.T) {
 }
 
 func TestActivityReportSourceProbeTracksParentChanges(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	insertSession(t, database, "child", "project")

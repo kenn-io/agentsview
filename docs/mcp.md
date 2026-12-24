@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -154,7 +154,7 @@ When your backend stores the Friction Log, the server also exposes
 `get_friction_digest` returns the latest digest by default, or you can pass
 `date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
 `list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
-100). Each returned pattern includes its linked [Kata](/docs/kata/) issue as
+100). When more patterns remain, pass the returned `next_cursor` as `cursor` with the same filters to get the next page. Each returned pattern includes its linked [Kata](/docs/kata/) issue as
 `issue`, or explains why automatic filing has not linked it in `filing`.
 `list_friction_error_groups` returns current error groups with call and session
 counts and the most recent failed call's location. Set `session_id` to count
@@ -189,8 +189,8 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 111.3 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 111.5 KB.
+With Docbank and all optional tools, the full tool list is about 112.9 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 113 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -239,8 +239,8 @@ without a server returns an error instead of falling back to the local archive,
 and PostgreSQL reads use your configured `default_pg` target. The profile only
 chooses which tools the client sees.
 
-The memory profile's tool list is about 25.9 KB, and the same test holds it
-under 26 KB.
+The memory profile's tool list is about 26.1 KB, and the same test holds it
+under 26.2 KB.
 
 ### Choose an installation route
 
@@ -279,9 +279,10 @@ archive daemon, syncs transcripts, or rebuilds vectors.
 
 Like `list_sessions` and `search_content`, `search_sessions` accepts optional
 `date_from` and `date_to` bounds in `YYYY-MM-DD` format. These bounds include
-any session whose activity overlaps the requested UTC days. Either bound can be
-omitted, and omitting both keeps date matching unrestricted. Malformed dates or
-a `date_from` after `date_to` return an error.
+any session whose activity overlaps the requested days in
+[`timezone`](#time-zones). Either bound can be omitted, and omitting both keeps
+date matching unrestricted. Malformed dates or a `date_from` after `date_to`
+return an error.
 
 `search_sessions` also takes a T3 Code thread link or thread ID as `session_id`
 on the machine that ran T3 Code, and returns the session that ran in that thread
@@ -363,20 +364,27 @@ similarity with keyword matching, and you can pass `context` to include
 surrounding messages. If search by meaning is unavailable, hybrid falls back to
 its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
 `note` next to `coverage` explaining why. On SQLite, PostgreSQL, and ClickHouse,
-keyword matches rank messages containing every query word first, followed by
-messages with fewer matches. Preserve `scope`, inclusion, and current-session
-filters. Disclose keyword-only results once. For exact errors, identifiers, or
-code fragments, use fully quoted substring text or a regex instead. The default
-mode remains substring.
+keyword matches for queries without Chinese, Japanese, or Korean text rank
+messages containing every query word first, followed by messages with fewer
+matches. Preserve `scope`, inclusion, and current-session filters. Disclose
+keyword-only results once. For exact errors, identifiers, or code fragments, use
+fully quoted substring text or a regex instead. The default mode remains
+substring.
 
-On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search lists
-exact-text matches from every selected source first, then messages containing
-every query word, then messages containing fewer words. Each match reports
-`matched_words`, which counts the query words it contains excluding unquoted
-stop words (other searches report `0`, and hybrid keyword matches report their
-word count too). A single word, a fully quoted pattern, or a search that omits
-the `messages` source matches exact text only, and a quoted phrase inside a
-longer query requires those words together in order.
+On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search without
+Chinese, Japanese, or Korean text lists exact-text matches from every selected
+source first, then messages containing every query word, then messages
+containing fewer words. Each match reports `matched_words`, which counts the
+query words it contains excluding unquoted stop words (other searches report
+`0`, and hybrid keyword matches report their word count too). A single word, a
+fully quoted pattern, or a search that omits the `messages` source matches exact
+text only, and a quoted phrase inside a longer query requires those words
+together in order.
+
+On SQLite, a multi-word substring search containing Chinese, Japanese, or Korean
+text lists exact-text matches first, then only messages containing every word,
+and `matched_words` counts every word, stop words included. On PostgreSQL and
+ClickHouse, it matches exact text only.
 
 `search_content` also accepts `query` as an alias for `pattern`. A call that
 sets both to different text is rejected.
@@ -493,6 +501,23 @@ has changed at all. If a continuation fails with `source_changed` or
 page empty or short even when it includes a `next_from` cursor that you should
 follow.
 
+### Time zones
+
+The session search and list tools and the usage, activity, and analytics reports
+count days in `timezone`, an IANA name such as `America/New_York`. It defaults
+to the local zone of the machine running `agentsview mcp`, even when `--server`
+or `--pg` reads an archive elsewhere, and to UTC if that zone can't be
+determined. Pass `timezone` if you work in a different zone. Each response
+returns the `timezone` it used, and an unknown name returns an error.
+
+For example, work done at 8:30 pm on December 20 in New York counts toward
+December 20 in `America/New_York` and December 21 in `UTC`.
+
+`get_friction_digest` and `list_friction_patterns` take no `timezone` because
+their dates are Friction Log days, set by
+[`[friction] timezone`](/docs/configuration/#friction-log) when each digest is
+built. `get_friction_digest` returns that zone as `timezone`.
+
 ### Session details, reports, and guides
 
 `get_tool_calls` lists one session's tool calls in order, returning up to 50 per
@@ -597,15 +622,16 @@ agent minutes, sessions, tokens, and cost, peak concurrent agents, and
 breakdowns by project, model, and agent, without the timeline buckets. Set
 `preset` to `day` (default), `week`, `month`, or `custom` with RFC3339 `from`
 and `to`. `date` picks the day, week, or month and defaults to today in
-`timezone` (default UTC). The session list returns 20 rows at a time (maximum
+[`timezone`](#time-zones). The session list returns 20 rows at a time (maximum
 100), ordered longest first or most expensive first when you set
 `sessions_sort: "cost"`; pass `sessions_next_cursor` back as `sessions_cursor`
 for the next page.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to
-today in UTC and `from` to 30 days before `to`. One-shot and automated sessions
-are excluded unless you set `include_one_shot` or `include_automated`.
+today in [`timezone`](#time-zones) and `from` to 29 days before `to`. One-shot
+and automated sessions are excluded unless you set `include_one_shot` or
+`include_automated`.
 
 `get_tool_usage` counts tool calls by category, agent, and tool name with a
 weekly trend.
@@ -622,16 +648,16 @@ up to `examples` sessions (default 5, maximum 20) that show it.
 `get_term_trends` exposes the data behind the Trends page, which shipped in
 0.26.0 (April 2026) and is no longer in the web UI. It remains available for
 agent harnesses that still read term counts; to find past work, use the search
-tools instead. It accepts the same filters as `get_tool_usage`, plus `terms`,
-`granularity`, and `timezone`. You can pass up to 12 `terms` (one series each)
-and group variants into one series with `|`, such as
-`"load bearing | load-bearing"`, up to 8 variants per term. Matching is
-case-insensitive. Single words match on word boundaries (so `cat` does not match
-`catalog`) and also count plurals formed by adding `s`, while phrases match as
-substrings. The tool counts user and assistant messages and skips system
-messages. Buckets are `day`, `week` (default), or `month` in `timezone` (default
-UTC), and each bucket includes its message count so you can compute a rate per
-1,000 messages. You can read the same data from `GET /api/v1/trends/terms`.
+tools instead. It accepts the same filters as `get_tool_usage`, plus `terms` and
+`granularity`. You can pass up to 12 `terms` (one series each) and group
+variants into one series with `|`, such as `"load bearing | load-bearing"`, up
+to 8 variants per term. Matching is case-insensitive. Single words match on word
+boundaries (so `cat` does not match `catalog`) and also count plurals formed by
+adding `s`, while phrases match as substrings. The tool counts user and
+assistant messages and skips system messages. Buckets are `day`, `week`
+(default), or `month` in `timezone`, and each bucket includes its message count
+so you can compute a rate per 1,000 messages. You can read the same data from
+`GET /api/v1/trends/terms`.
 
 `search_docs` searches the guides published at
 [agentsview.io/docs](https://agentsview.io/docs/) that are bundled with your
@@ -854,3 +880,9 @@ boolean field whose name contains `truncated` is true, then `empty` when a
 search returns no results, and `ok` for everything else. Empty search
 percentages include `list_sessions` and exclude continuation pages. If a result
 is both truncated and empty, it counts toward both percentages.
+
+`search_content` takes `operation: "write"` or `operation: "read"` to search
+only calls that wrote or read files. Each match includes the call's `tool_name`,
+plus `file_path` and `outcome` when recorded. See
+[Search file operations](commands.md#search-file-operations) for what each value
+covers.

@@ -132,6 +132,12 @@ or oversized image assets stop the push. Raw files, checkpoints, archive-wide
 metadata, and embeddings aren't transferred. Receiver content and image policies
 still apply. Usage-only archives cannot send or receive transcript pushes.
 
+The receiver scans the content it keeps for definite secrets as each session
+arrives, so `agentsview secrets list` there shows any findings at once. Sessions
+received before this scan was added stay unscanned, and pushing them again
+changes nothing. Run `agentsview secrets scan --backfill` once on the receiver
+to scan them.
+
 The first accepted transcript is immutable in this version. Retrying it returns
 `"status":"unchanged"` without rewriting the receiver's session or curation,
 even if the sender's metadata, usage, or parent link changes. Retries don't
@@ -550,6 +556,13 @@ sessions never enter the manifest, the archive, or the mirror:
   `workspaceStorage/<hash>/chatSessions/` and
   `globalStorage/{emptyWindowChatSessions,transferredChatSessions}/`, plus each
   exporting workspace's `workspace.json` for project attribution.
+- **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
+  `projects.json` and `trustedFolders.json` for project attribution.
+- **OpenCode** exports only its session databases, their write-ahead logs, and
+  the `storage/` directory.
+- **Antigravity** and **Antigravity CLI** export only `annotations/`,
+  `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
+  adds `implicit/`, `cache/`, and `history.jsonl`.
 - **Zed** exports `threads/threads.db` as a consistent SQLite snapshot taken
   with the online backup API, so committed write-ahead-log data arrives as one
   standalone database without `-wal` or `-shm` sidecars. Hermes state databases

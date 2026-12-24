@@ -10,6 +10,7 @@ import (
 )
 
 func TestKimiProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacyPath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	newPath := filepath.Join(
@@ -87,6 +88,7 @@ func TestKimiProviderSourceMethods(t *testing.T) {
 }
 
 func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	targetProject := filepath.Join(targetRoot, "abc123")
@@ -121,6 +123,7 @@ func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestKimiProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("provider question"))
@@ -150,6 +153,7 @@ func TestKimiProviderParse(t *testing.T) {
 }
 
 func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
 		root, "wd_kimi-code_057f5c09ee3f", "session_uuid-cwd",
@@ -172,6 +176,7 @@ func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
 }
 
 func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "wd_kimi-code_057f5c09ee3f:main:session_uuid-2"
 	sourcePath := filepath.Join(
@@ -207,6 +212,7 @@ func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	session := outcome.Results[0].Result.Session
 	assert.Equal(t, "kimi:"+rawID, session.ID)
+	assert.Empty(t, session.ParentSessionID)
 	assert.Equal(t, "kimi-code", session.Project)
 	assert.Equal(t, "devbox", session.Machine)
 	assert.Equal(t, sourcePath, session.File.Path)
@@ -227,6 +233,7 @@ func kimiProviderFixture(firstMessage string) string {
 // and a resync clears the stored file_hash to NULL. Toggle-provable: removing
 // WithContentHashing from newKimiSourceSet makes fp.Hash empty and fails here.
 func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("inspect logs"))
@@ -311,4 +318,24 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		require.Len(t, changed, 1)
 		assert.Equal(t, sources[0].Key, changed[0].Key)
 	})
+}
+
+func TestKimiSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	p, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	path := filepath.Join(root, "atlas", "parent01", "subagents", "worker", "wire.jsonl")
+	writeSourceFile(t, path, kimiProviderFixture("question"))
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	rawID := "atlas:subagents:parent01:worker"
+	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "kimi:"+rawID, sess.ID)
+	assert.Equal(t, "kimi:atlas:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
 }

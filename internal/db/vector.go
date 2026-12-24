@@ -44,8 +44,10 @@ func NewSemanticUnavailableError(reason string) error {
 // errors.Is(err, ErrSemanticUnavailable) stays false for it and callers
 // don't mistake a transient endpoint outage for "semantic search is
 // disabled".
-var ErrSemanticTransient = errors.New(
-	"semantic search embeddings endpoint is unavailable; the request can be retried")
+var ErrSemanticTransient = errors.New(SemanticTransientReason)
+
+// SemanticTransientReason starts the message of every ErrSemanticTransient.
+const SemanticTransientReason = "semantic search embeddings endpoint is unavailable; the request can be retried"
 
 // ErrDataPreparing is returned by replica read paths whose derived tables or
 // usage counters are still being backfilled in the background after startup.

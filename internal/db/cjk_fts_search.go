@@ -14,6 +14,7 @@ type messageFTSQuery struct {
 	match       string
 	plain       string
 	snippetTerm string
+	literals    []string
 }
 
 func (db *DB) prepareMessageFTSQuery(
@@ -31,7 +32,16 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 		plain: StripFTSQuotes(prepared),
 	}
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
-		return messageFTSQuery{}, errFTSUnavailable
+		return messageFTSQuery{}, ErrSearchRebuilding
+	}
+	quotedWord := strings.Count(trimmed, `"`) == 2 && strings.HasSuffix(trimmed, `"`) && !strings.ContainsFunc(trimmed, unicode.IsSpace)
+	if !cjk && lexical.ContainsUnspaced(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
+		// unicode61 indexes an unspaced sentence as one token. Match each
+		// literal within the same message when the character index is absent.
+		query.literals = parseContentSearchTerms(query.plain, true)
+		if len(query.literals) > 0 {
+			query.snippetTerm = query.literals[0]
+		}
 	}
 	if prepared == "" || !cjk {
 		return query, nil
@@ -91,4 +101,40 @@ var cjkScripts = lexical.EnableCharacterPhrase()
 
 func containsCJK(text string) bool {
 	return cjkScripts.IndexFor(text) == lexical.IndexCJK
+}
+
+func (q messageFTSQuery) literalWhere(column string) (string, []any) {
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicates := make([]string, 0, len(q.literals))
+	for _, term := range q.literals {
+		if uncasedUnspacedTerm(term) {
+			// These scripts have no case variants. Keep the scan inside SQLite.
+			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
+		} else {
+			predicates = append(predicates, termsContainsPredicate(b, column, term))
+		}
+	}
+	return predicateTree(predicates, " AND "), b.Args()
+}
+
+// where matches the literal terms or, as before the fallback, the indexed words.
+// words selects the row IDs of the latter and takes q.match.
+func (q messageFTSQuery) where(column, id, words string) (string, []any) {
+	literal, args := q.literalWhere(column)
+	return "(" + literal + " OR " + id + " IN (" + words + "))", append(args, q.match)
+}
+
+func (q messageFTSQuery) trigramQuery() string {
+	for _, term := range q.literals {
+		if match, ok := termsIndexQuery(term); ok {
+			return match
+		}
+	}
+	return ""
+}
+
+func uncasedUnspacedTerm(term string) bool {
+	return strings.IndexFunc(term, func(r rune) bool {
+		return r != 'ー' && !lexical.ContainsUnspaced(string(r))
+	}) < 0
 }

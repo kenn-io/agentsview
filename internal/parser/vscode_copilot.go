@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -9,10 +10,14 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yuin/goldmark/v2/text"
 )
 
 // vscodeCopilotSession is the top-level JSON structure of a
@@ -39,14 +44,15 @@ func (m jsonMillis) Time() time.Time {
 
 // vscodeCopilotRequest is one turn (user prompt + response).
 type vscodeCopilotRequest struct {
-	RequestID string               `json:"requestId"`
-	Message   vscodeCopilotMessage `json:"message"`
-	Response  []jsontext.Value     `json:"response"`
-	Agent     *vscodeCopilotAgent  `json:"agent,omitempty"`
-	ModelID   string               `json:"modelId"`
-	Timestamp jsonMillis           `json:"timestamp"`
-	Result    *vscodeCopilotResult `json:"result,omitempty"`
-	FollowUps []jsontext.Value     `json:"followups,omitempty"`
+	IsSystemInitiated bool                 `json:"isSystemInitiated"`
+	RequestID         string               `json:"requestId"`
+	Message           vscodeCopilotMessage `json:"message"`
+	Response          []jsontext.Value     `json:"response"`
+	Agent             *vscodeCopilotAgent  `json:"agent,omitempty"`
+	ModelID           string               `json:"modelId"`
+	Timestamp         jsonMillis           `json:"timestamp"`
+	Result            *vscodeCopilotResult `json:"result,omitempty"`
+	FollowUps         []jsontext.Value     `json:"followups,omitempty"`
 }
 
 // vscodeCopilotMessage is the user prompt.
@@ -88,6 +94,7 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
+	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Value             string         `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
@@ -116,9 +123,13 @@ type vscodeCopilotInvocationMsg struct {
 }
 
 type vscodeCopilotInlineReference struct {
-	FSPath   string `json:"fsPath"`
-	Path     string `json:"path"`
-	External string `json:"external"`
+	FSPath   string         `json:"fsPath"`
+	Path     string         `json:"path"`
+	External string         `json:"external"`
+	Name     jsontext.Value `json:"name"`
+	URI      struct {
+		Path string `json:"path"`
+	} `json:"uri"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -213,7 +224,7 @@ func parseVSCodeCopilotData(
 		// User message
 		text := strings.TrimSpace(req.Message.Text)
 		if text != "" {
-			if firstMessage == "" {
+			if !req.IsSystemInitiated && firstMessage == "" {
 				firstMessage = truncate(
 					strings.ReplaceAll(text, "\n", " "), 300,
 				)
@@ -221,6 +232,7 @@ func parseVSCodeCopilotData(
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
+				IsSystem:      req.IsSystemInitiated,
 				SourceUUID:    userUUID,
 				Content:       text,
 				Timestamp:     req.Timestamp.Time(),
@@ -302,7 +314,7 @@ func parseVSCodeCopilotData(
 
 	userCount := 0
 	for _, m := range messages {
-		if m.Role == RoleUser && m.Content != "" {
+		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
 			userCount++
 		}
 	}
@@ -406,7 +418,8 @@ func vscodeCopilotModel(
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
 ) (string, []ParsedToolCall) {
-	var textParts []string
+	var response strings.Builder
+	var refs []text.Index
 	var toolCalls []ParsedToolCall
 
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
@@ -459,47 +472,66 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
-			if ref := extractVSCodeInlineReference(
-				item.InlineReference,
-			); ref != "" {
-				textParts = append(textParts, ref)
+			start := response.Len()
+			response.WriteString(extractVSCodeInlineReference(item))
+			if response.Len() > start {
+				refs = append(refs, text.NewIndex(start, response.Len()))
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
-		case "":
-			// Items without a kind are markdown text
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
 		default:
-			// Unknown kind, try to extract value
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
+			// Markdown and unknown items both carry text in value.
+			response.WriteString(item.Value)
 		}
 	}
 
-	text := strings.TrimSpace(strings.Join(textParts, ""))
-	return text, toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), toolCalls
 }
 
-func extractVSCodeInlineReference(raw jsontext.Value) string {
-	var ref vscodeCopilotInlineReference
-	if err := json.Unmarshal(raw, &ref); err != nil {
-		return ""
+// formatVSCodeReferences puts backticks around linked names, except those
+// already inside Markdown code.
+func formatVSCodeReferences(s string, refs []text.Index) string {
+	if len(refs) == 0 {
+		return s
 	}
+	var code []text.Index
+	for _, idx := range markdownCodeRanges([]byte(s)) {
+		code = append(code, idx)
+	}
+	var out strings.Builder
+	pos := 0
+	for _, ref := range refs {
+		if slices.ContainsFunc(code, func(c text.Index) bool {
+			return c.Start <= ref.Start && ref.Start < c.Stop
+		}) {
+			continue
+		}
+		out.WriteString(s[pos:ref.Start])
+		out.WriteString("`" + s[ref.Start:ref.Stop] + "`")
+		pos = ref.Stop
+	}
+	out.WriteString(s[pos:])
+	return out.String()
+}
 
-	path := ref.FSPath
-	if path == "" {
-		path = ref.Path
+func vscodeReferenceName(raw jsontext.Value) string {
+	var name string
+	if raw.Kind() == '"' {
+		_ = json.Unmarshal(raw, &name)
 	}
-	if path == "" {
-		path = strings.TrimPrefix(ref.External, "file://")
-	}
-	if path == "" {
+	return name
+}
+
+func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
+	var ref vscodeCopilotInlineReference
+	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	return "`" + path + "`"
+	label := cmp.Or(vscodeReferenceName(item.Name), vscodeReferenceName(ref.Name))
+	if label == "" && ref.URI.Path != "" {
+		label = path.Base(ref.URI.Path)
+	}
+	return cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to
@@ -759,7 +791,7 @@ const vscodeCopilotHardRecordLimit = 128 << 20
 // Format:
 //   - kind=0 (Initial): first line, contains full snapshot
 //   - kind=1 (Set): update property at path k
-//   - kind=2 (Push): append/splice items into array at path k
+//   - kind=2 (Push): optionally truncate the array at path k, then append
 //   - kind=3 (Delete): remove property at path k
 func reconstructJSONL(path string) ([]byte, error) {
 	return reconstructJSONLWithLimit(path, vscodeCopilotHardRecordLimit)
@@ -837,7 +869,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			var items []any
-			if err := json.Unmarshal(op.V, &items); err != nil {
+			if len(op.V) != 0 && json.Unmarshal(op.V, &items) != nil {
 				continue
 			}
 			if classifyVSCodeCopilotDestination(keys) == vscodeCopilotDestinationExactResultDetails {
@@ -1026,67 +1058,19 @@ func jsonlPush(
 	state any, keys []string,
 	items []any, spliceIdx *int,
 ) {
-	// Navigate to the array
-	var target any
-	if len(keys) == 0 {
+	parent, key := jsonlNavigate(state, keys)
+	arr, ok := jsonlChild(parent, key).([]any)
+	if !ok {
 		return
 	}
-	if len(keys) == 1 {
-		target = state
-	} else {
-		target = state
-		for _, k := range keys[:len(keys)-1] {
-			target = jsonlChild(target, k)
-			if target == nil {
-				return
-			}
-		}
+	// VS Code sets the array length before appending any new items.
+	// A checkpoint restore only hides later turns, so they can be redone. VS Code
+	// removes them when it saves the next prompt, so a rewind never saves an empty chat.
+	if spliceIdx != nil {
+		idx := max(0, min(*spliceIdx, len(arr)))
+		arr = slices.Delete(arr, idx, len(arr))
 	}
-
-	lastKey := keys[len(keys)-1]
-
-	switch p := target.(type) {
-	case map[string]any:
-		arr, ok := p[lastKey].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			idx := max(0, min(*spliceIdx, len(arr)))
-			end := min(idx+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-idx)+len(items),
-			)
-			newArr = append(newArr, arr[:idx]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[lastKey] = newArr
-		} else {
-			p[lastKey] = append(arr, items...)
-		}
-	case []any:
-		idx, err := strconv.Atoi(lastKey)
-		if err != nil || idx < 0 || idx >= len(p) {
-			return
-		}
-		arr, ok := p[idx].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			si := max(0, min(*spliceIdx, len(arr)))
-			end := min(si+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-si)+len(items),
-			)
-			newArr = append(newArr, arr[:si]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[idx] = newArr
-		} else {
-			p[idx] = append(arr, items...)
-		}
-	}
+	jsonlSet(parent, []string{key}, append(arr, items...))
 }
 
 func jsonlDelete(state any, keys []string) {

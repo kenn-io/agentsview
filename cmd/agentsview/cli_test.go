@@ -67,6 +67,7 @@ func executeCommandC(root *cobra.Command, args ...string) (*cobra.Command, strin
 }
 
 func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
+	t.Parallel()
 	help, err := executeCommand(newRootCommand(), "--help")
 	require.NoError(t, err, "Execute")
 	for _, want := range []string{
@@ -100,6 +101,7 @@ func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
 }
 
 func TestPruneCommandFilters(t *testing.T) {
+	t.Parallel()
 	var got []PruneConfig
 	cmd := newPruneCommandWithRunner(func(ctx context.Context, cfg PruneConfig) {
 		got = append(got, cfg)
@@ -114,13 +116,18 @@ func TestPruneCommandFilters(t *testing.T) {
 	}}, got)
 }
 
-func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
+func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
+		want string
 	}{
-		{"agent only", []string{"--agent="}},
-		{"with project", []string{"--agent=", "--project", "project-a"}},
+		{"agent only", []string{"--agent="}, "--agent must not be empty"},
+		{"agent with project", []string{"--agent=", "--project", "project-a"}, "--agent must not be empty"},
+		{"project only", []string{"--project="}, "--project must not be empty"},
+		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "--project must not be empty"},
+		{"first message only", []string{"--first-message="}, "--first-message must not be empty"},
+		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "--first-message must not be empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
@@ -128,8 +135,37 @@ func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
 				called = true
 			})
 			_, err := executeCommand(cmd, tt.args...)
-			require.EqualError(t, err, "--agent must not be empty")
+			require.EqualError(t, err, tt.want)
 			assert.False(t, called, "runner must not be called")
+		})
+	}
+}
+
+func TestPruneCommandRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		before string
+	}{
+		{"relative duration", []string{"--before", "30d", "--yes"}, "30d"},
+		{"slash date", []string{"--before", "6/1/2025", "--yes"}, "6/1/2025"},
+		{"nonsense dry run", []string{"--before", "nonsense", "--dry-run"}, "nonsense"},
+		{"non-leap feb 29", []string{"--before", "2026-02-29", "--yes"}, "2026-02-29"},
+		{"timestamp", []string{"--before", "2025-06-01T00:00:00Z"}, "2025-06-01T00:00:00Z"},
+		{"empty before alone", []string{"--before="}, ""},
+		{"empty before with project", []string{"--before=", "--project", "project-a", "--yes"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			called := false
+			cmd := newPruneCommandWithRunner(func(context.Context, PruneConfig) {
+				called = true
+			})
+			_, err := executeCommand(cmd, tt.args...)
+			require.EqualError(t, err, fmt.Sprintf("invalid --before %q", tt.before))
+			assert.False(t, called, "runner must not be called")
+			assert.Equal(t, cliValidationExitCode, exitCodeFromError(err))
 		})
 	}
 }
@@ -156,6 +192,7 @@ func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
 }
 
 func TestOpenAPICommandEmitsSpec(t *testing.T) {
+	t.Parallel()
 	out, err := executeCommand(newRootCommand(), "openapi")
 	require.NoError(t, err, "Execute")
 
@@ -172,6 +209,7 @@ func TestOpenAPICommandEmitsSpec(t *testing.T) {
 }
 
 func TestOpenAPICommandEmitsYAML(t *testing.T) {
+	t.Parallel()
 	out, err := executeCommand(newRootCommand(), "openapi", "--yaml")
 	require.NoError(t, err)
 	var spec struct {
@@ -227,6 +265,7 @@ func TestServeCheckDataVersionDoesNotCreateConfig(t *testing.T) {
 }
 
 func TestRootNoArgsShowsHelp(t *testing.T) {
+	t.Parallel()
 	out, err := executeCommand(newRootCommand())
 	require.NoError(t, err, "Execute")
 	for _, want := range []string{
@@ -239,6 +278,7 @@ func TestRootNoArgsShowsHelp(t *testing.T) {
 }
 
 func TestRootHelpKeepsSummaryClean(t *testing.T) {
+	t.Parallel()
 	help, err := executeCommand(newRootCommand(), "--help")
 	require.NoError(t, err, "Execute")
 	for _, unwanted := range []string{
@@ -255,6 +295,7 @@ func TestRootHelpKeepsSummaryClean(t *testing.T) {
 }
 
 func TestNormalizeFlagHelpWidth(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in   int
 		want int
@@ -284,6 +325,7 @@ func TestFlagHelpWidthFallback(t *testing.T) {
 }
 
 func TestRootVersionFlag(t *testing.T) {
+	t.Parallel()
 	got, err := executeCommand(newRootCommand(), "--version")
 	require.NoError(t, err, "Execute")
 	assert.Contains(t, got, "agentsview ", "version output = %q", got)
@@ -321,6 +363,7 @@ func TestVersionJSONContractDoesNotRequireRuntimeState(t *testing.T) {
 }
 
 func TestNormalizeLegacyLongFlags(t *testing.T) {
+	t.Parallel()
 	flags := collectLongFlags(newRootCommand())
 	got, rewrites := normalizeLegacyLongFlags([]string{
 		"-host", "0.0.0.0",
@@ -348,6 +391,7 @@ func TestNormalizeLegacyLongFlags(t *testing.T) {
 }
 
 func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
+	t.Parallel()
 	flags := collectLongFlags(newRootCommand())
 	got, rewrites := normalizeLegacyLongFlags([]string{
 		"-h",
@@ -362,6 +406,7 @@ func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
 }
 
 func TestLegacyLongFlagWarning(t *testing.T) {
+	t.Parallel()
 	got := legacyLongFlagWarning([]string{
 		"-host -> --host",
 		"-port -> --port",
@@ -371,6 +416,7 @@ func TestLegacyLongFlagWarning(t *testing.T) {
 }
 
 func TestExecuteCLIWithLegacyFlagCompatWarnsOnce(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	require.NoError(t,
 		executeCLIWithLegacyFlagCompat([]string{"-version"}, &stdout, &stderr),

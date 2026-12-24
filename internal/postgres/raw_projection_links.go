@@ -61,10 +61,15 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 // that historical authority may use a unique materialized content cohort from
 // the same immutable capture scope. Count per owner edge before merging owners:
 // equal proofs coalesce, while independently proven plural parents survive.
+var rawLinkProviderScopeSQL = `(owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
+ OR (owner_source.provider='antigravity-cli'
+   AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))`
+
 var hostedLinkFromSQL = ` FROM raw_session_links e
  JOIN raw_session_branches owner ON owner.branch_id=e.branch_id AND owner.active
  JOIN sessions own_session ON own_session.id=owner.session_id
  JOIN raw_source_projections owner_source ON owner_source.source_id=owner.source_id
+ JOIN raw_manifests owner_manifest ON owner_manifest.manifest_id=owner.manifest_id
  JOIN LATERAL (
    SELECT EXISTS (
      SELECT 1 FROM raw_session_public_aliases a
@@ -80,10 +85,11 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
      JOIN raw_session_branches b ON b.group_id=a.group_id AND b.active
        AND (a.anchor_branch='' OR a.anchor_branch=b.branch_id)
      JOIN raw_source_projections target_source ON target_source.source_id=b.source_id
+     JOIN raw_manifests target_manifest ON target_manifest.manifest_id=b.manifest_id
      JOIN sessions materialized ON materialized.id=b.session_id
      WHERE a.alias_id=e.target_alias
        AND (b.source_id=owner.source_id OR (NOT authority.exact
-         AND owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
+         AND ` + rawLinkProviderScopeSQL + `
          AND target_source.tenant_id=owner_source.tenant_id
          AND target_source.device_id=owner_source.device_id
          AND target_source.provider=owner_source.provider
@@ -99,7 +105,11 @@ func (s *Store) sessionDialect() db.QueryDialect {
 	if !s.hostedRelations {
 		return d
 	}
-	d = d.WithMachinePredicate(hostedMachinePredicate)
+	edges := "(" + hostedSidebarParentEdgesSQL() + ")"
+	d = d.WithMachinePredicate(hostedMachinePredicate).WithSidebarParentEdges(edges)
+	d = d.WithOrphanPredicate(func(alias, _ string) string {
+		return alias + ".id NOT IN (SELECT child_id FROM " + edges + " pe)"
+	})
 	return d.WithParentRelation(func(child, parent string) string {
 		return "((" + child + ".provenance_kind='legacy' AND " + child + ".parent_session_id=" + parent + ".id) OR (" + child + ".provenance_kind='raw' AND EXISTS(SELECT 1 " + hostedLinkFromSQL + " AND e.kind='parent' AND owner.session_id=" + child + ".id AND target.session_id=" + parent + ".id)))"
 	})
@@ -108,13 +118,11 @@ func (s *Store) sessionDialect() db.QueryDialect {
 // Resolve the same contextual parent relation once, before sidebar root and
 // recursive lookups. The edge set includes only parents that still materialize.
 func hostedSidebarParentEdgesSQL() string {
-	return `sidebar_parent_edges(child_id,parent_id) AS MATERIALIZED (
-		SELECT own_session.id,target.session_id ` + hostedLinkFromSQL + `
+	return `SELECT own_session.id AS child_id,target.session_id AS parent_id ` + hostedLinkFromSQL + `
 		  AND e.kind='parent' AND own_session.provenance_kind='raw'
 		UNION
 		SELECT child.id,parent.id
 		FROM sessions child
 		JOIN sessions parent ON parent.id=child.parent_session_id
-		WHERE child.provenance_kind='legacy'
-	)`
+		WHERE child.provenance_kind='legacy'`
 }

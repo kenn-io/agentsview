@@ -41,6 +41,7 @@ func writeIndex(t *testing.T, home string, lines string, mtime time.Time) {
 }
 
 func TestCodexThreadNameReadsAliasHomeIndex(t *testing.T) {
+	t.Parallel()
 	primary, alias := aliasedCodexHomes(t)
 	metadata := CodexMetadata{roots: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}}}
 	session := filepath.Join(primary, "sessions", "2026", "09", "03",
@@ -82,6 +83,7 @@ func TestCodexThreadNameReadsAliasHomeIndex(t *testing.T) {
 }
 
 func TestCodexThreadNameAliasOnlyIndex(t *testing.T) {
+	t.Parallel()
 	primary, alias := aliasedCodexHomes(t)
 	metadata := CodexMetadata{roots: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}}}
 	session := filepath.Join(primary, "sessions", "2026", "09", "03",
@@ -98,6 +100,7 @@ func TestCodexThreadNameAliasOnlyIndex(t *testing.T) {
 }
 
 func TestCodexAliasHomesShareHintsAndWatchIndexes(t *testing.T) {
+	t.Parallel()
 	primary, alias := aliasedCodexHomes(t)
 	metadata := CodexMetadata{roots: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}}}
 	root := filepath.Join(primary, "sessions")
@@ -133,6 +136,7 @@ func TestCodexAliasHomesShareHintsAndWatchIndexes(t *testing.T) {
 }
 
 func TestCodexRawCaptureIncludesAliasHomeIndexes(t *testing.T) {
+	t.Parallel()
 	primary, alias := aliasedCodexHomes(t)
 	metadata := CodexMetadata{roots: map[string][]string{filepath.Join(primary, "sessions"): {primary, alias}}}
 	const id = "019f0000-0000-7000-8000-000000000009"
@@ -174,6 +178,7 @@ func TestCodexRawCaptureIncludesAliasHomeIndexes(t *testing.T) {
 }
 
 func TestCodexProvidersKeepIndependentMetadata(t *testing.T) {
+	t.Parallel()
 	primary, alternate := aliasedCodexHomes(t)
 	const id = "019f0000-0000-7000-8000-000000000009"
 	root := filepath.Join(primary, "sessions")

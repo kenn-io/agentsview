@@ -14,6 +14,7 @@ import (
 )
 
 func TestUsageTopSessionsConcurrentRefreshLoadsOnlyReturnedMetadata(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for i := range 11 {
 		id := fmt.Sprintf("session-%02d", i)
@@ -199,7 +200,7 @@ func CheckUsageTopSessionsMatchLegacy(t *testing.T, database *DB) {
 }
 
 // CheckUsageTopSessionsBoundedGroupMembers checks bounded candidates for the external fixture test.
-func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter UsageFilter) {
+func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter UsageFilter, sessions int) {
 	t.Helper()
 	database.StopUsageCacheBackfill()
 	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project='project-0', machine='machine-0', group_key='daily:job', started_at='invalid', session_name=''`)
@@ -234,10 +235,10 @@ func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter
 	assert.Equal(t, "2026-08-09T12:00:00Z", got[0].StartedAt)
 	assert.Equal(t, "Latest report", got[0].GroupLabel)
 	assert.Equal(t, "Latest report", got[0].DisplayName)
-	assert.Equal(t, 360000, got[0].InputTokens)
-	assert.Equal(t, 72000, got[0].OutputTokens)
-	assert.Equal(t, 432000, got[0].TotalTokens)
-	assert.Equal(t, int64(504000), got[0].Cost.Microdollars)
+	assert.Equal(t, 120*sessions, got[0].InputTokens)
+	assert.Equal(t, 24*sessions, got[0].OutputTokens)
+	assert.Equal(t, 144*sessions, got[0].TotalTokens)
+	assert.Equal(t, int64(168*sessions), got[0].Cost.Microdollars)
 
 	assert.Equal(t, 100, got[1].InputTokens)
 	assert.Equal(t, 20, got[1].OutputTokens)
@@ -251,10 +252,11 @@ func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "Tied report", got[0].GroupLabel)
-	assert.Equal(t, int64(504000), got[0].Cost.Microdollars)
+	assert.Equal(t, int64(168*sessions), got[0].Cost.Microdollars)
 }
 
 func TestUsageTopSessionsPurgedBeforeHydration(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "purged")
 	filter := UsageFilter{Timezone: "UTC"}
@@ -270,6 +272,7 @@ func TestUsageTopSessionsPurgedBeforeHydration(t *testing.T) {
 }
 
 func TestUsageTopSessionsOwnerCrossesCut(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 10_000_000}}}))
 	for _, id := range []string{"owner", "ordinary"} {
@@ -298,6 +301,7 @@ func TestUsageTopSessionsOwnerCrossesCut(t *testing.T) {
 }
 
 func TestUsageTopSessionsZeroCostTies(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"z", "a", "m"} {
 		seedJournaledUsage(t, database, id)
@@ -316,6 +320,7 @@ func TestUsageTopSessionsZeroCostTies(t *testing.T) {
 }
 
 func TestUsageTopSessionsUngroupedRenameKeepsEmptyInstalledLabel(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "ungrouped")
 	original := "Original report · run"

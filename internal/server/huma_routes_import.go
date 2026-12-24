@@ -84,13 +84,40 @@ func (s *Server) registerImportRoutes() {
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
 	s.stream(group, http.MethodPost, "/claude-ai",
-		"Import Claude.ai archive", s.humaImportClaudeAI,
-		streamJSONResponseSchema("ImporterImportStats"),
+		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
+		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
 	)
 	s.stream(group, http.MethodPost, "/chatgpt",
-		"Import ChatGPT archive", s.humaImportChatGPT,
-		streamJSONResponseSchema("ImporterImportStats"),
+		"Import ChatGPT archive", closeArchiveUpload(s.humaImportChatGPT),
+		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
 	)
+}
+
+// closeArchiveUpload closes the upload Huma opened while decoding the form,
+// once the handler and any streamed body it returned are done with it. Huma
+// never closes it, and Windows cannot remove an open file, so
+// removeMultipartFiles would leave the spooled upload behind.
+func closeArchiveUpload(
+	handler func(context.Context, *importArchiveInput) (*huma.StreamResponse, error),
+) func(context.Context, *importArchiveInput) (*huma.StreamResponse, error) {
+	return func(ctx context.Context, in *importArchiveInput) (*huma.StreamResponse, error) {
+		resp, err := handler(ctx, in)
+		file := in.RawBody.Data().File
+		if file.File == nil {
+			return resp, err
+		}
+		// Huma runs the body only for a response returned without an error.
+		if err != nil || resp == nil {
+			_ = file.Close()
+			return resp, err
+		}
+		body := resp.Body
+		resp.Body = func(hctx huma.Context) {
+			defer file.Close()
+			body(hctx)
+		}
+		return resp, nil
+	}
 }
 
 type chromeStatusOutput struct {
@@ -251,13 +278,7 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if compatibilityErr != nil {
 			err = compatibilityErr
 		}
-		if stats.Imported+stats.Updated > 0 {
-			if s.broadcaster != nil {
-				s.broadcaster.Emit("sessions")
-			}
-			s.notifySessionMutation()
-			s.notifyRecallCorpusMutation()
-		}
+		s.announceArchiveImport(stats, false)
 		if err != nil {
 			payload := map[string]string{"error": err.Error()}
 			if errors.Is(err, importer.ErrBrowserAuthRequired) {
@@ -359,10 +380,7 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		stats, importErr = importer.ImportClaudeAIWithOptions(s.importContext(ctx), s.db, reader, cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats, true)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())
@@ -371,6 +389,20 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 			"import failed: "+err.Error())
 	}
 	return stats, nil
+}
+
+// Report committed changes even if a later conversation failed.
+// Uploads always refresh open lists; browser sync refreshes only on changes.
+func (s *Server) announceArchiveImport(stats importer.ImportStats, alwaysRefresh bool) {
+	// Updated includes conversations whose only change was a rename.
+	changed := stats.Imported+stats.Updated > 0
+	if (alwaysRefresh || changed) && s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
+	if changed {
+		s.notifySessionMutation()
+		s.notifyRecallCorpusMutation()
+	}
 }
 
 // importContext makes a daemon shutdown, not a disconnected request, stop an import's index restoration.
@@ -511,10 +543,7 @@ func (s *Server) importChatGPTFromFile(
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})
-	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats, true)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())

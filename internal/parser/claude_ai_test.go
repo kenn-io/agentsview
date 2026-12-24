@@ -71,6 +71,7 @@ const testExportJSON = `[
 ]`
 
 func TestParseClaudeAIExport(t *testing.T) {
+	t.Parallel()
 	var results []ParseResult
 	err := parseClaudeAIExport(
 		strings.NewReader(testExportJSON),
@@ -114,6 +115,7 @@ func TestParseClaudeAIExport(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_ContentBlocks(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-blocks",
 		"name": "Block Test",
@@ -172,6 +174,7 @@ func TestParseClaudeAIExport_ContentBlocks(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_AttachmentContent(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachments",
 		"name": "Attachment Test",
@@ -219,6 +222,7 @@ func TestParseClaudeAIExport_AttachmentContent(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_AttachmentFallbackPaths(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachment-fallbacks",
 		"name": "Attachment Fallback Test",
@@ -279,6 +283,7 @@ func TestParseClaudeAIExport_AttachmentFallbackPaths(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_IgnoredAttachments(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-attachments-ignored",
 		"name": "Attachment Ignore Test",
@@ -338,6 +343,7 @@ func TestParseClaudeAIExport_IgnoredAttachments(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_TextFallbackPreservesWhitespace(t *testing.T) {
+	t.Parallel()
 	input := `[{
 		"uuid": "conv-fallback",
 		"name": "Fallback Test",
@@ -375,6 +381,7 @@ func TestParseClaudeAIExport_TextFallbackPreservesWhitespace(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_EmptyArray(t *testing.T) {
+	t.Parallel()
 	var results []ParseResult
 	err := parseClaudeAIExport(
 		strings.NewReader("[]"),
@@ -388,6 +395,7 @@ func TestParseClaudeAIExport_EmptyArray(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_InvalidJSON(t *testing.T) {
+	t.Parallel()
 	err := parseClaudeAIExport(
 		strings.NewReader("{not json"),
 		func(r ParseResult) error { return nil },
@@ -479,12 +487,13 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 	for _, tt := range []struct {
 		name, messages, leaf string
 		want                 []string
+		lastUUID             string
 	}{
-		{"null leaf 1", `{"uuid":"q","sender":"human","text":"Question"},{"uuid":"a","sender":"assistant","text":"Answer"}`, "null", []string{"Question", "Answer"}},
-		{"null leaf 3", `{"sender":"human","text":"Question","parent_message_uuid":null},{"sender":"assistant","text":"Answer","parent_message_uuid":null}`, "null", []string{"Question", "Answer"}},
-		{"tree fields 1", `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"q","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
-		{"tree fields 2", `{"uuid":"same","sender":"human","text":"Question"},{"uuid":"same","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"missing","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
-		{"tree fields 3", `{"uuid":"q","parent_message_uuid":"b","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"a","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}},
+		{"null leaf 1", `{"uuid":"q","sender":"human","text":"Question"},{"uuid":"a","sender":"assistant","text":"Answer"}`, "null", []string{"Question", "Answer"}, "a"},
+		{"null leaf 3", `{"sender":"human","text":"Question","parent_message_uuid":null},{"sender":"assistant","text":"Answer","parent_message_uuid":null}`, "null", []string{"Question", "Answer"}, ""},
+		{"tree fields 1", `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"q","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
+		{"tree fields 2", `{"uuid":"same","sender":"human","text":"Question"},{"uuid":"same","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"missing","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
+		{"tree fields 3", `{"uuid":"q","parent_message_uuid":"b","sender":"human","text":"Question"},{"uuid":"a","parent_message_uuid":"q","sender":"assistant","text":"First"},{"uuid":"b","parent_message_uuid":"a","sender":"assistant","text":"Second"}`, `"a"`, []string{"Question", "First", "Second"}, "b"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			input := `[null,{"uuid":"export","created_at":"2026-03-01T10:00:00Z","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":` + tt.leaf + `,"chat_messages":[` + tt.messages + `]}]`
@@ -495,7 +504,7 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 			for i, want := range tt.want {
 				assert.Equal(t, want, results[0].Messages[i].Content)
 			}
-			assert.Empty(t, results[0].Messages[len(tt.want)-1].SourceUUID)
+			assert.Equal(t, tt.lastUUID, results[0].Messages[len(tt.want)-1].SourceUUID)
 		})
 	}
 }
@@ -504,6 +513,7 @@ func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
 // agentic chat: an assistant turn holds text, tool_use, tool_result, and
 // text blocks in order, and a tool_result names its call by tool_use_id.
 func TestParseClaudeAIDetail_ToolBlocks(t *testing.T) {
+	t.Parallel()
 	const detail = `{
   "uuid": "agentic-chat",
   "name": "Rename a file",
@@ -578,6 +588,7 @@ func TestParseClaudeAIDetail_ToolBlocks(t *testing.T) {
 // A message whose blocks hold only tool calls still shows the top-level
 // text an export carries alongside them.
 func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
+	t.Parallel()
 	const export = `[{
   "uuid": "tool-only",
   "name": "Tools",
@@ -605,6 +616,7 @@ func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
 // Attachment text survives a message whose blocks hold only metadata and
 // whose top-level text is empty.
 func TestParseClaudeAIExport_AttachmentWithMetadataOnlyBlocks(t *testing.T) {
+	t.Parallel()
 	const export = `[{
   "uuid": "attachment-only",
   "name": "Config",

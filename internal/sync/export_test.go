@@ -19,6 +19,9 @@ func SetParseAdmissionObserver(e *Engine, fn func(yielded, retained int)) {
 	e.parseAdmissionObserver = fn
 }
 
+// SetWorkerCount fixes the number of parse workers.
+func SetWorkerCount(e *Engine, n int) { e.workerCountOverride = n }
+
 // SetChangedPathListedHook installs the post-listing changed-path test seam.
 func SetChangedPathListedHook(e *Engine, fn func(path string)) {
 	e.changedPathListedHook = fn

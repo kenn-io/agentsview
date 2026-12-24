@@ -879,6 +879,9 @@ func (s *Sync) pushWithOptions(
 				}
 			}
 		}
+		if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+			return result, fmt.Errorf("pushing stars and pins: %w", err)
+		}
 		result.Vectors, err = s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
 			opts.LastReconciledVectorGeneration, nil, onProgress,
@@ -1065,6 +1068,9 @@ func (s *Sync) pushWithOptions(
 			"pgsync: skipping project identity and mapping publication after %d session push errors",
 			result.Errors,
 		)
+	}
+	if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+		return result, fmt.Errorf("pushing stars and pins: %w", err)
 	}
 	result.Vectors, err = s.runVectorPushPhase(
 		ctx, full || opts.FullVectors, vectorScope,
@@ -3821,7 +3827,7 @@ const snapshotPinnedMessagesQuery = `
 				WHERE legacy_identity.session_id = p.session_id
 					AND legacy_identity.role = current_message.role
 					AND legacy_identity.content = current_message.content
-					AND NOT legacy_identity.is_system
+					AND (NOT legacy_identity.is_system OR legacy_identity.source_subtype = 'withdrawn')
 			),
 			(
 				SELECT COUNT(*)
@@ -3829,7 +3835,7 @@ const snapshotPinnedMessagesQuery = `
 				WHERE legacy_rank.session_id = p.session_id
 					AND legacy_rank.role = current_message.role
 					AND legacy_rank.content = current_message.content
-					AND NOT legacy_rank.is_system
+					AND (NOT legacy_rank.is_system OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= current_message.ordinal
 			)
 		FROM pinned_messages p
@@ -4107,8 +4113,8 @@ func resolvePinnedMessageTarget(
 		return target, sourceUUID, ok, nil
 	}
 
-	// A UUID-less pin re-attaches to the visible row holding its role,
-	// content, and occurrence rank within the visible (role, content)
+	// A UUID-less pin re-attaches to the row holding its role,
+	// content, and occurrence rank within the (role, content)
 	// group, provided the group kept its size. Rank follows the pinned
 	// occurrence across ordinal shifts; matching the saved ordinal
 	// instead could attach the pin to an earlier equal message that
@@ -4120,14 +4126,14 @@ func resolvePinnedMessageTarget(
 			WHERE m.session_id = $1
 				AND m.role = $2
 				AND m.content = $3
-				AND NOT m.is_system
+				AND (NOT m.is_system OR m.source_subtype = 'withdrawn')
 				AND (
 					SELECT COUNT(*)
 					FROM messages legacy_identity
 					WHERE legacy_identity.session_id = m.session_id
 						AND legacy_identity.role = m.role
 						AND legacy_identity.content = m.content
-						AND NOT legacy_identity.is_system
+						AND (NOT legacy_identity.is_system OR legacy_identity.source_subtype = 'withdrawn')
 				) = $4
 				AND (
 					SELECT COUNT(*)
@@ -4135,7 +4141,7 @@ func resolvePinnedMessageTarget(
 					WHERE legacy_rank.session_id = m.session_id
 						AND legacy_rank.role = m.role
 						AND legacy_rank.content = m.content
-						AND NOT legacy_rank.is_system
+						AND (NOT legacy_rank.is_system OR legacy_rank.source_subtype = 'withdrawn')
 						AND legacy_rank.ordinal <= m.ordinal
 				) = $5`,
 			sessionID, pin.role, pin.content,

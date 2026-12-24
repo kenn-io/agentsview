@@ -29,6 +29,9 @@ func newCodexSeedSink() *codexSeedSink {
 	return &codexSeedSink{}
 }
 
+func (s *codexSeedSink) NextOrdinal() int { return s.nextOrdinal }
+func (*codexSeedSink) WithdrawFrom(int)   {}
+
 func (s *codexSeedSink) AppendMessage(m ParsedMessage) int {
 	ordinal := s.nextOrdinal
 	s.nextOrdinal++

@@ -250,7 +250,7 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 				ctx, appCfg, database, cfg,
 			)
 			if err != nil {
-				fatal("local sync before artifact exchange: %v", err)
+				fatal("%v", err)
 			}
 			printArtifactSyncSummary(os.Stdout, result)
 		}
@@ -473,6 +473,20 @@ func runRemoteSyncTransportWithCleanup(
 var httpRemoteCleanupRegistry = new(remotesync.CleanupRegistry)
 
 var errUnifiedRebuildAborted = sync.ErrUnifiedRebuildAborted
+
+// unifiedRebuildAbortError adds the reason an aborted rebuild recorded as its
+// last warning, which names the source that did not finish. An aborted
+// incremental pass records no such reason, and its warnings can be unrelated.
+func unifiedRebuildAbortError(warnings []string) error {
+	if len(warnings) == 0 {
+		return errUnifiedRebuildAborted
+	}
+	reason, ok := strings.CutPrefix(warnings[len(warnings)-1], "resync aborted: ")
+	if !ok {
+		return errUnifiedRebuildAborted
+	}
+	return fmt.Errorf("%w: %s", errUnifiedRebuildAborted, reason)
+}
 
 type preparedHTTPRebuildCLI interface {
 	BorrowRebuildOptions(ctx context.Context) (sync.RebuildOptions, func(), error)
@@ -1015,10 +1029,10 @@ func coordinateLocalSync(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return didResync, stats, ctxErr
 		}
-		return didResync, stats, errUnifiedRebuildAborted
+		return didResync, stats, unifiedRebuildAbortError(stats.Warnings)
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, errors.New("local sync processing incomplete")
+		return didResync, stats, stats.ProcessingError()
 	}
 	archiveStats, err := attached.Drain(ctx, progress)
 	stats.Merge(archiveStats)
@@ -1198,7 +1212,11 @@ func daemonRemoteSyncResult(
 	if out.ErrorData != nil && *out.ErrorData != "" {
 		if (out.ErrorCode != nil && *out.ErrorCode == "unified_rebuild_aborted") ||
 			(out.LocalStats != nil && out.LocalStats.Aborted != nil && *out.LocalStats.Aborted) {
-			return failures, sync.ErrUnifiedRebuildAborted
+			var warnings []string
+			if out.LocalStats != nil {
+				warnings = out.LocalStats.Warnings
+			}
+			return failures, unifiedRebuildAbortError(warnings)
 		}
 		return failures, errors.New(*out.ErrorData)
 	}

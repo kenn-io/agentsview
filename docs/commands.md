@@ -1113,11 +1113,16 @@ agentsview session prune [flags]
 | `--dry-run`       | `false` | Show what would be pruned without deleting          |
 | `--yes`           | `false` | Skip confirmation prompt                            |
 
-Filters combine with AND, and a single prune removes matching parents along
-with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
-descendant keeps its ancestors; with either flag, prune includes matching
-sessions in trash and shows in the summary how many matches came from trash.
+Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
+from an unset shell variable.
+
+Filters combine with AND, and a single prune removes matching parents along with
+their descendants. Any descendant that fails a filter keeps all of its
+ancestors. A session that prune keeps also keeps its subagents, even when they
+match, unless you name them with `--id`. Without `--agent` or `--id`, prune
+skips trash, so a trashed descendant keeps its ancestors; with either flag,
+prune includes matching sessions in trash and shows in the summary how many
+matches came from trash.
 
 With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
@@ -1563,7 +1568,7 @@ agentsview report usage daily [flags]
 | --------------------- | ------------- | ------------------------------------------------------------------------ |
 | `--format`            | `human`       | Output format: `human` or `json`                                         |
 | `--json`              | `false`       | Alias for `--format json`                                                |
-| `--since`             | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
+| `--since`             | `29 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
 | `--until`             |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
 | `--all`               | `false`       | Scan all history; overrides the default 30-day window                    |
 | `--agent`             |               | Filter by agent name                                                     |
@@ -1574,6 +1579,10 @@ agentsview report usage daily [flags]
 | `--local`             | `false`       | Read the local archive instead of the saved remote                       |
 | `--server`            |               | Remote daemon URL                                                        |
 | `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
+
+Report dates start at the first instant of the selected day in the requested
+timezone, even when the clock skips midnight. A day that never occurred has no
+sessions.
 
 When the window includes Codex Cloud sessions that have only plan usage, the
 report leaves them out of the totals and prints "note: N sessions billed as plan
@@ -1647,7 +1656,7 @@ agentsview source cursor sync-usage [flags]
 
 | Flag          | Default       | Description                          |
 | ------------- | ------------- | ------------------------------------ |
-| `--since`     | `30 days ago` | Start date (`YYYY-MM-DD`), inclusive |
+| `--since`     | `29 days ago` | Start date (`YYYY-MM-DD`), inclusive |
 | `--until`     | today         | End date (`YYYY-MM-DD`), inclusive   |
 | `--all`       | `false`       | Include all history                  |
 | `--page-size` | `100`         | Events requested per Cursor API page |
@@ -2152,7 +2161,7 @@ agentsview report stats [flags]
 | `--format`            | `human` | Output format: `human` or `json`                                      |
 | `--json`              | `false` | Alias for `--format json`                                             |
 | `--since`             | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
-| `--until`             |         | End of window as `YYYY-MM-DD`                                         |
+| `--until`             |         | End of window; a `YYYY-MM-DD` date includes that whole UTC day        |
 | `--agent`             | `all`   | Restrict to one agent or use `all`                                    |
 | `--include-project`   |         | Repeatable project allowlist                                          |
 | `--exclude-project`   |         | Repeatable project blocklist                                          |
@@ -2160,6 +2169,9 @@ agentsview report stats [flags]
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
 | `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+
+`--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
+an exact end.
 
 **Examples:**
 
@@ -2684,6 +2696,9 @@ Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
 [pull request links](/docs/session-api/#pull-request-links), exact model name,
 and Git branch (`session search` also accepts `--branch` with `--project`).
 
+`session list` and `session search` count `--date`, `--date-from`, and
+`--date-to` days in your computer's local time zone.
+
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports
 progress. The wait ends after 30 seconds without progress. For
@@ -2702,11 +2717,13 @@ an exact count. `excluded_combined` gives a retry with the remaining include
 flags for matches beyond the individual class hints, and failed diagnostic
 searches add no hint.
 
+Use `session search --literal` to match exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped, such as `model_reasoning_effort = "xhigh"`. JSON tool inputs match decoded string values; plain inputs and tool results also match stored text. Complete strings before a truncated JSON tail can match. Decoding stops after three nested strings; bodies over 4 MiB match only as stored text.
+
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
-default multi-word search puts exact-text matches first from every selected
-source, followed by messages containing every word, then messages containing
-fewer words; `matched_words` in JSON counts those words, excluding unquoted
+default multi-word search without Chinese, Japanese, or Korean text puts
+exact-text matches first from every selected source, followed by messages
+containing every word, then messages containing fewer words; `matched_words` in JSON counts those words, excluding unquoted
 stop words. Regular word forms match, so `invoice` also finds `invoices`. A
 single word, a fully quoted query such as `'"rounding of invoices"'`, or a
 search whose `--in` leaves out `messages` matches exact text only, and a
@@ -2714,8 +2731,11 @@ quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
 quoted phrases, or one that uses FTS5 operators after a leading quote such as
-`'"fix" OR "missing"'`, keeps its FTS5 meaning. Pass repeatable
-`--exclude-session <id>` to drop matches from those sessions before `--limit`.
+`'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
+search containing Chinese, Japanese, or Korean text lists exact text first, then
+only messages containing every word and, exactly as written, every quoted phrase;
+`matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
+text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
 a note. You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
@@ -3526,3 +3546,40 @@ retained copy of an image deletes its extracted text, and disabling image text
 and restarting clears extracted text and removes replica matches on the next
 push. Session and artifact exports carry image references or placeholders
 instead of extracted text.
+
+### Search file operations
+
+`--operation write` searches the input of calls that edited or wrote files, and
+`--operation read` searches calls that read them:
+
+```bash
+agentsview session search config.toml --operation write --json
+```
+
+With `--json`, each match includes the call's `tool_name`, plus `file_path` and `outcome` when
+they were recorded. HTTP search takes `operation=read` or `operation=write`,
+and MCP `search_content` takes `operation`.
+
+The filter works in substring and regex modes and can't be combined with
+`--failed`, which searches tool results instead.
+For tool inputs other than file patches, it searches each text value separately,
+so a match can't span fields.
+
+- `write` covers edit and write tools across agents, including patches and file
+  deletions. Shell commands that change files, such as `sed -i` or a heredoc,
+  don't count, and Claude `MultiEdit` calls aren't covered.
+- Operation searches may miss text when a stored input spells an ASCII letter,
+  digit, or `_` as a JSON `\uXXXX` escape, such as `m\u006fdel`. Go,
+  JavaScript, and Python's standard JSON encoders don't escape these characters.
+  To find that example, search for `m\u006fdel` without `--operation`.
+- A Codex code-mode `exec` call that applies a patch counts as a write only
+  when Codex also recorded the patch as a file change. The match is that file
+  change, not the `exec` call. Some older Codex logs have no file change, so
+  `--operation write` misses the patch, but a search without `--operation`
+  still finds the script text.
+- `read` covers tools that read files or list directories. A call
+  that reads several files may have no `file_path`.
+
+When a Codex patch changes several files, each match covers only its own file's
+part of the patch, in archived sessions too. Tool-call history and exports keep
+the whole patch.

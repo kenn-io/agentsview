@@ -490,6 +490,39 @@ func formatBash(input gjson.Result) string {
 	return "[Bash]\n$ " + cmd
 }
 
+// Expand after pairing so every file carries the result.
+func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
+	if calls == nil {
+		return nil
+	}
+	var expanded []ParsedToolCall
+	start := 0
+	for i, call := range calls {
+		if call.ToolName != "apply_patch" && (field != "patchText" || call.ToolName != "patch") {
+			continue
+		}
+		files := extractPatchedFiles(gjson.Get(call.InputJSON, field).Str)
+		if len(files) == 0 {
+			continue
+		}
+		expanded = append(expanded, calls[start:i]...)
+		expanded = appendPatchFiles(expanded, call, files)
+		start = i + 1
+	}
+	if start == 0 {
+		return calls
+	}
+	return append(expanded, calls[start:]...)
+}
+
+func appendPatchFiles(dst []ParsedToolCall, call ParsedToolCall, files []string) []ParsedToolCall {
+	for _, file := range files {
+		call.FilePath = file
+		dst = append(dst, call)
+	}
+	return dst
+}
+
 func formatPatch(input gjson.Result) string {
 	path := resolveFilePath(input)
 	if path == "" {
@@ -530,11 +563,14 @@ func resolveFilePath(input gjson.Result) string {
 	if p := input.Get("file").Str; p != "" {
 		return p
 	}
+	if p := input.Get("notebook_path").Str; p != "" {
+		return p
+	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""
@@ -624,7 +660,8 @@ func ToolUseRenderingCandidates(
 		}}
 	case AgentCodex:
 		full := codexToolUseRendering(name, inputJSON)
-		return []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
+		pairs := []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
+		return appendCodexRenderings(pairs, name, inputJSON)
 	default:
 		// Keep the existing search for providers without a selected renderer.
 	}
@@ -679,7 +716,21 @@ func ToolUseRenderingCandidates(
 			kept = append(kept, pair)
 		}
 	}
-	return kept
+	return appendCodexRenderings(kept, name, inputJSON)
+}
+
+func appendCodexRenderings(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+	if name == "apply_patch" {
+		input := gjson.Parse(inputJSON)
+		if path := input.Get("path").Str; path != "" && input.Get("kind").Exists() && input.Get("diff").Exists() {
+			full := formatToolHeader("Edit", path)
+			pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
+		}
+	}
+	if full := codexHostedRendering(name, inputJSON); full != "" {
+		pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
+	}
+	return pairs
 }
 
 // RedactToolUseRendering returns the redacted form of full, the exact text a
@@ -744,13 +795,20 @@ func geminiToolCallBlock(name, inputJSON string) (gjson.Result, bool) {
 }
 
 func codexToolUseRendering(name, inputJSON string) string {
-	block, ok := toolUseBlock(name, inputJSON)
-	if !ok {
+	if name == "" {
 		return ""
 	}
-	return formatCodexFunctionCall(
-		name, gjson.Parse(`{"arguments":`+block.Get("input").Raw+`}`),
-	)
+	args := strings.TrimSpace(inputJSON)
+	if args == "" {
+		args = "{}"
+	} else if !gjson.Valid(args) {
+		raw, err := json.Marshal(inputJSON)
+		if err != nil {
+			return ""
+		}
+		args = string(raw)
+	}
+	return formatCodexFunctionCall(name, gjson.Parse(`{"arguments":`+args+`}`))
 }
 
 // reduceToolInputToPaths keeps only the path-like arguments of a tool input.
@@ -837,3 +895,5 @@ func openHandsToolUseRendering(name, inputJSON string) string {
 	}
 	return strings.TrimSpace(formatOpenHandsAction(name, gjson.Parse(input), ""))
 }
+
+const imageMarker = "[image]"

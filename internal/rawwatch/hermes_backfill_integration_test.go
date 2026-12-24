@@ -91,7 +91,7 @@ func newHermesBackfillHarness(t *testing.T, roots ...string) *hermesBackfillHarn
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: roots, Machine: "capture-device"})
+	p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: roots, Machine: "capture-device", RawCaptureMaxEntries: hermesManifestMaxEntries})
 	require.True(t, ok)
 	h := &hermesBackfillHarness{store: store, provider: p, transport: newBackfillCustody(t)}
 	for _, path := range p.(interface{ ConfiguredRoots() []string }).ConfiguredRoots() {
@@ -106,7 +106,7 @@ func (h *hermesBackfillHarness) run(t *testing.T) rawcheckpoint.BackfillProgress
 	t.Helper()
 	h.runs++
 	spec := rawcheckpoint.BackfillRunSpec{RunID: fmt.Sprintf("hermes-run-%d", h.runs), DeviceID: "device-a", Destination: "https://ingest.example", Providers: []parser.AgentType{parser.AgentHermes}, Roots: h.roots}
-	progress, err := RunBackfill(t.Context(), h.store, rawcapture.New(h.store), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider}, BatchSize: 1})
+	progress, err := RunBackfill(t.Context(), h.store, rawcapture.NewWithLimits(h.store, hermesTestLimits()), rawupload.New(h.store, h.transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{h.provider}, BatchSize: 1})
 	require.NoError(t, err, "progress: %+v", progress)
 	require.True(t, progress.Complete)
 	return progress

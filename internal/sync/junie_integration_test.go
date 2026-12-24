@@ -204,6 +204,7 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 }
 
 func TestSyncJunieOversizedEvent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

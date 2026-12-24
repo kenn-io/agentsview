@@ -97,6 +97,7 @@ export function settingsPanels(): SettingsPanelMeta[] {
         m.settings_privacy_blocked_label(),
         m.settings_privacy_collect_label(),
         m.settings_tool_images_title(),
+        m.settings_updates_automatic(),
       ].join(" "),
     },
     {

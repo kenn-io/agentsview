@@ -3,6 +3,7 @@
   import StatCard from "../analytics/StatCard.svelte";
   import { usage } from "../../stores/usage.svelte.js";
   import { m } from "../../i18n/index.js";
+  import { inclusiveDayCount, today } from "../../utils/dates.js";
   import { formatCount } from "../../utils/format.js";
   import { ZERO_MONEY, compareMoney, divideMoney, formatMoney } from "../../money.js";
   import {
@@ -56,21 +57,18 @@
     usage.summary?.totals.cacheReadTokens ?? 0,
   );
 
-  const dailyBurnCost = $derived.by(() => {
+  const elapsedDays = $derived.by(() => {
     const s = usage.summary;
-    if (!s || !s.daily || s.daily.length === 0) return ZERO_MONEY;
-    return divideMoney(s.totals.totalCost, s.daily.length);
+    if (!s) return 0;
+    const now = today();
+    return inclusiveDayCount(s.from, s.to < now ? s.to : now);
   });
 
-  const dailyBurnTokens = $derived.by(() => {
-    const daily = usage.summary?.daily;
-    if (!daily || daily.length === 0) return 0;
-    return daily.reduce(
-      (total, day) =>
-        total + breakdownTokens(day),
-      0,
-    ) / daily.length;
-  });
+  const dailyBurnCost = $derived(
+    usage.summary && elapsedDays ? divideMoney(usage.summary.totals.totalCost, elapsedDays) : ZERO_MONEY,
+  );
+
+  const dailyBurnTokens = $derived(elapsedDays ? totalTokens / elapsedDays : 0);
 
   const peakCost = $derived.by(() => {
     const s = usage.summary;

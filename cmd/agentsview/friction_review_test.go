@@ -13,6 +13,7 @@ import (
 )
 
 func TestFrictionReviewerReviewsStaleSessionsAfterNotify(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, database, "s1", "proj")
 	dbtest.SeedMessages(t, database,

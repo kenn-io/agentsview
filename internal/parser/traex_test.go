@@ -53,6 +53,7 @@ func TestTraeXSessionIDRelabel(t *testing.T) {
 }
 
 func TestRelabelCodexResultAsTraeX(t *testing.T) {
+	t.Parallel()
 	sess := &ParsedSession{
 		ID:              "codex:child",
 		ParentSessionID: "codex:parent",
@@ -92,6 +93,7 @@ func TestRelabelCodexResultAsTraeX(t *testing.T) {
 // TestRelabelCodexResultAsTraeXIncremental covers the provider's incremental
 // path, which has appended rows but no session to relabel.
 func TestRelabelCodexResultAsTraeXIncremental(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{{
 		ToolCalls: []ParsedToolCall{{
 			SubagentSessionID: "codex:spawned",
@@ -106,6 +108,7 @@ func TestRelabelCodexResultAsTraeXIncremental(t *testing.T) {
 }
 
 func TestTraeXProviderParseRelabelsCodexSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const (
 		uuid     = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
@@ -175,6 +178,7 @@ func TestTraeXProviderParseRelabelsCodexSession(t *testing.T) {
 }
 
 func TestTraeXProviderIgnoresCopiedCodexSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
@@ -243,6 +247,7 @@ func TestTraeXProviderIgnoresCopiedCodexSessionIndex(t *testing.T) {
 // prompts, and identifiers replaced), guarding the claim that TraeX rollouts
 // are byte-compatible with the Codex format.
 func TestTraeXProviderParsesDeidentifiedRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	dst := filepath.Join(
@@ -296,6 +301,7 @@ func TestTraeXProviderParsesDeidentifiedRollout(t *testing.T) {
 }
 
 func TestTraeXProviderParsesHistoryMutationRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "019fcf70-1111-7000-8000-000000000001"
 	dst := filepath.Join(
@@ -358,6 +364,7 @@ func TestTraeXProviderParsesHistoryMutationRollout(t *testing.T) {
 // namespace: the two agents share a UUID shape, so a shared source key would
 // let one agent's session resolve to the other's file.
 func TestTraeXAndCodexProvidersKeepSeparateSourceKeys(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	assert.NotEqual(
 		t,
@@ -593,6 +600,7 @@ func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
 }
 
 func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000008"
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
@@ -614,6 +622,7 @@ func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000003"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),

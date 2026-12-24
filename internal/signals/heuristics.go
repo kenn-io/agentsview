@@ -82,6 +82,32 @@ var controlPrompts = map[string]struct{}{
 	"please continue": {}, "keep going": {},
 }
 
+// sessionCommands are the slash commands that manage the agent session
+// instead of starting a task. The value reports whether the command stays a
+// control prompt with arguments, as in "/model opus". Commands that can carry
+// a task, such as skills and /plan, do not belong here.
+var sessionCommands = map[string]bool{
+	"/clear": false, "/new": false, "/reset": false,
+	"/exit": false, "/quit": false,
+	"/login": false, "/logout": false,
+	"/help": false, "/status": false, "/usage": false,
+	"/cost": false, "/context": false, "/reload-plugins": false,
+	"/compact": true, "/model": true, "/effort": true, "/fast": true,
+	"/config": true, "/permissions": true, "/mcp": true, "/plugin": true,
+	"/resume": true, "/rename": true,
+}
+
+// ticketLookupRe matches a whole prompt that only asks to read a ticket. The
+// ticket ID must be uppercase, or follow "linear", "ticket", or "issue", so
+// that lowercase names such as gpt-5 do not read as tickets.
+var ticketLookupRe = regexp.MustCompile(
+	`^(?:(?i:(?:please |can you |could you )?` +
+		`(?:check(?: on| out)?|look (?:at|up|into)|read|view|open|show(?: me)?|get|fetch|pull up|find|summarize) ` +
+		`(?:the |my |this )?))?` +
+		`(?:[A-Z][A-Z0-9]*-[0-9]+|(?i:(?:linear(?: ticket| issue)?|ticket|issue) [a-z][a-z0-9]*-[0-9]+))` +
+		`(?i: (?:in|on|from) linear)?[.?!]?$`,
+)
+
 // AnalyzeHeuristics computes deterministic prompt/context/workflow
 // quality signals. It is pure and does not call external services.
 func AnalyzeHeuristics(in HeuristicInput) HeuristicSignals {
@@ -239,7 +265,7 @@ func userPrompts(msgs []HeuristicMessage) []promptInfo {
 		if m.Role != "user" {
 			continue
 		}
-		text, _ := parser.SplitUserImageLines(m.Content)
+		text := parser.PromptText(m.Content)
 		normalized := normalizePrompt(text)
 		if normalized == "" {
 			continue
@@ -256,7 +282,7 @@ func userPrompts(msgs []HeuristicMessage) []promptInfo {
 			PreviousAssistantTimestamp:  previousAssistantTimestamp,
 			FirstUserAfterLastAssistant: firstAfterAssistant,
 		})
-		if !isControlPrompt(normalized) {
+		if !IsControlPrompt(normalized) {
 			userSinceLastAssistant = true
 		}
 	}
@@ -286,9 +312,10 @@ func countShortStartPrompts(prompts []promptInfo) int {
 }
 
 func isShortPrompt(p promptInfo) bool {
-	return !isControlPrompt(p.Normalized) &&
+	return !IsControlPrompt(p.Normalized) &&
 		len(p.Normalized) > 0 &&
-		len(p.Normalized) < 30
+		len(p.Normalized) < 30 &&
+		!IsTicketLookup(p.Content)
 }
 
 func hasStaleAssistantBefore(p promptInfo) bool {
@@ -466,14 +493,29 @@ func (w *capsWords) ratio(minWords int) float64 {
 	return float64(w.caps) / float64(w.total)
 }
 
-func isControlPrompt(normalized string) bool {
-	_, ok := controlPrompts[normalized]
-	return ok
+// IsControlPrompt reports whether a prompt only steers or manages the session,
+// such as "continue" or "/clear". normalized is lowercase with whitespace runs
+// collapsed to one space.
+func IsControlPrompt(normalized string) bool {
+	if _, ok := controlPrompts[normalized]; ok {
+		return true
+	}
+	command, _, hasArgs := strings.Cut(normalized, " ")
+	allowsArgs, ok := sessionCommands[command]
+	return ok && (allowsArgs || !hasArgs)
+}
+
+// IsTicketLookup reports whether a prompt only asks to read an identified
+// ticket, such as "check ENG-123". The ticket holds the task details, so such
+// a prompt is complete even though it is short.
+func IsTicketLookup(content string) bool {
+	text := strings.Join(strings.Fields(stripCodeFences(content)), " ")
+	return ticketLookupRe.MatchString(text)
 }
 
 func firstSubstantivePrompt(prompts []promptInfo) (promptInfo, bool) {
 	for _, p := range prompts {
-		if !isControlPrompt(p.Normalized) {
+		if !IsControlPrompt(p.Normalized) {
 			return p, true
 		}
 	}
@@ -620,7 +662,7 @@ func countDuplicatePrompts(prompts []promptInfo) int {
 	touched := make([]int, 0, len(prompts))
 	repeats := 0
 	for _, p := range prompts {
-		if isControlPrompt(p.Normalized) ||
+		if IsControlPrompt(p.Normalized) ||
 			len(p.Normalized) < 20 || len(p.Tokens) < 4 {
 			continue
 		}
@@ -699,12 +741,16 @@ func IsContextToolCall(c ToolCallRow) bool {
 	case "Read", "Grep", "Glob":
 		return true
 	case "Bash":
-		return isContextCommand(CommandText(c.InputJSON))
+		commands, ok := parser.ShellInputCommands(c.InputJSON)
+		return ok && slices.ContainsFunc(commands, isContextCommand)
 	}
 	return false
 }
 
 func isContextCommand(command string) bool {
+	if script, ok := parser.ShellScript(command); ok {
+		command = script
+	}
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return false

@@ -56,6 +56,7 @@ func syncCodexCloud(t *testing.T, database *db.DB, root string) sync.SyncStats {
 // the token totals, so the "billed as plan usage" count must include it,
 // and session details must say plan usage is not checked yet.
 func TestUnpricedCodexCloudChatCountsAsPlanUsage(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root, _ := writeUnpricedChat(t)
 	require.Equal(t, 1, syncCodexCloud(t, database, root).Synced)

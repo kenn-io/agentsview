@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -85,6 +88,7 @@ type CallRow struct {
 	SkillName         *string
 	SubagentSessionID *string
 	InputJSON         string
+	FilePath          string
 	ExecutionStart    string
 	ExecutionEnd      string
 	SubagentStart     string
@@ -221,7 +225,7 @@ func (db *DB) queryCallRows(
 		  tc.category,
 		  tc.skill_name,
 		  tc.subagent_session_id,
-		  tc.input_json,
+		  tc.input_json, COALESCE(tc.file_path, ''),
 		  `+toolExecutionStartedSQL+` AS execution_started_at,
 		  `+toolExecutionCompletedSQL+` AS execution_completed_at
 		  ,s_sub.started_at
@@ -245,7 +249,7 @@ func (db *DB) queryCallRows(
 		var skill, sub, executionStarted, executionCompleted, subagentStarted, subagentEnded sql.NullString
 		if err := rows.Scan(
 			&r.MessageID, &callIndex, &toolUseID, &r.ToolName, &r.Category,
-			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
+			&skill, &sub, &inputJSON, &r.FilePath, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
 			return nil, err
@@ -276,6 +280,21 @@ func (db *DB) queryCallRows(
 	return out, rows.Err()
 }
 
+func visibleTimingRows(turns []TurnRow, calls []CallRow) ([]TurnRow, []CallRow) {
+	withdrawn := map[int64]bool{}
+	for _, turn := range turns {
+		if turn.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			withdrawn[turn.MessageID] = true
+		}
+	}
+	if len(withdrawn) == 0 {
+		return turns, calls
+	}
+	turns = slices.DeleteFunc(slices.Clone(turns), func(t TurnRow) bool { return withdrawn[t.MessageID] })
+	calls = slices.DeleteFunc(slices.Clone(calls), func(c CallRow) bool { return withdrawn[c.MessageID] })
+	return turns, calls
+}
+
 // AssembleTiming stitches scanned per-turn and per-call rows plus
 // session metadata into a SessionTiming. Pure logic — shared by the
 // SQLite and PostgreSQL backends. `now` is captured by the caller so
@@ -283,13 +302,13 @@ func (db *DB) queryCallRows(
 func AssembleTiming(
 	sess *Session, turns []TurnRow, calls []CallRow, now time.Time,
 ) *SessionTiming {
-	running := sess.EndedAt == nil || *sess.EndedAt == ""
+	turns, calls = visibleTimingRows(turns, calls)
 
 	out := &SessionTiming{
 		SessionID:  sess.ID,
 		ByCategory: []CategoryTotal{},
 		Turns:      []TurnTiming{},
-		Running:    running,
+		Running:    sess.EndedAt == nil || *sess.EndedAt == "",
 	}
 
 	switch {
@@ -307,8 +326,29 @@ func AssembleTiming(
 
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
+	// A patch has one row per file but is one call that lists every file.
+	type patchCall struct {
+		message int64
+		id      string
+	}
+	patches := map[patchCall]int{}
 	for i, r := range calls {
-		pos := len(callsByMsg[r.MessageID])
+		preview := makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath)
+		msgCalls, exists := callsByMsg[r.MessageID]
+		if !exists {
+			msgCalls = []CallTiming{}
+		}
+		pos := len(msgCalls)
+		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
+			key := patchCall{r.MessageID, id}
+			if first, ok := patches[key]; ok {
+				if preview != "" {
+					msgCalls[first].InputPreview += ", " + preview
+				}
+				continue
+			}
+			patches[key] = pos
+		}
 		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
 			CallIndex:         callIndex,
@@ -317,13 +357,13 @@ func AssembleTiming(
 			Category:          r.Category,
 			SkillName:         r.SkillName,
 			SubagentSessionID: r.SubagentSessionID,
-			InputPreview:      makeInputPreview(r.Category, r.ToolName, r.InputJSON),
+			InputPreview:      preview,
 		}
 		if interval := intervals[i]; interval != nil {
 			v := interval.end - interval.start
 			c.DurationMs = &v
 		}
-		callsByMsg[r.MessageID] = append(callsByMsg[r.MessageID], c)
+		callsByMsg[r.MessageID] = append(msgCalls, c)
 	}
 
 	out.PromptSkills = promptSkills(turns, callsByMsg)
@@ -442,7 +482,11 @@ type inputPreviewArgs struct {
 // (category Bash, args under "cmd") shares an arm with Claude's Bash
 // (args under "command"). Falls back to the raw tool name when the
 // category is too generic ("Tool", "Other") to identify arg shape.
-func makeInputPreview(category, toolName, inputJSON string) string {
+func makeInputPreview(category, toolName, inputJSON, filePath string) string {
+	const maxLen = 100
+	if filePath != "" {
+		return stringutil.TruncateRunes(filePath, maxLen, "…")
+	}
 	if inputJSON == "" {
 		return ""
 	}
@@ -487,6 +531,5 @@ func makeInputPreview(category, toolName, inputJSON string) string {
 		raw = pickStr(args.FilePath, args.Path, args.Pattern, args.Command, args.Cmd)
 	}
 
-	const maxLen = 100
 	return stringutil.TruncateRunes(raw, maxLen, "…")
 }

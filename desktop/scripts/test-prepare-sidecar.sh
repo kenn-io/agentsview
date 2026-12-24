@@ -103,6 +103,7 @@ assert_fails "bare digits rejected" version_to_semver "1.2"
 
 # patch_tauri_version test (uses a temp copy)
 tmp_root="$(mktemp -d)"
+trap 'rm -rf "$tmp_root"' EXIT
 mkdir -p "$tmp_root/src-tauri"
 cp "$SCRIPT_DIR/../src-tauri/tauri.conf.json" "$tmp_root/src-tauri/tauri.conf.json"
 saved_tauri_dir="$TAURI_DIR"
@@ -126,6 +127,7 @@ echo "$output" | grep -q "Skipping" || {
 
 TAURI_DIR="$saved_tauri_dir"
 rm -rf "$tmp_root"
+trap - EXIT
 
 (
   tmp_root="$(mktemp -d)"

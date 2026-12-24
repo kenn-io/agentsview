@@ -18,7 +18,42 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := Open(ctx, path)
+	require.NoError(t, err)
+	seedJournaledUsage(t, database, "live")
+	seedJournaledUsage(t, database, "trash")
+	filter := UsageFilter{Timezone: "UTC"}
+	cache := warmJournaledUsage(t, database, filter)
+	require.NoError(t, database.SoftDeleteSession(ctx, "trash"))
+	revision, err := database.UsageChangeRevision(ctx)
+	require.NoError(t, err)
+	id, err := database.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+
+	// Version 25 could claim the deletion revision while retaining both installs.
+	old := usageCacheGenerationPath(path, 25, id)
+	require.NoError(t, os.Rename(cache.path, old))
+	raw := openRawUsageCacheTestDB(t, old)
+	_, err = raw.ExecContext(ctx, `UPDATE usage_cache_metadata SET value='25' WHERE key='format_version';
+		UPDATE usage_rollup_timezones SET change_revision=?`, revision)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	reopened, err := Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assertJournaledDailyUsageLegacy(t, reopened, filter)
+	warmJournaledUsage(t, reopened, filter)
+	assertJournaledDailyUsageLegacy(t, reopened, filter)
+}
+
 func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
+	t.Parallel()
 	path, old, id := copyUsageFixture(t, 23)
 	oldDB := openRawUsageCacheTestDB(t, old)
 	factsQuery := `SELECT 0, cached_session_id, fact_index, input_tokens, output_tokens FROM usage_facts ORDER BY cached_session_id, fact_index`
@@ -186,6 +221,7 @@ func copyUsageFixtureNamed(t *testing.T, format int, prefix string) (string, str
 }
 
 func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
+	t.Parallel()
 	archive, old21, id := copyUsageFixture(t, 21)
 	prior := openRawUsageCacheTestDB(t, old21)
 	var facts int
@@ -229,6 +265,7 @@ func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
+	t.Parallel()
 	path, old, id := copyUsageFixture(t, 21)
 	prior := openRawUsageCacheTestDB(t, old)
 	var facts int
@@ -376,6 +413,7 @@ func TestUsableCopiedUsageCache(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testing.T) {
+	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), archivePath)
 	require.NoError(t, err)

@@ -68,6 +68,7 @@ func TestCLIRecoveryJSONPreservesDiagnosticText(t *testing.T) {
 }
 
 func TestCLIRecoveryExplicitExitCodesSurvive(t *testing.T) {
+	t.Parallel()
 	hegel.Test(t, func(ht *hegel.T) {
 		code := hegel.Draw(ht, hegel.Integers(1, 255))
 		err := contextualizeCLIError(&cobra.Command{Use: "fixture"}, withSilentExitCode(errors.New("result already written"), code), true)

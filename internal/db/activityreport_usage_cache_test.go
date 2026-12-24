@@ -21,6 +21,7 @@ import (
 type rawUsageActivityBackend struct{ activityReportBackend }
 
 func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"a", "b"} {
 		insertSession(t, d, id, "project", func(s *Session) {
@@ -60,6 +61,7 @@ func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
 }
 
 func TestSumActivityUsageRowsPreservesSessionTotals(t *testing.T) {
+	t.Parallel()
 	q := dayQuery(t, "2026-06-16", "UTC")
 	reported := money.Money{Microdollars: 100}
 	rows := []activity.UsageRow{
@@ -314,6 +316,7 @@ func TestActivityReportCachedUsageMatchesRawUsage(t *testing.T) {
 // whose filter selects no sessions to the raw path's early return: it fills
 // no usage facts, while a report with candidates does.
 func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedActivityUsageParity(t, d)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestReplaceSessionSecretFindingsAtRevisionSkipsChangedTranscript(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s", "proj", func(s *Session) { s.MessageCount = 1 })

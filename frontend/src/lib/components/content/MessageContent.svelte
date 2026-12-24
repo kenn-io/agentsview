@@ -2,8 +2,8 @@
   import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming, DbTurnTiming as TurnTiming } from "../../api/generated/index.js";
-  import { parseMessageContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
-  import { IMAGE_UNAVAILABLE, isSkillInvocationMessage, splitUserImageLines } from "../../utils/messages.js";
+  import { parseMessageContent, parseSkillInvocation, parseTypedPrompt, enrichSegments, type PromptSegment } from "../../utils/content-parser.js";
+  import { isSkillInvocationMessage, isTypedPrompt, splitUserImageLines } from "../../utils/messages.js";
   import { formatTimestamp, formatTokenUsage } from "../../utils/format.js";
   import { formatDuration } from "../../utils/duration.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
@@ -19,7 +19,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import MessageLinkButton from "./MessageLinkButton.svelte";
   import DocbankMatches from "./DocbankMatches.svelte";
   import ToolBlock from "./ToolBlock.svelte";
-  import ToolResultImages from "./ToolResultImages.svelte";
+  import PromptImages from "./PromptImages.svelte";
+  import PromptModeControl from "./PromptModeControl.svelte";
+  import type { OutputMode } from "./output-mode-options.js";
   import ParallelGroup from "./ParallelGroup.svelte";
   import CodeBlock from "./CodeBlock.svelte";
   import MermaidBlock from "./MermaidBlock.svelte";
@@ -57,9 +59,19 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     const segment = parseSkillInvocation(msg.content);
     return segment ? [segment] : null;
   }
-  let promptImages = $derived(message.role === "user" ? splitUserImageLines(message.content).groups : []);
+  let { groups: promptImages, text: promptText } = $derived(message.role === "user"
+    ? splitUserImageLines(message.content) : { groups: [], text: message.content });
   let copied = $state(false);
-  let segments = $derived(enrichSegments(
+  // Markdown changes what someone typed (`__init__.py`, indentation, `#`), so
+  // a prompt opens raw. Find indexes the typed text, so it shows that without
+  // dropping the pick.
+  let promptMode: OutputMode = $state("raw");
+  let typedSegments = $derived(isTypedPrompt(message) ? parseTypedPrompt(promptText) : null);
+  // Embedded subagents have their own ordinal namespace and are never searched here.
+  let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
+  let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
+  let rawPrompt = $derived(typedSegments !== null && (promptMode === "raw" || hasSearchQuery));
+  let segments: PromptSegment[] = $derived(rawPrompt ? typedSegments! : enrichSegments(
     skillSegments(message) ?? parseMessageContent(message),
     message.tool_calls,
   ));
@@ -82,10 +94,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     });
     return runs;
   });
-  // Embedded subagents have their own ordinal namespace and are never searched here.
-  let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
-  let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
   let isUser = $derived(message.role === "user");
+  // Text the agent program attached to a prompt, such as an @-mentioned file.
+  let isToolOutput = $derived(message.role === "tool");
   let mainModel = $derived(!isSubagentContext && messagesStore.sessionId === message.session_id
     ? messagesStore.displayMainModel : "");
   // Compare and show group names, so two gateway keys for one model do not
@@ -118,6 +129,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // drops the user label, icon, and colors.
   let isSkillInvocation = $derived(isSkillInvocationMessage(message));
   let roleLabel = $derived.by(() => {
+    if (isToolOutput) return m.message_content_role_tool();
     if (!isUser) return m.message_content_role_assistant();
     if (isSubagentContext || sessionKind === "subagent") return m.message_content_role_agent();
     if (sessionKind === "teammate" || hasInlineTeammateMessage) return m.message_content_role_teammate();
@@ -125,6 +137,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   });
   let roleIcon = $derived.by(() => {
     if (isSkillInvocation) return "S";
+    if (isToolOutput) return "T";
     if (!isUser) return "A";
     if (isSubagentContext || sessionKind === "subagent") return "S";
     if (sessionKind === "teammate" || hasInlineTeammateMessage) return "T";
@@ -155,7 +168,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
 
   function blockVisible(type: BlockType): boolean { return revealed || ui.isBlockVisible(type); }
-  let showText = $derived(blockVisible(isSkillInvocation ? "system" : isUser ? "user" : "assistant"));
+  let showText = $derived(blockVisible(
+    isSkillInvocation ? "system" : isUser ? "user" : isToolOutput ? "tool" : "assistant",
+  ));
   let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
   let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");
   let roleInk = $derived(isSkillInvocation ? "var(--accent-teal-ink)" : isUser ? "var(--role-user-ink)" : "var(--role-assistant-ink)");
@@ -275,6 +290,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <CirclePlayIcon size="14" strokeWidth="1.8" aria-hidden="true" />
       </button>
     {/if}
+    {#if typedSegments && showText && !hasSearchQuery}
+      <PromptModeControl value={promptMode} onchange={(next) => (promptMode = next)} />
+    {/if}
     {#if pinFeedback}<span class="pin-feedback" role={pinFailed ? "alert" : undefined}>{pinFeedback}</span>{/if}
     {#if forkFeedback}<span class="fork-feedback">{forkFeedback}</span>{/if}
     <div class="header-meta">
@@ -290,15 +308,19 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <SkillBlock content={attachedSkill.content} name={attachedSkill.label} />
       </div>
     {/if}
+    <!-- Raw keeps leading pictures where they were attached; Formatted shows them after the text. -->
+    {#if showText && rawPrompt}<PromptImages groups={promptImages} />{/if}
     {#each segments as segment, segmentIndex}
       {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool" || segment.type === "xml-fold"
-        ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
+        || segment.type === "images" ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
       {#if segment.type === "thinking"}
         {#if blockVisible("thinking")}
           <ThinkingBlock content={segment.content} {searchKey} />
         {/if}
       {:else if segment.type === "tool"}
         <!-- Structured and legacy tool calls are rendered after prose. -->
+      {:else if segment.type === "images"}
+        {#if showText}<PromptImages groups={segment.groups} />{/if}
       {:else if segment.type === "xml-fold"}
         {@const run = foldRuns.get(segmentIndex)}
         {#if run && blockVisible("system") && showText}
@@ -312,7 +334,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {@const codeLabel = segment.label?.trim().toLowerCase()}
         {@const language = segment.label?.trim() ?? ""}
         {#if blockVisible("code")}
-          {#if codeLabel === "mermaid" && !hasSearchQuery}
+          {#if codeLabel === "mermaid" && !hasSearchQuery && !rawPrompt}
             <MermaidBlock content={segment.content} />
           {:else}
             <CodeBlock content={segment.content} language={segment.label} {searchKey} />
@@ -339,7 +361,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
               {/snippet}
             </Button>
             {#if expanded}
-              {#if codeLabel === "mermaid"}
+              {#if codeLabel === "mermaid" && !rawPrompt}
                 <MermaidBlock content={segment.content} />
               {:else}
                 <CodeBlock
@@ -359,7 +381,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
           </div>
         {/if}
       {:else}
-        {#if showText}
+        {#if showText && rawPrompt}
+          <div class="text-content prompt-raw" {@attach searchBlock(searchKey)}>{segment.content}</div>
+        {:else if showText}
           <div class="text-content markdown" {@attach searchBlock(searchKey)}
             use:highlightCodeFences={{ content: segment.content }} use:loadAssetImages={segment.content}>
             {@html renderMarkdown(segment.content, {
@@ -370,15 +394,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {/if}
     {/each}
-    {#if showText}
-      {#each promptImages as group, index (index)}
-        {#if group}
-          <ToolResultImages sources={group} />
-        {:else}
-          <div class="text-content image-unavailable">{IMAGE_UNAVAILABLE}</div>
-        {/if}
-      {/each}
-    {/if}
+    {#if showText && !rawPrompt}<PromptImages groups={promptImages} />{/if}
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
     {#if blockVisible("tool")}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}
@@ -457,10 +473,21 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .pin-btn:hover { background: var(--bg-surface-hover); color: var(--text-secondary); }
   .pin-btn.pinned { color: var(--accent-blue); }
   .pin-btn:active { transform: var(--press-transform); }
+  .message-header :global(.prompt-mode) { opacity: 0; transition: opacity 0.15s; }
+  .message-header:has(:global(.prompt-mode)) { flex-wrap: wrap; row-gap: 4px; }
+  /* A phone's first row is full, and there the two choices would read as more
+     actions, so they take a row of their own. The empty ::after forces the break. */
+  @media (max-width: 640px) {
+    .message-header:has(:global(.prompt-mode))::after { content: ""; flex-basis: 100%; order: 1; }
+    .message-header :global(.prompt-mode) { order: 2; }
+  }
+  .message:hover :global(.prompt-mode), .message-header :global(.prompt-mode:focus-within) { opacity: 1; }
+  @media (hover: none) { .message-header :global(.prompt-mode) { opacity: 1; } }
   .pin-feedback, .fork-feedback { font-size: 11px; color: var(--text-muted); animation: fade-in-out 1.5s ease-in-out; }
   .pin-feedback[role="alert"] { animation: none; }
   @keyframes fade-in-out { 0% { opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
   .text-content { font-size: 14px; line-height: 1.7; color: var(--text-primary); word-wrap: break-word; }
+  .prompt-raw { white-space: pre-wrap; overflow-wrap: anywhere; }
   /* Prose fills its card; the transcript column sets the line length. */
   .code-fence-block {
     display: flex;
@@ -477,7 +504,6 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .attached-skill { margin-bottom: 8px; }
   /* The card already pads and separates pasted images, unlike a tool block. */
   .message-body > :global(.tool-images) { padding: 0; border-top: none; }
-  .image-unavailable { font-size: 13px; color: var(--text-muted); }
   .markdown :global(p) { margin: 0.5em 0; }
   .markdown :global(p:first-child) { margin-top: 0; }
   .markdown :global(p:last-child) { margin-bottom: 0; }

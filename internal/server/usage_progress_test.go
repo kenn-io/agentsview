@@ -73,6 +73,7 @@ func TestUsageSummaryWaitsForPreparationBeyondWriteTimeout(t *testing.T) {
 }
 
 func TestUsageSummaryStreamReportsBeforeQueryFinishesAndCancels(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, time.Second)
 	entered := make(chan struct{})
 	canceled := make(chan struct{})

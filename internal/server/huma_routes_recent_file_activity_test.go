@@ -53,6 +53,7 @@ func seedRecentEdit(
 // TestRecentEditsReturnsFiles confirms the endpoint returns seeded files in
 // the response body with the expected fields populated.
 func TestRecentEditsReturnsFiles(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	seedRecentEdit(t, database, "proj", "s1", 1, 0, "main.go", "2026-06-24T10:00:00Z")
@@ -130,6 +131,7 @@ func TestRecentEditsCategory(t *testing.T) {
 // TestRecentEditsHasMoreTrue confirms has_more is true when the number of
 // file groups exceeds the requested limit.
 func TestRecentEditsHasMoreTrue(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	// Three distinct (project, file_path) groups.
@@ -150,6 +152,7 @@ func TestRecentEditsHasMoreTrue(t *testing.T) {
 // TestRecentEditsProjectFilter confirms the project query param narrows
 // results to only that project's files.
 func TestRecentEditsProjectFilter(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	seedRecentEdit(t, database, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
@@ -168,6 +171,7 @@ func TestRecentEditsProjectFilter(t *testing.T) {
 
 // TestRecentEditsOffset confirms offset skips the first N file groups.
 func TestRecentEditsOffset(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	// Two files; a.go has the newer timestamp so it ranks first.

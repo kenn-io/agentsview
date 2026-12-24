@@ -1,3 +1,7 @@
+import { showFlash } from "@kenn-io/kit-ui";
+import { ApiError } from "../api/runtime.js";
+import { m } from "../i18n/index.js";
+
 // Codex stores a thread/revert page as <thread>_<rollout>; its CLI and app open the thread.
 const CODEX_REVERT_PAGE_ID =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -100,6 +104,7 @@ type ResumeSession = {
   agent: string;
   id: string;
   cwd?: string | null;
+  relationship_type?: string | null;
 };
 
 function isImplicitAntigravitySession(id: string): boolean {
@@ -109,6 +114,7 @@ function isImplicitAntigravitySession(id: string): boolean {
 
 export function canResumeSession(session: ResumeSession): boolean {
   if (!supportsResume(session.agent)) return false;
+  if (session.agent === "gemini" && session.relationship_type === "subagent") return false;
   if (session.agent !== "antigravity-cli") return true;
   return !!session.cwd && !isImplicitAntigravitySession(session.id);
 }
@@ -164,4 +170,14 @@ export function formatResumeResponseCommand(
   if (!response?.command) return null;
   if (agent !== "cursor") return response.command;
   return commandWithCwd(response.command, response.cwd);
+}
+
+/**
+ * Shows why a resume was refused when the agent has deleted the transcript.
+ * Returns true then, so callers don't hand out a locally built command.
+ */
+export function reportTranscriptGone(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.code !== "transcript_missing") return false;
+  showFlash(m.session_resume_transcript_gone(), { tone: "danger" });
+  return true;
 }

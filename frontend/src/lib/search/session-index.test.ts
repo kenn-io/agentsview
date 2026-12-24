@@ -28,6 +28,18 @@ function message(ordinal: number, content: string, overrides: Partial<Message> =
 }
 
 describe("buildSessionIndex", () => {
+  it.each(["", "answer", "[Thinking]\ncobalt\n[/Thinking]\nanswer"])(
+    "indexes stored thinking once for content %j",
+    (content) => {
+      const source = [message(0, content, { has_thinking: true, thinking_text: "cobalt" })];
+      expect(buildSessionIndex(source, "cobalt").total).toBe(1);
+      expect(
+        buildSessionIndex(source, "cobalt", (_, block) => block.kind !== "thinking").total,
+      ).toBe(0);
+      expect(buildSessionIndex(source, "answer").total).toBe(content ? 1 : 0);
+    },
+  );
+
   it.each(["", "  ", "\n\t"])("returns an empty index for query %j", (query) => {
     const index = buildSessionIndex([message(0, "needle")], query);
     expect(index.total).toBe(0);
