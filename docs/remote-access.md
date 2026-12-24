@@ -437,8 +437,8 @@ AgentsView reports that as a failure instead of skipping the host.
 ## Unsupported agents
 
 Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
-Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, Cursor IDE, and
-Codex Cloud. Their sessions and costs don't reach the collector.
+Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, and Cursor IDE.
+Their sessions and costs don't reach the collector.
 
 When the remote has folders for any of these agents, the sync names them:
 
