@@ -533,7 +533,8 @@ func TestSearchContentFTSContentColumnFilter(t *testing.T) {
 			}{
 				{`"needle" AND content:needle`, 1, false},
 				{`"hiddenneedle" AND content:hiddenneedle`, 0, false},
-				{`"absent") OR (hiddenneedle`, 0, true},
+				{`"absent") OR (hiddenneedle`, 0, false},
+				{`"absent" OR`, 0, true},
 			} {
 				t.Run(tc.pattern, func(t *testing.T) {
 					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
@@ -1028,10 +1029,9 @@ func TestSearchContentFTSInvalidQuery(t *testing.T) {
 	seedSearchSession(t, d, "f2", "proj", [][2]string{
 		{"user", "hello world"},
 	})
-	// A lone double quote is an unbalanced FTS phrase, so SQLite raises a
-	// generic syntax error that must be classified as user input, not a 500.
+	// A dangling Boolean operator is a user input error.
 	_, err := d.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: `"`, Mode: "fts",
+		Pattern: `"hello" OR`, Mode: "fts",
 		Sources: []string{"messages"}, Limit: 50,
 	})
 	var inputErr *SearchInputError
