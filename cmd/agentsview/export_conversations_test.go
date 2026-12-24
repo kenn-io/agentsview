@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,11 +26,24 @@ func TestExportConversationsMaintenanceAdvice(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "alpha-new", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
 	}}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	markArchiveStale(t, path)
+	database = dbtest.OpenTestDBAt(t, path)
+	// Let the CLI read the archive while the daemon still reports a rebuild.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()))
+		return err
+	}))
 	runtime := daemonRuntimeFromTestURL(t, startPlanUsageTestDaemon(t, dir, database))
 	writeDaemonRuntimeForTest(t, dir, runtime.Host, runtime.Port, "test", false)
 	require.NoError(t, database.CloseWriter())
 
 	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	assert.ErrorContains(t, err, "initializing conversation export: archive is read-only while it rebuilds; retry after it finishes")
+
+	database.MarkDataCurrent()
+	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	assert.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
 
 	require.NoError(t, database.ReopenWriter())
