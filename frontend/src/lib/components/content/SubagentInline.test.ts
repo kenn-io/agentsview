@@ -203,12 +203,18 @@ describe("SubagentInline", () => {
     getMessages.mockImplementation(async () => {
       await tick();
       total++;
-      const hooks = Array.from({ length: 999 }, (_, i) => ({ ...hook, id: 2000 + i, ordinal: i + 1 }));
+      const hooks = Array.from({ length: 999 }, (_, i) => ({
+        ...hook,
+        id: 2000 + i,
+        ordinal: i + 1,
+      }));
       return { messages: [...reply("first step", 604).messages, ...hooks], count: 1000 };
     });
     const { component } = await mountExpanded();
     try {
-      expect(document.querySelector(".subagent-cut-off")?.textContent).toBe("First 1,000 of 1,001 messages");
+      expect(document.querySelector(".subagent-cut-off")?.textContent).toBe(
+        "First 1,000 of 1,001 messages",
+      );
     } finally {
       await unmount(component);
     }
