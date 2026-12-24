@@ -269,7 +269,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	}
 	direct := make(map[string][]string)
 	rows, err = tx.QueryContext(ctx, `SELECT session_id, direct_skills FROM messages
- WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?)) AND `+NotWithdrawnSQL("messages"), string(encoded))
+ WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -301,12 +301,14 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		touchColumn = "tc.repository_touches"
 		order = " ORDER BY " + repositoryTouchOrderSQL("tc")
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,TRIM(COALESCE(tc.skill_name,'')),COALESCE(tc.observed_outcome,''),
+	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,
+		 CASE WHEN `+NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
+		 COALESCE(tc.observed_outcome,''),
 		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.session_id IN (SELECT value FROM json_each(?)) AND `+NotWithdrawnSQL("m")+order, string(encoded))
+		WHERE tc.session_id IN (SELECT value FROM json_each(?))`+order, string(encoded))
 	if err != nil {
 		return fmt.Errorf("reading session tool calls: %w", err)
 	}

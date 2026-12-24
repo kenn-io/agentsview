@@ -62,21 +62,29 @@ func timedCall(category, toolUseID, started, completed string) ToolCall {
 	}}
 }
 
-func TestConversationExportToolSummarySkipsWithdrawn(t *testing.T) {
+func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	toolSession(t, d, "chat", ToolCall{ToolName: "Read", Category: "Read"})
+	call := timedCall("Skill", "call", "2026-03-01T10:00:10Z", "2026-03-01T10:00:20Z")
+	call.SkillName = "commit"
+	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}}}
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{
 		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "review"}}},
 		{SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
-			ToolCalls: []ToolCall{{ToolName: "Skill", Category: "Skill", SkillName: "commit"}}},
+			ToolCalls: []ToolCall{call}},
 	}))
 
-	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	summary := summaries["chat"].ToolSummary
 	require.NotNil(t, summary)
-	assert.Equal(t, []ConversationToolCategory{{Category: "Read", Calls: 1}}, summary.Categories)
-	assert.Empty(t, summary.Skills)
+	assert.Equal(t, []ConversationToolCategory{
+		{Category: "Read", Calls: 1},
+		{Category: "Skill", Calls: 1, Timed: 1, DurationMs: 10_000},
+	}, summary.Categories)
+	assert.Equal(t, []ConversationSkillUse{{Name: "review", Calls: 1}}, summary.Skills)
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
 }
 
 func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
