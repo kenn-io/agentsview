@@ -78,7 +78,16 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 			scopes[i].Path = e.pathRewriter(scopes[i].Path)
 		}
 	}
-	sourcePaths, err := e.db.ListStoredSourcePathHintsContext(ctx,
+	// During a Shelley rebuild the replacement database has no prior members.
+	reader := e.db
+	if agent == parser.AgentShelley && e.archiveStore != nil {
+		archive, ok := e.archiveStore.(*db.DB)
+		if !ok {
+			return nil, fmt.Errorf("archive %T does not support Shelley source membership lookup", e.archiveStore)
+		}
+		reader = archive
+	}
+	sourcePaths, err := reader.ListStoredSourcePathHintsContext(ctx,
 		string(agent), storedSourceDBHintScopes(scopes),
 	)
 	if err != nil {
@@ -90,7 +99,7 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 	var members []sourceMissingMember
 	var sessionIDs []string
 	for _, sourcePath := range sourcePaths {
-		pathIDs, err := e.db.ListSessionIDsByFilePath(ctx, sourcePath, string(agent))
+		pathIDs, err := reader.ListSessionIDsByFilePath(ctx, sourcePath, string(agent))
 		if err != nil {
 			return nil, fmt.Errorf(
 				"list provider force-replace sessions for %s: %w",
@@ -113,7 +122,7 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 			sessionIDs = append(sessionIDs, id)
 		}
 	}
-	storedMachines, err := e.db.ListSessionMachinesByID(ctx, sessionIDs)
+	storedMachines, err := reader.ListSessionMachinesByID(ctx, sessionIDs)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"list provider force-replace session machines: %w", err,

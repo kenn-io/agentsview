@@ -254,6 +254,9 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
 				path := createShelleyMainDB(t, dir)
+				seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
 				// A rebuild needs at least one live session to swap archives.
 				liveDir := t.TempDir()
 				livePath := createShelleyDB(t, liveDir)
@@ -261,17 +264,33 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 					"claude-sonnet-4-6", "", true,
 					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
 				engine, database := newShelleyEngine(t, dir, liveDir)
-				require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+
+				deleteConversation := func(id string) {
+					t.Helper()
+					conn, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE conversation_id = ?; DELETE FROM conversations WHERE conversation_id = ?", id, id)
+					require.NoError(t, conn.Close())
+					require.NoError(t, err)
+				}
+				assertArchived := func(id string) {
+					t.Helper()
+					sess, err := database.GetSessionFull(t.Context(), id)
+					require.NoError(t, err)
+					require.NotNil(t, sess)
+					assertSourceMissingState(t, sess)
+					assertSessionMessageCount(t, database, id, 2)
+				}
+				deleteConversation("cGONE1")
+				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				assertArchived("shelley:cGONE1")
 
 				if reset == "recreated" {
 					require.NoError(t, os.Remove(path))
 					createShelleyDB(t, dir)
 				} else {
-					conn, err := sql.Open("sqlite3", path)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), "DELETE FROM messages; DELETE FROM conversations")
-					require.NoError(t, conn.Close())
-					require.NoError(t, err)
+					deleteConversation("cMAIN1")
 				}
 
 				switch method {
@@ -282,7 +301,8 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 				case "ResyncAll":
 					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
 				}
-				assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+				assertArchived("shelley:cMAIN1")
+				assertArchived("shelley:cGONE1")
 			})
 		}
 	}

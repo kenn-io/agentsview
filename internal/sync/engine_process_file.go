@@ -1565,7 +1565,8 @@ func (e *Engine) processProviderFile(
 			omnigentContainerExists :=
 				parser.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
-			sharedContainerExists := (file.Agent == parser.AgentTrae ||
+			sharedContainerExists := (file.Agent == parser.AgentShelley ||
+				file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
 			sourceFileMissing := false
@@ -1579,7 +1580,7 @@ func (e *Engine) processProviderFile(
 					sourceFileMissing) {
 				// The provider re-resolved this exact virtual member against a
 				// still-present shared container, or authoritatively parsed an
-				// empty Omnigent, Trae, or Cursor IDE container, or the backing
+				// empty shared container, or the backing
 				// source itself is gone. Carry the stored ownership to the
 				// recoverable source-missing seam instead of treating absence
 				// as a parser exclusion.
@@ -1634,6 +1635,7 @@ func (e *Engine) processProviderFile(
 	if (file.Agent == parser.AgentKiro ||
 		file.Agent == parser.AgentCline ||
 		(file.Agent == parser.AgentOmnigent && outcome.ForceReplace) ||
+		(file.Agent == parser.AgentShelley && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentCursorIDE && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentTrae && !e.forceParse)) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {

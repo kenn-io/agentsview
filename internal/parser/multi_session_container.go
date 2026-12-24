@@ -1032,16 +1032,28 @@ func unsupportedMultiSessionOutcome() ParseOutcome {
 	}
 }
 
-// An empty or missing container doesn't erase archived sessions. A missing
-// member can still replace its session if it owns the file or the file remains.
+// skipOutcome builds the "no session" outcome for a container/member that
+// produced no results. When the backing container file is gone, whole-container
+// sources preserve the stored sessions because the archive survives a vanished
+// source file. Member tombstones for one-file-per-member layouts still
+// force-replace so a deleted session row does not linger forever.
 func (s multiSessionContainerSourceSet) skipOutcome(src multiSessionSource) ParseOutcome {
-	replace := src.MemberID != ""
-	if replace && src.Container != "" && !IsRegularFile(src.Container) {
-		replace = multiSessionSourceOwnsContainer(src)
+	if src.Container != "" && !IsRegularFile(src.Container) {
+		if multiSessionSourceOwnsContainer(src) {
+			return ParseOutcome{
+				ResultSetComplete: true,
+				ForceReplace:      true,
+				SkipReason:        SkipNoSession,
+			}
+		}
+		return ParseOutcome{
+			ResultSetComplete: true,
+			SkipReason:        SkipNoSession,
+		}
 	}
 	return ParseOutcome{
 		ResultSetComplete: true,
-		ForceReplace:      replace,
+		ForceReplace:      true,
 		SkipReason:        SkipNoSession,
 	}
 }
