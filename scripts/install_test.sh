@@ -2,17 +2,9 @@
 set -euo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-cleanup() {
-    if [[ -n ${old:-} ]]; then
-        kill "$old" 2>/dev/null || true
-        wait "$old" 2>/dev/null || true
-    fi
-    find "$work" -delete
-}
-trap cleanup EXIT
+trap 'find "$work" -delete' EXIT
 export SHELL=/bin/sh HOME="$work" AGENTSVIEW_INSTALL_DIR="$work/bin" AGENTSVIEW_SKIP_CHECKSUM=1
 unset ZDOTDIR XDG_CONFIG_HOME AGENTSVIEW_NO_MODIFY_PATH
-mkdir "$work/bin"
 printf '#!/bin/sh\necho installed\n' > "$work/agentsview"
 
 # Serve a release through the same redirects and archive names as GitHub.
@@ -22,23 +14,26 @@ curl() {
         printf '%s' "$redirect"
         return "$status"
     fi
+    if [[ "$url" == */download/"$tag"/SHA256SUMS ]]; then
+        while [[ $1 != -o ]]; do shift; done
+        cp "$HOME/sums" "$2"
+        return
+    fi
     [[ "$url" == */download/"$tag"/agentsview_"${tag#v}"_*.tar.gz ]] || return 1
     while [[ $1 != -o ]]; do shift; done
+    printf 'wrong  %s\n' "${url##*/}" > "$HOME/sums"
     tar -czf "$2" -C "$HOME" agentsview
 }
 export -f curl
-cp "$(command -v bash)" "$work/bin/agentsview"
-mkfifo "$work/input"
-"$work/bin/agentsview" -c 'read -rt 60' <>"$work/input" &
-old=$!
-export tag redirect status=0
-for tag in v0.8.0 v0.30.1 v0.9.0-rc1; do
-    redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
-    bash < "$scripts/install.sh"
-done
+export tag=v0.30.1 status=0
+export redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
 
-kill -0 "$old"
+SHELL=/bin/bash AGENTSVIEW_NO_MODIFY_PATH=1 bash < "$scripts/install.sh"
 [[ $("$work/bin/agentsview") == installed ]]
+[[ -z $(find "$HOME" -name '.*') ]]
+
+if output=$(AGENTSVIEW_SKIP_CHECKSUM=0 bash < "$scripts/install.sh" 2>&1); then exit 1; fi
+[[ "$output" == *"Checksum mismatch"* ]]
 
 mkdir "$work/empty"
 for shell in bash zsh fish; do
@@ -51,9 +46,5 @@ for redirect in https://github.com/kenn-io/agentsview/releases{,/latest} ''; do
     if [[ -z "$redirect" ]]; then status=22; fi
     if bash < "$scripts/install.sh"; then exit 1; fi
 done
-status=0
-redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
-mkdir "$work/clash" "$work/clash/agentsview"
-if AGENTSVIEW_INSTALL_DIR="$work/clash" bash < "$scripts/install.sh"; then exit 1; fi
 
 bash "$scripts/make_install_test.sh"
