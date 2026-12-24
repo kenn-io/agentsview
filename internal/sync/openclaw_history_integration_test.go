@@ -199,6 +199,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		imageOnly    bool
 		control      bool
 		jsonText     bool
+		omitTools    bool
 	}{
 		{name: "keep", policy: config.ToolResultImagesKeep},
 		{name: "drop then keep", policy: config.ToolResultImagesDrop, switchToKeep: true},
@@ -206,6 +207,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		{name: "offload then drop", policy: config.ToolResultImagesOffload, switchToDrop: true},
 		{name: "drop then block", policy: config.ToolResultImagesDrop, blockRead: true},
 		{name: "offload then block", policy: config.ToolResultImagesOffload, blockRead: true},
+		{name: "drop then transcripts", policy: config.ToolResultImagesDrop, omitTools: true},
 		{name: "escaped control", control: true},
 		{name: "unblocked", blocked: []string{"Read"}, unblock: true},
 		{name: "unblock image and keep", blocked: []string{"Read"}, imageOnly: true, switchToKeep: true},
@@ -246,7 +248,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			imageResult := func(caption string) string {
 				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
 			}
-			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead || tc.imageOnly
+			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead || tc.imageOnly || tc.omitTools
 			if tc.imageOnly {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, resultStart+`{"type":"image","mimeType":"image/png","data":"`+png+`"}]}}`)
 			} else if projected {
@@ -311,6 +313,9 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				engine.Close()
 				if tc.blockRead {
 					cfg.BlockedResultCategories = []string{"Read"}
+				} else if tc.omitTools {
+					cfg.ArchiveContent = config.ArchiveContentTranscripts
+					database.SetArchiveContent(cfg.ArchiveContent)
 				} else {
 					cfg.ToolResultImages = config.ToolResultImagesKeep
 					if tc.switchToDrop {
@@ -322,7 +327,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				}
 				database.SetToolResultImages(cfg.ToolResultImages)
 				engine = sync.NewEngine(t.Context(), database, cfg)
-				redacted = tc.blockRead
+				redacted = tc.blockRead || tc.omitTools
 			}
 			if !projected {
 				require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
@@ -360,7 +365,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
 			if redacted {
 				assert.Empty(t, call.ResultContent)
-				if tc.blockRead {
+				if tc.blockRead || tc.omitTools {
 					assert.Positive(t, call.ResultContentLength)
 				} else {
 					assert.Greater(t, call.ResultContentLength, legacy.ResultContentLength)

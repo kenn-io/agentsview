@@ -92,10 +92,12 @@ func openClawSQLiteArchiveLooksIncomplete(
 	projectedStored, _ := projectOpenClawToolResultImagesForComparison(stored, options)
 	_, cur := db.ProjectSessionForStoragePolicy(policySession, projectedParsed, options.ArchiveContent)
 	_, prev := db.ProjectSessionForStoragePolicy(policySession, projectedStored, options.ArchiveContent)
+	var collapsed []db.Message
 	if options.ArchiveContent == config.ArchiveContentTranscripts {
 		// Finalize and the archive writer both project transcript-only rows.
-		// The writer can collapse a tool rendering once its input is removed.
-		_, cur = db.ProjectSessionForStoragePolicy(policySession, cur, options.ArchiveContent)
+		// The writer can collapse a tool rendering once its input is removed,
+		// while rows archived before this policy keep the target path.
+		_, collapsed = db.ProjectSessionForStoragePolicy(policySession, cur, options.ArchiveContent)
 	}
 	if len(cur) < len(prev) {
 		return true
@@ -111,10 +113,10 @@ func openClawSQLiteArchiveLooksIncomplete(
 	for _, sm := range prev {
 		matched := false
 		for j < len(cur) {
-			cm := cur[j]
+			matched = openClawMessageCoversStored(cur[j], sm, usageOnly, rawResults) ||
+				(j < len(collapsed) && openClawMessageCoversStored(collapsed[j], sm, usageOnly, rawResults))
 			j++
-			if openClawMessageCoversStored(cm, sm, usageOnly, rawResults) {
-				matched = true
+			if matched {
 				break
 			}
 		}
