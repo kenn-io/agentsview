@@ -335,7 +335,7 @@ describe("UsageSummaryCards", () => {
 
       expect(cardValue("Copilot AI Credits")).toBe(String(credits));
       expect(cardSub("Copilot AI Credits")).toBe(
-        models ? `Partial: no rate for ${models.join(", ")}` : undefined,
+        models ? `Partial: no rate for ${models.join(", ")} in this date range` : undefined,
       );
     },
   );
@@ -351,7 +351,7 @@ describe("UsageSummaryCards", () => {
     await tick();
 
     expect(cardValue("Copilot AI Credits")).toBe("0");
-    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview");
+    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview in this date range");
   });
 
   it("labels uncached input and adds total input", async () => {
