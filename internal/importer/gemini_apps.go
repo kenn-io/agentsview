@@ -59,7 +59,7 @@ func ImportGeminiApps(
 				incoming := claudeAIMessages(id, result.Messages)
 				db.ValidateAndSanitize(nil, incoming, nil)
 				if !sameGeminiPrompt(archived[0].Content, incoming[0].Content) {
-					err = refuse(RefusalDiverged, errors.New("Gemini activity prompt changed"))
+					err = refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
 				}
 			}
 			var status importStatus
