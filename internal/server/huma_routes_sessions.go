@@ -2101,7 +2101,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
@@ -2132,7 +2132,7 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {

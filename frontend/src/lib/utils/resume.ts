@@ -29,7 +29,6 @@ RESUME_AGENTS["augure-code"] = (id) => `augure resume ${shellQuote(codexThreadId
 RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(codexThreadId(id))}`;
 RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id.split(":subagent:")[0]!)}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
-RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;
 RESUME_AGENTS["amp"] = (id) => `amp --resume ${shellQuote(id)}`;
 RESUME_AGENTS["kiro"] = (id) => `kiro-cli chat --resume-id ${shellQuote(id)}`;
@@ -41,7 +40,7 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */
-const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "pi"]);
+const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "gemini", "pi"]);
 
 /** Flags available for Claude Code resume. */
 export interface ClaudeResumeFlags {

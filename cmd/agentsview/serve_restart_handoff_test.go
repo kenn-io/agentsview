@@ -493,7 +493,7 @@ func reserveBusyIPv6LoopbackPort(t *testing.T) int {
 		rangeSpan  = 12000
 	)
 	offset := rand.IntN(rangeSpan)
-	for i := range rangeSpan {
+	for i := range rangeSpan { //nolint:kennlint // benchtest: port search, stops at the first free one
 		port := rangeStart + (offset+i)%rangeSpan
 		blocker, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
 		if err != nil {

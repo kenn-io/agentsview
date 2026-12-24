@@ -780,6 +780,9 @@ directory, but it must contain a path separator: `./session.jsonl` is a path,
 while `session.jsonl` is treated as a session ID. Any argument that isn't a path
 to an existing file is also treated as a session ID.
 
+If AgentsView lacks permission to open a file, `session sync <path>` reports
+the path and the permission error.
+
 `session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
 refresh that session, run `agentsview source sync --host <host>`.
 
@@ -1584,10 +1587,13 @@ answers at once and is not marked stale. A required parser rebuild sets the
 stale header independently. API 44 adds `collection_off` to sync status and
 `X-Agentsview-Not-Collecting: true` when local session collection is off. The
 header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
-`/session-ids/resolve`, `/recent-edits`, `/search`, and `/search/*`, and POST
-requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
-missing from those results. An older explicit `--server` target may omit the
-header even when collection is off.
+`/session-ids/resolve`, `/recent-edits`, `/search`, `/search/*`,
+`/usage/summary`, `/usage/summary/stream`, `/usage/pairwise-comparison`,
+`/activity/report`, and `/activity/report/{report_id}/sessions`, and POST
+requests to `/commits/sessions` and `/sessions/{id}/messages/changes` (all under
+`/api/v1`). Newer sessions may be missing from those results, including usage
+totals, activity reports, and model comparisons. An older explicit `--server`
+target may omit the header even when collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive

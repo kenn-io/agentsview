@@ -21,7 +21,9 @@ t=$(date +%s%N)
 span environment "$t" "$(python3 /capture/probe.py /state /var/lib/postgresql)"
 printf '%s\n' '11111111111141118111111111111111' > /state/sqlite/telemetry-install-id
 printf '%s\n' 'local_machine_name = "dev-laptop"' > /state/sqlite/config.toml
-cp /capture/playwright.config.ts /capture/global-setup.ts /work/
+# package.json marks the tests as ES modules. Without it, Playwright loads them
+# with require(), and Bun rejects their TypeScript.
+cp /capture/package.json /capture/playwright.config.ts /capture/global-setup.ts /work/
 cp /capture/tests/*.ts /work/tests/
 ln -s /opt/playwright/node_modules /work/node_modules
 cd /work

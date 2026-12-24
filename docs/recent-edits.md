@@ -25,6 +25,11 @@ shows:
 - How many times the file was edited.
 - When it was last edited, as a relative time.
 
+Some agents, such as Codex, record relative paths; AgentsView resolves these
+against the session's working folder, so a file edited by several agents in a
+project gets one row with its full path. Windows paths that differ only in
+letter case or slash direction also share a row.
+
 Files appear in order of their most recent edit. When two files were last
 touched in the same message, the later tool call ranks first, so the feed
 reflects the true order of changes.

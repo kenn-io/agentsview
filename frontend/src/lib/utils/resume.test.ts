@@ -135,14 +135,14 @@ describe("buildResumeCommand", () => {
   });
 
   it("leaves unsupported and no-model commands unchanged", () => {
-    expect(buildResumeCommand("gemini", "run-1", { model: "model-bearing-non-target" })).toBe(
-      "gemini --resume run-1",
+    expect(buildResumeCommand("amp", "run-1", { model: "model-bearing-non-target" })).toBe(
+      "amp --resume run-1",
     );
     expect(buildResumeCommand("claude", "run-1", { model: "" })).toBe("claude --resume run-1");
   });
 
-  it("generates gemini resume command", () => {
-    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
+  it("requires the server to resolve the Gemini project directory", () => {
+    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBeNull();
   });
 
   it.each([
@@ -257,8 +257,8 @@ describe("buildResumeCommand", () => {
   });
 
   it("quotes backtick injection attempts", () => {
-    const cmd = buildResumeCommand("gemini", "gemini:`rm -rf /`");
-    expect(cmd).toBe("gemini --resume '`rm -rf /`'");
+    const cmd = buildResumeCommand("amp", "amp:`rm -rf /`");
+    expect(cmd).toBe("amp --resume '`rm -rf /`'");
   });
 
   it("quotes $VAR expansion attempts", () => {

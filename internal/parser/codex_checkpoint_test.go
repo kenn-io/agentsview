@@ -21,6 +21,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 		firstUserSeen:              true,
 		importedTurn:               true,
 		typedSkillSeen:             true,
+		isSubagent:                 true,
 		sawUserTurnAfterFirst:      true,
 		mayReplayFirstUserPrompt:   false,
 		lastTokenUsageSeen:         true,
