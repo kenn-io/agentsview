@@ -40,11 +40,11 @@ func TestExportConversationsMaintenanceAdvice(t *testing.T) {
 	require.NoError(t, database.CloseWriter())
 
 	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-	assert.ErrorContains(t, err, "initializing conversation export: archive is read-only while it rebuilds; retry after it finishes")
+	require.ErrorContains(t, err, "initializing conversation export: archive is read-only while it rebuilds; retry after it finishes")
 
 	database.MarkDataCurrent()
 	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-	assert.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
+	require.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
 
 	require.NoError(t, database.ReopenWriter())
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
