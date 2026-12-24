@@ -30,15 +30,18 @@ func TestBuildAssetIndex(t *testing.T) {
 	))
 
 	screenshot := filepath.Join(dir, "file-AbC123-Screenshot 2026-11-30 at 10.12.44.png")
+	family := filepath.Join(dir, "file-UmjVvHK3vSEEqHPMWzLzRo-family-photo1.png")
 	photo := filepath.Join(userDir, "file_123abc-sanitized.png")
 	require.NoError(t, os.WriteFile(screenshot, []byte("screenshot"), 0o644))
+	require.NoError(t, os.WriteFile(family, []byte("family"), 0o644))
 	require.NoError(t, os.WriteFile(photo, []byte("photo"), 0o644))
 
 	idx := BuildAssetIndex(dir)
 
 	for pointer, want := range map[string]string{
-		"file-service://file-AbC123": screenshot,
-		"sediment://file_123abc":     photo,
+		"file-service://file-AbC123":                 screenshot,
+		"file-service://file-UmjVvHK3vSEEqHPMWzLzRo": family,
+		"sediment://file_123abc":                     photo,
 	} {
 		got, ok := idx.Resolve(pointer)
 		require.True(t, ok)
