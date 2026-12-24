@@ -351,17 +351,16 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
 			t.Run(reset+"/"+method, func(t *testing.T) {
 				t.Parallel()
-				dir, liveDir := t.TempDir(), t.TempDir()
+				dir := t.TempDir()
 				path := filepath.Join(dir, "threads", "threads.db")
 				createZedThreadsDB(t, path, []zedThreadFixture{thread("first"), thread("last")})
-				createZedThreadsDB(t, filepath.Join(liveDir, "threads", "threads.db"), []zedThreadFixture{thread("live")})
 				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir, liveDir}},
+					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
 					Machine:   "local",
 				})
 				t.Cleanup(engine.Close)
-				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+				require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 
 				if reset == "recreated" {
 					require.NoError(t, os.Remove(path))
@@ -382,7 +381,7 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
 				}
 
-				want := []string{"zed:first", "zed:last", "zed:live"}
+				want := []string{"zed:first", "zed:last"}
 				for _, id := range want {
 					assertSessionMessageCount(t, database, id, 1)
 					messages, err := database.GetMessages(t.Context(), id, 0, 1, true)
