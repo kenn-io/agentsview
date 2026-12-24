@@ -263,6 +263,18 @@ func TestReconcileProviderHistoryOpenClawSQLiteCoversUnblockedWithheldResult(t *
 	require.Len(t, got.Candidate.Messages, 1)
 	require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
 	assert.Equal(t, cur, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
+
+	// A resumed session reuses the ID. Only the later call has a screenshot.
+	later := candidate.Messages[0]
+	later.Ordinal = 1
+	later.Timestamp = timeutil.Format(time.Date(2026, 9, 22, 10, 1, 0, 0, time.UTC))
+	candidate.Messages = []db.Message{{
+		Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "call_1", ToolName: "read", Category: "Read"}},
+	}, later}
+	got, err = ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryPreserve, got.Action)
 }
 
 func TestReconcileProviderHistoryOpenClawSQLitePreservesUsageMetadata(t *testing.T) {

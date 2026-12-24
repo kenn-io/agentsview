@@ -275,7 +275,7 @@ func openClawToolCallCoversStored(
 		return true
 	}
 	caption, blocked, ok := parser.OpenClawLegacyImageCaption(rawResult)
-	if !ok {
+	if !ok || cur.ResultContentLength == 0 {
 		return false
 	}
 	matches := func(result string) bool {
