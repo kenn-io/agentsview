@@ -23,6 +23,9 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 	if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
 		preds = append(preds, pred)
 	}
+	if pred := b.ProjectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
+		preds = append(preds, pred)
+	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(q("project"), q("git_branch"), f.GitBranch, func(v string) string { return b.Add(v) }))
 	}

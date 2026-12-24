@@ -48,7 +48,7 @@ func TestGeminiProviderSourceMethods(t *testing.T) {
 	require.Len(t, plan.Roots, 2)
 	assert.Equal(t, filepath.Join(root, "tmp"), plan.Roots[0].Path)
 	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, []string{"session-*.json", "session-*.jsonl"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, []string{"session-*.json", "*.jsonl"}, plan.Roots[0].IncludeGlobs)
 	assert.Equal(t, root, plan.Roots[1].Path)
 	assert.False(t, plan.Roots[1].Recursive)
 	assert.Equal(t, []string{"projects.json", "trustedFolders.json"}, plan.Roots[1].IncludeGlobs)
@@ -694,6 +694,39 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	assert.Len(t, result.Result.Messages, 2)
 	require.Len(t, result.Result.UsageEvents, 1)
 	assert.Equal(t, "gpt-5", result.Result.UsageEvents[0].Model)
+}
+
+func TestGeminiSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tmp", "atlas", "chats", "parent01")
+	path := filepath.Join(dir, "worker01.jsonl")
+	writeSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas","startTime":"2026-12-20T13:30:00Z"}
+{"id":"u1","timestamp":"2026-12-20T13:30:01Z","type":"user","content":"Read the file"}
+`)
+	for _, name := range []string{"notes.json", "worker02/deeper.jsonl"} {
+		writeSourceFile(t, filepath.Join(dir, name), "{}\n")
+	}
+	s := newGeminiSourceSet([]string{root})
+	refs, err := s.Discover(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	var streamed []string
+	err = s.DiscoverEach(t.Context(), func(ref SourceRef) error { streamed = append(streamed, ref.DisplayPath); return nil })
+	require.NoError(t, err)
+	assert.Equal(t, []string{path}, streamed)
+	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	out, err := provider.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "gemini:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
+	require.NoError(t, os.Remove(path))
+	changed, err := s.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path, EventKind: "remove", WatchRoot: root})
+	require.NoError(t, err)
+	assert.Equal(t, []string{path}, sourceDisplayPaths(changed))
 }
 
 func TestGeminiProviderCwd(t *testing.T) {

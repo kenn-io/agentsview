@@ -180,10 +180,17 @@ tokens**.
 
 #### Click-to-filter
 
-Click any cell in the heatmap to filter every chart and the session list to that
-single day. The selected cell gets a highlighted border, and an active filter
-chip appears in the toolbar. Click the same cell again or dismiss the filter
-chip to clear the filter.
+Click any cell in the heatmap to filter the dashboard and the session list to
+that single day. The heatmap, activity timeline, and hour of week heatmap keep
+showing the full date range. The selected cell gets a highlighted border, and an
+active filter chip appears in the toolbar. Click the same cell again or dismiss
+the filter chip to clear the filter.
+
+The session list shows every session active on that day, while the dashboard
+counts a session on the day it started.
+
+While a day is selected, [Export CSV](#csv-export) downloads only that day's
+data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -235,6 +242,10 @@ Three histograms show how your sessions are distributed across three dimensions:
 1. **Session length.** Number of messages per session.
 1. **Session duration.** Time in minutes.
 1. **Session autonomy.** Ratio of tool calls to conversation turns.
+
+Click a session length bar to show only those sessions in the session list, which
+opens if it's hidden. Click the message count chip above the list to remove the
+filter.
 
 ![Session shape](/docs/assets/generated/screenshots/session-shape.png)
 
@@ -496,7 +507,7 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
 
-AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too.
+AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too. So do the session's tool list, tool sequences, the Friction Log, the repeated calls and large results in `agentsview session diagnose`, and counts of skills run by tool calls in `agentsview export conversations` tool summaries. A failed call in a hidden turn doesn't lower the session's health score. Recent Edits still lists file edits from hidden turns, because a rewind in the conversation doesn't always undo them on disk.
 
 AgentsView automatically detects conversation forks in Claude Code sessions, for
 example when you use "retry from here" to branch a conversation. Large forks
@@ -636,7 +647,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
+| `exclude_project`              | comma-separated projects to hide from the session list; dashboard and Quality hide only `unknown`, unless it's selected   |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit

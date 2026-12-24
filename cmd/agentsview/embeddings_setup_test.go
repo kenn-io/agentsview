@@ -74,7 +74,8 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 	newEndpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
 	result := make(chan error, 1)
-	var output strings.Builder
+	const waitMessage = "Waiting for the current embedding build or setup to finish"
+	var output syncBuffer
 	go func() {
 		result <- runEmbeddingsSwitch(t.Context(), &output, newEndpoint, "new-model", 3, "", "", false)
 	}()
@@ -83,7 +84,9 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "message build did not start")
 	}
-	require.Eventually(t, func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.paused }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return strings.Contains(output.String(), waitMessage)
+	}, 10*time.Second, 10*time.Millisecond)
 	select {
 	case err := <-result:
 		require.FailNow(t, fmt.Sprintf("switch finished while build was active: %v", err))
@@ -96,7 +99,7 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "switch did not finish after build")
 	}
-	assert.Equal(t, 1, strings.Count(output.String(), "Waiting for the current embedding build or setup to finish"))
+	assert.Equal(t, 1, strings.Count(output.String(), waitMessage))
 }
 
 func TestSwitchDrainBlocksBuildsUntilCanceled(t *testing.T) {

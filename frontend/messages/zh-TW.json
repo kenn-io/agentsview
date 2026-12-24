@@ -316,6 +316,7 @@
   "message_content_pin_message": "釘選訊息",
   "message_content_unpinned": "已取消釘選",
   "message_content_pinned": "已釘選",
+  "message_content_prompt_mode": "提示格式",
   "message_content_running_duration": "執行中 {duration}+",
   "message_content_turn_summary": [
     {
@@ -452,6 +453,10 @@
   "sidebar_clear_selection": "清除選擇",
   "sidebar_batch_clear": "清除",
   "sidebar_batch_all": "全部",
+  "sidebar_message_count_range": "{min}-{max} 條訊息",
+  "sidebar_message_count_min": "{min}+ 條訊息",
+  "sidebar_message_count_max": "≤{max} 條訊息",
+  "sidebar_clear_message_count_filter": "清除訊息數篩選器",
   "sidebar_selected_count": "已選擇 {countLabel} 個",
   "sidebar_move_selected_to_trash": "將選中的對話移至垃圾桶",
   "sidebar_deleting": "正在刪除...",

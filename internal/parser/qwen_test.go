@@ -248,9 +248,12 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			assert.Equal(t, RoleAssistant, a.Role)
 			assert.Equal(t, "That's the file.", a.Content)
 			require.True(t, a.HasToolUse)
-			require.Len(t, a.ToolCalls, 1)
+			require.Len(t, a.ToolCalls, 2)
 			assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
 			assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
+			assert.Equal(t, "skill", a.ToolCalls[1].ToolName)
+			assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
+			assert.Equal(t, "review", a.ToolCalls[1].SkillName)
 			require.Len(t, a.ToolResults, 1)
 			tr := a.ToolResults[0]
 			assert.Equal(t, "c1", tr.ToolUseID)
@@ -426,6 +429,28 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 	}
 }
 
+func TestQwenStandaloneToolResult(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	reply := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[{"text":"Reading it."}]}}`
+	result := `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`
+	path := createTestFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.False(t, msgs[2].IsSystem)
+}
+
+func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
+	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, RoleUser, msgs[1].Role)
+}
+
 func TestQwenRewind(t *testing.T) {
 	data, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-rewind.jsonl")
 	require.NoError(t, err)
@@ -492,4 +517,11 @@ func TestQwenImageWithFileReference(t *testing.T) {
 	assert.Equal(t, "review @notes.txt", msgs[0].Content)
 	assert.Equal(t, RoleTool, msgs[1].Role)
 	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
+}
+
+func TestQwenSkillName(t *testing.T) {
+	t.Parallel()
+	calls := qwenExtractToolCalls(gjson.Parse(`[{"functionCall":{"name":"skill","args":{"skill":"review"}}}]`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "review", calls[0].SkillName)
 }

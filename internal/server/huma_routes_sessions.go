@@ -1930,6 +1930,9 @@ func (s *Server) humaResumeSession(
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
+	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,
@@ -2098,7 +2101,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
@@ -2129,7 +2132,7 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {

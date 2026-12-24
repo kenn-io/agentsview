@@ -738,6 +738,26 @@ func TestHostedRuntimeUsagePolicyRequiresVectorRemovalPrivileges(t *testing.T) {
 	assert.Empty(t, content)
 }
 
+func TestHostedUsagePolicyLeavesOutTitles(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	f.sink.options.Content.ArchiveContent = config.ArchiveContentUsage
+	m, _ := f.accept(t, "device-a", "usage-titles", "")
+	outcome := projectionOutcome("discarded transcript")
+	session := &outcome.Outcome.Results[0].Result.Session
+	session.FirstMessage, session.SessionName = "discarded transcript", "discarded title"
+
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, outcome))
+
+	var payload []byte
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT payload FROM raw_source_contributions`).Scan(&payload))
+	contribution, err := decodeRawPayload(payload)
+	require.NoError(t, err)
+	assert.Equal(t, session.ID, contribution.Session.ID)
+	assert.Nil(t, contribution.Session.FirstMessage)
+	assert.Nil(t, contribution.Session.SessionName)
+}
+
 func TestHostedRuntimeRequiresProvisionedObservationColumns(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)

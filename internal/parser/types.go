@@ -1605,7 +1605,8 @@ func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	return row
 }
 
-// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and
+// Claude Code and Codex shell input.
 const SourceSubtypeLocalCommand = "local_command"
 
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
@@ -1616,6 +1617,9 @@ const SourceSubtypeToolResult = "tool_result"
 
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
+
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = "interrupted"
 
 // SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
 // accepts a plan with the context cleared. It stays on the stored message so

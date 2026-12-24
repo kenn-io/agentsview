@@ -10,8 +10,8 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 )
 
-// SourceSubtypeInterrupted marks Claude's interrupted-request system rows.
-const SourceSubtypeInterrupted = "interrupted"
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = parser.SourceSubtypeInterrupted
 
 // RawMessage is one archived message row, as the caller read it from
 // the store. The adapter never reads the store itself.

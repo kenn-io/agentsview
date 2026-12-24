@@ -322,6 +322,7 @@
   "message_content_pin_message": "Pin message",
   "message_content_unpinned": "Unpinned",
   "message_content_pinned": "Pinned",
+  "message_content_prompt_mode": "Prompt format",
   "message_content_running_duration": "running {duration}+",
   "message_content_turn_summary": [
     {
@@ -468,6 +469,10 @@
   "sidebar_clear_selection": "Clear selection",
   "sidebar_batch_clear": "Clear",
   "sidebar_batch_all": "All",
+  "sidebar_message_count_range": "{min}-{max} messages",
+  "sidebar_message_count_min": "{min}+ messages",
+  "sidebar_message_count_max": "≤{max} messages",
+  "sidebar_clear_message_count_filter": "Clear message count filter",
   "sidebar_selected_count": "{countLabel} selected",
   "sidebar_move_selected_to_trash": "Move selected sessions to trash",
   "sidebar_deleting": "Deleting...",

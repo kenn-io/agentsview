@@ -684,6 +684,40 @@ func TestResumeSession(t *testing.T) {
 		assert.Equal(t, "copilot --resume=model-bearing", resp.Command)
 	})
 
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+	}{
+		{name: "gemini_command_only"},
+		{name: "gemini_read_only_without_host", readOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := te
+			cwd := t.TempDir()
+			if tc.readOnly {
+				env = setupPGMode(t)
+				cwd = filepath.Join(cwd, "remote project")
+			}
+			env.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
+				s.Agent = "gemini"
+				s.Cwd = cwd
+			})
+			w := env.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
+			assertStatus(t, w, http.StatusOK)
+			var resp struct {
+				Command string `json:"command"`
+				Cwd     string `json:"cwd"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			if tc.readOnly {
+				assert.Equal(t, cwd, resp.Cwd)
+			} else {
+				assertSamePath(t, "cwd", resp.Cwd, cwd)
+			}
+			assert.Equal(t, resumeInDir(resp.Cwd, "gemini --resume abc-123"), resp.Command)
+		})
+	}
+
 	t.Run("kiro current-store command only", func(t *testing.T) {
 		projectDir := t.TempDir()
 		te.seedSession(t, "kiro:sqlite-chat", "kiro_app", 3, func(s *db.Session) {
@@ -1388,7 +1422,7 @@ func TestResumeRemoteCwd(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				want := tc.command
-				if cwd != "" && (tc.agent == "claude" || tc.agent == "kiro") {
+				if cwd != "" && (tc.agent == "claude" || tc.agent == "gemini" || tc.agent == "kiro") {
 					want = resumeInDir(cwd, want)
 				}
 				assert.Equal(t, want, resp.Command)
@@ -2177,4 +2211,15 @@ func resumeInDir(dir, cmd string) string {
 		return "Set-Location -LiteralPath '" + dir + "' -ErrorAction Stop; " + cmd
 	}
 	return "cd '" + dir + "' && " + cmd
+}
+
+func TestResumeGeminiSubagent(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "gemini:worker", "atlas", 1, func(s *db.Session) {
+		s.Agent = "gemini"
+		s.RelationshipType = "subagent"
+	})
+	w := te.post(t, "/api/v1/sessions/gemini:worker/resume", `{"command_only":true}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Gemini subagents")
 }

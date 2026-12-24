@@ -207,11 +207,15 @@ func (g *codexForkGate) suppressesSessionMeta(payload gjson.Result) bool {
 	return true
 }
 
+func codexIsSubagent(payload gjson.Result) bool {
+	return payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
+}
+
 func codexSubagentParentThreadID(payload gjson.Result) string {
 	parentID := strings.TrimSpace(
 		payload.Get("source.subagent.thread_spawn.parent_thread_id").Str,
 	)
-	if parentID == "" && (payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent") {
+	if parentID == "" && codexIsSubagent(payload) {
 		parentID = strings.TrimSpace(payload.Get("parent_thread_id").Str)
 	}
 	return parentID
@@ -540,6 +544,7 @@ func (b *codexSessionBuilder) handleSessionMeta(
 		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
+	b.isSubagent = codexIsSubagent(payload)
 	if b.parentSessionID != "" {
 		b.parentSessionID = codexSubagentSessionID(b.parentSessionID)
 		b.relationshipType = RelSubagent
@@ -667,6 +672,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			msg.Content = content
 			msg.ContentLength = len(msg.Content)
 			msg.DialogueText = new(msg.Content)
+			msg.SourceSubtype = SourceSubtypeLocalCommand
 		}
 		if !msg.IsSystem {
 			if b.observeUserPrompt(msg.Content) {
@@ -958,6 +964,21 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
+		// The paired <turn_aborted> message is synthetic. Only the event
+		// tells us whether the user interrupted the turn.
+		if eventType == "turn_aborted" && !b.isSubagent && payload.Get("reason").Str == "interrupted" && !payload.Get("error").Exists() {
+			const content = "[Request interrupted by user]"
+			b.sink.AppendMessage(ParsedMessage{
+				CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+				Role:          RoleSystem,
+				Content:       content,
+				ContentLength: len(content),
+				Timestamp:     b.sourceTimestamp,
+				IsSystem:      true,
+				SourceType:    "system",
+				SourceSubtype: SourceSubtypeInterrupted,
+			})
+		}
 	case "token_count":
 		b.handleTokenCountEvent(payload)
 	case "patch_apply_end", "item_completed":

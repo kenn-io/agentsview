@@ -123,7 +123,7 @@ func (p *geminiProvider) Parse(
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	path, ok := p.sources.pathFromSource(req.Source)
+	root, path, ok := p.sources.rootPathFromSource(req.Source)
 	if !ok {
 		return ParseOutcome{}, errors.New("gemini source path unavailable")
 	}
@@ -147,6 +147,12 @@ func (p *geminiProvider) Parse(
 			ResultSetComplete: true,
 			SkipReason:        SkipNoSession,
 		}, nil
+	}
+	if rel, ok := relUnder(root, path); ok {
+		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) == 5 {
+			sess.ParentSessionID = "gemini:" + parts[3]
+			sess.RelationshipType = RelSubagent
+		}
 	}
 	if req.Source.CwdResolution.State == SourceCwdResolved {
 		sess.Cwd = req.Source.CwdResolution.Path
@@ -252,10 +258,7 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 			var project GeminiProject
 			projectResolved := false
 			chatDir := filepath.Join(tmpDir, projectDir.Name(), geminiChatsDir)
-			return streamDirectoryEntries(ctx, chatDir, func(entry os.DirEntry) error {
-				if entry.IsDir() || !isGeminiSessionFilename(entry.Name()) {
-					return nil
-				}
+			emit := func(path string) error {
 				if !projectResolved {
 					var err error
 					project, err = resolveProject(projectDir.Name())
@@ -264,7 +267,7 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 					}
 					projectResolved = true
 				}
-				path := filepath.Join(chatDir, entry.Name())
+
 				source, ok := s.sourceRefForPathWithProjectMap(
 					root, path, true, map[string]GeminiProject{projectDir.Name(): project},
 				)
@@ -272,6 +275,9 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 					return yield(source)
 				}
 				return nil
+			}
+			return streamDirectoryEntries(ctx, chatDir, func(entry os.DirEntry) error {
+				return emitGeminiChatEntry(ctx, chatDir, entry, emit)
 			})
 		})
 		if projects != nil {
@@ -280,6 +286,22 @@ func (s geminiSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 		if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func emitGeminiChatEntry(ctx context.Context, chatDir string, entry os.DirEntry, emit func(string) error) error {
+	path := filepath.Join(chatDir, entry.Name())
+	if entry.IsDir() && IsValidSessionID(entry.Name()) {
+		return streamDirectoryEntries(ctx, path, func(child os.DirEntry) error {
+			if !child.IsDir() && geminiChildFilename(child.Name()) {
+				return emit(filepath.Join(path, child.Name()))
+			}
+			return nil
+		})
+	}
+	if !entry.IsDir() && isGeminiSessionFilename(entry.Name()) {
+		return emit(path)
 	}
 	return nil
 }
@@ -293,7 +315,7 @@ func (s geminiSourceSet) discoverRoot(
 	}
 	sources := make([]SourceRef, 0)
 	seen := make(map[string]struct{})
-	paths := s.discoverSessionPaths(root)
+	paths := s.discoverSessionPaths(ctx, root)
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -314,12 +336,12 @@ func (s geminiSourceSet) discoverRoot(
 }
 
 // discoverSessionPaths finds all Gemini session file paths under the Gemini
-// directory (<root>/tmp/<dir>/chats/session-*.json[l]). <dir> is either a
+// directory, including child JSONL files one level below chats/. <dir> is either a
 // SHA-256 project hash (old layout) or a project name (new layout); symlinked
 // hash directories are followed (matching the watcher). Project resolution is
 // applied by sourceRef via BuildGeminiProjectMap/ResolveGeminiProject, so this
 // helper only enumerates source paths.
-func (s geminiSourceSet) discoverSessionPaths(root string) []string {
+func (s geminiSourceSet) discoverSessionPaths(ctx context.Context, root string) []string {
 	if root == "" {
 		return nil
 	}
@@ -340,15 +362,12 @@ func (s geminiSourceSet) discoverSessionPaths(root string) []string {
 		if err != nil {
 			continue
 		}
-		for _, sf := range entries {
-			if sf.IsDir() {
-				continue
-			}
-			name := sf.Name()
-			if !isGeminiSessionFilename(name) {
-				continue
-			}
-			paths = append(paths, filepath.Join(chatsDir, name))
+		for _, entry := range entries {
+			// Collected discovery skips unreadable folders and keeps their siblings.
+			_ = emitGeminiChatEntry(ctx, chatsDir, entry, func(path string) error {
+				paths = append(paths, path)
+				return nil
+			})
 		}
 	}
 	return paths
@@ -361,7 +380,7 @@ func (s geminiSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 		roots = append(roots, WatchRoot{
 			Path:         tmp,
 			Recursive:    true,
-			IncludeGlobs: []string{"session-*.json", "session-*.jsonl"},
+			IncludeGlobs: []string{"session-*.json", "*.jsonl"},
 			DebounceKey:  string(AgentGemini) + ":tmp:" + tmp,
 		})
 		roots = append(roots, WatchRoot{
@@ -530,7 +549,7 @@ func geminiSessionDirHash(root, path string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) != 4 || parts[0] != "tmp" || parts[2] != geminiChatsDir {
+	if (len(parts) != 4 && len(parts) != 5) || parts[0] != "tmp" || parts[2] != geminiChatsDir {
 		return "", false
 	}
 	return parts[1], true
@@ -551,11 +570,6 @@ func (s geminiSourceSet) resolvedProjectForFingerprint(
 		return ""
 	}
 	return ResolveGeminiProject(dirHash, buildGeminiProjectMap(root)).Project
-}
-
-func (s geminiSourceSet) pathFromSource(source SourceRef) (string, bool) {
-	_, path, ok := s.rootPathFromSource(source)
-	return path, ok
 }
 
 func (s geminiSourceSet) rootPathFromSource(source SourceRef) (string, string, bool) {
@@ -628,7 +642,7 @@ func (s geminiSourceSet) sourceRefForPathWithProjectMap(
 		return SourceRef{}, false
 	}
 	sepParts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(sepParts) != 4 || !GeminiSessionEntry(sepParts, false) {
+	if len(sepParts) < 4 || !GeminiSessionEntry(sepParts, false) {
 		return SourceRef{}, false
 	}
 	if projectMap == nil {
@@ -750,11 +764,22 @@ func GeminiSessionEntry(parts []string, dir bool) bool {
 	if len(parts) == 1 && !dir {
 		return IsGeminiProjectMetadataFile(parts[0])
 	}
-	if parts[0] != "tmp" || len(parts) > 4 || len(parts) >= 3 && parts[2] != geminiChatsDir {
+	if parts[0] != "tmp" || len(parts) > 5 || len(parts) >= 3 && parts[2] != geminiChatsDir {
 		return false
 	}
 	if len(parts) < 4 {
 		return dir
 	}
-	return !dir && isGeminiSessionFilename(parts[3])
+	if len(parts) == 5 {
+		return !dir && IsValidSessionID(parts[3]) && geminiChildFilename(parts[4])
+	}
+	if dir {
+		return IsValidSessionID(parts[3])
+	}
+	return isGeminiSessionFilename(parts[3])
+}
+
+func geminiChildFilename(name string) bool {
+	id, ok := strings.CutSuffix(name, ".jsonl")
+	return ok && IsValidSessionID(id)
 }

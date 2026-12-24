@@ -853,9 +853,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (265: link OpenCode task calls and include delegated sessions in usage.)
 // (266: record directly invoked Codex skills.)
 // (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: discard rewound turns in VS Code Copilot and Positron chats.)
+// (269: distinguish Codex shell commands from unanswered prompts.)
+// (270: record interrupted Codex turns as system messages.)
+// (271: interpret Aider history headers as local time.)
+// (272: record Gemini and Qwen skill names.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 267
+	dataVersion                         = 272
 )
 
 const archiveOnlyVersionBase = 1 << 20

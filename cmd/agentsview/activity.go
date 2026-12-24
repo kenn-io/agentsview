@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -699,7 +700,7 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 	fmt.Fprintln(w, "  TITLE\tPROJECT\tAGENT\tMINUTES\tCOST")
 	for _, s := range firstN(rows, 5) {
 		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n",
-			sanitizeTerminal(s.Title), sanitizeTerminal(s.Project),
+			sanitizeTerminal(cmp.Or(s.Title, s.SessionID)), sanitizeTerminal(s.Project),
 			sanitizeTerminal(s.Agent),
 			fmtMinutes(s.AgentMinutes), fmtCost(s.Cost),
 		)

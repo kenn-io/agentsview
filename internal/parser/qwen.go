@@ -201,7 +201,7 @@ func parseQwenSession(
 			hasThinking := qwenHasThought(parts)
 			toolCalls := qwenExtractToolCalls(parts)
 			if strings.TrimSpace(content) == "" && !hasThinking &&
-				len(toolCalls) == 0 {
+				len(toolCalls) == 0 && (!root.Get("usageMetadata").Exists() || !isQwenChild("", path)) {
 				continue
 			}
 
@@ -334,11 +334,17 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 		if name == "" {
 			return true
 		}
+		args := fc.Get("args")
+		var skillName string
+		if name == "skill" {
+			skillName = args.Get("skill").Str
+		}
 		calls = append(calls, ParsedToolCall{
+			SkillName: skillName,
 			ToolUseID: fc.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
-			InputJSON: fc.Get("args").Raw,
+			InputJSON: args.Raw,
 		})
 		return true
 	})
@@ -578,5 +584,8 @@ func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
 	}
 
 	*b = qwenAssistantBuffer{}
+	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse && len(msg.ToolResults) == 0 {
+		return usageOnlyMessage(msg)
+	}
 	return msg, true
 }

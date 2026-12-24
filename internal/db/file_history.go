@@ -41,25 +41,38 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	win := IsWindowsAbsolutePath(recorded) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
+	key, _ := recordedPathKey(recorded, cwd)
+	return key
+}
+
+func recordedPathKey(recorded, cwd string) (key, display string) {
+	resolved, win := resolvedPath(recorded, cwd)
 	if win {
+		return strings.ToLower(resolved), resolved
+	}
+	return resolved, resolved
+}
+
+func resolvedPath(recorded, cwd string) (string, bool) {
+	if IsWindowsAbsolutePath(recorded) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd)) {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
-		cwd = strings.ReplaceAll(cwd, `\`, "/")
 		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "/") {
-			recorded = cwd + "/" + recorded
+			recorded = strings.ReplaceAll(cwd, `\`, "/") + "/" + recorded
+		} else if strings.HasPrefix(recorded, "/") && !strings.HasPrefix(recorded, "//") && len(cwd) >= 2 && cwd[1] == ':' {
+			recorded = cwd[:2] + recorded
 		}
 		if len(recorded) >= 3 && recorded[1] == ':' && recorded[2] == '/' {
-			return strings.ToLower(recorded[:2] + path.Clean("/"+recorded[3:]))
+			return recorded[:2] + path.Clean("/"+recorded[3:]), true
 		}
 		if strings.HasPrefix(recorded, "//") {
-			return "//" + strings.ToLower(strings.TrimPrefix(path.Clean(recorded), "/"))
+			return "//" + strings.TrimPrefix(path.Clean(recorded), "/"), true
 		}
-		return strings.ToLower(path.Clean(recorded))
+		return path.Clean(recorded), true
 	}
 	if !strings.HasPrefix(recorded, "/") && strings.HasPrefix(cwd, "/") {
 		recorded = path.Join(cwd, recorded)
 	}
-	return path.Clean(recorded)
+	return path.Clean(recorded), false
 }
 
 // Pairing can attach a rejection to either end of a multi-file patch.
