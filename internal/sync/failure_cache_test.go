@@ -1444,3 +1444,33 @@ func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)
 }
+
+func TestRebuildRefusalNamesFile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "data/sessions/session-1/session-1.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("[]"), 0o600))
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Error(t, engine.SyncPathsContext(t.Context(), []string{path}))
+	stats, err := engine.SyncThenRun(t.Context(), true, nil, func(bool) error { return nil })
+	require.NoError(t, err)
+	assert.Contains(t, stats.RebuildRefused, path)
+}
+
+func TestUnreadableClaudePathOnce(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() <= 0 {
+		t.Skip("requires an unprivileged Unix reader")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "example.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0))
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	err := engine.SyncPathsContext(t.Context(), []string{path})
+	require.ErrorContains(t, err, "permission denied")
+	assert.Equal(t, 1, strings.Count(err.Error(), path))
+}

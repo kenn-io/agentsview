@@ -2049,3 +2049,16 @@ func TestDirectBackendSyncVirtualPath(t *testing.T) {
 		assert.Equal(t, prompt, *detail.FirstMessage)
 	}
 }
+
+func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-broken.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}

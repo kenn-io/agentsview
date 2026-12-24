@@ -3668,7 +3668,7 @@ func (e *Engine) syncThenRunLocked(
 			return stats, resyncErr
 		}
 		if stats.Aborted && ctx.Err() == nil {
-			reason := passAbortCause(ctx, stats)
+			reason := withFileFailure(stats.FileFailure, passAbortCause(ctx, stats))
 			stats = e.syncAllLocked(ctx, onProgress, time.Time{}, nil, writeMode, true, false)
 			stats.RebuildRefused = reason
 		}
