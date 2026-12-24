@@ -82,7 +82,7 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 	if !sameGeminiText(archived[0].Content, incoming[0].Content) {
 		return refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
 	}
-	if len(archived) < 2 || len(incoming) < 2 || sameGeminiText(archived[1].Content, incoming[1].Content) {
+	if len(incoming) < 2 || (len(archived) >= 2 && archived[1].Content == incoming[1].Content) {
 		return nil
 	}
 

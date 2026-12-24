@@ -196,26 +196,33 @@ func TestImportGeminiAppsReimportAfterPrependKeepsExistingSessions(t *testing.T)
 func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *testing.T) {
 	t.Parallel()
 	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
-	for name, samePrompt := range map[string]bool{"different prompts": false, "same prompt": true} {
-		t.Run(name, func(t *testing.T) {
+	prompt := geminiAppsImportPromptedCell(timestamp, "same")
+	answer := func(value string) string {
+		return strings.Replace(prompt, "<br></div>", "<br><pre><code>"+value+"</code></pre></div>", 1)
+	}
+	const indented = "if ok:\n    run()"
+	const unindented = "if ok:\nrun()"
+	for _, tc := range []struct {
+		name, first, second string
+		want                []string
+	}{
+		{"different prompts", geminiAppsImportPromptedCell(timestamp, "alpha"), geminiAppsImportPromptedCell(timestamp, "beta"), []string{"alpha", "beta"}},
+		{"same prompt", answer("alpha"), answer("beta"), []string{"alpha", "beta"}},
+		{"added answer", prompt, answer("beta"), []string{"same", "beta"}},
+		{"code indentation", answer(indented), answer(unindented), []string{indented, unindented}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "activity.html")
-			cell := func(value string) string {
-				if !samePrompt {
-					return geminiAppsImportPromptedCell(timestamp, value)
-				}
-				return strings.Replace(geminiAppsImportPromptedCell(timestamp, "same"), "<br></div>", "<br><p>"+value+"</p></div>", 1)
-			}
-			alpha, beta := cell("alpha"), cell("beta")
-			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(alpha, beta)), 0o644))
+			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.first, tc.second)), 0o644))
 
 			d := testDB(t)
 			initial, err := ImportGeminiApps(t.Context(), d, root, nil)
 			require.NoError(t, err)
 			require.Equal(t, 2, initial.Imported)
 
-			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(beta)), 0o644))
+			require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(tc.second)), 0o644))
 			reimport, err := ImportGeminiApps(t.Context(), d, root, nil)
 			require.NoError(t, err)
 			assert.Zero(t, reimport.Imported)
@@ -233,7 +240,7 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 				require.NotEmpty(t, messages)
 				contents = append(contents, messages[len(messages)-1].Content)
 			}
-			assert.ElementsMatch(t, []string{"alpha", "beta"}, contents)
+			assert.ElementsMatch(t, tc.want, contents)
 		})
 	}
 }
