@@ -2560,13 +2560,14 @@ func TestGetSessionStats_Temporal_InterruptionsExcluded(t *testing.T) {
 		id: "s1", userMsgs: 1, startedAt: hoursAgo(6),
 	})
 	prompt := userMsgAt("s1", 0, "Explain this function", hoursAgoAt(now, 5, 5, 0))
-	prompt.SourceSubtype = "withdrawn"
 	stop := userMsgAt("s1", 1, "[Request interrupted by user]", hoursAgoAt(now, 5, 6, 0))
 	stop.SourceSubtype = "interrupted"
 	stop.IsSystem = true
-	insertMessages(t, d, prompt, stop)
+	delivery := userMsgAt("s1", 2, "Background task completed", hoursAgoAt(now, 5, 7, 0))
+	delivery.SourceSubtype = "harness_message"
+	insertMessages(t, d, prompt, stop, delivery)
 
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", IncludeOneShot: true})
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
 	require.NoError(t, err)
 	require.Len(t, stats.Temporal.HourlyUTC, 1)
 	assert.Equal(t, 1, stats.Temporal.HourlyUTC[0].UserMessages)

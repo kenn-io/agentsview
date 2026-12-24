@@ -1208,7 +1208,7 @@ func (db *DB) computeTemporal(
 // empty strings, and we ignore the resulting row rather than bucketing
 // it into the epoch.
 //
-// System messages, hooks, and tool results don't count as prompts.
+// System messages, hooks, tool results, and harness deliveries don't count as prompts.
 //
 // from/to bound the message timestamps so that long-running sessions
 // don't drag pre-window or post-window activity into hourly_utc. The
@@ -1239,7 +1239,7 @@ func (db *DB) accumulateHourlyUTC(
 			AND m.role = 'user'
 			AND ` + ExcludeClaudeHooksSQL("m.source_subtype") + `
 			AND m.is_system = 0
-			AND m.source_subtype <> 'tool_result'
+			AND ` + CountsAsPromptSQL("m.source_subtype") + `
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
 			AND m.timestamp >= ?
