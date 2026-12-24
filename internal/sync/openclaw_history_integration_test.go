@@ -196,6 +196,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		switchToDrop bool
 		blockRead    bool
 		unblock      bool
+		imageOnly    bool
 		control      bool
 		jsonText     bool
 	}{
@@ -207,6 +208,9 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		{name: "offload then block", policy: config.ToolResultImagesOffload, blockRead: true},
 		{name: "escaped control", control: true},
 		{name: "unblocked", blocked: []string{"Read"}, unblock: true},
+		{name: "unblock image and keep", blocked: []string{"Read"}, imageOnly: true, switchToKeep: true},
+		{name: "unblock image and drop", blocked: []string{"Read"}, imageOnly: true, switchToDrop: true},
+		{name: "unblock image and offload", blocked: []string{"Read"}, imageOnly: true},
 		{name: "image-like text", jsonText: true},
 		{name: "offload", policy: config.ToolResultImagesOffload},
 		{name: "missing archived message", policy: config.ToolResultImagesKeep, previousUser: true},
@@ -242,8 +246,10 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			imageResult := func(caption string) string {
 				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
 			}
-			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead
-			if projected {
+			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead || tc.imageOnly
+			if tc.imageOnly {
+				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, resultStart+`{"type":"image","mimeType":"image/png","data":"`+png+`"}]}}`)
+			} else if projected {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult("workspace"))
 			}
 			database := dbtest.OpenTestDB(t)
@@ -286,7 +292,10 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			}
 			redacted := tc.archive.OmitsToolContent() || len(tc.blocked) > 0
 			legacy := getCall(false)
-			if redacted {
+			if tc.imageOnly {
+				require.Empty(t, legacy.ResultContent)
+				require.Greater(t, legacy.ResultContentLength, len(png))
+			} else if redacted {
 				require.Empty(t, legacy.ResultContent)
 				legacyLength := len(legacyCaption)
 				if len(tc.blocked) > 0 {
@@ -306,6 +315,8 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 					cfg.ToolResultImages = config.ToolResultImagesKeep
 					if tc.switchToDrop {
 						cfg.ToolResultImages = config.ToolResultImagesDrop
+					} else if tc.imageOnly && !tc.switchToKeep {
+						cfg.ToolResultImages = config.ToolResultImagesOffload
 					}
 					cfg.BlockedResultCategories = nil
 				}
@@ -357,8 +368,10 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 				return
 			}
 			result := call.ResultContent
-			assert.Contains(t, result, `"text":"`+prefix+`"`)
-			assert.Contains(t, result, `"text":"workspace"`)
+			if !tc.imageOnly {
+				assert.Contains(t, result, `"text":"`+prefix+`"`)
+				assert.Contains(t, result, `"text":"workspace"`)
+			}
 			if tc.switchToDrop {
 				assert.Contains(t, result, "agentsview_image")
 				assert.NotContains(t, result, png)

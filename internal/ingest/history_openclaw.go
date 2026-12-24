@@ -287,7 +287,7 @@ func openClawToolCallCoversStored(
 	if matches(caption) || (withheld && blocked == stored.ResultContentLength) {
 		return true
 	}
-	// An earlier sync may have dropped or offloaded the same image.
+	// An earlier sync may have kept, dropped, or offloaded the same image.
 	// Compare the entire projected result, including captions and asset refs.
 	return slices.ContainsFunc(openClawStoredImageResults(rawResult), matches)
 }
@@ -305,9 +305,8 @@ func openClawStoredImageResults(rawResult string) []string {
 	inline := parser.DecodeContent(rawResult)
 	offloaded := project(inline, config.ToolResultImagesOffload)
 	return []string{
-		project(inline, config.ToolResultImagesDrop),
-		offloaded,
-		project(offloaded, config.ToolResultImagesDrop),
+		inline, project(inline, config.ToolResultImagesDrop),
+		offloaded, project(offloaded, config.ToolResultImagesDrop),
 	}
 }
 
