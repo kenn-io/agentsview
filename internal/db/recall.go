@@ -1043,12 +1043,13 @@ func (db *DB) queryRecallEntriesLexical(
 	ctx context.Context, q RecallQuery,
 ) (RecallPage, error) {
 	q.Text = strings.TrimSpace(q.Text)
-	if q.Text != "" && strings.TrimSpace(corerecall.LexicalQueryText(q.Text)) == "" {
+	lexicalText := strings.TrimSpace(corerecall.LexicalQueryText(q.Text))
+	if q.Text != "" && lexicalText == "" {
 		return RecallPage{RecallEntries: []RecallResult{}}, nil
 	}
 	terms := recallQueryTerms(q.Text)
-	temporal := corerecall.QueryUsesTemporalSignals(q.Text)
-	if len(terms) == 0 && !temporal {
+	if len(terms) == 0 {
+		q.Text = lexicalText
 		entries, err := db.listRecallEntries(ctx, q, true)
 		if err != nil {
 			return RecallPage{}, err
@@ -1063,7 +1064,7 @@ func (db *DB) queryRecallEntriesLexical(
 		return RecallPage{}, err
 	}
 	var supplemental []RecallEntry
-	if temporal {
+	if corerecall.QueryUsesTemporalSignals(q.Text) {
 		supplemental, err = db.listRecallEntriesForTemporalRanking(ctx, candidateQuery)
 	} else {
 		supplemental, err = db.listRecallMetadataCandidates(
@@ -1623,10 +1624,15 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 		preds = append(preds, "provenance_ok = 1")
 	}
 	if includeText && q.Text != "" {
-		like := "%" + escapeLike(q.Text) + "%"
-		preds = append(preds,
-			"(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR trigger LIKE ? ESCAPE '\\')")
-		args = append(args, like, like, like)
+		preds = append(preds, `(agentsview_terms_contains(title, ?)
+			OR agentsview_terms_contains(body, ?)
+			OR agentsview_terms_contains(trigger, ?)
+			OR EXISTS (
+				SELECT 1 FROM recall_evidence
+				WHERE recall_evidence.entry_id = recall_entries.id
+					AND agentsview_terms_contains(recall_evidence.snippet, ?)
+			))`)
+		args = append(args, q.Text, q.Text, q.Text, q.Text)
 	}
 	return strings.Join(preds, " AND "), args
 }

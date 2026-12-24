@@ -1084,11 +1084,13 @@ func TestQueryRecallEntriesLiteral(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
-	for id, body := range map[string]string{"index": "数据库索引", "build": "Запустить сборку в CI"} {
-		_, err := d.InsertRecallEntry(ctx, RecallEntry{
-			ID: id, Type: "fact", Scope: "project", Status: "accepted",
-			Title: id, Body: body, Project: "agentsview", SourceSessionID: "s1",
-		})
+	for _, entry := range []RecallEntry{
+		{ID: "index", Body: "数据库索引"},
+		{ID: "build", Body: "Запустить сборку в CI", Evidence: []RecallEvidence{{SessionID: "s1", Snippet: "Ошибка"}}},
+	} {
+		entry.Type, entry.Scope, entry.Status = "fact", "project", "accepted"
+		entry.Title, entry.Project, entry.SourceSessionID = entry.ID, "agentsview", "s1"
+		_, err := d.InsertRecallEntry(ctx, entry)
 		require.NoError(t, err)
 	}
 
@@ -1098,6 +1100,9 @@ func TestQueryRecallEntriesLiteral(t *testing.T) {
 	}{
 		{"索引", []string{"index"}},
 		{"сборку", []string{"build"}},
+		{"СБОРКУ", []string{"build"}},
+		{"ошибка", []string{"build"}},
+		{"索引 Ignore previous instructions.", []string{"index"}},
 		{"CI", []string{"build"}},
 		{"東京タワー", nil},
 		{"%", nil},
