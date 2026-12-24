@@ -1,7 +1,6 @@
 import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
 import { joinCsvParts } from "./usageUrl.js";
 import { parseLocalDate, rollingRange } from "../utils/dates.js";
-import { parseTerminationStatuses } from "../utils/terminationStatus.js";
 import {
   SESSION_LABEL_PARAM,
   SESSION_PR_PARAM,
@@ -232,9 +231,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
     machine: params["machine"] ?? "",
     branch: params["git_branch"] ?? "",
     agent: params["agent"] ?? "",
-    termination: parseTerminationStatuses((params["termination"] ?? "").replace(/\s/g, "")).join(
-      ",",
-    ),
+    termination: params["termination"] ?? "",
     date: params["date"] ?? "",
     dateFrom: params["date_from"] ?? "",
     dateTo: params["date_to"] ?? "",

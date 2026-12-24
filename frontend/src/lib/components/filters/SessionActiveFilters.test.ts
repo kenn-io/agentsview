@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
 import SessionActiveFilters from "./SessionActiveFilters.svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
-import { routeParamsFromSearch } from "../../stores/sessionRouteParams.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -62,24 +61,6 @@ describe("SessionActiveFilters status chips", () => {
     expect(sessions.filters.termination).toBe("stale");
     expect(chip("Status: Unclean")).toBeUndefined();
     expect(chip("Status: Stale")).toBeDefined();
-  });
-
-  it("leaves no status filter after removing the chip for a link with spaces", () => {
-    vi.spyOn(sessions, "load").mockResolvedValue();
-    vi.spyOn(sessions, "loadMachines").mockResolvedValue();
-    const search = new URLSearchParams("?termination=unclean,%20unclean");
-    sessions.initFromParams(routeParamsFromSearch(search));
-
-    component = mount(SessionActiveFilters, { target: document.body });
-    flushSync();
-
-    const remove = [...document.querySelectorAll<HTMLButtonElement>(".active-filters button")].find(
-      (button) => button.textContent?.trim() === "Status: Unclean",
-    );
-    remove?.click();
-    flushSync();
-
-    expect(sessions.filters.termination).toBe("");
   });
 
   it("shows one chip for a status repeated in the link", () => {
