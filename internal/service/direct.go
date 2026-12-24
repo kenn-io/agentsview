@@ -1638,6 +1638,9 @@ func (b *directBackend) enrichContentContext(
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn {
+					continue
+				}
 				if !reveal {
 					msg = RedactMessageSecrets(msg)
 				}

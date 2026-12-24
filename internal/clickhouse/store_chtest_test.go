@@ -694,6 +694,30 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Equal(t, 31, page.Results[0].Ordinal)
 }
 
+func TestListSessions_RecentMessageCursor(t *testing.T) {
+	t.Parallel()
+	store, syncer, local := newPushedStore(t)
+	ctx := t.Context()
+	session := fixtureSession("ongoing", "alpha", "hello", "2026-01-01T11:00:00Z", 1)
+	session.EndedAt = nil
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: session, Messages: []db.Message{fixtureMessage(session.ID, 0, "user", "hello", "2026-02-01T12:30:00Z")},
+		DataVersion: 1, ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	f := db.SessionFilter{Limit: 1, IDs: []string{session.ID, fixtureBetaID}}
+	for _, id := range []string{session.ID, fixtureBetaID} {
+		page, err := store.ListSessions(ctx, f)
+		require.NoError(t, err)
+		require.Len(t, page.Sessions, 1)
+		require.Equal(t, id, page.Sessions[0].ID)
+		f.Cursor = page.NextCursor
+	}
+	require.Empty(t, f.Cursor)
+}
+
 func TestStoreMessageWindowExcludeSystem(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newPushedStore(t)
