@@ -887,3 +887,28 @@ func TestPrunerUnchangedSyncedTranscripts(t *testing.T) {
 		})
 	}
 }
+
+func TestPrunerTouchedTranscriptAfterSync(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			d := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			path := filepath.Join(root, "sessions", "one.jsonl")
+			dbtest.WriteTestFile(t, path, []byte(`{"role":"session_meta","platform":"cli","timestamp":"2026-05-14T10:00:00Z"}
+{"role":"user","content":"hello","timestamp":"2026-05-14T10:01:00Z"}
+`))
+			engine := avsync.NewEngine(t.Context(), d, avsync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			later := time.Now().Add(time.Minute)
+			require.NoError(t, os.Chtimes(path, later, later))
+			engine.SyncAll(t.Context(), nil)
+
+			p, _ := newTestPruner(t, d, "")
+			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: string(agent)}, Yes: true}))
+			assert.NoFileExists(t, path)
+		})
+	}
+}
