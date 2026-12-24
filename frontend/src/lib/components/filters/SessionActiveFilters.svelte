@@ -8,7 +8,7 @@
     agentColor,
     agentLabel,
   } from "../../utils/agents.js";
-  import { XIcon } from "../../icons.js";
+  import RemovableFilterChip from "./RemovableFilterChip.svelte";
 
   interface Props {
     projectFilters?: string[];
@@ -114,47 +114,34 @@
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 
     {#if sessions.filters.project}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={clearProject}
         title={m.shared_active_filters_clear_project()}
       >
         {sessions.filters.project}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#each selectedMachines as machine (machine)}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => removeMachine(machine)}
         title={removeMachineTitle(machine)}
       >
         {sessions.machineLabel(machine)}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/each}
 
     {#each selectedBranches as branch (branch.token)}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => removeBranch(branch.token)}
         title={removeBranchTitle(branch.label)}
       >
         {branch.label}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/each}
 
     {#each selectedAgents as agent (agent)}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => removeAgent(agent)}
         title={removeAgentTitle(agent)}
       >
@@ -163,101 +150,70 @@
           style:background={agentColor(agent)}
         ></span>
         {agentLabel(agent)}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/each}
 
     {#if sessions.filters.minUserMessages > 0}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => sessions.setMinUserMessagesFilter(0)}
         title={m.shared_active_filters_clear_min_prompts()}
       >
         {m.shared_active_filters_min_prompts({ count: sessions.filters.minUserMessages })}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#if sessions.filters.recentlyActive}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => sessions.setRecentlyActiveFilter(false)}
         title={m.shared_active_filters_clear_recently_active()}
       >
         {m.shared_active_filters_active24h()}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#if sessions.filters.hideUnknownProject}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => sessions.setHideUnknownProjectFilter(false)}
         title={m.shared_active_filters_clear_hidden_unknown()}
       >
         {m.shared_active_filters_unknown_hidden()}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#each projectFilters as project (project)}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => onRemoveProject?.(project)}
         title={removeProjectTitle(project)}
       >
         {project}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/each}
 
     {#if !sessions.filters.includeOneShot}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => sessions.setIncludeOneShotFilter(true)}
         title={m.shared_active_filters_clear_single_turn()}
       >
         {m.shared_active_filters_single_turn_hidden()}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#if sessions.filters.includeAutomated}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => sessions.setIncludeAutomatedFilter(false)}
         title={m.shared_active_filters_clear_automated()}
       >
         {m.shared_active_filters_automated_included()}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/if}
 
     {#each modelFilters as model (model)}
-      <button
-        class="filter-chip"
+      <RemovableFilterChip
         onclick={() => onRemoveModel?.(model)}
         title={removeModelTitle(model)}
       >
         {model}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      </RemovableFilterChip>
     {/each}
 
     <button
@@ -290,40 +246,10 @@
     letter-spacing: 0.03em;
   }
 
-  .filter-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 22px;
-    padding: 0 6px;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--accent-blue);
-    background: color-mix(
-      in srgb, var(--accent-blue) 10%, transparent
-    );
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: background 0.1s;
-  }
-
-  .filter-chip:hover {
-    background: color-mix(
-      in srgb, var(--accent-blue) 18%, transparent
-    );
-  }
-
   .agent-chip-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .chip-x {
-    display: inline-flex;
-    align-items: center;
-    opacity: 0.65;
     flex-shrink: 0;
   }
 

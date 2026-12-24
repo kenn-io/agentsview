@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { oneOf } from "../../utils/settings.js";
   import { desktopSetting } from "../../api/desktopPreferences.js";
   import { m } from "../../i18n/index.js";
@@ -17,7 +17,8 @@
     UserRoundIcon,
     UsersRoundIcon,
   } from "../../icons.js";
-  import { TrashIcon, CheckIcon, XIcon } from "../../icons.js";
+  import { TrashIcon, CheckIcon } from "../../icons.js";
+  import RemovableFilterChip from "../filters/RemovableFilterChip.svelte";
   import { formatCount } from "../../utils/format.js";
   import { agentColor } from "../../utils/agents.js";
   import { registerSessionList } from "../../utils/arrow-target.js";
@@ -589,19 +590,12 @@
 
 {#if messageCountLabel}
   <div class="list-filters">
-    <Chip
-      class="message-range-chip"
-      tone="info"
-      interactive
-      uppercase={false}
+    <RemovableFilterChip
       title={m.sidebar_clear_message_count_filter()}
       onclick={() => sessions.clearMessageCountFilter()}
     >
       {messageCountLabel}
-      {#snippet trailing()}
-        <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-      {/snippet}
-    </Chip>
+    </RemovableFilterChip>
   </div>
 {/if}
 

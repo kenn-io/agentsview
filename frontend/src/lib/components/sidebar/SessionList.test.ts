@@ -378,14 +378,14 @@ describe("SessionList filter dropdown", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    const chip = document.querySelector<HTMLButtonElement>(".message-range-chip");
+    const chip = document.querySelector<HTMLButtonElement>(".list-filters button");
     expect(chip?.textContent?.trim()).toBe(label);
     chip!.click();
     await tick();
 
     expect(sessions.filters.minMessages).toBe(0);
     expect(sessions.filters.maxMessages).toBe(0);
-    expect(document.querySelector(".message-range-chip")).toBeNull();
+    expect(document.querySelector(".list-filters button")).toBeNull();
   });
 });
 
