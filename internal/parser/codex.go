@@ -207,11 +207,15 @@ func (g *codexForkGate) suppressesSessionMeta(payload gjson.Result) bool {
 	return true
 }
 
+func codexIsSubagent(payload gjson.Result) bool {
+	return payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
+}
+
 func codexSubagentParentThreadID(payload gjson.Result) string {
 	parentID := strings.TrimSpace(
 		payload.Get("source.subagent.thread_spawn.parent_thread_id").Str,
 	)
-	if parentID == "" && (payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent") {
+	if parentID == "" && codexIsSubagent(payload) {
 		parentID = strings.TrimSpace(payload.Get("parent_thread_id").Str)
 	}
 	return parentID
@@ -540,7 +544,7 @@ func (b *codexSessionBuilder) handleSessionMeta(
 		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
-	b.isSubagent = b.parentSessionID != "" || payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
+	b.isSubagent = codexIsSubagent(payload)
 	if b.parentSessionID != "" {
 		b.parentSessionID = codexSubagentSessionID(b.parentSessionID)
 		b.relationshipType = RelSubagent
