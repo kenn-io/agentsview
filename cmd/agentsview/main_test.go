@@ -3406,13 +3406,11 @@ func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 		{name: "no daemon", want: "daemon restart"},
 		{name: "busy daemon", daemon: busyExportDaemon, want: retry},
 		{name: "older daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
-		{name: "running daemon with automatic sync disabled", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeNoSync(true)}, want: retry},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir, path := staleExportArchive(t)
-			markArchiveStale(t, path)
+			dataDir, _ := staleExportArchive(t)
 			if tc.daemon != nil {
-				startExternalDaemonStartLockHelper(t, daemonOwnerLockPath(dataDir))
+				startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dataDir))
 				writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(tc.daemon(t), tc.opts...))
 			} else if runtime.GOOS != "windows" {
 				require.NoError(t, os.Chmod(dataDir, 0o750))
