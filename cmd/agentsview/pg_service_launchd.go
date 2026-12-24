@@ -135,19 +135,19 @@ func (m *launchdManager) start(ctx context.Context) error {
 
 func (m *launchdManager) stop(ctx context.Context) error {
 	// bootout unloads the job so KeepAlive cannot restart it. It also fails
-	// when the job is not loaded, which is success here. launchctl print tells
-	// the two apart: it finds only a loaded job.
+	// when the job is not loaded, which is success here.
 	out, err := m.run(ctx, "launchctl", "bootout", m.target())
-	if err == nil {
-		return nil
+	if err != nil && (ctx.Err() != nil || m.loaded(ctx)) {
+		return fmt.Errorf("launchctl bootout: %w: %s", err, out)
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if _, printErr := m.run(ctx, "launchctl", "print", m.target()); printErr != nil {
-		return nil
-	}
-	return fmt.Errorf("launchctl bootout: %w: %s", err, out)
+	return nil
+}
+
+// loaded reports whether launchd knows the job; launchctl print fails for a
+// job that is not loaded.
+func (m *launchdManager) loaded(ctx context.Context) bool {
+	_, err := m.run(ctx, "launchctl", "print", m.target())
+	return err == nil
 }
 
 func (m *launchdManager) status(ctx context.Context) (string, error) {

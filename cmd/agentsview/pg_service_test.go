@@ -865,9 +865,8 @@ func refusingServiceManager(loaded bool) cmdRunner {
 
 func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	launchd := &launchdManager{kind: pgServiceKind, uid: 501, home: home}
-	systemd := &systemdManager{kind: pgServiceKind, user: "me", home: home}
+	launchd := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir()}
+	systemd := &systemdManager{kind: pgServiceKind, user: "me", home: t.TempDir()}
 	for _, tt := range []struct {
 		name   string
 		mgr    serviceManager
@@ -877,6 +876,7 @@ func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
 		{"systemd", systemd, func(run cmdRunner) { systemd.run = run }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			unit := tt.mgr.unitPath()
 			require.NoError(t, os.MkdirAll(filepath.Dir(unit), 0o755))
 			require.NoError(t, os.WriteFile(unit, nil, 0o600))
