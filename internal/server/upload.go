@@ -218,12 +218,16 @@ func sessionBatchWriteFromParsed(
 	// the expected state for freshly uploaded sessions.
 	// An upload is a full parse of the transcript, so its session total
 	// replaces the stored one, removing it when the upload has none.
+	// Uploads parse with the running parser, so the stored session carries
+	// the current data version; without it readers treat a fresh upload as
+	// an old parse and subtract split-response duplicates a second time.
 	return db.SessionBatchWrite{
 		Session:             dbSess,
 		Messages:            dbMsgs,
 		ReplaceMessages:     true,
 		SessionTotal:        ingest.ConvertSessionTotal(sess.SessionTotal),
 		ReplaceSessionTotal: true,
+		DataVersion:         db.CurrentDataVersion(),
 	}, nil
 }
 

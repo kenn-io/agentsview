@@ -1307,6 +1307,15 @@ func OwnsAppStore(agent AgentType, storedPath string) bool {
 }
 
 func providerFactoryForDef(def AgentDef) ProviderFactory {
+	if factory := lookupProviderFactoryForDef(def); factory != nil {
+		return factory
+	}
+	panic("missing provider factory for " + string(def.Type))
+}
+
+// lookupProviderFactoryForDef returns nil for registry entries that have no
+// provider implementation, such as the metadata-only stubs tests register.
+func lookupProviderFactoryForDef(def AgentDef) ProviderFactory {
 	def = cloneAgentDef(def)
 	switch def.Type {
 	case AgentAntigravity:
@@ -1470,7 +1479,7 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 	case AgentCodebuff:
 		return newCodebuffProviderFactory(def)
 	default:
-		panic("missing provider factory for " + string(def.Type))
+		return nil
 	}
 }
 
@@ -1501,14 +1510,14 @@ func ProviderSupportsGitBranch(t AgentType) bool {
 // git branch metadata directly from its source format.
 func GitBranchSupportingAgents() []AgentType {
 	var agents []AgentType
-	for _, factory := range ProviderFactories() {
+	for _, def := range Registry {
+		factory := lookupProviderFactoryForDef(def)
 		if factory == nil {
 			continue
 		}
 		if factory.Capabilities().Content.GitBranch == CapabilitySupported {
-			t := factory.Definition().Type
-			agents = append(agents, t)
-			if t == AgentCodebuff {
+			agents = append(agents, def.Type)
+			if def.Type == AgentCodebuff {
 				agents = append(agents, AgentFreebuff)
 			}
 		}

@@ -194,7 +194,7 @@ var chChildUsageBatchSize = 256
 
 const chChildUsageCols = `id, ifNull(parent_session_id, ''), relationship_type, agent,
 	user_message_count, total_output_tokens, peak_context_tokens,
-	has_total_output_tokens, has_peak_context_tokens`
+	has_total_output_tokens, has_peak_context_tokens, data_version`
 
 // GetChildSessionsForUsage returns the lightweight usage fields of direct
 // non-deleted children for every supplied parent session ID, grouped by
@@ -244,6 +244,7 @@ func (s *Store) GetChildSessionsForUsage(
 				&child.PeakContextTokens,
 				&child.HasTotalOutputTokens,
 				&child.HasPeakContextTokens,
+				&child.DataVersion,
 			); err != nil {
 				return fmt.Errorf("scanning clickhouse child session for usage: %w", err)
 			}

@@ -138,6 +138,12 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 			assert.Equal(t, 100, cacheCreation)
 			assert.Equal(t, 1010, cacheRead)
 
+			session, err := database.GetSession(ctx, sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 465, session.TotalOutputTokens,
+				"session total must match session usage")
+
 			daily, err := database.GetDailyUsage(ctx, db.UsageFilter{
 				From: "2026-01-10", To: "2026-01-10", Timezone: "UTC",
 			})

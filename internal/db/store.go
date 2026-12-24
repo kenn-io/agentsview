@@ -183,6 +183,7 @@ type UsageDescendant struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
+	DataVersion          int
 }
 
 // BatchChildUsageStore loads direct children for multiple parent session IDs

@@ -70,6 +70,7 @@ func (s *rollupStore) GetSessionUsageRows(
 	return &activity.SessionUsageRows{
 		Rows:                            rows,
 		RawOutputTokensBySession:        rawOutputTokensBySession,
+		CountedOutputTokensBySession:    activity.CountedSessionOutputTokens(rows),
 		CanonicalTokenCoverageBySession: coverage,
 	}, s.rowsErr
 }
@@ -542,6 +543,7 @@ func (s *batchRollupStore) GetChildSessionsForUsage(
 				PeakContextTokens:    child.PeakContextTokens,
 				HasTotalOutputTokens: child.HasTotalOutputTokens,
 				HasPeakContextTokens: child.HasPeakContextTokens,
+				DataVersion:          child.DataVersion,
 			})
 		}
 	}

@@ -770,6 +770,11 @@ func (e *Engine) tryIncrementalJSONL(
 	peakCtx := inc.PeakContextTokens
 	hasTotalOut := inc.HasTotalOutputTokens
 	hasPeakCtx := inc.HasPeakContextTokens
+	// A Claude response that a tool result splits stays on the output
+	// tokens of every assistant record it produced, so the aggregate
+	// counts each response once, keeping its largest record like the
+	// usage queries and the full parse do.
+	var claudeOut map[db.ClaudeResponseUsageKey]int
 	for _, m := range newMsgs {
 		msgHasCtx, msgHasOut := m.TokenPresence()
 		// Accumulate from per-message values already bounded to the
@@ -778,13 +783,42 @@ func (e *Engine) tryIncrementalJSONL(
 		// what the persisted rows justify (parity with the full path, which
 		// re-derives message-derived totals from the clamped rows).
 		if msgHasOut {
-			totalOut += clampedTokens(m.OutputTokens)
 			hasTotalOut = true
+			if agent == parser.AgentClaude && m.ClaudeMessageID != "" {
+				key := db.ClaudeResponseUsageKey{
+					MessageID: m.ClaudeMessageID,
+					RequestID: m.ClaudeRequestID,
+				}
+				if claudeOut == nil {
+					claudeOut = make(map[db.ClaudeResponseUsageKey]int)
+				}
+				if out := clampedTokens(m.OutputTokens); out > claudeOut[key] {
+					claudeOut[key] = out
+				}
+			} else {
+				totalOut += clampedTokens(m.OutputTokens)
+			}
 		}
 		if ctx := clampedTokens(m.ContextTokens); msgHasCtx &&
 			(!hasPeakCtx || ctx > peakCtx) {
 			peakCtx = ctx
 			hasPeakCtx = true
+		}
+	}
+	if len(claudeOut) > 0 {
+		appended := make([]db.ClaudeResponseUsageKey, 0, len(claudeOut))
+		for key := range claudeOut {
+			appended = append(appended, key)
+		}
+		stored, err := e.db.ClaudeResponseOutputMaxima(ctx, inc.ID, appended)
+		if err != nil {
+			lease.Release()
+			return processResult{err: err}, true
+		}
+		for key, out := range claudeOut {
+			if prev := stored[key]; out > prev {
+				totalOut += out - prev
+			}
 		}
 	}
 	for _, usageUpdate := range messageUsageUpdates {

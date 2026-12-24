@@ -542,9 +542,13 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 // materialized members in trash, and retain the source scope baseline so a
 // subsequent push cannot undo this PostgreSQL curation decision.
 func restorePGSessionTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
+	// Cap the version at the stale marker instead of overwriting it. Any
+	// version below CurrentDataVersion marks the row stale for a reparse, but
+	// a session parsed before a counting change keeps its older version so
+	// usage readers still correct the totals it stored.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions
 		SET deleted_at = NULL, deletion_cause = NULL,
-			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST($2::int, $3::int) ELSE $2::int END, updated_at = NOW()
+			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST(LEAST(data_version, $2::int), $3::int) ELSE LEAST(data_version, $2::int) END, updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NOT NULL`,
 		id, max(db.CurrentDataVersion()-1, 0), db.ImageTextDataVersion)
 	if err != nil {

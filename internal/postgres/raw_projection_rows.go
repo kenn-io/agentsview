@@ -38,13 +38,21 @@ func rawGroupHasStaleFriction(
 
 // syncSelectedRawPRLinks refreshes materialized revisions selected by active
 // branches, including longer retained captures whose source has departed.
-func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialogueChanges []string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.session_id,s.data_version FROM raw_session_branches b JOIN sessions s ON s.id=b.session_id WHERE b.group_id=$1 AND b.active AND (s.data_version<$2 OR b.session_id=ANY($3::text[]))`, group, db.CurrentMirrorDataVersion(), dialogueChanges)
+func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialogueChanges map[string]int) (bool, error) {
+	dialogueIDs := make([]string, 0, len(dialogueChanges))
+	for id := range dialogueChanges {
+		dialogueIDs = append(dialogueIDs, id)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.session_id,s.data_version FROM raw_session_branches b JOIN sessions s ON s.id=b.session_id WHERE b.group_id=$1 AND b.active AND (s.data_version<$2 OR b.session_id=ANY($3::text[]))`, group, db.CurrentMirrorDataVersion(), dialogueIDs)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
-	var ids []string
+	type selectedRawSession struct {
+		id      string
+		version int
+	}
+	var selected []selectedRawSession
 	for rows.Next() {
 		var id string
 		var version int
@@ -54,7 +62,7 @@ func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialo
 		if version > db.CurrentDataVersion() {
 			return false, &db.DataVersionTooNewError{DatabaseVersion: version, BinaryVersion: db.CurrentDataVersion()}
 		}
-		ids = append(ids, id)
+		selected = append(selected, selectedRawSession{id: id, version: version})
 	}
 	err = rows.Err()
 	rows.Close()
@@ -62,7 +70,8 @@ func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialo
 		return false, err
 	}
 	changed := false
-	for _, id := range ids {
+	for _, sel := range selected {
+		id := sel.id
 		payload, err := loadRawPayload(ctx, tx, id)
 		if err != nil {
 			return false, err
@@ -76,19 +85,53 @@ func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialo
 			return false, err
 		}
 		links := db.EncodePRLinks(parser.CombinePRLinks(payload.Session.PRLinks, promptLinks, toolLinks))
-		var linksChanged bool
-		err = tx.QueryRowContext(ctx, `WITH prior AS (
+		version := db.CurrentMirrorDataVersion()
+		priorVersion := sel.version
+		if before, ok := dialogueChanges[id]; ok {
+			// The dialogue refresh above may have advanced this row's stored
+			// version; normalize its retained total from the version it had
+			// before that refresh.
+			priorVersion = before
+		}
+		normalizeTotal := priorVersion < db.ClaudeSplitResponseDataVersion &&
+			version >= db.ClaudeSplitResponseDataVersion &&
+			normalizeRetainedClaudeOutputTotal(&payload.Session, payload.Messages)
+		var visibleChanged bool
+		if normalizeTotal {
+			// Changing the stored output total or its presence is a visible
+			// update: advance updated_at and report it, so clients are told
+			// about the corrected total even when links and version match.
+			err = tx.QueryRowContext(ctx, `WITH prior AS (
+ SELECT pr_links,total_output_tokens,has_total_output_tokens FROM sessions WHERE id=$1 FOR UPDATE
+), updated AS (
+UPDATE sessions SET pr_links=$2,data_version=GREATEST(data_version,$3),
+ total_output_tokens=$4,has_total_output_tokens=$5,
+ updated_at=CASE WHEN prior.total_output_tokens IS DISTINCT FROM $4
+  OR prior.has_total_output_tokens IS DISTINCT FROM $5 THEN NOW() ELSE updated_at END
+ FROM prior WHERE id=$1 AND (sessions.pr_links IS DISTINCT FROM $2 OR data_version<$3
+  OR sessions.total_output_tokens IS DISTINCT FROM $4 OR sessions.has_total_output_tokens IS DISTINCT FROM $5)
+ RETURNING prior.pr_links IS DISTINCT FROM $2 AS links_changed,
+  prior.total_output_tokens IS DISTINCT FROM $4
+  OR prior.has_total_output_tokens IS DISTINCT FROM $5 AS total_changed
+)
+SELECT COALESCE((SELECT links_changed OR total_changed FROM updated),false)`,
+				id, links, version,
+				payload.Session.TotalOutputTokens, payload.Session.HasTotalOutputTokens,
+			).Scan(&visibleChanged)
+		} else {
+			err = tx.QueryRowContext(ctx, `WITH prior AS (
  SELECT pr_links FROM sessions WHERE id=$1 FOR UPDATE
 ), updated AS (
- UPDATE sessions SET pr_links=$2,data_version=GREATEST(data_version,$3)
+UPDATE sessions SET pr_links=$2,data_version=GREATEST(data_version,$3)
  FROM prior WHERE id=$1 AND (sessions.pr_links IS DISTINCT FROM $2 OR data_version<$3)
  RETURNING prior.pr_links IS DISTINCT FROM $2 AS links_changed
 )
-SELECT COALESCE((SELECT links_changed FROM updated),false)`, id, links, db.CurrentMirrorDataVersion()).Scan(&linksChanged)
+SELECT COALESCE((SELECT links_changed FROM updated),false)`, id, links, version).Scan(&visibleChanged)
+		}
 		if err != nil {
 			return false, err
 		}
-		changed = changed || linksChanged
+		changed = changed || visibleChanged
 	}
 	return changed, nil
 }
@@ -254,7 +297,7 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 // or embeddings, and reports changes for corpus revision publication. One
 // statement compares in the database and writes only rows that differ, so an
 // unchanged reprojection neither reads dialogue back nor locks retained rows.
-func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.Message) (bool, error) {
+func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.Message) (bool, int, error) {
 	ordinals := make([]int, 0, len(messages))
 	dialogue := make([]string, 0, len(messages))
 	isContent := make([]bool, 0, len(messages))
@@ -273,8 +316,10 @@ func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.M
 		dialogue = append(dialogue, text)
 		isContent = append(isContent, copied)
 	}
-	var retained, materialized int
-	err := tx.QueryRowContext(ctx, `WITH input AS (
+	var retained, materialized, priorVersion int
+	err := tx.QueryRowContext(ctx, `WITH prior AS (
+ SELECT data_version FROM sessions WHERE id=$1
+), input AS (
  SELECT u.ordinal, u.dialogue, u.is_content,
   CASE WHEN u.is_content THEN NULL ELSE u.dialogue END AS materialized
  FROM unnest($2::int[],$3::text[],$5::bool[]) AS u(ordinal,dialogue,is_content)
@@ -298,12 +343,70 @@ func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.M
  WHERE id=$1 AND data_version<$4 AND EXISTS(SELECT 1 FROM updated)
 )
 SELECT (SELECT count(*) FROM upserted)+(SELECT count(*) FROM pruned),
- (SELECT count(*) FROM updated)`,
-		id, ordinals, dialogue, db.CurrentMirrorDataVersion(), isContent).Scan(&retained, &materialized)
+ (SELECT count(*) FROM updated), COALESCE((SELECT data_version FROM prior), 0)`,
+		id, ordinals, dialogue, db.CurrentMirrorDataVersion(), isContent).Scan(&retained, &materialized, &priorVersion)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return retained+materialized > 0, nil
+	return retained+materialized > 0, priorVersion, nil
+}
+
+// isClaudeSplitResponseAgent reports whether agent's sessions count each
+// Claude response once from db.ClaudeSplitResponseDataVersion on.
+func isClaudeSplitResponseAgent(agent string) bool {
+	switch parser.AgentType(agent) {
+	case parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
+		return true
+	default:
+		return false
+	}
+}
+
+// retainedClaudeOutputTotal returns the output total the retained messages
+// support, counting each Claude response once. Messages without a Claude
+// message id, and rows stored without usage details, still contribute their
+// own output tokens.
+func retainedClaudeOutputTotal(messages []db.Message) (total int, hasOutput bool) {
+	type responseKey struct{ messageID, requestID string }
+	maxByResponse := make(map[responseKey]int)
+	for i := range messages {
+		m := &messages[i]
+		if !m.HasOutputTokens {
+			continue
+		}
+		hasOutput = true
+		if m.ClaudeMessageID == "" {
+			total += m.OutputTokens
+			continue
+		}
+		key := responseKey{m.ClaudeMessageID, m.ClaudeRequestID}
+		if prev, ok := maxByResponse[key]; !ok || m.OutputTokens > prev {
+			maxByResponse[key] = m.OutputTokens
+		}
+	}
+	for _, out := range maxByResponse {
+		total += out
+	}
+	return total, hasOutput
+}
+
+// normalizeRetainedClaudeOutputTotal replaces a retained Claude session's
+// output total with the one its messages support before a metadata refresh
+// or materialization advances its data_version. A session captured before
+// db.ClaudeSplitResponseDataVersion can carry a total that counts a split
+// response twice; readers stop subtracting the duplicate once the stored
+// version reaches that point.
+func normalizeRetainedClaudeOutputTotal(session *db.Session, messages []db.Message) bool {
+	if !isClaudeSplitResponseAgent(session.Agent) {
+		return false
+	}
+	total, hasOutput := retainedClaudeOutputTotal(messages)
+	if !hasOutput {
+		return false
+	}
+	session.TotalOutputTokens = total
+	session.HasTotalOutputTokens = true
+	return true
 }
 
 func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, group, revision string, p ingest.PreparedSession) error {
@@ -317,6 +420,7 @@ func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, g
 	p.Session.Machine = "hosted"
 	p.Session.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	p.Session.TranscriptRevision = &revision
+	normalizeRetainedClaudeOutputTotal(&p.Session, p.Messages)
 	p.Session.DataVersion = db.CurrentMirrorDataVersion()
 	p.Session.IsAutomated = refreshRawSessionAutomation(
 		p.Session, p.Messages, s.options.Content.ArchiveContent.UsageOnly(),

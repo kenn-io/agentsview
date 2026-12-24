@@ -3303,6 +3303,22 @@ func (db *DB) getTopSessionsByCostLegacy(
 	return result, nil
 }
 
+// SessionOutputTotalForUsage returns the session output total reported by
+// usage views. Sessions parsed before ClaudeSplitResponseDataVersion still
+// carry duplicate snapshots of a split response in their stored total, so
+// that duplicate amount is removed on read. Later sessions already store the
+// response once, and so does a session marked stale for a full reparse: that
+// marker keeps dataVersion-1, which is still at or above
+// ClaudeSplitResponseDataVersion.
+func SessionOutputTotalForUsage(
+	storedOutputTokens, deduplicatedOutputTokens, dataVersion int,
+) int {
+	if dataVersion < ClaudeSplitResponseDataVersion {
+		return max(storedOutputTokens-deduplicatedOutputTokens, 0)
+	}
+	return max(storedOutputTokens, 0)
+}
+
 // SessionUsage is the per-session token + cost summary returned by
 // the `session usage` command. Cost is an estimate from the
 // model_pricing catalog unless an agent reported cost directly
@@ -3625,13 +3641,22 @@ func (db *DB) getSessionUsageLegacy(
 		return nil, err
 	}
 	deduplicatedOutputTokens := 0
+	if sess.DataVersion < ClaudeSplitResponseDataVersion {
+		for i := range usageRows {
+			if !snapshotMask[i] {
+				deduplicatedOutputTokens += snapshotRows[i].OutputTokens
+			}
+		}
+	}
 	seen := make(map[activity.UsageDedupToken]struct{})
 	for i, r := range usageRows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// Duplicate snapshots of one Claude response are priced once. Older
+		// sessions still carry those duplicates in their stored total, so
+		// that total is corrected below.
 		if !snapshotMask[i] {
-			deduplicatedOutputTokens += snapshotRows[i].OutputTokens
 			continue
 		}
 		if !activity.KeepSessionUsageRow(seen, r.UsageIdentity()) {
@@ -3715,10 +3740,11 @@ func (db *DB) getSessionUsageLegacy(
 		return nil, err
 	}
 	out := &SessionUsage{
-		SessionID:         sess.ID,
-		Agent:             sess.Agent,
-		Project:           sess.Project,
-		TotalOutputTokens: max(sess.TotalOutputTokens-deduplicatedOutputTokens, 0),
+		SessionID: sess.ID,
+		Agent:     sess.Agent,
+		Project:   sess.Project,
+		TotalOutputTokens: SessionOutputTotalForUsage(
+			sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
 		PeakContextTokens: sess.PeakContextTokens,
 		HasTokenData:      sess.HasTotalOutputTokens || sess.HasPeakContextTokens,
 		Models:            models,

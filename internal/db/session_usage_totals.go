@@ -127,6 +127,46 @@ func (db *DB) ReplaceSessionUsageTotal(
 	return tx.Commit()
 }
 
+// FinalizeSessionUsageAndDataVersion commits one session's parsed output
+// total together with its agent-reported usage total and parser data_version
+// in the same transaction. Pending-content upserts leave the previous output
+// total in place, so a failed write keeps the old total and old version
+// paired; readers of pre-fix sessions never subtract duplicate snapshots
+// from an already corrected total.
+func (db *DB) FinalizeSessionUsageAndDataVersion(
+	ctx context.Context, sessionID string, totalOutputTokens int,
+	hasTotalOutputTokens bool, t *SessionUsageTotal, dataVersion int,
+) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	tx, err := db.getWriter().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning session usage finalization tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	if err := replaceSessionUsageTotalTx(tx, sessionID, t, true); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sessions SET
+			total_output_tokens = ?,
+			has_total_output_tokens = ?,
+			data_version = ?,
+			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		 WHERE id = ?`,
+		totalOutputTokens, hasTotalOutputTokens, dataVersion, sessionID,
+	); err != nil {
+		return fmt.Errorf(
+			"setting total and data_version for %s: %w", sessionID, err,
+		)
+	}
+	return tx.Commit()
+}
+
 // replaceSessionUsageTotalTx writes or removes the row and, when either
 // changed the table, bumps local_modified_at so push targets re-select the
 // session, as a plan usage replace does.

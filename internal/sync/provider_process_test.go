@@ -1194,14 +1194,16 @@ func TestSyncSingleSessionKeepsRetryStatePerResult(t *testing.T) {
 func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name         string
-		includeLater bool
-		failureSQL   string
-		wantError    string
+		name          string
+		includeLater  bool
+		partialCommit bool
+		failureSQL    string
+		wantError     string
 	}{
 		{
-			name:         "later member fails",
-			includeLater: true,
+			name:          "later member fails",
+			includeLater:  true,
+			partialCommit: true,
 			failureSQL: `
 				CREATE TRIGGER fail_later_member_write
 				BEFORE INSERT ON sessions
@@ -1287,23 +1289,35 @@ func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 			syncErr := engine.SyncSingleSession("cowork:spawner")
 
 			require.ErrorContains(t, syncErr, tc.wantError)
-			require.ErrorContains(t, syncErr, "injected partial parent repair failure",
-				"committed message content must activate deferred repair")
 			var edgeCount int
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `
 				SELECT count(*) FROM tool_calls
 				WHERE session_id = 'cowork:spawner'
 				  AND subagent_session_id = 'cowork:child'`,
 			).Scan(&edgeCount))
-			assert.Equal(t, 1, edgeCount,
-				"the partial write must commit its new spawn edge")
 			var queuedRepairs int
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `
 				SELECT count(*) FROM subagent_parent_repair_queue
 				WHERE session_id = 'cowork:child'`,
 			).Scan(&queuedRepairs))
-			assert.Equal(t, 1, queuedRepairs,
-				"the new child must remain durable after partial failure")
+			if tc.partialCommit {
+				require.ErrorContains(t, syncErr, "injected partial parent repair failure",
+					"committed message content must activate deferred repair")
+				assert.Equal(t, 1, edgeCount,
+					"the partial write must commit its new spawn edge")
+				assert.Equal(t, 1, queuedRepairs,
+					"the new child must remain durable after partial failure")
+			} else {
+				// A Cowork session rewrite commits its messages, usage, totals
+				// and data_version in one transaction, so a failed completion
+				// rolls the new spawn edge back with the rest of the write.
+				assert.NotContains(t, syncErr.Error(), "injected partial parent repair failure",
+					"a rolled-back rewrite leaves no committed content to repair")
+				assert.Zero(t, edgeCount,
+					"the failed atomic rewrite leaves no partial spawn edge")
+				assert.Zero(t, queuedRepairs,
+					"the failed atomic rewrite queues no repair for an uncommitted child")
+			}
 		})
 	}
 }

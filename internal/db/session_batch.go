@@ -56,7 +56,14 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss keeps the previous session in Trash only if a replacement loses a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
+	// TrashedCopySource supplies the session row a pin-loss Trash copy preserves.
+	// Set it when the caller already committed the replacement's session metadata
+	// (the sync engine's pending-content upsert) so the copy keeps the counts,
+	// preview, and context of the messages stored beside them.
+	TrashedCopySource *Session
+	// AllowDiffInserts keeps message rowids when new messages append to an unchanged prefix.
+	AllowDiffInserts bool
+	// CompleteStoredRows preserves message IDs while completing text, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -308,6 +315,19 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
 		return n, "", err
 	}
+	// Read the stored row before the write below replaces its summary, so a
+	// pin-loss Trash copy keeps the metadata that matches the transcript it
+	// preserves. A caller that already committed a new summary passes the row it
+	// kept as TrashedCopySource and that one wins.
+	src := write.TrashedCopySource
+	if src == nil {
+		stored, err := scanSessionFullRow(tx.QueryRowContext(ctx,
+			"SELECT "+artifactExportSessionCols()+" FROM sessions WHERE id = ?", write.Session.ID), write.Session.ID)
+		if err != nil {
+			return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
+		}
+		src = stored
+	}
 	var prior sessionCopyData
 	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &prior)
 	if err != nil || len(prior.pins) == 0 {
@@ -320,10 +340,6 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	if restored >= len(prior.pins) {
 		return n, "", nil
-	}
-	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
-	if err != nil {
-		return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
 	}
 	if src == nil {
 		return 0, "", fmt.Errorf("session %s missing during pin preservation", write.Session.ID)
@@ -360,6 +376,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
+	ctxTx := contextTransaction{ctx: ctx, tx: tx}
 
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
@@ -367,7 +384,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &pendingRecallRevocations)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -627,7 +644,7 @@ func (db *DB) writeOneSessionBatchTx(
 		// token-usage, or source-id upgrades). Transcript growth or body
 		// rewrites keep the full delete+reinsert path so ordinal-drift
 		// recovery and mirror push semantics match non-diff replacements.
-		if useDiff && (diffPlan.bodyChanged || len(diffPlan.inserts) > 0) {
+		if useDiff && (diffPlan.bodyChanged || (len(diffPlan.inserts) > 0 && !write.AllowDiffInserts)) {
 			useDiff = false
 		}
 		if useDiff {
@@ -1152,6 +1169,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 	upsertResult, err := upsertSessionExec(ctx, tx,
 		write.Session,
 		true,
+		false,
 	)
 	if err != nil {
 		return sessionUpsertResult{}, err

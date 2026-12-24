@@ -3391,7 +3391,9 @@ func (s *Store) GetSessionUsage(
 		err = s.forEachSessionUsageAggregateRow(
 			ctx, db.UsageFilter{}, sessionID,
 			func(r CHUsageAggregateRow) error {
-				deduplicatedOutputTokens += r.SnapshotDedupOutput
+				if sess.DataVersion < db.ClaudeSplitResponseDataVersion {
+					deduplicatedOutputTokens += r.SnapshotDedupOutput
+				}
 				// A cost-only evidence row is a breakdown entry only when its
 				// recorded cost prices it.
 				if r.applyRecordedCost(rateResolver) || r.BreakdownEntry {
@@ -3478,7 +3480,8 @@ func (s *Store) GetSessionUsage(
 	}
 	out := &db.SessionUsage{
 		SessionID: sessionID, Agent: sess.Agent, Project: sess.Project,
-		TotalOutputTokens: max(sess.TotalOutputTokens-deduplicatedOutputTokens, 0),
+		TotalOutputTokens: db.SessionOutputTotalForUsage(
+			sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
 		PeakContextTokens: sess.PeakContextTokens,
 		HasTokenData:      sess.HasTotalOutputTokens || sess.HasPeakContextTokens,
 		Models:            db.SortedKeys(models),

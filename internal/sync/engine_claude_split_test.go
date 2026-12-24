@@ -486,6 +486,19 @@ func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
 	require.Len(t, msgs, 3, "the two tool calls stay separate messages")
 	assert.Equal(t, "m", msgs[1].ClaudeMessageID)
 	assert.Equal(t, "m", msgs[2].ClaudeMessageID)
+
+	// Both records repeat the response's cumulative usage; the appended
+	// record replaces the stored count instead of adding to it.
+	session, err := env.db.GetSession(t.Context(), "parallel")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 2, session.TotalOutputTokens,
+		"the split response's output counts once")
+	usage, err := env.db.GetSessionUsage(t.Context(), "parallel", false)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 2, usage.TotalOutputTokens,
+		"session usage and session total agree")
 }
 
 // TestClaudeIncrementalSplitLeavesEarlierRowsInPlace checks that finishing

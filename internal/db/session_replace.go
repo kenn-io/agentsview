@@ -240,6 +240,7 @@ func sessionCopyWrite(src Session, copyID string, msgs []Message) SessionBatchWr
 	return SessionBatchWrite{
 		Session:           sess,
 		Messages:          rows,
+		DataVersion:       src.DataVersion,
 		SkipSignalUpdates: true,
 		ResultsFiltered:   true,
 	}
