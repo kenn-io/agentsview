@@ -1359,10 +1359,7 @@ func (e *Engine) processProviderFile(
 	var stagedGCRelease func()
 	stageCodex := unknownSourceSize || sourceBytes > e.stagedCodexMin
 	if file.Agent == parser.AgentCodex && !stageCodex && !e.forceParse {
-		reader := e.db
-		if archive, ok := e.archiveStore.(*db.DB); ok {
-			reader = archive
-		}
+		reader := e.historyDB()
 		stageCodex, err = reader.HasCodexForkToolHistory(ctx, string(file.Agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
 		if err != nil {
 			lease.Release()

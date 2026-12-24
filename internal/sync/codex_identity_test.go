@@ -44,7 +44,7 @@ func writeCodexIdentityRollouts(t *testing.T) (root, pathA, pathB string) {
 		testjsonl.CodexMsgJSON("assistant", "fifth answer", ts),
 	))
 	pathB = writeCodexRollout(t, root, "01", "rollout-2025-10-20T12-09-52-"+identityThreadB+".jsonl", testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(identityThreadB, "/work/project-b", "codex_cli_rs", ts),
+		testjsonl.CodexSessionMetaJSON(identityThreadB, filepath.Join(root, "project-b"), "codex_cli_rs", ts),
 		metaA,
 		testjsonl.CodexMsgJSON("user", "other question", ts),
 	))
@@ -174,6 +174,12 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.NoError(t, database.Close())
 					raw, err := sql.Open("sqlite3", path)
 					require.NoError(t, err)
+					if name == "both_present" {
+						_, err = raw.ExecContext(ctx, `INSERT OR REPLACE INTO session_project_identity_snapshots
+							(session_id, project, machine, root_path, worktree_relationship, observed_at)
+							VALUES (?, 'library', 'local', ?, 'linked_worktree', ?)`, a, filepath.Join(root, "project-b"), ts)
+						require.NoError(t, err)
+					}
 					_, err = raw.ExecContext(ctx, `UPDATE sessions SET data_version=?`, version)
 					require.NoError(t, err)
 					_, err = raw.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version))
@@ -231,6 +237,10 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					pinOwner := a
 					if name == "both_present" {
 						pinOwner = b
+						corrected, err := reopened.GetSessionFull(ctx, b)
+						require.NoError(t, err)
+						require.NotNil(t, corrected)
+						assert.Equal(t, "library", corrected.Project)
 					}
 					pins, err := reopened.ListPinnedMessages(ctx, pinOwner, "")
 					require.NoError(t, err)

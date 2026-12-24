@@ -1470,6 +1470,12 @@ func (d *DB) CopySessionMetadataFrom(
 	ctx context.Context,
 	sourcePath string,
 ) error {
+	return d.CopySessionMetadataWithRemappedProjects(ctx, sourcePath, nil)
+}
+
+// CopySessionMetadataWithRemappedProjects also resolves checkout names for
+// transcripts whose archived IDs became known only after the fresh parse.
+func (d *DB) CopySessionMetadataWithRemappedProjects(ctx context.Context, sourcePath string, resolve func([]Session) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -1941,6 +1947,39 @@ func (d *DB) CopySessionMetadataFrom(
 					OR trim(session_project_identity_snapshots.worktree_root_path) != '')
 			)`); err != nil {
 			return fmt.Errorf("copying session project identity snapshots: %w", err)
+		}
+		if resolve != nil && sourceVersion < codexThreadIdentityDataVersion {
+			rows, err := tx.QueryContext(ctx, `
+				SELECT mapped.source_id, s.id, s.machine, s.cwd, s.project
+				FROM _codex_page_metadata mapped JOIN main.sessions s ON s.id = mapped.target_id
+				WHERE s.deleted_at IS NULL`)
+			if err != nil {
+				return fmt.Errorf("listing remapped projects: %w", err)
+			}
+			var sessions []Session
+			var targets []string
+			for rows.Next() {
+				var session Session
+				var target string
+				if err := rows.Scan(&session.ID, &target, &session.Machine, &session.Cwd, &session.Project); err != nil {
+					rows.Close()
+					return err
+				}
+				sessions = append(sessions, session)
+				targets = append(targets, target)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if err := resolve(sessions); err != nil {
+				return err
+			}
+			for i, session := range sessions {
+				if _, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ? AND project != ?", session.Project, targets[i], session.Project); err != nil {
+					return fmt.Errorf("restoring remapped project: %w", err)
+				}
+			}
 		}
 		if err := reconcileRebuiltGitBranchesTx(ctx, tx); err != nil {
 			return err

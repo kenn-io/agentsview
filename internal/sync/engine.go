@@ -12486,11 +12486,7 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		return batch, nil
 	}
 
-	archive, ok := e.archiveStore.(*db.DB)
-	if !ok {
-		archive = e.db
-	}
-	snapshots, err := archive.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := e.historyDB().ListSessionProjectIdentitySnapshotsByID(
 		ctx, ids,
 	)
 	if err != nil {
@@ -13331,6 +13327,13 @@ func (e *Engine) keepCodexCloudUsage(
 		log.Printf("codex-cloud: kept saved usage figures of %s that the mirror file no longer holds", prepared.Session.ID)
 	}
 	return nil
+}
+
+func (e *Engine) historyDB() *db.DB {
+	if archive, ok := e.archiveStore.(*db.DB); ok {
+		return archive
+	}
+	return e.db
 }
 
 func (e *Engine) historyStore() db.Store {
