@@ -593,20 +593,25 @@ func claudeParseFile(
 		owners   map[string]int
 		parseErr error
 	)
-	// Keep resumed branches in file order; the DAG would choose one side.
-	linear, err := rewinds.apply(ctx, entries, attachments)
-	if err != nil {
-		return nil, nil, err
+	var children map[string][]int
+	var root int
+	if hasAnyUUID && allHaveUUID {
+		children, root, parseErr = buildClaudeDAG(ctx, entries)
+		if parseErr != nil {
+			return nil, nil, parseErr
+		}
 	}
-	if hasAnyUUID && allHaveUUID && !linear {
+	if children != nil {
 		results, owners, parseErr = parseDAG(
-			ctx, entries, sessionID, project, machine,
+			ctx, entries, children, root, sessionID, project, machine,
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 			slices.ContainsFunc(attachments, func(a claudeAttachment) bool { return a.hook != nil }),
 		)
 	} else {
-		// Fall back to linear processing.
+		if err := rewinds.apply(ctx, entries, attachments); err != nil {
+			return nil, nil, err
+		}
 		results, parseErr = parseLinear(
 			ctx, entries, sessionID, project, machine,
 			parentSessionID, fileInfo, subagentMap,
@@ -1980,18 +1985,9 @@ func parseLinear(
 	return []ParseResult{{Session: sess, Messages: messages}}, nil
 }
 
-// parseDAG builds a parent->children adjacency map and walks the
-// tree to detect fork points. Large-gap forks produce separate
-// ParseResults; small-gap retries follow the latest branch.
-func parseDAG(
-	ctx context.Context, entries []dagEntry,
-	sessionID, project, machine, parentSessionID string,
-	fileInfo FileInfo,
-	subagentMap map[string]string,
-	globalStart, globalEnd time.Time,
-	meta claudeSessionMeta,
-	collectHookOwners bool,
-) ([]ParseResult, map[string]int, error) {
+// buildClaudeDAG returns nil children when multiple roots or missing
+// parents require reading the transcript in file order.
+func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, int, error) {
 	// Build parent -> children ordered by line position and
 	// collect the set of all uuids for connectivity checks.
 	children := make(map[string][]int, len(entries))
@@ -1999,7 +1995,7 @@ func parseDAG(
 	var roots []int
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
-			return nil, nil, err
+			return nil, 0, err
 		}
 		if e.uuid != "" {
 			uuidSet[e.uuid] = struct{}{}
@@ -2011,33 +2007,30 @@ func parseDAG(
 		}
 	}
 
-	// A well-formed DAG has exactly one root and all parentUuid
-	// references resolve to an existing entry's uuid. If not,
-	// fall back to linear parsing to avoid dropping messages.
 	if len(roots) != 1 {
-		results, err := parseLinear(
-			ctx, entries, sessionID, project, machine,
-			parentSessionID, fileInfo, subagentMap,
-			globalStart, globalEnd, meta,
-		)
-		return results, nil, err
+		return nil, 0, nil
 	}
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
-			return nil, nil, err
+			return nil, 0, err
 		}
-		if e.parentUuid != "" {
-			if _, ok := uuidSet[e.parentUuid]; !ok {
-				results, err := parseLinear(
-					ctx, entries, sessionID, project, machine,
-					parentSessionID, fileInfo, subagentMap,
-					globalStart, globalEnd, meta,
-				)
-				return results, nil, err
-			}
+		if _, ok := uuidSet[e.parentUuid]; e.parentUuid != "" && !ok {
+			return nil, 0, nil
 		}
 	}
+	return children, roots[0], nil
+}
 
+// parseDAG splits large forks into sessions and follows the latest retry.
+func parseDAG(
+	ctx context.Context, entries []dagEntry, children map[string][]int, root int,
+	sessionID, project, machine, parentSessionID string,
+	fileInfo FileInfo,
+	subagentMap map[string]string,
+	globalStart, globalEnd time.Time,
+	meta claudeSessionMeta,
+	collectHookOwners bool,
+) ([]ParseResult, map[string]int, error) {
 	// Walk from the root, collecting branches.
 	// branches[0] is the main branch; subsequent entries are forks.
 	type branch struct {
@@ -2077,7 +2070,7 @@ func parseDAG(
 			// Build counts once, only if this transcript has a fork.
 			if subtreeTurns == nil {
 				var err error
-				subtreeTurns, subtreeChannel, err = subtreeBranchWeightsContext(ctx, entries, children, roots[0])
+				subtreeTurns, subtreeChannel, err = subtreeBranchWeightsContext(ctx, entries, children, root)
 				if err != nil {
 					return nil, err
 				}
@@ -2115,7 +2108,7 @@ func parseDAG(
 		return path, ctx.Err()
 	}
 
-	mainPath, err := walkBranch(roots[0], sessionID)
+	mainPath, err := walkBranch(root, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}

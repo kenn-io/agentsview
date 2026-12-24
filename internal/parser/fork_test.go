@@ -135,6 +135,10 @@ func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
 
 	results := parseTestContent(t, "fork.jsonl", content, 2)
 
+	rewound := parseTestContent(t, "fork.jsonl", testjsonl.JoinJSONL(content, claudeRewindMarker), 2)
+	assertMessage(t, rewound[0].Messages[2], RoleUser, "q1")
+	assert.Equal(t, "fork q1", rewound[1].Session.FirstMessage)
+
 	// Main session: all entries on first branch (a,b,c,d,e,f,g,h,k,l)
 	main := results[0]
 	assertSessionMeta(t, &main.Session, "fork", "proj", AgentClaude)
@@ -546,7 +550,8 @@ func TestClaudeRewind(t *testing.T) {
 `
 	const timedReplacement = `{"type":"user","uuid":"new","parentUuid":"time","message":{"content":"replacement"}}
 `
-	const base = `{"type":"user","uuid":"root","message":{"content":"start"}}
+	const base = `{"type":"user","uuid":"start","message":{"content":"start"}}
+{"type":"system","subtype":"turn_duration","uuid":"root","parentUuid":"start"}
 {"type":"user","uuid":"old","parentUuid":"root","message":{"content":"old"}}
 `
 	const replacement = `{"type":"user","uuid":"new","parentUuid":"root","message":{"content":"replacement"}}

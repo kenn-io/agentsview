@@ -99,13 +99,13 @@ func (r *claudeRewinds) fork(replacement int) (string, map[string]bool) {
 	return parent, kept
 }
 
-func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachments []claudeAttachment) (bool, error) {
+func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachments []claudeAttachment) error {
 	if len(r.markers) == 0 {
-		return false, nil
+		return nil
 	}
 	withdrawn, err := r.withdrawn(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 	for i, e := range entries {
 		entries[i].rewound = withdrawn[e.uuid]
@@ -113,7 +113,7 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 	for i, a := range attachments {
 		attachments[i].rewound = withdrawn[a.sourceUUID]
 	}
-	return len(withdrawn) > 0, nil
+	return nil
 }
 
 func (r *claudeRewinds) withdrawn(ctx context.Context) (map[string]bool, error) {
