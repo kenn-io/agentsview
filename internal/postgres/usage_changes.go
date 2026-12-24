@@ -62,7 +62,7 @@ BEGIN
 END;
 `
 
-const usageChangeJournalVersionPG = 5
+const usageChangeJournalVersionPG = 4
 
 // Messages and plan usage reach the journal through the sessions.updated_at
 // bump every released publisher writes with them.
@@ -138,10 +138,6 @@ func ensureUsageChangeJournalPG(ctx context.Context, pg *sql.DB) (ok bool) {
 		return
 	}
 	err = installSpawnJournalPG(ctx, tx)
-	if err != nil {
-		return
-	}
-	err = installPatchJournalPG(ctx, tx)
 	if err != nil {
 		return
 	}
@@ -316,39 +312,24 @@ func installDashboardJournalPG(ctx context.Context, tx *sql.Tx) error {
 	sessionBody = strings.Replace(sessionBody, "BEGIN\n", "DECLARE changed boolean;\nBEGIN\n"+sessionFlags, 1)
 	fmt.Fprintf(&ddl, `CREATE OR REPLACE FUNCTION mark_usage_sessions() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
  SET search_path = pg_catalog, %s, pg_temp AS $journal$%s$journal$;`, quoted, sessionBody)
-	for _, table := range []string{"messages", "tool_calls"} {
-		function := "mark_dashboard_" + table
-		ddl.WriteString(dashboardMarkFunctionPG(table, quoted))
-		fmt.Fprintf(&ddl, "REVOKE ALL ON FUNCTION %s() FROM PUBLIC;", function)
-		for _, trigger := range []struct{ event, referencing string }{
-			{"INSERT", "NEW TABLE AS new_rows"}, {"UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows"}, {"DELETE", "OLD TABLE AS old_rows"},
-		} {
-			fmt.Fprintf(&ddl, "CREATE TRIGGER trg_dashboard_%s_%s AFTER %s ON %s REFERENCING %s FOR EACH STATEMENT EXECUTE FUNCTION %s();\n", table, strings.ToLower(trigger.event), trigger.event, table, trigger.referencing, function)
+	tables := []struct {
+		name   string
+		groups map[string][]string
+	}{
+		{"messages", map[string][]string{"tools": db.DashboardToolsMessageInputs, "velocity": db.DashboardVelocityMessageInputs, "signals": db.DashboardSignalsMessageInputs, "scope": db.DashboardScopeMessageInputs}},
+		{"tool_calls", map[string][]string{"tools": append([]string{"message_ordinal"}, db.DashboardToolsCallInputs...), "velocity": append([]string{"message_ordinal"}, db.DashboardVelocityCallInputs...)}},
+	}
+	for _, table := range tables {
+		var body strings.Builder
+		body.WriteString("DECLARE changed boolean; any_changed boolean := false;\nBEGIN\n")
+		for _, group := range groups {
+			columns, ok := table.groups[group]
+			if !ok {
+				continue
+			}
+			body.WriteString(dashboardChangeFlagPG(columns, group, "any_changed := true;"))
 		}
-	}
-	ddl.WriteString("UPDATE sync_metadata SET value='3' WHERE key='usage_change_journal_version';")
-	_, err = tx.ExecContext(ctx, ddl.String())
-	if err != nil {
-		return err
-	}
-	return installSpawnJournalPG(ctx, tx)
-}
-
-// dashboardMarkFunctionPG defines the trigger function that flags the
-// Dashboard groups a messages or tool_calls statement changes.
-func dashboardMarkFunctionPG(table, quotedSchema string) string {
-	columns := map[string]map[string][]string{
-		"messages":   {"tools": db.DashboardToolsMessageInputs, "velocity": db.DashboardVelocityMessageInputs, "signals": db.DashboardSignalsMessageInputs, "scope": db.DashboardScopeMessageInputs},
-		"tool_calls": {"tools": append([]string{"message_ordinal"}, db.DashboardToolsCallInputs...), "velocity": append([]string{"message_ordinal"}, db.DashboardVelocityCallInputs...)},
-	}[table]
-	var body strings.Builder
-	body.WriteString("DECLARE changed boolean; any_changed boolean := false;\nBEGIN\n")
-	for _, group := range []string{"tools", "velocity", "signals", "scope"} {
-		if inputs, ok := columns[group]; ok {
-			body.WriteString(dashboardChangeFlagPG(inputs, group, "any_changed := true;"))
-		}
-	}
-	body.WriteString(`IF any_changed THEN
+		body.WriteString(`IF any_changed THEN
  PERFORM set_config('agentsview.uc_stamped_' || 'usage_session_changes'::regclass::oid, '', true);
  IF TG_OP = 'INSERT' THEN
  INSERT INTO usage_session_changes(session_id,revision) SELECT DISTINCT session_id,0 FROM new_rows ON CONFLICT(session_id) DO UPDATE SET revision=0;
@@ -360,34 +341,21 @@ func dashboardMarkFunctionPG(table, quotedSchema string) string {
  END IF;
  RETURN NULL;
  END;`)
-	return fmt.Sprintf(`CREATE OR REPLACE FUNCTION mark_dashboard_%s() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, %s, pg_temp AS $dashboard$%s$dashboard$;
-`, table, quotedSchema, body.String())
-}
-
-// installPatchJournalPG replaces a tool_calls trigger function that does not
-// watch the columns identifying a multi-file patch.
-func installPatchJournalPG(ctx context.Context, tx *sql.Tx) error {
-	var version string
-	if err := tx.QueryRowContext(ctx, `SELECT value FROM sync_metadata WHERE key='usage_change_journal_version'`).Scan(&version); err != nil {
-		return err
+		function := "mark_dashboard_" + table.name
+		fmt.Fprintf(&ddl, `CREATE OR REPLACE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, %s, pg_temp AS $dashboard$%s$dashboard$;
+ REVOKE ALL ON FUNCTION %s() FROM PUBLIC;`, function, quoted, body.String(), function)
+		for _, trigger := range []struct{ event, referencing string }{
+			{"INSERT", "NEW TABLE AS new_rows"}, {"UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows"}, {"DELETE", "OLD TABLE AS old_rows"},
+		} {
+			fmt.Fprintf(&ddl, "CREATE TRIGGER trg_dashboard_%s_%s AFTER %s ON %s REFERENCING %s FOR EACH STATEMENT EXECUTE FUNCTION %s();\n", table.name, strings.ToLower(trigger.event), trigger.event, table.name, trigger.referencing, function)
+		}
 	}
-	if version != "4" {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE tool_calls, usage_session_changes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return err
-	}
-	var schema string
-	if err := tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		return err
-	}
-	quoted, err := quoteIdentifier(schema)
+	ddl.WriteString("UPDATE sync_metadata SET value='3' WHERE key='usage_change_journal_version';")
+	_, err = tx.ExecContext(ctx, ddl.String())
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, dashboardMarkFunctionPG("tool_calls", quoted)+
-		`UPDATE sync_metadata SET value='5' WHERE key='usage_change_journal_version';`)
-	return err
+	return installSpawnJournalPG(ctx, tx)
 }
 
 // installSpawnJournalPG records the children whose launcher eligibility changes
@@ -442,10 +410,7 @@ CREATE TRIGGER trg_activity_spawn_insert AFTER INSERT ON tool_calls REFERENCING 
 CREATE TRIGGER trg_activity_spawn_update AFTER UPDATE ON tool_calls REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION mark_activity_spawn();
 CREATE TRIGGER trg_activity_spawn_delete AFTER DELETE ON tool_calls REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION mark_activity_spawn();
 UPDATE sync_metadata SET value='4' WHERE key='usage_change_journal_version';`, quoted))
-	if err != nil {
-		return err
-	}
-	return installPatchJournalPG(ctx, tx)
+	return err
 }
 
 func installUsageHistoryCheckpointsPG(ctx context.Context, tx *sql.Tx) error {
@@ -596,7 +561,7 @@ const usageChangeRevisionSQL = `coalesce((
 
 const supportedUsageChangeRevisionSQL = `coalesce((
  SELECT value::bigint FROM sync_metadata WHERE key = 'usage_change_revision'
- AND EXISTS (SELECT 1 FROM sync_metadata WHERE key = 'usage_change_journal_version' AND value IN ('1', '2', '3', '4', $1))
+ AND EXISTS (SELECT 1 FROM sync_metadata WHERE key = 'usage_change_journal_version' AND value IN ('1', '2', '3', $1))
 ), 0)`
 
 // UsageChangeRevision returns the current revision, or 0 when the journal is

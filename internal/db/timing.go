@@ -338,7 +338,7 @@ func AssembleTiming(
 		pos := len(msgCalls)
 		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
 			key := patchCall{r.MessageID, id}
-			if first, ok := patches[key]; ok && first < len(msgCalls) {
+			if first, ok := patches[key]; ok {
 				if preview != "" {
 					msgCalls[first].InputPreview += ", " + preview
 				}

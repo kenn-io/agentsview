@@ -679,27 +679,4 @@ func TestToolsPatchAttempts(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 6.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
-
-	// Edit one path in the cached patch, then move it to a separate message.
-	f := AnalyticsFilter{Timezone: "UTC"}
-	for _, edit := range []struct {
-		query string
-		calls int
-	}{
-		{`UPDATE tool_calls SET tool_name='Read' WHERE tool_use_id='patch#0'`, 7},
-		{`UPDATE tool_calls SET tool_name='apply_patch' WHERE tool_use_id='patch#0'`, 6},
-		{`UPDATE tool_calls SET tool_use_id='second#0' WHERE tool_use_id='patch#0'`, 6},
-		{`UPDATE tool_calls SET tool_use_id='third#0' WHERE tool_use_id='second#0'`, 7},
-		{`UPDATE tool_calls SET message_id=(SELECT id FROM messages WHERE ordinal=4) WHERE tool_use_id='patch#1'`, 8},
-	} {
-		_, err := d.getWriter().ExecContext(ctx, edit.query)
-		require.NoError(t, err)
-		activity, err := d.GetAnalyticsActivity(ctx, f, "day")
-		require.NoError(t, err)
-		require.Len(t, activity.Series, 1)
-		assert.Equal(t, edit.calls, activity.Series[0].ToolCalls, edit.query)
-		velocity, err := d.GetAnalyticsVelocity(ctx, f)
-		require.NoError(t, err)
-		assert.InDelta(t, edit.calls, velocity.Overall.ToolCallsPerActiveMin, 1e-9, edit.query)
-	}
 }
