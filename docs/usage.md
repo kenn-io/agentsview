@@ -186,6 +186,9 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+The session list shows every session active on that day, while the dashboard
+counts a session on the day it started.
+
 While a day is selected, [Export CSV](#csv-export) downloads only that day's
 data.
 
