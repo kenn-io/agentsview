@@ -1587,9 +1587,9 @@ header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
 `/session-ids/resolve`, `/recent-edits`, `/search`, `/search/*`,
 `/usage/summary`, `/usage/summary/stream`, `/usage/pairwise-comparison`,
 `/activity/report`, and `/activity/report/{report_id}/sessions`, and POST
-requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
-missing from those results, including usage totals, activity reports, and model
-comparisons. An older explicit `--server` target may omit the header even when
+requests to `/commits/sessions` and `/sessions/{id}/messages/changes` (all under
+`/api/v1`). Newer sessions may be missing from those results, including usage
+totals, activity reports, and model comparisons. An older explicit `--server` target may omit the header even when
 collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
