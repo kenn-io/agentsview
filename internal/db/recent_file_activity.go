@@ -97,7 +97,7 @@ func (db *DB) RecentFileActivity(
 	}
 	paths := b.Add(string(data))
 	query := BuildRecentFileActivityQuery(p, b, paths)
-	rows, err := db.getReader().QueryContext(ctx, query, b.Args()...)
+	rows, err := db.queryAnalyticsTools(ctx, query, b.Args())
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
 	}
@@ -292,7 +292,8 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
-	messageJoin, callKey, callJoin := "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key"
+	var beforePaths, afterPaths string
+	callKey, callJoin := "tc.id", "input_tc.id = r.call_key"
 	prefix, filePath := "WITH ", "tc.file_path"
 	if b.dialect.name == "sqlite" {
 		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
@@ -300,8 +301,11 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
   SELECT value ->> 0, value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
 ), `
 		paths, filePath = "paths", "+tc.file_path"
+		// Probe message metadata only after filtering paths.
+		afterPaths = "\n  CROSS JOIN messages m" + analyticsMetadataHint + " ON m.session_id = tc.session_id AND m.id = tc.message_id"
 	} else {
-		messageJoin, callKey = "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id"
+		beforePaths = "\n  JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal"
+		callKey = "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
 	query := prefix + `activity AS (
@@ -310,10 +314,9 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
          tc.category AS category, tc.tool_use_id AS tool_use_id,
          tc.call_index AS call_index, m.ordinal AS ordinal,
          m.timestamp AS timestamp, ` + callKey + ` AS call_key
-  FROM tool_calls tc
-  JOIN messages m ON ` + messageJoin + `
+  FROM tool_calls tc` + beforePaths + `
   JOIN sessions s ON s.id = tc.session_id
-  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + `
+  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + afterPaths + `
   ` + filters + `
 ),
 ranked AS (

@@ -1548,7 +1548,7 @@ resync is required.
 
 Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
 columns cover the query, so SQLite doesn't read stored tool output. Add any new
-`tool_calls` column the query reads to that index. Tools forces
+`tool_calls` column the query reads to that index. Tools, Recent Edits, and Recent Reads force
 `idx_messages_analytics_metadata` because, on large archives, SQLite can choose
 rowid lookups that read message bodies. Check the index's columns before forcing
 it: daemons build or widen both indexes after they start serving, and read-only
