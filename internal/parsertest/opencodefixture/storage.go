@@ -215,17 +215,7 @@ func (s *Seeder) AddPart(id, messageID, sessionID string, timeCreated, timeUpdat
 
 func NewDB(t *testing.T) (string, *Seeder, *sql.DB) {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "opencode.db")
-	CopyOpenCodeSchemaTemplate(t, dbPath)
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err, "open test db")
-	// Close before TempDir cleanup: Windows cannot delete a database file
-	// that still has an open handle. Close is idempotent, so tests that
-	// close the writer themselves are unaffected.
-	t.Cleanup(func() { _ = db.Close() })
-
-	seeder := &Seeder{DB: db, T: t}
-	return dbPath, seeder, db
+	return NewDBAt(t, filepath.Join(t.TempDir(), "opencode.db"))
 }
 
 var (

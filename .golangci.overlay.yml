@@ -22,7 +22,7 @@ linters:
             ceilings:
               - go.kenn.io/agentsview/cmd/agentsview=163000
               - go.kenn.io/agentsview/internal/db=302000
-              - go.kenn.io/agentsview/internal/parser=300000
+              - go.kenn.io/agentsview/internal/parser=34300
               - go.kenn.io/agentsview/internal/postgres=65000
               - go.kenn.io/agentsview/internal/server=51000
               - go.kenn.io/agentsview/internal/sync=153000
