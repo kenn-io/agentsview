@@ -740,6 +740,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []string{"before", "prompt", "deletion"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			d := dbtest.OpenTestDB(t)
 			path := filepath.Join(t.TempDir(), "child.jsonl")
 			dbtest.WriteTestFile(t, path, []byte("old"))
@@ -791,6 +792,7 @@ func TestPrunerIDsRejectChangedSession(t *testing.T) {
 	t.Parallel()
 	for _, duringPrompt := range []bool{false, true} {
 		t.Run(fmt.Sprintf("duringPrompt=%t", duringPrompt), func(t *testing.T) {
+			t.Parallel()
 			d := dbtest.OpenTestDB(t)
 			dir := t.TempDir()
 			ids := []string{"unchanged", "changed"}
@@ -831,10 +833,13 @@ func TestPrunerUnchangedSyncedTranscripts(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentVSCodeCopilot, parser.AgentClaude} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			d := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 			var path string
+			// Only the three fixture types listed above are exercised.
+			//exhaustive:ignore
 			switch agent {
 			case parser.AgentCodex:
 				root = filepath.Join(root, "sessions")
