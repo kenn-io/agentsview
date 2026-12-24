@@ -3574,6 +3574,13 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
+	t.Helper()
+	gitDir := filepath.Join(mainRepo, ".git", "worktrees", name)
+	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+}
+
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3581,15 +3588,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
 	worktree := filepath.Join(root, "agentsview-worktree-tool-call-arguments")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
-
-	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"),
-		[]byte("gitdir: "+worktreeGitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(worktreeGitDir, "commondir"),
-		[]byte("../..\n"))
-
-	// Create a standard main repository marker.
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755), "mkdir main .git")
+	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Main repo", mainRepo).
@@ -3738,13 +3737,8 @@ func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) 
 	root := t.TempDir()
 	cwd := filepath.Join(root, "scratch-notes")
 	billing := filepath.Join(root, "billing-service")
-	gitDir := filepath.Join(root, "alpha", ".git", "worktrees", "feat")
-	linked := filepath.Join(root, "alpha-feat")
 	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
-	require.NoError(t, os.MkdirAll(gitDir, 0o755))
-	require.NoError(t, os.MkdirAll(linked, 0o755))
-	dbtest.WriteTestFile(t, filepath.Join(linked, ".git"), []byte("gitdir: "+gitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
 
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "take notes", cwd).
