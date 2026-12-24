@@ -701,6 +701,24 @@ func TestResumeSession(t *testing.T) {
 		assert.Equal(t, resumeInDir(resp.Cwd, "gemini --resume abc-123"), resp.Command)
 	})
 
+	t.Run("gemini_read_only_without_host", func(t *testing.T) {
+		te := setupPGMode(t)
+		cwd := filepath.Join(t.TempDir(), "remote project")
+		te.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
+			s.Agent = "gemini"
+			s.Cwd = cwd
+		})
+		w := te.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, cwd, resp.Cwd)
+		assert.Equal(t, resumeInDir(cwd, "gemini --resume abc-123"), resp.Command)
+	})
+
 	t.Run("kiro current-store command only", func(t *testing.T) {
 		projectDir := t.TempDir()
 		te.seedSession(t, "kiro:sqlite-chat", "kiro_app", 3, func(s *db.Session) {

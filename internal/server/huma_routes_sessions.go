@@ -2101,7 +2101,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
