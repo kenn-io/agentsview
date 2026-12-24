@@ -1626,8 +1626,7 @@ const (
 	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
 )
 
-// Tools, Recent Edits, and Reads query through this: read-only archives and
-// bulk imports can lack the metadata index.
+// Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
 	rows, err := db.getReader().QueryContext(ctx, q, args...)
 	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
