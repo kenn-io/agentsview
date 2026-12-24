@@ -9,6 +9,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Qwen stores each chat as a JSONL transcript under a per-project
@@ -17,28 +18,28 @@ import (
 // JSONLSourceSet, and the ParseFile option makes that source set a full
 // SourceSet so it rides the generic factory.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		qwenProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newQwenSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newQwenSourceSet(cfg.Roots) },
 	)
 }
 
-func newQwenSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentQwen, roots,
-		parser.WithRecursive(),
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isQwenSourcePath),
-		parser.WithProjectHint(qwenProjectHintFromPath),
-		parser.WithSessionIDFromPath(qwenSessionIDFromPath),
-		parser.WithStoredPathFallbackRoot(qwenStoredPathRoot),
-		parser.WithParseFile(qwenParseFile),
-		parser.WithCompanionFiles(qwenCompanions),
-		parser.WithCompanionTranscript(qwenCompanionTranscript),
+func newQwenSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentQwen, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isQwenSourcePath),
+		sourceset.WithProjectHint(qwenProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(qwenSessionIDFromPath),
+		sourceset.WithStoredPathFallbackRoot(qwenStoredPathRoot),
+		sourceset.WithParseFile(qwenParseFile),
+		sourceset.WithCompanionFiles(qwenCompanions),
+		sourceset.WithCompanionTranscript(qwenCompanionTranscript),
 		// Qwen persisted a full-file content hash (file_hash) in the legacy
 		// processQwen path. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
-		parser.WithContentHashing(),
+		sourceset.WithContentHashing(),
 	)
 }
 
@@ -67,7 +68,7 @@ func qwenParseFile(
 	if err != nil || sess == nil {
 		return nil, nil, err
 	}
-	src, _ := req.Source.Opaque.(parser.JSONLSource)
+	src, _ := req.Source.Opaque.(sourceset.JSONLSource)
 	if files := qwenCompanions(path); len(files) > 0 && isQwenChild(src.Root, path) {
 		sess.ID = "qwen:" + qwenChildID(path)
 		sess.ParentSessionID = "qwen:" + filepath.Base(filepath.Dir(path))
@@ -166,8 +167,8 @@ func qwenCompanionTranscript(path string) (string, bool) {
 }
 
 func qwenProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

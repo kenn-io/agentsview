@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*hermesProvider)(nil)
@@ -469,7 +470,7 @@ func newHermesSourceSet(agent parser.AgentType, roots []string) hermesSourceSet 
 	if agent == "" {
 		agent = parser.AgentHermes
 	}
-	return hermesSourceSet{agent: agent, roots: parser.CleanJSONLRoots(roots)}
+	return hermesSourceSet{agent: agent, roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func newHermesSourceSetWithConfig(agent parser.AgentType, cfg parser.ProviderConfig) hermesSourceSet {
@@ -1336,7 +1337,7 @@ func (s hermesSourceSet) SourcesForChangedPath(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	allowMissing := parser.JSONLMissingPathFallbackAllowed(req)
+	allowMissing := sourceset.JSONLMissingPathFallbackAllowed(req)
 	for _, root := range s.roots {
 		if s.isProfilesContainer(root) {
 			if req.WatchRoot != "" && !parser.SamePath(root, req.WatchRoot) {
@@ -1742,7 +1743,7 @@ func (s hermesSourceSet) Fingerprint(
 	if info.IsDir() {
 		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}

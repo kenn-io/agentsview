@@ -11,33 +11,34 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // NewProviderFactory creates a provider factory for Poolside Agent CLI.
 // Poolside Agent CLI stores sessions as trajectory NDJSON files under
 // <root>/trajectories/ with pattern trajectory-<type>_<uuid>.ndjson.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		poolsideProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				def.Type,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(poolsideDiscoverEach),
-				parser.WithFileWatchRoots(poolsideWatchRoots),
-				parser.WithFileChangedPathClassifier(
-					func(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+				sourceset.WithStreamingFileDiscovery(poolsideDiscoverEach),
+				sourceset.WithFileWatchRoots(poolsideWatchRoots),
+				sourceset.WithFileChangedPathClassifier(
+					func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 						return poolsideClassifyPath(root, path, allowMissing)
 					},
 				),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return poolsideFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(_ context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(_ context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					return poolsideFingerprintSource(src.Path)
 				}),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return poolsideParseFile(ctx, src, req)
 				}),
 			)
@@ -63,7 +64,7 @@ func poolsideTrajectoriesDir(root string) string {
 // using streaming discovery. root may be the application-data
 // directory or the trajectories/ subdirectory itself.
 func poolsideDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	trajectoriesDir := poolsideTrajectoriesDir(root)
 	return parser.StreamDirectoryEntries(ctx, trajectoriesDir, func(entry os.DirEntry) error {
@@ -75,7 +76,7 @@ func poolsideDiscoverEach(
 			return nil
 		}
 		path := filepath.Join(trajectoriesDir, name)
-		return yield(parser.SingleFileMatch{Path: path})
+		return yield(sourceset.SingleFileMatch{Path: path})
 	})
 }
 
@@ -98,46 +99,46 @@ func poolsideWatchRoots(roots []string) []parser.WatchRoot {
 // poolsideClassifyPath maps a changed trajectory file path back to its source.
 func poolsideClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 
 	trajectoriesDir := poolsideTrajectoriesDir(root)
 	rel, err := filepath.Rel(trajectoriesDir, path)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	// Must be a direct child of trajectories/.
 	if strings.Contains(rel, string(filepath.Separator)) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	name := filepath.Base(rel)
 	if !strings.HasPrefix(name, "trajectory-") || !strings.HasSuffix(name, ".ndjson") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	if allowMissing {
-		return parser.SingleFileMatch{Path: path}, true
+		return sourceset.SingleFileMatch{Path: path}, true
 	}
 
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	return parser.SingleFileMatch{Path: path}, true
+	return sourceset.SingleFileMatch{Path: path}, true
 }
 
 // poolsideFindFile finds a trajectory file by raw ID under the root.
 // The raw ID is the part after "poolside:" prefix (e.g. "standalone_<uuid>").
-func poolsideFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func poolsideFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	trajectoriesDir := poolsideTrajectoriesDir(root)
 	path := filepath.Join(trajectoriesDir, "trajectory-"+rawID+".ndjson")
 	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		return parser.SingleFileMatch{Path: path}, true
+		return sourceset.SingleFileMatch{Path: path}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // poolsideFingerprintSource computes a fingerprint for a trajectory file.
@@ -157,7 +158,7 @@ func poolsideFingerprintSource(sourcePath string) (parser.SourceFingerprint, err
 
 // poolsideParseFile parses a single Poolside trajectory file.
 func poolsideParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	sess, msgs, usageEvents, err := parsePoolsideSession(
 		ctx, src.Path, req.Source.ProjectHint, req.Machine,

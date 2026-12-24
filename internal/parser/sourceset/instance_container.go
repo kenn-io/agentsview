@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"errors"
@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // InstanceContainerSpec describes how a meta-harness (such as T3 Code)
@@ -18,7 +20,7 @@ import (
 //   - Direct instance layout:  <root>/<instance>/<DirectMarker>...
 //   - Nested instance layout:  <root>/<instance>/<AppDataDir>/<DirectMarker>...
 type InstanceContainerSpec struct {
-	Agent AgentType
+	Agent parser.AgentType
 	// DirectMarkers are directory names that directly identify a leaf session
 	// root (for example, "conversations" and "implicit").
 	DirectMarkers []string
@@ -135,7 +137,7 @@ func (s InstanceContainerSpec) IsContainer(root string) bool {
 // belongs directly to containerRoot rather than to a nested instance.
 func (s InstanceContainerSpec) InstanceRootForPath(containerRoot, changedPath string) (string, bool) {
 	cleanRoot := filepath.Clean(containerRoot)
-	rel, ok := RelUnder(cleanRoot, filepath.Clean(changedPath))
+	rel, ok := parser.RelUnder(cleanRoot, filepath.Clean(changedPath))
 	if !ok {
 		return "", false
 	}

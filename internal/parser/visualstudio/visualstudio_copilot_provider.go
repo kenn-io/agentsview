@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Visual Studio Copilot normally stores conversations inside shared trace
@@ -26,23 +27,23 @@ import (
 // session; Parse of a bare trace fans out every conversation in it. All behavior
 // is wired into the shared multi-session-container base via options.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(
+	return sourceset.NewMultiSessionProviderFactory(
 		def,
 		visualStudioCopilotProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
-			return parser.NewMultiSessionContainerSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentVSCopilot,
 				cfg.Roots,
-				parser.WithSourceDiscovery(vsCopilotDiscoverSources),
-				parser.WithStreamingSourceDiscovery(vsCopilotDiscoverEach),
-				parser.WithWatchRoots(vsCopilotWatchRoots),
-				parser.WithChangedPathClassifier(vsCopilotClassifyPath),
-				parser.WithMemberLookup(vsCopilotFindMember),
-				parser.WithContextFingerprint(vsCopilotFingerprintSourceContext),
-				parser.WithContextContainerParse(vsCopilotParseContainer),
-				parser.WithContextMemberParse(vsCopilotParseMemberContext),
+				sourceset.WithSourceDiscovery(vsCopilotDiscoverSources),
+				sourceset.WithStreamingSourceDiscovery(vsCopilotDiscoverEach),
+				sourceset.WithWatchRoots(vsCopilotWatchRoots),
+				sourceset.WithChangedPathClassifier(vsCopilotClassifyPath),
+				sourceset.WithMemberLookup(vsCopilotFindMember),
+				sourceset.WithContextFingerprint(vsCopilotFingerprintSourceContext),
+				sourceset.WithContextContainerParse(vsCopilotParseContainer),
+				sourceset.WithContextMemberParse(vsCopilotParseMemberContext),
 				// Every conversation in a trace shares the trace's content hash.
-				parser.WithContainerHashStamping(),
+				sourceset.WithContainerHashStamping(),
 			)
 		},
 	)
@@ -80,7 +81,7 @@ func (c *vsCopilotRootComposite) fingerprint(
 // to a temporary SQLite table. Trace and VS 2026 trees are read in fixed-size
 // directory batches; only one decoded trace line is resident at a time.
 func vsCopilotDiscoverEach(
-	ctx context.Context, root string, yield func(parser.MultiSessionMatch) error,
+	ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 ) (retErr error) {
 	index, err := parser.NewDiscoveryDiskMapForContext(ctx)
 	if err != nil {
@@ -173,7 +174,7 @@ func vsCopilotDiscoverEach(
 		if err := json.Unmarshal([]byte(value), &candidate); err != nil {
 			return err
 		}
-		return yield(parser.MultiSessionMatch{
+		return yield(sourceset.MultiSessionMatch{
 			Path:      parser.VisualStudioCopilotVirtualPath(candidate.Path, id),
 			Container: candidate.Path, MemberID: id,
 			ProjectHint: "visualstudio", DiscoveryMTimeNS: candidate.MTimeNS,
@@ -339,8 +340,8 @@ func vsCopilotCachedSpansKey(root, conversationID string) string {
 // vsCopilotDiscoverSources emits one match per conversation (virtual path) plus
 // a bare physical match for each unreadable trace, mirroring the legacy
 // per-conversation discovery.
-func vsCopilotDiscoverSources(root string) []parser.MultiSessionMatch {
-	var out []parser.MultiSessionMatch
+func vsCopilotDiscoverSources(root string) []sourceset.MultiSessionMatch {
+	var out []sourceset.MultiSessionMatch
 	for _, file := range discoverVisualStudioCopilotSessionFilesUnderRoot(root) {
 		match, ok := vsCopilotDiscoveredMatch(root, file.Path)
 		if !ok {
@@ -360,22 +361,22 @@ func vsCopilotDiscoverSources(root string) []parser.MultiSessionMatch {
 // requirement is therefore relaxed for the bare physical trace (which os.ReadDir
 // already enumerated) while virtual paths keep validating that their backing
 // trace exists.
-func vsCopilotDiscoveredMatch(root, path string) (parser.MultiSessionMatch, bool) {
+func vsCopilotDiscoveredMatch(root, path string) (sourceset.MultiSessionMatch, bool) {
 	if match, ok := vsCopilotClassifyPath(root, path, false); ok {
 		return match, true
 	}
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if _, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path); ok {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	if visualStudioCopilotVS2026SessionUnderRoot(root, path) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	if !visualStudioCopilotTraceUnderRoot(root, path, false) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:        path,
 		Container:   path,
 		ProjectHint: "visualstudio",
@@ -723,7 +724,7 @@ func visualStudioCopilotVS2026SessionRootsInCopilotChatRoot(
 // still classifies for changed-path tombstones.
 func vsCopilotClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.MultiSessionMatch, bool) {
+) (sourceset.MultiSessionMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if tracePath, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(path); ok {
@@ -733,9 +734,9 @@ func vsCopilotClassifyPath(
 			)
 			if !visualStudioCopilotVS2026SessionUnderRoot(root, tracePath) ||
 				(!allowMissing && !parser.IsRegularFile(tracePath)) {
-				return parser.MultiSessionMatch{}, false
+				return sourceset.MultiSessionMatch{}, false
 			}
-			return parser.MultiSessionMatch{
+			return sourceset.MultiSessionMatch{
 				Path:        parser.VisualStudioCopilotVirtualPath(tracePath, conversationID),
 				Container:   tracePath,
 				MemberID:    conversationID,
@@ -743,9 +744,9 @@ func vsCopilotClassifyPath(
 			}, true
 		}
 		if !visualStudioCopilotTraceUnderRoot(root, tracePath, true) {
-			return parser.MultiSessionMatch{}, false
+			return sourceset.MultiSessionMatch{}, false
 		}
-		return parser.MultiSessionMatch{
+		return sourceset.MultiSessionMatch{
 			Path:        path,
 			Container:   tracePath,
 			MemberID:    conversationID,
@@ -758,13 +759,13 @@ func vsCopilotClassifyPath(
 			filepath.Base(path),
 		)
 		if allowMissing && !parser.IsRegularFile(path) {
-			return parser.MultiSessionMatch{
+			return sourceset.MultiSessionMatch{
 				Path:        path,
 				Container:   path,
 				ProjectHint: "visualstudio",
 			}, true
 		}
-		return parser.MultiSessionMatch{
+		return sourceset.MultiSessionMatch{
 			Path:        parser.VisualStudioCopilotVirtualPath(path, conversationID),
 			Container:   path,
 			MemberID:    conversationID,
@@ -772,19 +773,19 @@ func vsCopilotClassifyPath(
 		}, true
 	}
 	if visualStudioCopilotTraceUnderRoot(root, path, !allowMissing) {
-		return parser.MultiSessionMatch{
+		return sourceset.MultiSessionMatch{
 			Path:        path,
 			Container:   path,
 			ProjectHint: "visualstudio",
 		}, true
 	}
-	return parser.MultiSessionMatch{}, false
+	return sourceset.MultiSessionMatch{}, false
 }
 
-func vsCopilotFindMember(_ context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func vsCopilotFindMember(_ context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	path := findVisualStudioCopilotSourceFile(root, rawID)
 	if path == "" {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	return vsCopilotClassifyPath(root, path, false)
 }
@@ -866,13 +867,13 @@ func visualStudioCopilotVS2026RootKind(
 }
 
 func vsCopilotFingerprintSource(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
 	size, mtime, err := VisualStudioCopilotTraceFingerprintStrict(src.Container)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Container)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -888,7 +889,7 @@ func vsCopilotCachedFingerprintKey(path string) string {
 }
 
 func vsCopilotFingerprintSourceContext(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
 	encoded, found, err := parser.ReconciliationCacheGet(
 		ctx, vsCopilotCachedFingerprintKey(src.Container),
@@ -907,7 +908,7 @@ func vsCopilotFingerprintSourceContext(
 }
 
 func vsCopilotParseMember(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	project := parser.FirstNonEmptyJSONLString(req.Source.ProjectHint, "visualstudio")
 	sess, msgs, err := parseVisualStudioCopilotConversation(
@@ -923,7 +924,7 @@ func vsCopilotParseMember(
 }
 
 func vsCopilotParseMemberContext(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	encoded, found, err := parser.ReconciliationCacheGet(
 		ctx, vsCopilotCachedSpansKey(src.Root, src.MemberID),
@@ -958,7 +959,7 @@ func vsCopilotParseMemberContext(
 }
 
 func vsCopilotParseContainer(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, error) {
 	seen := map[string]struct{}{}
 	var ids []string
@@ -1007,7 +1008,7 @@ func visualStudioCopilotTraceUnderRoot(
 
 func visualStudioCopilotProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.MultiSessionContainerSourceCapabilities(
+		Source: sourceset.MultiSessionContainerSourceCapabilities(
 			parser.CapabilitySupported,
 			parser.CapabilitySupported,
 		),

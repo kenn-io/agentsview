@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -27,7 +28,7 @@ func TestPiRetainsDialogueProjection(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	provider, ok := newTestProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
-	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentPi, DisplayPath: path, Opaque: parser.JSONLSource{Root: root, Path: path}}})
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentPi, DisplayPath: path, Opaque: sourceset.JSONLSource{Root: root, Path: path}}})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	require.Len(t, outcome.Results[0].Result.Messages, 1)

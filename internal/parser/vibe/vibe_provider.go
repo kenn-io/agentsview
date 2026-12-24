@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Vibe stores each session in <root>/session_<YYYYMMDD>_<HHMMSS>_<uuid>/, with a
@@ -18,21 +19,21 @@ import (
 // folding in meta.json and a fallback-ID exclusion when meta.json later supplies
 // a different session_id.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return vibeProviderFactory{parser.NewSourceSetFactory(
+	return vibeProviderFactory{sourceset.NewSourceSetFactory(
 		def,
 		vibeProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			return vibeSourceSet{parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return vibeSourceSet{sourceset.NewSingleFileSourceSet(
 				parser.AgentVibe,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(vibeDiscoverEach),
-				parser.WithFileWatchRoots(vibeWatchRoots),
-				parser.WithFileChangedPathClassifier(vibeClassifyPath),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithStreamingFileDiscovery(vibeDiscoverEach),
+				sourceset.WithFileWatchRoots(vibeWatchRoots),
+				sourceset.WithFileChangedPathClassifier(vibeClassifyPath),
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return vibeFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(vibeFingerprintSource),
-				parser.WithFileParse(vibeParseFile),
+				sourceset.WithFileFingerprint(vibeFingerprintSource),
+				sourceset.WithFileParse(vibeParseFile),
 			)}
 		},
 	)}
@@ -41,10 +42,10 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 type vibeProviderFactory struct{ parser.ProviderFactory }
 
 func (f vibeProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &vibeProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+	return &vibeProvider{f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)}
 }
 
-type vibeProvider struct{ *parser.SourceSetProvider }
+type vibeProvider struct{ *sourceset.SourceSetProvider }
 
 func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.SourceRef) (int64, error) {
 	src, ok := p.Sources.(vibeSourceSet).SourceFromRef(source)
@@ -76,7 +77,7 @@ func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.Source
 	return size, nil
 }
 
-type vibeSourceSet struct{ parser.SingleFileSourceSet }
+type vibeSourceSet struct{ sourceset.SingleFileSourceSet }
 
 // Within a unified session directory only CURRENT, meta.json, and journal
 // segments change a parse; generation documents and chunks are immutable
@@ -103,7 +104,7 @@ func (s vibeSourceSet) ChangedPathRelevance(ctx context.Context, req parser.Chan
 }
 
 func vibeDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	if err := parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		if !isVibeSessionDirName(entry.Name()) {
@@ -142,7 +143,7 @@ func vibeDiscoverEach(
 		if !isVibeMessagesFile(anchor) {
 			return nil
 		}
-		return yield(parser.SingleFileMatch{Path: anchor, ProjectHint: entry.Name()})
+		return yield(sourceset.SingleFileMatch{Path: anchor, ProjectHint: entry.Name()})
 	})
 }
 
@@ -167,23 +168,23 @@ func vibeWatchRoots(roots []string) []parser.WatchRoot {
 // deletion still resolves.
 func vibeClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	rel, ok := vibeRelPath(root, path)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if sessionDir, ok := vibeUnifiedSessionDirFromRel(rel, root); ok {
 		anchor := filepath.Join(sessionDir, "CURRENT")
 		if !isVibeMessagesFile(anchor) && !allowMissing {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
-		return parser.SingleFileMatch{
+		return sourceset.SingleFileMatch{
 			Path: anchor, ProjectHint: filepath.Base(sessionDir),
 		}, true
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	messagesPath := filepath.Join(filepath.Clean(root), parts[0], "messages.jsonl")
 	switch parts[1] {
@@ -198,41 +199,41 @@ func vibeClassifyPath(
 		}
 		return vibeStrictMatch(root, messagesPath)
 	default:
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 }
 
 // vibeStrictMatch requires the messages.jsonl to exist as a regular file under a
 // session directory before classifying it.
-func vibeStrictMatch(root, path string) (parser.SingleFileMatch, bool) {
+func vibeStrictMatch(root, path string) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if !isVibeMessagesFile(path) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	rel, ok := vibeRelPath(root, path)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) != 2 || !isVibeSessionDirName(parts[0]) ||
 		parts[1] != "messages.jsonl" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return vibeMatchFromSessionDir(parts[0], path)
 }
 
-func vibeMatchFromSessionDir(sessionDir, path string) (parser.SingleFileMatch, bool) {
+func vibeMatchFromSessionDir(sessionDir, path string) (sourceset.SingleFileMatch, bool) {
 	if !isVibeSessionDirName(sessionDir) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	return parser.SingleFileMatch{Path: path, ProjectHint: sessionDir}, true
+	return sourceset.SingleFileMatch{Path: path, ProjectHint: sessionDir}, true
 }
 
-func vibeFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func vibeFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	path := findVibeSourceFile(root, rawID)
 	if path == "" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return vibeClassifyPath(root, path, false)
 }
@@ -284,7 +285,7 @@ func isVibeMessagesFile(path string) bool {
 	return !info.IsDir()
 }
 
-func vibeFingerprintSource(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+func vibeFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 	if vibeIsUnifiedAnchor(src.Path) {
 		return vibeUnifiedFingerprint(ctx, filepath.Dir(src.Path))
 	}
@@ -306,7 +307,7 @@ func vibeFingerprintSource(ctx context.Context, src parser.SingleFileSource) (pa
 			mtime = metaMTime
 		}
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -318,7 +319,7 @@ func vibeFingerprintSource(ctx context.Context, src parser.SingleFileSource) (pa
 }
 
 func vibeParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	sess, msgs, usageEvents, err := parseVibeSession(ctx, src.Path, "", req.Machine)
 	if err != nil {

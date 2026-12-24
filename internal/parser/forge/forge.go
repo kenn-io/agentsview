@@ -13,6 +13,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // ForgeDBFilename is the Forge session store filename inside its data dir.
@@ -518,29 +519,29 @@ func parseForgeTimestamp(raw string) time.Time {
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.DBBackedProviderFactory{
+	return sourceset.DBBackedProviderFactory{
 		Def:  parser.CloneAgentDef(def),
 		Spec: forgeProviderSpec,
 	}
 }
 
-func forgeProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func forgeProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentForge,
 		DBName: ForgeDBFilename,
 		FindDB: forgeDBPath,
 		StreamMeta: func(
-			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+			ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return ForEachForgeSessionMeta(ctx, dbPath, stableSnapshot, func(meta ForgeSessionMeta) error {
-				return yield(parser.DBBackedSessionMeta(meta))
+				return yield(sourceset.DBBackedSessionMeta(meta))
 			})
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, id string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			meta, found, err := forgeSessionMeta(ctx, dbPath, id, stableSnapshot)
-			return parser.DBBackedSessionMeta(meta), found, err
+			return sourceset.DBBackedSessionMeta(meta), found, err
 		},
 		Parse: func(
 			ctx context.Context, dbPath, sessionID, machine string,
@@ -557,7 +558,7 @@ func forgeProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 
 func forgeProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
+		Source: sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

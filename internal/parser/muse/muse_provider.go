@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Muse Code logs each session under a local-date directory tree:
@@ -14,30 +15,30 @@ import (
 // into that shape, which keeps tool output spills, approval-review logs, and
 // the derived .msp-view-v1 cache out of the scan.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		museProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newMuseSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newMuseSourceSet(cfg.Roots) },
 	)
 }
 
-func newMuseSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentMuse, roots,
-		parser.WithRecursive(),
-		parser.WithDescendPath(isMuseDescendPath),
-		parser.WithIncludePath(isMuseSourcePath),
-		parser.WithProjectHint(func(root, path string) string { return "" }),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newMuseSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentMuse, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithDescendPath(isMuseDescendPath),
+		sourceset.WithIncludePath(isMuseSourcePath),
+		sourceset.WithProjectHint(func(root, path string) string { return "" }),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			if !isMuseSourcePath(root, path) {
 				return ""
 			}
 			return museSessionIDFromLogPath(path)
 		}),
-		parser.WithParseFile(museParseFile),
+		sourceset.WithParseFile(museParseFile),
 		// The fold can move usage between a message and a standalone usage
 		// event as a response's later records arrive, so each parse
 		// replaces the stored session.
-		parser.WithForceReplace(),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -119,7 +120,7 @@ func museDigits(s string, n int) bool {
 
 func museProviderCapabilities() parser.Capabilities {
 	caps := parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
@@ -137,5 +138,5 @@ func museProviderCapabilities() parser.Capabilities {
 		},
 	}
 	caps.Source.ForceReplaceOnParse = parser.CapabilitySupported
-	return parser.WithPollMetadataScan(caps)
+	return sourceset.WithPollMetadataScan(caps)
 }

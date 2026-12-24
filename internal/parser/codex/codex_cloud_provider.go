@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // codexCloudMirrorSuffix ends every Codex cloud mirror file. Fetcher state
@@ -15,10 +16,10 @@ import (
 const codexCloudMirrorSuffix = ".jsonl.zstd"
 
 func NewCodexCloudProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return codexCloudProviderFactory{parser.NewSourceSetFactory(
+	return codexCloudProviderFactory{sourceset.NewSourceSetFactory(
 		def,
 		codexCloudProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newCodexCloudSourceSet(cfg.Roots)
 		},
 	)}
@@ -29,10 +30,10 @@ func NewCodexCloudProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 type codexCloudProviderFactory struct{ parser.ProviderFactory }
 
 func (f codexCloudProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &codexCloudProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+	return &codexCloudProvider{f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)}
 }
 
-type codexCloudProvider struct{ *parser.SourceSetProvider }
+type codexCloudProvider struct{ *sourceset.SourceSetProvider }
 
 var _ parser.StreamingRawCaptureSourceProvider = (*codexCloudProvider)(nil)
 
@@ -51,7 +52,7 @@ func (p *codexCloudProvider) PlanRawCapture(
 	if err := ctx.Err(); err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	src, ok := source.Opaque.(parser.JSONLSource)
+	src, ok := source.Opaque.(sourceset.JSONLSource)
 	if !ok || src.Root == "" || src.Path == "" || parser.IsS3URI(src.Root) ||
 		!isCodexCloudMirrorPath(src.Root, src.Path) {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("codex-cloud source is not a local mirror file")
@@ -81,19 +82,19 @@ func (p *codexCloudProvider) PlanRawCapture(
 	}, nil
 }
 
-func newCodexCloudSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentCodexCloud, roots,
-		parser.WithRecursive(),
+func newCodexCloudSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentCodexCloud, roots,
+		sourceset.WithRecursive(),
 		// filepath.Ext of a mirror file is ".zstd"; the default list is
 		// ".jsonl" only.
-		parser.WithExtensions(".zstd"),
-		parser.WithIncludePath(isCodexCloudMirrorPath),
-		parser.WithSessionIDFromPath(codexCloudThreadIDFromPath),
-		parser.WithLookupIDValid(func(rawID string) bool {
+		sourceset.WithExtensions(".zstd"),
+		sourceset.WithIncludePath(isCodexCloudMirrorPath),
+		sourceset.WithSessionIDFromPath(codexCloudThreadIDFromPath),
+		sourceset.WithLookupIDValid(func(rawID string) bool {
 			return strings.TrimSpace(rawID) != ""
 		}),
-		parser.WithParseFile(codexCloudParseFile),
-		parser.WithForceReplace(),
+		sourceset.WithParseFile(codexCloudParseFile),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -129,10 +130,10 @@ func codexCloudParseFile(
 }
 
 func codexCloudProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported
-	return parser.WithPollMetadataScan(parser.Capabilities{
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
 		RawCapture: parser.RawCaptureCapabilities{
 			Support: parser.CapabilitySupported,
 			Shape:   parser.RawCaptureShapeFiles,

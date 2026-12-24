@@ -23,6 +23,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // rooCodeHistoryItem mirrors the HistoryItem in history_item.json.
@@ -1392,7 +1393,7 @@ func rooCodeFingerprintSource(ctx context.Context, path string) (parser.SourceFi
 	}
 
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(
+	if err := sourceset.AddSiblingMetadataFingerprintPart(
 		ctx, h, "history_item", path, info,
 	); err != nil {
 		return parser.SourceFingerprint{}, err
@@ -1401,7 +1402,7 @@ func rooCodeFingerprintSource(ctx context.Context, path string) (parser.SourceFi
 	// Include ui_messages.json for composite freshness.
 	dir := filepath.Dir(path)
 	msgPath := filepath.Join(dir, "ui_messages.json")
-	msgInfo, err := parser.SiblingMetadataFileInfo(msgPath)
+	msgInfo, err := sourceset.SiblingMetadataFileInfo(msgPath)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -1410,7 +1411,7 @@ func rooCodeFingerprintSource(ctx context.Context, path string) (parser.SourceFi
 		if ts := msgInfo.ModTime().UnixNano(); ts > fp.MTimeNS {
 			fp.MTimeNS = ts
 		}
-		if err := parser.AddSiblingMetadataFingerprintPart(
+		if err := sourceset.AddSiblingMetadataFingerprintPart(
 			ctx, h, "ui_messages", msgPath, msgInfo,
 		); err != nil {
 			return parser.SourceFingerprint{}, err

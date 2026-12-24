@@ -17,13 +17,14 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
-func kiloLegacyDiscoverMatchesForTest(t *testing.T, root string) []parser.SingleFileMatch {
+func kiloLegacyDiscoverMatchesForTest(t *testing.T, root string) []sourceset.SingleFileMatch {
 	t.Helper()
-	var matches []parser.SingleFileMatch
+	var matches []sourceset.SingleFileMatch
 	require.NoError(t, kiloLegacyDiscoverEach(t.Context(), root,
-		func(match parser.SingleFileMatch) error {
+		func(match sourceset.SingleFileMatch) error {
 			matches = append(matches, match)
 			return nil
 		}))
@@ -60,7 +61,7 @@ func TestKiloLegacyDiscoveryUnreadableDirsFail(t *testing.T) {
 		require.NoError(t, os.Chmod(taskDir, 0o000))
 		t.Cleanup(func() { require.NoError(t, os.Chmod(taskDir, 0o755)) })
 		err := kiloLegacyDiscoverEach(t.Context(), root,
-			func(parser.SingleFileMatch) error { return nil })
+			func(sourceset.SingleFileMatch) error { return nil })
 		require.Error(t, err)
 		require.ErrorIs(t, err, os.ErrPermission)
 		_, err = provider.Discover(t.Context())
@@ -73,7 +74,7 @@ func TestKiloLegacyDiscoveryUnreadableDirsFail(t *testing.T) {
 		require.NoError(t, os.Chmod(tasksDir, 0o000))
 		t.Cleanup(func() { require.NoError(t, os.Chmod(tasksDir, 0o755)) })
 		err := kiloLegacyDiscoverEach(t.Context(), root,
-			func(parser.SingleFileMatch) error { return nil })
+			func(sourceset.SingleFileMatch) error { return nil })
 		require.Error(t, err)
 		require.ErrorIs(t, err, os.ErrPermission)
 		_, err = provider.Discover(t.Context())
@@ -1092,7 +1093,7 @@ func TestKiloLegacyParseFileReturnsUsageFromUI(t *testing.T) {
 	require.Len(t, matches, 1)
 	results, _, err := kiloLegacyParseFile(
 		t.Context(),
-		parser.SingleFileSource{Root: root, Path: matches[0].Path},
+		sourceset.SingleFileSource{Root: root, Path: matches[0].Path},
 		parser.ParseRequest{
 			Machine: "h",
 			Source:  parser.SourceRef{ProjectHint: "myproj"},

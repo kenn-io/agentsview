@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Factory Droid stores each session as <uuid>.jsonl inside a per-cwd
@@ -17,28 +18,28 @@ import (
 // replaces the stored messages: a tool_result appended after a sync folds
 // into an earlier tool call, which an append-only write would never update.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		factoryProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newFactorySourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newFactorySourceSet(cfg.Roots) },
 	)
 }
 
-func newFactorySourceSet(roots []string) parser.DirectoryJSONLSourceSet {
-	return parser.NewDirectoryJSONLSourceSet(parser.AgentFactory, roots,
-		parser.WithContentHashing(),
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isFactorySourcePath),
-		parser.WithSessionIDFromPath(factorySessionIDFromPath),
-		parser.WithCompanionFiles(func(transcript string) []string {
+func newFactorySourceSet(roots []string) sourceset.DirectoryJSONLSourceSet {
+	return sourceset.NewDirectoryJSONLSourceSet(parser.AgentFactory, roots,
+		sourceset.WithContentHashing(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isFactorySourcePath),
+		sourceset.WithSessionIDFromPath(factorySessionIDFromPath),
+		sourceset.WithCompanionFiles(func(transcript string) []string {
 			return []string{factorySettingsPath(transcript)}
 		}),
-		parser.WithOptionalCompanion(func(path string) bool {
+		sourceset.WithOptionalCompanion(func(path string) bool {
 			return strings.HasSuffix(path, factorySettingsSuffix)
 		}),
-		parser.WithCompanionTranscript(factoryTranscriptForCompanion),
-		parser.WithParseFile(factoryParseFile),
-		parser.WithForceReplace(),
+		sourceset.WithCompanionTranscript(factoryTranscriptForCompanion),
+		sourceset.WithParseFile(factoryParseFile),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -46,7 +47,7 @@ func factoryParseFile(
 	ctx context.Context, path string, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	hint := parser.FirstNonEmptyJSONLString(
-		req.Source.ProjectHint, parser.DirectoryJSONLProjectFromPath(path),
+		req.Source.ProjectHint, sourceset.DirectoryJSONLProjectFromPath(path),
 	)
 	results, err := parseFactorySession(ctx, path, parser.GetProjectName(hint), req.Machine)
 	if err != nil {
@@ -91,7 +92,7 @@ func factoryTranscriptForCompanion(companion string) (string, bool) {
 }
 
 func factoryProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	caps := parser.Capabilities{
 		Source: source,

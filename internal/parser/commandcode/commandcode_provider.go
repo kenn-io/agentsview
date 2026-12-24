@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -44,7 +45,7 @@ func (f commandCodeProviderFactory) NewProvider(cfg parser.ProviderConfig) parse
 
 type commandCodeProvider struct {
 	parser.ProviderBase
-	sources parser.DirectoryJSONLSourceSet
+	sources sourceset.DirectoryJSONLSourceSet
 }
 
 func (p *commandCodeProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -136,25 +137,25 @@ func (p *commandCodeProvider) Parse(
 	}, nil
 }
 
-func newCommandCodeSourceSet(roots []string) parser.DirectoryJSONLSourceSet {
-	return parser.NewDirectoryJSONLSourceSet(parser.AgentCommandCode, roots,
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isCommandCodeSourcePath),
-		parser.WithProjectHint(func(root, path string) string { return "" }),
-		parser.WithSessionIDFromPath(commandCodeSessionIDFromPath),
+func newCommandCodeSourceSet(roots []string) sourceset.DirectoryJSONLSourceSet {
+	return sourceset.NewDirectoryJSONLSourceSet(parser.AgentCommandCode, roots,
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isCommandCodeSourcePath),
+		sourceset.WithProjectHint(func(root, path string) string { return "" }),
+		sourceset.WithSessionIDFromPath(commandCodeSessionIDFromPath),
 		// Command Code's .meta.json sidecar participates in source freshness, so
 		// fold it into the shared fingerprint (size, mtime, and content hash) via
 		// the framework companion hook instead of a bespoke Fingerprint.
 		// WithContentHashing preserves the legacy per-agent file_hash, which a
 		// resync would otherwise clear to NULL.
-		parser.WithCompanionFiles(func(transcriptPath string) []string {
+		sourceset.WithCompanionFiles(func(transcriptPath string) []string {
 			return []string{commandCodeMetaCompanionPath(transcriptPath)}
 		}),
-		parser.WithCompanionTranscript(func(companionPath string) (string, bool) {
+		sourceset.WithCompanionTranscript(func(companionPath string) (string, bool) {
 			stem, ok := strings.CutSuffix(companionPath, ".meta.json")
 			return stem + ".jsonl", ok
 		}),
-		parser.WithContentHashing(),
+		sourceset.WithContentHashing(),
 	)
 }
 
@@ -216,7 +217,7 @@ func commandCodeCompanionInfo(path string) (os.FileInfo, bool, error) {
 }
 
 func commandCodeProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.WatchRoots = parser.CapabilitySupported
 	return parser.Capabilities{

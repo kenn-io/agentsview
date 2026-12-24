@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
@@ -46,7 +47,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 ) (files []parser.DiscoveredFile, summaryReadErr, fallbackErr, err error) {
 	store := strings.TrimSuffix(filepath.Clean(path), "-wal")
 	storeRoot := filepath.Dir(store)
-	if _, ok := parser.SQLiteContainerPathForEvent(
+	if _, ok := sourceset.SQLiteContainerPathForEvent(
 		storeRoot, path, parser.AntigravitySummariesDBName, true,
 	); !ok {
 		return nil, nil, nil, nil
@@ -171,7 +172,7 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch)
 	for _, store := range failedStores {
 		delete(e.appliedNativeTitles, store)
-		parser.InvalidateSQLiteTitles(store)
+		sourceset.InvalidateSQLiteTitles(store)
 		antigravity.InvalidateAntigravitySummaries(filepath.Dir(store))
 		if hasRetry {
 			retry.Paths = watchAppendUniqueString(retry.Paths, store)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -30,7 +31,7 @@ const qoderTitleQuery = "SELECT session_id, title FROM chat_sessions"
 
 // QoderStoreTitles reads the titles from one Qoder application database.
 func QoderStoreTitles(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error) {
-	return parser.SqliteStoreTitles(ctx, path, "chat_sessions", "session_id", qoderTitleQuery)
+	return sourceset.SqliteStoreTitles(ctx, path, "chat_sessions", "session_id", qoderTitleQuery)
 }
 
 // QoderSessionRoot returns the canonical default root that owns a transcript

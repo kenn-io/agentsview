@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type gptmeProviderFactory struct {
@@ -38,7 +39,7 @@ func (f gptmeProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Prov
 
 type gptmeProvider struct {
 	parser.ProviderBase
-	sources parser.JSONLSourceSet
+	sources sourceset.JSONLSourceSet
 }
 
 func (p *gptmeProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -247,34 +248,34 @@ func (p *gptmeProvider) filterSources(sources []parser.SourceRef) []parser.Sourc
 }
 
 func (p *gptmeProvider) isSource(source parser.SourceRef) bool {
-	src, ok := source.Opaque.(parser.JSONLSource)
+	src, ok := source.Opaque.(sourceset.JSONLSource)
 	if !ok {
 		return false
 	}
 	return isGptmeConversationPath(src.Root, src.Path)
 }
 
-func newGptmeSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentGptme, roots,
-		parser.WithRecursive(),
-		parser.WithContentHashing(),
-		parser.WithSymlinkFollowing(),
-		parser.WithInclude(func(path string, info os.FileInfo) bool {
+func newGptmeSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentGptme, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithContentHashing(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithInclude(func(path string, info os.FileInfo) bool {
 			return !info.IsDir() && filepath.Base(path) == "conversation.jsonl"
 		}),
-		parser.WithProjectHint(func(root, path string) string {
+		sourceset.WithProjectHint(func(root, path string) string {
 			sessionID := gptmeSessionIDFromPath(root, path)
 			if sessionID == "" {
 				return ""
 			}
 			return gptmeProjectFromSessionName(sessionID)
 		}),
-		parser.WithSessionIDFromPath(gptmeSessionIDFromPath),
+		sourceset.WithSessionIDFromPath(gptmeSessionIDFromPath),
 	)
 }
 
 func gptmeProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
 		Source: parser.SourceCapabilities{
 			DiscoverSources:      parser.CapabilitySupported,
 			StreamingDiscovery:   parser.CapabilitySupported,
@@ -326,7 +327,7 @@ func gptmeSourceRef(root, path string) (parser.SourceRef, bool) {
 		DisplayPath:    path,
 		FingerprintKey: path,
 		ProjectHint:    gptmeProjectFromSessionName(sessionID),
-		Opaque: parser.JSONLSource{
+		Opaque: sourceset.JSONLSource{
 			Root:    root,
 			Path:    path,
 			RelPath: filepath.Join(sessionID, "conversation.jsonl"),

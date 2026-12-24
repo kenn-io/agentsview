@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // DeepSeek TUI stores each session as a single JSON file in a directory. It is
@@ -12,23 +13,23 @@ import (
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		deepSeekTUIProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newDeepSeekTUISourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newDeepSeekTUISourceSet(cfg.Roots) },
 	)
 }
 
-func newDeepSeekTUISourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentDeepSeekTUI, roots,
-		parser.WithExtensions(".json"),
-		parser.WithFollowSymlinkFiles(),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isDeepSeekTUISourcePath),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newDeepSeekTUISourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentDeepSeekTUI, roots,
+		sourceset.WithExtensions(".json"),
+		sourceset.WithFollowSymlinkFiles(),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isDeepSeekTUISourcePath),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			return deepSeekTUISessionIDFromPath(path)
 		}),
-		parser.WithParseFile(deepSeekTUIParseFile),
+		sourceset.WithParseFile(deepSeekTUIParseFile),
 	)
 }
 
@@ -53,8 +54,8 @@ func isDeepSeekTUISourcePath(root, path string) bool {
 }
 
 func deepSeekTUIProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage: parser.CapabilitySupported,
 			SessionName:  parser.CapabilitySupported,

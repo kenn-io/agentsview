@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -2650,7 +2651,7 @@ func TestReconcileWatchRootsRehydratesJSONLSourcesWithLinearTraversal(t *testing
 		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
 	}
 	var includeCalls atomic.Int32
-	factory := parser.NewSourceSetFactory(
+	factory := sourceset.NewSourceSetFactory(
 		parser.AgentDef{Type: agent, IDPrefix: string(agent) + ":", FileBased: true},
 		parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -2658,13 +2659,13 @@ func TestReconcileWatchRootsRehydratesJSONLSourcesWithLinearTraversal(t *testing
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			return parser.NewJSONLSourceSet(agent, cfg.Roots,
-				parser.WithInclude(func(string, os.FileInfo) bool {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return sourceset.NewJSONLSourceSet(agent, cfg.Roots,
+				sourceset.WithInclude(func(string, os.FileInfo) bool {
 					includeCalls.Add(1)
 					return true
 				}),
-				parser.WithParseFile(func(
+				sourceset.WithParseFile(func(
 					_ context.Context, path string, _ parser.ParseRequest,
 				) ([]parser.ParseResult, []string, error) {
 					started := time.Unix(1704067200, 0)

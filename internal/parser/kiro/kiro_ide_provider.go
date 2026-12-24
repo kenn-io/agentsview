@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Kiro IDE stores sessions in two on-disk layouts: an old format keyed by a
@@ -18,22 +19,22 @@ import (
 // factory; RawSessionIDSourceFiles reconstructs the file path for the old
 // colon-joined IDs, which the filename-stem discovery scan cannot match.
 func NewKiroIDEProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		kiroIDEProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newKiroIDESourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newKiroIDESourceSet(cfg.Roots) },
 	)
 }
 
-func newKiroIDESourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentKiroIDE, roots,
-		parser.WithRecursive(),
-		parser.WithExtensions(".chat", ".json"),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isKiroIDESourcePath),
-		parser.WithSessionIDFromPath(kiroIDESessionIDFromPath),
-		parser.WithRawSessionIDSourceFiles(kiroIDERawSessionIDSourceFiles),
-		parser.WithParseFile(kiroIDEParseFile),
+func newKiroIDESourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentKiroIDE, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithExtensions(".chat", ".json"),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isKiroIDESourcePath),
+		sourceset.WithSessionIDFromPath(kiroIDESessionIDFromPath),
+		sourceset.WithRawSessionIDSourceFiles(kiroIDERawSessionIDSourceFiles),
+		sourceset.WithParseFile(kiroIDEParseFile),
 	)
 }
 
@@ -141,8 +142,8 @@ func kiroIDESessionIDFromPath(root, path string) string {
 }
 
 func kiroIDEProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage: parser.CapabilitySupported,
 			SessionName:  parser.CapabilitySupported,

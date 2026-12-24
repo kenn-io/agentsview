@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // PiebaldDBFilename is the Piebald session store filename inside its data dir.
@@ -782,29 +783,29 @@ func firstNonEmptyPiebald(values ...string) string {
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.DBBackedProviderFactory{
+	return sourceset.DBBackedProviderFactory{
 		Def:  parser.CloneAgentDef(def),
 		Spec: piebaldProviderSpec,
 	}
 }
 
-func piebaldProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func piebaldProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentPiebald,
 		DBName: PiebaldDBFilename,
 		FindDB: piebaldDBPath,
 		StreamMeta: func(
-			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+			ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return ForEachPiebaldSessionMeta(ctx, dbPath, stableSnapshot, func(meta PiebaldSessionMeta) error {
-				return yield(parser.DBBackedSessionMeta(meta))
+				return yield(sourceset.DBBackedSessionMeta(meta))
 			})
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, id string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			meta, found, err := piebaldSessionMeta(ctx, dbPath, id, stableSnapshot)
-			return parser.DBBackedSessionMeta(meta), found, err
+			return sourceset.DBBackedSessionMeta(meta), found, err
 		},
 		Parse: func(
 			ctx context.Context, dbPath, sessionID, machine string,
@@ -821,7 +822,7 @@ func piebaldProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 
 func piebaldProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.DBBackedSourceCapabilities(parser.CapabilitySupported),
+		Source: sourceset.DBBackedSourceCapabilities(parser.CapabilitySupported),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

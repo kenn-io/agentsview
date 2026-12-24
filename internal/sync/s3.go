@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var findCodexS3ParentSessionObjects = codex.FindCodexS3ParentSessionObjects
@@ -416,7 +417,7 @@ func (e *Engine) processS3Session(
 	}
 	if sizer, ok := p.(parser.ParseSourceSizer); ok && file.Agent == parser.AgentCodex {
 		sourceBytes, err = sizer.ParseSourceSize(ctx, parser.SourceRef{
-			Provider: file.Agent, Opaque: parser.MaterializedFileSource{Path: tmp},
+			Provider: file.Agent, Opaque: sourceset.MaterializedFileSource{Path: tmp},
 		})
 		if err != nil {
 			return processResult{err: err, noCacheSkip: true, retentionLease: lease}
@@ -538,7 +539,7 @@ func (e *Engine) parseMaterializedS3Source(
 		DisplayPath:    tempPath,
 		FingerprintKey: tempPath,
 		ProjectHint:    file.Project,
-		Opaque:         parser.MaterializedFileSource{Path: tempPath},
+		Opaque:         sourceset.MaterializedFileSource{Path: tempPath},
 	}
 	var outcome parser.ParseOutcome
 	var err error

@@ -13,9 +13,10 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
-var _ parser.SourceSet = (*openClaudeSourceSet)(nil)
+var _ sourceset.SourceSet = (*openClaudeSourceSet)(nil)
 
 type openClaudeSource struct {
 	Root string
@@ -27,10 +28,10 @@ type openClaudeSourceSet struct {
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		openClaudeProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newOpenClaudeSourceSet(cfg.Roots)
 		},
 	)
@@ -70,7 +71,7 @@ func openClaudeProviderCapabilities() parser.Capabilities {
 }
 
 func newOpenClaudeSourceSet(roots []string) openClaudeSourceSet {
-	return openClaudeSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return openClaudeSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s openClaudeSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -184,7 +185,7 @@ func (s openClaudeSourceSet) SourcesForChangedPath(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	allowMissing := parser.JSONLMissingPathFallbackAllowed(req) ||
+	allowMissing := sourceset.JSONLMissingPathFallbackAllowed(req) ||
 		claude.ClaudeChangedPathPresentButUnstatable(req.Path)
 	if req.WatchRoot != "" {
 		root := filepath.Clean(req.WatchRoot)
@@ -256,7 +257,7 @@ func (s openClaudeSourceSet) Fingerprint(
 	if info.IsDir() {
 		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -321,7 +322,7 @@ func (s openClaudeSourceSet) pathFromSource(source parser.SourceRef) (string, bo
 		if src != nil && src.Path != "" {
 			return src.Path, true
 		}
-	case parser.MaterializedFileSource:
+	case sourceset.MaterializedFileSource:
 		return src.Path, src.Path != ""
 	}
 	for _, candidate := range []string{

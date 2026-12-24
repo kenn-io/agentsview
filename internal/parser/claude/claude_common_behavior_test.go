@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -47,7 +48,7 @@ func TestClaudeFingerprintStopsAfterContextCancellation(t *testing.T) {
 
 	_, err := provider.Fingerprint(ctx, parser.SourceRef{
 		Provider: parser.AgentClaude,
-		Opaque:   parser.MaterializedFileSource{Path: path},
+		Opaque:   sourceset.MaterializedFileSource{Path: path},
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -86,7 +87,7 @@ func TestClaudeRetainsDialogueProjection(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	provider, ok := newTestProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
-	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentClaude, DisplayPath: path, Opaque: parser.MaterializedFileSource{Path: path}}})
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentClaude, DisplayPath: path, Opaque: sourceset.MaterializedFileSource{Path: path}}})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	require.Len(t, outcome.Results[0].Result.Messages, 1)

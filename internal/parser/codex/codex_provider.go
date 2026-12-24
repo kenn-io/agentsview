@@ -15,6 +15,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -663,7 +664,7 @@ func (p *codexProvider) Parse(
 		return parser.ParseOutcome{}, err
 	}
 	// Materialized roots are removed before the engine batch completes.
-	if _, materialized := req.Source.Opaque.(parser.MaterializedFileSource); materialized {
+	if _, materialized := req.Source.Opaque.(sourceset.MaterializedFileSource); materialized {
 		ctx = context.WithValue(ctx, codexThreadInventoryContextKey{}, (*codexThreadInventoryBatch)(nil))
 	}
 	path, ok := p.sources.pathFromSource(req.Source)
@@ -746,7 +747,7 @@ func ParseCodexSessionStreaming(
 	sink CodexSessionSink,
 ) (*parser.ParsedSession, []parser.ParsedMessage, []byte, []byte, string, string, error) {
 	// Materialized roots disappear before the enclosing sync batch completes.
-	if _, materialized := source.Opaque.(parser.MaterializedFileSource); materialized {
+	if _, materialized := source.Opaque.(sourceset.MaterializedFileSource); materialized {
 		ctx = context.WithValue(ctx, codexThreadInventoryContextKey{}, (*codexThreadInventoryBatch)(nil))
 	}
 	cp, ok := provider.(*codexProvider)
@@ -957,7 +958,7 @@ func newCodexSourceSet(agent parser.AgentType, roots []string) codexSourceSet {
 	if agent == "" {
 		agent = parser.AgentCodex
 	}
-	return codexSourceSet{agent: agent, roots: parser.CleanJSONLRoots(roots)}
+	return codexSourceSet{agent: agent, roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 // ownsCodexSidecars reports whether this source set's agent is the one that
@@ -1367,7 +1368,7 @@ func (s codexSourceSet) SourcesForChangedPath(
 		if !ok {
 			source, ok = s.directPathSource(root, req.Path, true)
 		}
-		if !ok && parser.JSONLMissingPathFallbackAllowed(req) {
+		if !ok && sourceset.JSONLMissingPathFallbackAllowed(req) {
 			source, ok = s.sourceRef(root, req.Path, false)
 			if !ok {
 				source, ok = s.directPathSource(root, req.Path, false)
@@ -1440,7 +1441,7 @@ func (s codexSourceSet) Fingerprint(
 	if info.IsDir() {
 		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -1467,7 +1468,7 @@ func (s codexSourceSet) pathFromSource(source parser.SourceRef) (string, bool) {
 		if src != nil && src.Path != "" {
 			return codexCurrentRolloutPath(src.Path), true
 		}
-	case parser.MaterializedFileSource:
+	case sourceset.MaterializedFileSource:
 		return src.Path, src.Path != ""
 	}
 	for _, candidate := range []string{

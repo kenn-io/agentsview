@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"fmt"
 	"maps"
 )
 
@@ -109,111 +108,7 @@ func ProviderMigrationModes() map[AgentType]ProviderMigrationMode {
 	return modes
 }
 
-// ValidateProviderMigrationModes checks that provider factories and the
-// migration manifest move in lockstep during the staged facade migration.
-func ValidateProviderMigrationModes(
-	factories []ProviderFactory,
-	modes map[AgentType]ProviderMigrationMode,
-) error {
-	seen := make(map[AgentType]bool, len(factories))
-	for _, factory := range factories {
-		def := factory.Definition()
-		seen[def.Type] = true
-
-		mode, ok := modes[def.Type]
-		if !ok {
-			return fmt.Errorf("%s: missing provider migration mode", def.Type)
-		}
-		if err := validateProviderMigrationMode(factory, mode); err != nil {
-			return err
-		}
-	}
-
-	for agent := range modes {
-		if !seen[agent] {
-			return fmt.Errorf("%s: provider migration mode has no factory", agent)
-		}
-	}
-	return nil
-}
-
-func validateProviderMigrationMode(
-	factory ProviderFactory,
-	mode ProviderMigrationMode,
-) error {
-	def := factory.Definition()
-	switch mode {
-	case ProviderMigrationProviderAuthoritative:
-		caps := factory.Capabilities().Source
-		if caps.DiscoverSources != CapabilitySupported {
-			return fmt.Errorf(
-				"%s: %s requires provider source discovery",
-				def.Type, mode,
-			)
-		}
-		if caps.FindSource != CapabilitySupported {
-			return fmt.Errorf(
-				"%s: %s requires provider source lookup",
-				def.Type, mode,
-			)
-		}
-		if caps.StreamingDiscovery == CapabilitySupported {
-			provider := factory.NewProvider(ProviderConfig{})
-			if sourceSetProvider, ok := provider.(*SourceSetProvider); ok {
-				if _, ok := sourceSetProvider.Sources.(StreamingDiscoverer); !ok {
-					return fmt.Errorf(
-						"%s: streaming discovery capability requires underlying source set StreamingDiscoverer",
-						def.Type,
-					)
-				}
-			}
-			if _, ok := provider.(StreamingDiscoverer); !ok {
-				return fmt.Errorf(
-					"%s: streaming discovery capability requires StreamingDiscoverer",
-					def.Type,
-				)
-			}
-			if caps.SharedContainerSource == CapabilitySupported {
-				if sourceSetProvider, ok := provider.(*SourceSetProvider); ok {
-					if _, ok := sourceSetProvider.Sources.(ReconciliationSourceResolver); !ok {
-						return fmt.Errorf(
-							"%s: shared-container streaming requires underlying source set exact reconciliation rehydration",
-							def.Type,
-						)
-					}
-				}
-				if _, ok := provider.(ReconciliationSourceResolver); !ok {
-					return fmt.Errorf(
-						"%s: shared-container streaming requires exact reconciliation rehydration",
-						def.Type,
-					)
-				}
-			}
-		}
-		if caps.S3Discovery == CapabilitySupported {
-			provider := factory.NewProvider(ProviderConfig{})
-			if _, ok := provider.(S3Provider); !ok {
-				return fmt.Errorf(
-					"%s: S3 discovery capability requires S3Provider",
-					def.Type,
-				)
-			}
-		}
-	case ProviderMigrationImportOnly:
-		if !isImportOnlyAgentType(def.Type) {
-			return fmt.Errorf(
-				"%s: %s is only valid for import-only providers",
-				def.Type,
-				ProviderMigrationImportOnly,
-			)
-		}
-	default:
-		return fmt.Errorf("%s: invalid provider migration mode %q", def.Type, mode)
-	}
-	return nil
-}
-
-func isImportOnlyAgentType(agent AgentType) bool {
+func IsImportOnlyAgentType(agent AgentType) bool {
 	switch agent {
 	case AgentClaudeAI, AgentChatGPT, AgentGeminiApps, AgentGrokWeb:
 		return true
@@ -224,5 +119,5 @@ func isImportOnlyAgentType(agent AgentType) bool {
 
 // IsAccountHostedAgent reports whether an agent stores conversations in an account.
 func IsAccountHostedAgent(agent AgentType) bool {
-	return agent == AgentCodexCloud || isImportOnlyAgentType(agent)
+	return agent == AgentCodexCloud || IsImportOnlyAgentType(agent)
 }

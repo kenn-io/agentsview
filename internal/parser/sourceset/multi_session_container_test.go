@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -7,20 +7,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/parsertest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const fakeContainerHash = "container-hash"
 
-func fakeContainerResults(container string) []ParseResult {
-	var results []ParseResult
+func fakeContainerResults(container string) []parser.ParseResult {
+	var results []parser.ParseResult
 	for _, id := range []string{"alpha", "beta", "gamma"} {
-		results = append(results, ParseResult{Session: ParsedSession{
+		results = append(results, parser.ParseResult{Session: parser.ParsedSession{
 			ID:    "zed:" + id,
-			Agent: AgentZed,
-			File:  FileInfo{Path: VirtualSourcePath(container, id)},
+			Agent: parser.AgentZed,
+			File:  parser.FileInfo{Path: parser.VirtualSourcePath(container, id)},
 		}})
 	}
 	return results
@@ -28,49 +31,49 @@ func fakeContainerResults(container string) []ParseResult {
 
 // newFakeContainerProvider wraps a minimal container source set in the
 // production factory so ParseEach sees the same concrete types the engine does.
-func newFakeContainerProvider(t *testing.T, container string, opts ...MultiSessionOption) Provider {
+func newFakeContainerProvider(t *testing.T, container string, opts ...MultiSessionOption) parser.Provider {
 	t.Helper()
 	base := []MultiSessionOption{
 		WithContainerDiscovery(func(string) []string { return []string{container} }),
-		WithWatchRoots(func([]string) []WatchRoot { return nil }),
+		WithWatchRoots(func([]string) []parser.WatchRoot { return nil }),
 		WithChangedPathClassifier(func(string, string, bool) (MultiSessionMatch, bool) {
 			return MultiSessionMatch{}, false
 		}),
 		WithMemberLookup(func(context.Context, string, string) (MultiSessionMatch, bool) {
 			return MultiSessionMatch{}, false
 		}),
-		WithFingerprint(func(MultiSessionSource) (SourceFingerprint, error) {
-			return SourceFingerprint{}, nil
+		WithFingerprint(func(MultiSessionSource) (parser.SourceFingerprint, error) {
+			return parser.SourceFingerprint{}, nil
 		}),
-		WithMemberParse(func(src MultiSessionSource, _ ParseRequest) (*ParseResult, error) {
-			return &ParseResult{Session: ParsedSession{
-				ID: "zed:" + src.MemberID, Agent: AgentZed,
-				File: FileInfo{Path: src.Path},
+		WithMemberParse(func(src MultiSessionSource, _ parser.ParseRequest) (*parser.ParseResult, error) {
+			return &parser.ParseResult{Session: parser.ParsedSession{
+				ID: "zed:" + src.MemberID, Agent: parser.AgentZed,
+				File: parser.FileInfo{Path: src.Path},
 			}}, nil
 		}),
 		WithContainerHashStamping(),
 	}
 	factory := NewMultiSessionProviderFactory(
-		AgentDef{Type: AgentZed, IDPrefix: "zed:"},
-		Capabilities{},
-		func(cfg ProviderConfig) MultiSessionContainerSourceSet {
-			return NewMultiSessionContainerSourceSet(AgentZed, cfg.Roots, append(base, opts...)...)
+		parser.AgentDef{Type: parser.AgentZed, IDPrefix: "zed:"},
+		parser.Capabilities{},
+		func(cfg parser.ProviderConfig) MultiSessionContainerSourceSet {
+			return NewMultiSessionContainerSourceSet(parser.AgentZed, cfg.Roots, append(base, opts...)...)
 		},
 	)
-	return factory.NewProvider(ProviderConfig{Roots: []string{filepath.Dir(container)}})
+	return factory.NewProvider(parser.ProviderConfig{Roots: []string{filepath.Dir(container)}})
 }
 
-func fakeContainerRequest(container, memberID string) ParseRequest {
+func fakeContainerRequest(container, memberID string) parser.ParseRequest {
 	src := MultiSessionSource{
 		Root: filepath.Dir(container), Path: container,
 		Container: container, MemberID: memberID,
 	}
 	if memberID != "" {
-		src.Path = VirtualSourcePath(container, memberID)
+		src.Path = parser.VirtualSourcePath(container, memberID)
 	}
-	return ParseRequest{
-		Source:      SourceRef{Provider: AgentZed, Key: src.Path, Opaque: src},
-		Fingerprint: SourceFingerprint{Hash: fakeContainerHash},
+	return parser.ParseRequest{
+		Source:      parser.SourceRef{Provider: parser.AgentZed, Key: src.Path, Opaque: src},
+		Fingerprint: parser.SourceFingerprint{Hash: fakeContainerHash},
 	}
 }
 
@@ -88,18 +91,18 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 		opt      func(container string) MultiSessionOption
 	}{
 		{name: "container parse", opt: func(container string) MultiSessionOption {
-			return WithContainerParse(func(MultiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContainerParse(func(MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
 		{name: "context container parse", opt: func(container string) MultiSessionOption {
-			return WithContextContainerParse(func(context.Context, MultiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContextContainerParse(func(context.Context, MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
 		{name: "container parse each", opt: func(container string) MultiSessionOption {
 			return WithContextContainerParseEach(func(
-				_ context.Context, _ MultiSessionSource, _ ParseRequest, yield func(ParseResult) error,
+				_ context.Context, _ MultiSessionSource, _ parser.ParseRequest, yield func(parser.ParseResult) error,
 			) error {
 				for _, r := range fakeContainerResults(container) {
 					if err := yield(r); err != nil {
@@ -110,18 +113,18 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			})
 		}},
 		{name: "container parse outcome", opt: func(container string) MultiSessionOption {
-			return WithContainerParseOutcome(func(context.Context, MultiSessionSource, ParseRequest) (ParseOutcome, error) {
-				outcome := ParseOutcome{ResultSetComplete: true, ForceReplace: true}
+			return WithContainerParseOutcome(func(context.Context, MultiSessionSource, parser.ParseRequest) (parser.ParseOutcome, error) {
+				outcome := parser.ParseOutcome{ResultSetComplete: true, ForceReplace: true}
 				for _, r := range fakeContainerResults(container) {
-					outcome.Results = append(outcome.Results, ParseResultOutcome{
-						Result: r, DataVersion: DataVersionCurrent,
+					outcome.Results = append(outcome.Results, parser.ParseResultOutcome{
+						Result: r, DataVersion: parser.DataVersionCurrent,
 					})
 				}
 				return outcome, nil
 			})
 		}},
 		{name: "member parse", memberID: "alpha", opt: func(container string) MultiSessionOption {
-			return WithContainerParse(func(MultiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContainerParse(func(MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
@@ -136,7 +139,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, collected.Results)
 
-			outcome, got, err := collectEach(t, provider, req)
+			outcome, got, err := parsertest.CollectParseEach(t, provider, req)
 			require.NoError(t, err)
 			assert.Equal(t, collected.Results, got)
 			for _, r := range got {
@@ -151,7 +154,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 
 func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	emptyEach := WithContextContainerParseEach(func(
-		context.Context, MultiSessionSource, ParseRequest, func(ParseResult) error,
+		context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error,
 	) error {
 		return nil
 	})
@@ -159,42 +162,42 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	t.Run("zero yields with the container present", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
-		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
 		assert.True(t, outcome.ForceReplace)
-		assert.Equal(t, SkipNoSession, outcome.SkipReason)
+		assert.Equal(t, parser.SkipNoSession, outcome.SkipReason)
 	})
 
 	t.Run("zero yields with the container removed", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
 		require.NoError(t, os.Remove(container))
-		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
 		assert.False(t, outcome.ForceReplace)
-		assert.Equal(t, SkipNoSession, outcome.SkipReason)
+		assert.Equal(t, parser.SkipNoSession, outcome.SkipReason)
 	})
 
 	t.Run("outcome option flags pass through", func(t *testing.T) {
 		container := fakeContainerPath(t)
-		want := ParseOutcome{
+		want := parser.ParseOutcome{
 			ExcludedSessionIDs: []string{"zed:excluded"},
-			SkipReason:         SkipUnsupportedSource,
+			SkipReason:         parser.SkipUnsupportedSource,
 		}
 		provider := newFakeContainerProvider(t, container, WithContainerParseOutcome(
-			func(context.Context, MultiSessionSource, ParseRequest) (ParseOutcome, error) {
+			func(context.Context, MultiSessionSource, parser.ParseRequest) (parser.ParseOutcome, error) {
 				outcome := want
-				outcome.Results = []ParseResultOutcome{{
-					Result: fakeContainerResults(container)[0], DataVersion: DataVersionCurrent,
+				outcome.Results = []parser.ParseResultOutcome{{
+					Result: fakeContainerResults(container)[0], DataVersion: parser.DataVersionCurrent,
 				}}
 				return outcome, nil
 			},
 		))
-		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := parsertest.CollectParseEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 		assert.Equal(t, want, outcome)
@@ -203,7 +206,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	t.Run("yield error returns unchanged", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, WithContextContainerParseEach(func(
-			_ context.Context, _ MultiSessionSource, _ ParseRequest, yield func(ParseResult) error,
+			_ context.Context, _ MultiSessionSource, _ parser.ParseRequest, yield func(parser.ParseResult) error,
 		) error {
 			for _, r := range fakeContainerResults(container) {
 				if err := yield(r); err != nil {
@@ -215,14 +218,14 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 		sentinel := errors.New("stop")
 		calls := 0
 		outcome, err := ParseEach(t.Context(), provider, fakeContainerRequest(container, ""),
-			func(ParseResultOutcome) error {
+			func(parser.ParseResultOutcome) error {
 				calls++
 				return sentinel
 			})
 		require.ErrorIs(t, err, sentinel)
 		assert.Same(t, sentinel, err)
 		assert.Equal(t, 1, calls)
-		assert.Equal(t, ParseOutcome{}, outcome)
+		assert.Equal(t, parser.ParseOutcome{}, outcome)
 	})
 }
 

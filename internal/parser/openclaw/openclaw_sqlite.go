@@ -19,6 +19,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const openClawSQLiteDBName = "openclaw-agent.sqlite"
@@ -41,16 +42,16 @@ func (err openClawSQLiteMalformedMemberError) Error() string {
 
 func newOpenClawSQLiteSourceSet(
 	roots []string,
-) parser.MultiSessionContainerSourceSet {
-	return parser.NewMultiSessionContainerSourceSet(
+) sourceset.MultiSessionContainerSourceSet {
+	return sourceset.NewMultiSessionContainerSourceSet(
 		parser.AgentOpenClaw,
 		roots,
-		parser.WithStreamingSourceDiscovery(openClawSQLiteDiscoverEach),
-		parser.WithWatchRoots(openClawSQLiteWatchRoots),
-		parser.WithChangedPathClassifier(openClawSQLiteClassifyPath),
-		parser.WithMemberLookup(openClawSQLiteFindMember),
-		parser.WithReconciliationIdentity(
-			func(_ context.Context, match parser.MultiSessionMatch) (string, error) {
+		sourceset.WithStreamingSourceDiscovery(openClawSQLiteDiscoverEach),
+		sourceset.WithWatchRoots(openClawSQLiteWatchRoots),
+		sourceset.WithChangedPathClassifier(openClawSQLiteClassifyPath),
+		sourceset.WithMemberLookup(openClawSQLiteFindMember),
+		sourceset.WithReconciliationIdentity(
+			func(_ context.Context, match sourceset.MultiSessionMatch) (string, error) {
 				return match.MemberID, nil
 			},
 			func(fullSessionID string) string {
@@ -59,18 +60,18 @@ func newOpenClawSQLiteSourceSet(
 				)
 			},
 		),
-		parser.WithContextFingerprint(openClawSQLiteFingerprint),
-		parser.WithContainerParseOutcome(openClawSQLiteParseContainerOutcome),
-		parser.WithContextMemberParse(openClawSQLiteParseMember),
-		parser.WithMemberPresence(openClawSQLiteMemberPresent),
-		parser.WithBatchMemberPresence(openClawSQLiteBatchMemberPresence),
+		sourceset.WithContextFingerprint(openClawSQLiteFingerprint),
+		sourceset.WithContainerParseOutcome(openClawSQLiteParseContainerOutcome),
+		sourceset.WithContextMemberParse(openClawSQLiteParseMember),
+		sourceset.WithMemberPresence(openClawSQLiteMemberPresent),
+		sourceset.WithBatchMemberPresence(openClawSQLiteBatchMemberPresence),
 	)
 }
 
 func openClawSQLiteDiscoverEach(
 	ctx context.Context,
 	root string,
-	yield func(parser.MultiSessionMatch) error,
+	yield func(sourceset.MultiSessionMatch) error,
 ) error {
 	return openClawSQLiteDiscoverEachWithEnumerator(
 		ctx, root, yield, openClawSQLiteSessionIDsEach,
@@ -84,7 +85,7 @@ type openClawSQLiteSessionEnumerator func(
 func openClawSQLiteDiscoverEachWithEnumerator(
 	ctx context.Context,
 	root string,
-	yield func(parser.MultiSessionMatch) error,
+	yield func(sourceset.MultiSessionMatch) error,
 	enumerate openClawSQLiteSessionEnumerator,
 ) error {
 	if root == "" {
@@ -108,7 +109,7 @@ func openClawSQLiteDiscoverEachWithEnumerator(
 		dbPath := openClawSQLiteDBPath(root, entry.Name())
 		regular, err := openClawSQLiteRegularFile(dbPath)
 		if err != nil {
-			callbackErr = yield(parser.MultiSessionMatch{
+			callbackErr = yield(sourceset.MultiSessionMatch{
 				Path:        dbPath,
 				Container:   dbPath,
 				ProjectHint: entry.Name(),
@@ -122,7 +123,7 @@ func openClawSQLiteDiscoverEachWithEnumerator(
 		err = enumerate(ctx, dbPath, func(
 			sessionID string, fingerprint parser.SourceFingerprint,
 		) error {
-			callbackErr = yield(parser.MultiSessionMatch{
+			callbackErr = yield(sourceset.MultiSessionMatch{
 				Path:                   parser.VirtualSourcePath(dbPath, entry.Name()+":"+sessionID),
 				Container:              dbPath,
 				MemberID:               entry.Name() + ":" + sessionID,
@@ -150,7 +151,7 @@ func openClawSQLiteDiscoverEachWithEnumerator(
 				return err
 			}
 			if emitted == 0 {
-				callbackErr = yield(parser.MultiSessionMatch{
+				callbackErr = yield(sourceset.MultiSessionMatch{
 					Path:        dbPath,
 					Container:   dbPath,
 					ProjectHint: entry.Name(),
@@ -203,7 +204,7 @@ func openClawSQLiteDBPath(root, agentID string) string {
 
 func openClawSQLiteClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.MultiSessionMatch, bool) {
+) (sourceset.MultiSessionMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if dbPath, memberID, ok := parser.ParseVirtualSourcePathForBase(
@@ -211,9 +212,9 @@ func openClawSQLiteClassifyPath(
 	); ok {
 		agentID, valid := openClawSQLiteAgentForDB(root, dbPath)
 		if !valid || !openClawSQLiteMemberMatchesAgent(memberID, agentID) {
-			return parser.MultiSessionMatch{}, false
+			return sourceset.MultiSessionMatch{}, false
 		}
-		match, ok := parser.ClassifySQLiteContainerPath(
+		match, ok := sourceset.ClassifySQLiteContainerPath(
 			filepath.Join(root, agentID),
 			path,
 			filepath.ToSlash(filepath.Join("agent", openClawSQLiteDBName)),
@@ -222,7 +223,7 @@ func openClawSQLiteClassifyPath(
 			openClawSQLiteParseVirtualPath,
 		)
 		if !ok {
-			return parser.MultiSessionMatch{}, false
+			return sourceset.MultiSessionMatch{}, false
 		}
 		match.Path = path
 		match.Container = dbPath
@@ -232,9 +233,9 @@ func openClawSQLiteClassifyPath(
 
 	agentID, ok := openClawSQLiteAgentForEvent(root, path)
 	if !ok {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	match, ok := parser.ClassifySQLiteContainerPath(
+	match, ok := sourceset.ClassifySQLiteContainerPath(
 		filepath.Join(root, agentID),
 		path,
 		filepath.ToSlash(filepath.Join("agent", openClawSQLiteDBName)),
@@ -243,7 +244,7 @@ func openClawSQLiteClassifyPath(
 		openClawSQLiteParseVirtualPath,
 	)
 	if !ok {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	match.Path = match.Container
 	return match, true
@@ -312,35 +313,35 @@ func openClawSQLiteMemberParts(memberID string) (string, string, bool) {
 
 func openClawSQLiteFindMember(
 	ctx context.Context, root, rawID string,
-) (parser.MultiSessionMatch, bool) {
+) (sourceset.MultiSessionMatch, bool) {
 	match, found, _ := openClawSQLiteFindMemberChecked(ctx, root, rawID)
 	return match, found
 }
 
 func openClawSQLiteFindMemberChecked(
 	ctx context.Context, root, rawID string,
-) (parser.MultiSessionMatch, bool, error) {
+) (sourceset.MultiSessionMatch, bool, error) {
 	agentID, sessionID, ok := openClawSQLiteMemberParts(rawID)
 	if !ok || root == "" {
-		return parser.MultiSessionMatch{}, false, nil
+		return sourceset.MultiSessionMatch{}, false, nil
 	}
 	dbPath := openClawSQLiteDBPath(root, agentID)
 	regular, err := openClawSQLiteRegularFile(dbPath)
 	if err != nil {
-		return parser.MultiSessionMatch{}, false, fmt.Errorf(
+		return sourceset.MultiSessionMatch{}, false, fmt.Errorf(
 			"stat OpenClaw SQLite database %s: %w", dbPath, err,
 		)
 	}
 	if !regular {
-		return parser.MultiSessionMatch{}, false, nil
+		return sourceset.MultiSessionMatch{}, false, nil
 	}
 	found, discoveryMTimeNS, err := openClawSQLiteMemberExistsWithMTime(
 		ctx, dbPath, sessionID,
 	)
 	if err != nil || !found {
-		return parser.MultiSessionMatch{}, found, err
+		return sourceset.MultiSessionMatch{}, found, err
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:                   parser.VirtualSourcePath(dbPath, rawID),
 		Container:              dbPath,
 		MemberID:               rawID,
@@ -394,7 +395,7 @@ func openClawSQLiteMemberExistsWithMTime(
 }
 
 func openClawSQLiteMemberPresent(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) bool {
 	if err := ctx.Err(); err != nil {
 		return true
@@ -412,8 +413,8 @@ func openClawSQLiteMemberPresent(
 }
 
 func openClawSQLiteBatchMemberPresence(
-	ctx context.Context, container parser.MultiSessionSource,
-	members []parser.MultiSessionSource,
+	ctx context.Context, container sourceset.MultiSessionSource,
+	members []sourceset.MultiSessionSource,
 ) map[string]bool {
 	presence := make(map[string]bool, len(members))
 	for _, member := range members {
@@ -466,7 +467,7 @@ func openClawSQLiteSessionID(memberID string) string {
 }
 
 func openClawSQLiteFingerprint(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if errors.Is(err, os.ErrNotExist) {
@@ -485,7 +486,7 @@ func openClawSQLiteFingerprint(
 		); err == nil {
 			mtime = composite
 		}
-		hash, err := parser.HashJSONLSourceFileContext(ctx, src.Container)
+		hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -510,7 +511,7 @@ func openClawSQLiteFingerprint(
 }
 
 func openClawSQLiteParseMember(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	info, err := os.Stat(src.Container)
 	if errors.Is(err, os.ErrNotExist) {
@@ -539,7 +540,7 @@ func openClawSQLiteParseMember(
 }
 
 func openClawSQLiteParseContainerOutcome(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	info, err := os.Stat(src.Container)
 	if errors.Is(err, os.ErrNotExist) {
@@ -578,7 +579,7 @@ func openClawSQLiteParseContainerOutcome(
 			return parser.ParseOutcome{}, err
 		}
 		memberID := agentID + ":" + sessionID
-		member := parser.MultiSessionSource{
+		member := sourceset.MultiSessionSource{
 			Root:      src.Root,
 			Path:      parser.VirtualSourcePath(src.Container, memberID),
 			Container: src.Container,
@@ -625,7 +626,7 @@ func openClawSQLiteParseContainerOutcome(
 func openClawSQLiteParseMemberTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	src parser.MultiSessionSource,
+	src sourceset.MultiSessionSource,
 	machine string,
 	info os.FileInfo,
 	agentID, sessionID string,

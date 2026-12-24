@@ -12,31 +12,32 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewMusePersonalProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return musePersonalProviderFactory{parser.NewSourceSetFactory(def, musePersonalProviderCapabilities(), func(cfg parser.ProviderConfig) parser.SourceSet {
-		return musePersonalSourceSet{parser.NewSingleFileSourceSet(def.Type, cfg.Roots,
-			parser.WithStreamingFileDiscovery(musePersonalDiscoverEach),
-			parser.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+	return musePersonalProviderFactory{sourceset.NewSourceSetFactory(def, musePersonalProviderCapabilities(), func(cfg parser.ProviderConfig) sourceset.SourceSet {
+		return musePersonalSourceSet{sourceset.NewSingleFileSourceSet(def.Type, cfg.Roots,
+			sourceset.WithStreamingFileDiscovery(musePersonalDiscoverEach),
+			sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
 				var out []parser.WatchRoot
 				for _, root := range roots {
 					out = append(out, parser.WatchRoot{Path: root, Recursive: true, MaxDepth: 2, IncludeGlobs: []string{"*.jsonl", "sessions.json"}, DebounceKey: "muse-personal:" + root})
 				}
 				return out
 			}),
-			parser.WithFileChangedPathClassifier(musePersonalClassifyPath),
-			parser.WithFileLookup(func(ctx context.Context, root, id string) (parser.SingleFileMatch, bool) {
+			sourceset.WithFileChangedPathClassifier(musePersonalClassifyPath),
+			sourceset.WithFileLookup(func(ctx context.Context, root, id string) (sourceset.SingleFileMatch, bool) {
 				match, _ := musePersonalFindFile(ctx, root, id)
 				return match, match.Path != ""
 			}),
-			parser.WithFileFingerprint(musePersonalFingerprintSource),
-			parser.WithFileParse(musePersonalFileParser),
+			sourceset.WithFileFingerprint(musePersonalFingerprintSource),
+			sourceset.WithFileParse(musePersonalFileParser),
 		)}
 	})}
 }
 
-type musePersonalSourceSet struct{ parser.SingleFileSourceSet }
+type musePersonalSourceSet struct{ sourceset.SingleFileSourceSet }
 
 // MusePersonalSessionFileShape recognizes only transcript/index paths relative
 // to a configured agents root. Remote transport uses it to validate stale files.
@@ -45,18 +46,18 @@ func MusePersonalSessionFileShape(rel string) bool {
 	return len(parts) == 3 && strings.HasPrefix(parts[0], "agent-") && musePersonalUUID(strings.TrimPrefix(parts[0], "agent-")) && parts[1] == "sessions" && (parts[2] == "sessions.json" || strings.HasSuffix(parts[2], ".jsonl") && musePersonalUUID(strings.TrimSuffix(parts[2], ".jsonl")))
 }
 
-func musePersonalClassifyPath(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+func musePersonalClassifyPath(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 	match, ok, _ := musePersonalInspectPath(root, path, allowMissing)
 	return match, ok
 }
 
 // Keep uncertain reads separate from positively foreign or absent paths. Raw
 // reconciliation must not infer deletion from an unfinished rewrite or I/O error.
-func musePersonalInspectPath(root, path string, allowMissing bool) (parser.SingleFileMatch, bool, error) {
+func musePersonalInspectPath(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool, error) {
 	root, path = filepath.Clean(root), filepath.Clean(path)
 	rel, ok := parser.RelUnder(root, path)
 	if !ok || !MusePersonalSessionFileShape(rel) || filepath.Base(path) == "sessions.json" {
-		return parser.SingleFileMatch{}, false, nil
+		return sourceset.SingleFileMatch{}, false, nil
 	}
 	for _, candidate := range []string{filepath.Dir(filepath.Dir(path)), filepath.Dir(path), path} {
 		info, err := os.Lstat(candidate)
@@ -64,42 +65,42 @@ func musePersonalInspectPath(root, path string, allowMissing bool) (parser.Singl
 			if allowMissing {
 				continue
 			}
-			return parser.SingleFileMatch{}, false, nil
+			return sourceset.SingleFileMatch{}, false, nil
 		}
 		if err != nil {
-			return parser.SingleFileMatch{}, false, err
+			return sourceset.SingleFileMatch{}, false, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || candidate == path && !info.Mode().IsRegular() || candidate != path && !info.IsDir() {
-			return parser.SingleFileMatch{}, false, nil
+			return sourceset.SingleFileMatch{}, false, nil
 		}
 	}
 	if !allowMissing {
 		f, err := os.Open(path)
 		if os.IsNotExist(err) {
-			return parser.SingleFileMatch{}, false, nil
+			return sourceset.SingleFileMatch{}, false, nil
 		}
 		if err != nil {
-			return parser.SingleFileMatch{}, false, err
+			return sourceset.SingleFileMatch{}, false, err
 		}
 		defer f.Close()
 		info, err := f.Stat()
 		if err != nil {
-			return parser.SingleFileMatch{}, false, err
+			return sourceset.SingleFileMatch{}, false, err
 		}
 		if !info.Mode().IsRegular() {
-			return parser.SingleFileMatch{}, false, nil
+			return sourceset.SingleFileMatch{}, false, nil
 		}
 		if _, err = musePersonalReadHeader(f, path); err != nil {
 			if errors.Is(err, errMusePersonalInvalidHeader) {
-				return parser.SingleFileMatch{}, false, nil
+				return sourceset.SingleFileMatch{}, false, nil
 			}
-			return parser.SingleFileMatch{}, false, err
+			return sourceset.SingleFileMatch{}, false, err
 		}
 	}
-	return parser.SingleFileMatch{Path: path}, true, nil
+	return sourceset.SingleFileMatch{Path: path}, true, nil
 }
 
-func musePersonalDiscoverEach(ctx context.Context, root string, yield func(parser.SingleFileMatch) error) error {
+func musePersonalDiscoverEach(ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error) error {
 	if parser.IsS3URI(root) {
 		return nil
 	}
@@ -112,7 +113,7 @@ func musePersonalDiscoverEach(ctx context.Context, root string, yield func(parse
 			return nil
 		}
 		dir := filepath.Join(root, entry.Name(), "sessions")
-		err := musePersonalScanSessions(ctx, root, dir, func(match parser.SingleFileMatch) error {
+		err := musePersonalScanSessions(ctx, root, dir, func(match sourceset.SingleFileMatch) error {
 			if err := yield(match); err != nil {
 				return parser.DiscoveryYieldError{Cause: err}
 			}
@@ -143,7 +144,7 @@ func musePersonalDiscoverEach(ctx context.Context, root string, yield func(parse
 	return incomplete
 }
 
-func musePersonalScanSessions(ctx context.Context, root, dir string, yield func(parser.SingleFileMatch) error) error {
+func musePersonalScanSessions(ctx context.Context, root, dir string, yield func(sourceset.SingleFileMatch) error) error {
 	safe, err := musePersonalSessionsDir(root, dir)
 	if err != nil {
 		return parser.IncompleteDiscoveryError(
@@ -192,12 +193,12 @@ func musePersonalScanSessions(ctx context.Context, root, dir string, yield func(
 	return incomplete
 }
 
-func musePersonalFindFile(ctx context.Context, root, id string) (parser.SingleFileMatch, error) {
+func musePersonalFindFile(ctx context.Context, root, id string) (sourceset.SingleFileMatch, error) {
 	if !musePersonalUUID(id) {
-		return parser.SingleFileMatch{}, nil
+		return sourceset.SingleFileMatch{}, nil
 	}
-	var found parser.SingleFileMatch
-	err := musePersonalDiscoverEach(ctx, root, func(match parser.SingleFileMatch) error {
+	var found sourceset.SingleFileMatch
+	err := musePersonalDiscoverEach(ctx, root, func(match sourceset.SingleFileMatch) error {
 		if strings.TrimSuffix(filepath.Base(match.Path), ".jsonl") == id {
 			found = match
 		}
@@ -206,7 +207,7 @@ func musePersonalFindFile(ctx context.Context, root, id string) (parser.SingleFi
 	return found, err
 }
 
-func musePersonalFingerprintSource(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+func musePersonalFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 	_, ok, err := musePersonalInspectPath(src.Root, src.Path, false)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
@@ -220,7 +221,7 @@ func musePersonalFingerprintSource(ctx context.Context, src parser.SingleFileSou
 	}
 	fp := parser.SourceFingerprint{Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "transcript", src.Path, info); err != nil {
+	if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "transcript", src.Path, info); err != nil {
 		return parser.SourceFingerprint{}, err
 	}
 	f, err := os.Open(src.Path)
@@ -246,7 +247,7 @@ func musePersonalFingerprintSource(ctx context.Context, src parser.SingleFileSou
 	return fp, nil
 }
 
-func musePersonalFileParser(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+func musePersonalFileParser(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 	_, ok, err := musePersonalInspectPath(src.Root, src.Path, false)
 	if err != nil {
 		return nil, nil, err
@@ -292,14 +293,14 @@ func (s musePersonalSourceSet) Parse(ctx context.Context, req parser.ParseReques
 }
 
 func musePersonalProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.CompositeFingerprint = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	source.MultiFileStatHash = parser.CapabilitySupported
 	return parser.Capabilities{RawCapture: parser.RawCaptureCapabilities{Support: parser.CapabilitySupported, Shape: parser.RawCaptureShapeFiles, Append: parser.RawCaptureAppendMany}, Source: source, Content: parser.ContentCapabilities{FirstMessage: parser.CapabilitySupported, Relationships: parser.CapabilitySupported, Subagents: parser.CapabilitySupported, Thinking: parser.CapabilitySupported, ToolCalls: parser.CapabilitySupported, ToolResults: parser.CapabilitySupported, ToolResultEvents: parser.CapabilitySupported, MalformedLineCount: parser.CapabilitySupported, TruncationStatus: parser.CapabilitySupported}, Sync: parser.ProviderSyncSemantics{FingerprintHashRequiredForFreshness: true, PartialDiscovery: true, BatchFingerprintCache: true}}
 }
 
-func (s musePersonalSourceSet) sourceRef(root string, match parser.SingleFileMatch) parser.SourceRef {
+func (s musePersonalSourceSet) sourceRef(root string, match sourceset.SingleFileMatch) parser.SourceRef {
 	ref := s.SingleFileSourceSet.SourceRef(root, match)
 	ref.Key = "muse-personal:" + strings.TrimSuffix(filepath.Base(match.Path), ".jsonl")
 	return ref
@@ -330,7 +331,7 @@ func (s musePersonalSourceSet) DiscoverEach(ctx context.Context, yield func(pars
 		if err := parser.ReportRawCaptureDiscoveryProgress(ctx); err != nil {
 			return err
 		}
-		err := musePersonalDiscoverEach(ctx, root, func(match parser.SingleFileMatch) error {
+		err := musePersonalDiscoverEach(ctx, root, func(match sourceset.SingleFileMatch) error {
 			for _, earlier := range s.Roots[:i] {
 				if _, ok := musePersonalClassifyPath(earlier, match.Path, false); ok {
 					return nil
@@ -441,10 +442,10 @@ func (s musePersonalSourceSet) SourcesForChangedPath(ctx context.Context, req pa
 				continue
 			}
 			var out []parser.SourceRef
-			err = musePersonalScanSessions(ctx, root, dir, func(match parser.SingleFileMatch) error { out = append(out, s.sourceRef(root, match)); return nil })
+			err = musePersonalScanSessions(ctx, root, dir, func(match sourceset.SingleFileMatch) error { out = append(out, s.sourceRef(root, match)); return nil })
 			return out, err
 		}
-		if match, ok := musePersonalClassifyPath(root, req.Path, parser.JSONLMissingPathFallbackAllowed(req)); ok {
+		if match, ok := musePersonalClassifyPath(root, req.Path, sourceset.JSONLMissingPathFallbackAllowed(req)); ok {
 			return []parser.SourceRef{s.sourceRef(root, match)}, nil
 		}
 	}
@@ -468,10 +469,10 @@ func (s musePersonalSourceSet) ComputeMultiFileStatHash(path string) uint64 {
 type musePersonalProviderFactory struct{ parser.ProviderFactory }
 
 func (f musePersonalProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &musePersonalProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+	return &musePersonalProvider{f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)}
 }
 
-type musePersonalProvider struct{ *parser.SourceSetProvider }
+type musePersonalProvider struct{ *sourceset.SourceSetProvider }
 
 var _ parser.StreamingRawCaptureSourceProvider = (*musePersonalProvider)(nil)
 
@@ -484,7 +485,7 @@ func (p *musePersonalProvider) PlanRawCapture(ctx context.Context, source parser
 	if err := ctx.Err(); err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	src, ok := source.Opaque.(parser.SingleFileSource)
+	src, ok := source.Opaque.(sourceset.SingleFileSource)
 	if !ok || src.Root == "" || parser.IsS3URI(src.Root) {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("Muse Personal source is not a local discovered transcript")
 	}

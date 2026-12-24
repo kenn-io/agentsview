@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*antigravityCLIProvider)(nil)
@@ -187,7 +188,7 @@ type antigravityCLISourceSet struct {
 
 func newAntigravityCLISourceSet(cfg parser.ProviderConfig) antigravityCLISourceSet {
 	return antigravityCLISourceSet{
-		roots:       parser.CleanJSONLRoots(cfg.Roots),
+		roots:       sourceset.CleanJSONLRoots(cfg.Roots),
 		rewritePath: cfg.PathRewriter,
 		remoteRoots: antigravityRemoteRoots(cfg),
 	}
@@ -205,7 +206,7 @@ func antigravityRemoteRoots(cfg parser.ProviderConfig) map[string]bool {
 	return roots
 }
 
-var antigravityCLIContainerSpec = parser.InstanceContainerSpec{
+var antigravityCLIContainerSpec = sourceset.InstanceContainerSpec{
 	Agent:         parser.AgentAntigravityCLI,
 	DirectMarkers: []string{"conversations", "implicit"},
 	AppDataDirs:   []string{"antigravity-acp", "antigravity-cli"},
@@ -1024,7 +1025,7 @@ func antigravityCLIWatchRootMatches(root, watchRoot string) bool {
 }
 
 func antigravityCLIProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	source.ChangedPathRelevance = parser.CapabilitySupported

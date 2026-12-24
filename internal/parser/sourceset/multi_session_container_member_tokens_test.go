@@ -1,15 +1,19 @@
-package parser
+package sourceset
 
 import (
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/parsertest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -31,14 +35,14 @@ func newMemberTokenFixture(t *testing.T) memberTokenFixture {
 			token = ""
 		}
 		members = append(members, MultiSessionMemberToken{
-			Path: VirtualSourcePath(dbPath, id), MemberID: id, Token: token,
+			Path: parser.VirtualSourcePath(dbPath, id), MemberID: id, Token: token,
 		})
 	}
 	return memberTokenFixture{root: root, dbPath: dbPath, members: members}
 }
 
 func (f memberTokenFixture) path(id string) string {
-	return VirtualSourcePath(f.dbPath, id)
+	return parser.VirtualSourcePath(f.dbPath, id)
 }
 
 func (f memberTokenFixture) sourceSet(
@@ -47,23 +51,23 @@ func (f memberTokenFixture) sourceSet(
 	classify := func(root, path string, allowMissing bool) (MultiSessionMatch, bool) {
 		return ClassifySQLiteContainerPath(root, path, "store.db", allowMissing, true,
 			func(p string) (string, string, bool) {
-				return ParseVirtualSourcePathForBase(p, "store.db")
+				return parser.ParseVirtualSourcePathForBase(p, "store.db")
 			})
 	}
 	opts := []MultiSessionOption{
 		WithContainerDiscovery(func(string) []string { return []string{f.dbPath} }),
-		WithWatchRoots(func([]string) []WatchRoot { return nil }),
+		WithWatchRoots(func([]string) []parser.WatchRoot { return nil }),
 		WithChangedPathClassifier(classify),
 		WithMemberLookup(func(context.Context, string, string) (MultiSessionMatch, bool) {
 			return MultiSessionMatch{}, false
 		}),
-		WithFingerprint(func(MultiSessionSource) (SourceFingerprint, error) {
-			return SourceFingerprint{}, nil
+		WithFingerprint(func(MultiSessionSource) (parser.SourceFingerprint, error) {
+			return parser.SourceFingerprint{}, nil
 		}),
-		WithContainerParse(func(MultiSessionSource, ParseRequest) ([]ParseResult, error) {
+		WithContainerParse(func(MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error) {
 			return nil, nil
 		}),
-		WithMemberParse(func(MultiSessionSource, ParseRequest) (*ParseResult, error) {
+		WithMemberParse(func(MultiSessionSource, parser.ParseRequest) (*parser.ParseResult, error) {
 			return nil, nil
 		}),
 		WithBatchMemberPresence(func(
@@ -101,19 +105,19 @@ func (f memberTokenFixture) sourceSet(
 			},
 		))
 	}
-	return NewMultiSessionContainerSourceSet(AgentCursorIDE, []string{f.root}, opts...)
+	return NewMultiSessionContainerSourceSet(parser.AgentCursorIDE, []string{f.root}, opts...)
 }
 
 func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
-	storedRows := func(f memberTokenFixture) []StoredMemberFreshness {
-		return []StoredMemberFreshness{
+	storedRows := func(f memberTokenFixture) []parser.StoredMemberFreshness {
+		return []parser.StoredMemberFreshness{
 			{Path: f.path("a"), FingerprintHash: "ok:t-a"},
 			{Path: f.path("b"), FingerprintHash: "ok:old"},
 			{Path: f.path("d"), FingerprintHash: "ok:"},
 			{Path: f.path("e"), FingerprintHash: "bare"},
 		}
 	}
-	errPager := func(context.Context, string, int) ([]StoredMemberFreshness, bool, error) {
+	errPager := func(context.Context, string, int) ([]parser.StoredMemberFreshness, bool, error) {
 		return nil, false, errors.New("pager failed")
 	}
 
@@ -129,7 +133,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		removeDB    bool
 		absent      map[string]bool
 		storedPaths []string
-		stored      func(f memberTokenFixture) []StoredMemberFreshness
+		stored      func(f memberTokenFixture) []parser.StoredMemberFreshness
 		pageSize    int
 		want        func(f memberTokenFixture) []string
 	}{
@@ -141,8 +145,8 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		},
 		{
 			name: "suppressed members omitted whatever their token",
-			stored: func(f memberTokenFixture) []StoredMemberFreshness {
-				return []StoredMemberFreshness{
+			stored: func(f memberTokenFixture) []parser.StoredMemberFreshness {
+				return []parser.StoredMemberFreshness{
 					{Path: f.path("a"), FingerprintHash: "ok:t-a"},
 					{Path: f.path("b"), FingerprintHash: "ok:old", Suppressed: true},
 					{Path: f.path("c"), Suppressed: true},
@@ -154,10 +158,10 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		},
 		{
 			name: "only suppressed rows across pages keeps container",
-			stored: func(f memberTokenFixture) []StoredMemberFreshness {
-				var rows []StoredMemberFreshness
+			stored: func(f memberTokenFixture) []parser.StoredMemberFreshness {
+				var rows []parser.StoredMemberFreshness
 				for _, id := range []string{"a", "b", "c"} {
-					rows = append(rows, StoredMemberFreshness{Path: f.path(id), Suppressed: true})
+					rows = append(rows, parser.StoredMemberFreshness{Path: f.path(id), Suppressed: true})
 				}
 				return rows
 			},
@@ -166,8 +170,8 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		},
 		{
 			name: "unsuppressed row past a suppressed page merges from the start",
-			stored: func(f memberTokenFixture) []StoredMemberFreshness {
-				return []StoredMemberFreshness{
+			stored: func(f memberTokenFixture) []parser.StoredMemberFreshness {
+				return []parser.StoredMemberFreshness{
 					{Path: f.path("a"), Suppressed: true},
 					{Path: f.path("b"), FingerprintHash: "ok:t-b"},
 				}
@@ -230,7 +234,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newMemberTokenFixture(t)
 			set := f.sourceSet(tt.listErr, nil, !tt.withoutOpt, tt.absent)
-			req := ChangedPathRequest{
+			req := parser.ChangedPathRequest{
 				Path:                      f.dbPath,
 				EventKind:                 "write",
 				AllowWatermarkOnlySources: true,
@@ -260,7 +264,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 			}
 			sources, err := set.SourcesForChangedPath(t.Context(), req)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want(f), refKeys(sources))
+			assert.Equal(t, tt.want(f), parsertest.SourceKeys(sources))
 		})
 	}
 
@@ -269,7 +273,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		set := f.sourceSet(context.Canceled, cancel, true, nil)
-		_, err := set.SourcesForChangedPath(ctx, ChangedPathRequest{
+		_, err := set.SourcesForChangedPath(ctx, parser.ChangedPathRequest{
 			Path:                      f.dbPath,
 			EventKind:                 "write",
 			AllowWatermarkOnlySources: true,
@@ -298,7 +302,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 
 func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
 	t.Parallel()
-	rows := []StoredMemberFreshness{
+	rows := []parser.StoredMemberFreshness{
 		{Path: "c#1", CoveredThroughNS: 100},
 		{Path: "c#2", CoveredThroughNS: 100},
 		{Path: "c#4", CoveredThroughNS: 100},
@@ -326,7 +330,7 @@ func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
 	assert.False(t, ok)
 
 	failing := StoredMemberFreshnessCursor{
-		Pager: func(context.Context, string, int) ([]StoredMemberFreshness, bool, error) {
+		Pager: func(context.Context, string, int) ([]parser.StoredMemberFreshness, bool, error) {
 			return nil, false, errors.New("pager failed")
 		},
 	}
@@ -348,5 +352,25 @@ func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
 		got, err := c.Covers(ctx, tc.path, tc.watermark)
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, got, tc.path)
+	}
+}
+
+func freshnessPager(
+	rows []parser.StoredMemberFreshness, pageSize int,
+) parser.StoredMemberFreshnessPager {
+	sorted := append([]parser.StoredMemberFreshness(nil), rows...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	return func(
+		_ context.Context, afterPath string, limit int,
+	) ([]parser.StoredMemberFreshness, bool, error) {
+		if pageSize > 0 && pageSize < limit {
+			limit = pageSize
+		}
+		start := sort.Search(len(sorted), func(i int) bool {
+			return sorted[i].Path > afterPath
+		})
+		end := min(start+limit, len(sorted))
+		return append([]parser.StoredMemberFreshness(nil), sorted[start:end]...),
+			end == len(sorted), nil
 	}
 }

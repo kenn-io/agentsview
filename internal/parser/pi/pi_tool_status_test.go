@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -37,7 +38,7 @@ func TestPiToolResultStatus(t *testing.T) {
 			outcome, err := provider.Parse(ctx, parser.ParseRequest{
 				Source: parser.SourceRef{
 					Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path,
-					Opaque: parser.JSONLSource{Root: root, Path: path},
+					Opaque: sourceset.JSONLSource{Root: root, Path: path},
 				},
 				Machine: "local",
 			})

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // NewProviderFactory creates a provider factory for Cline CLI.
@@ -15,26 +16,26 @@ import (
 // with <sessionId>.json (metadata) and <sessionId>.messages.json (transcript).
 // Roots may point directly to ~/.cline or to ~/.cline/data/sessions.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		clineProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				def.Type,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(clineDiscoverEach),
-				parser.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+				sourceset.WithStreamingFileDiscovery(clineDiscoverEach),
+				sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
 					return clineWatchRoots(roots)
 				}),
-				parser.WithFileChangedPathClassifier(
-					func(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileChangedPathClassifier(
+					func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 						return clineClassifyPath(root, path, allowMissing)
 					},
 				),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return clineFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					if _, ok := clineClassifyPath(src.Root, src.Path, false); !ok {
 						return parser.SourceFingerprint{}, fmt.Errorf(
 							"cline source is outside the configured session root: %s",
@@ -43,8 +44,8 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 					}
 					return clineFingerprintSource(ctx, src.Path)
 				}),
-				parser.WithFileStoredSourceHintScope(clineStoredSourceHintScope),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileStoredSourceHintScope(clineStoredSourceHintScope),
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return clineParseFile(ctx, src, req)
 				}),
 			)
@@ -102,7 +103,7 @@ func clineResolveSessionsDir(root string) string {
 }
 
 func clineDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	sessionsDir := clineResolveSessionsDir(root)
 	return parser.StreamDirectoryEntries(ctx, sessionsDir, func(entry os.DirEntry) error {
@@ -126,7 +127,7 @@ func clineDiscoverEach(
 		if _, err := clineRegularFileInfo(messagesPath, true); err != nil {
 			return nil //nolint:nilerr // Missing or unreadable optional session companions are skipped during discovery.
 		}
-		return yield(parser.SingleFileMatch{Path: metaPath})
+		return yield(sourceset.SingleFileMatch{Path: metaPath})
 	})
 }
 
@@ -202,20 +203,20 @@ func clineWatchRoots(roots []string) []parser.WatchRoot {
 
 func clineClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	sessionDir, sessionID, filename, ok := clineSessionPathParts(
 		root, path, allowMissing,
 	)
 	if !ok || !isClineSessionFileName(sessionID, filename) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	metaPath := filepath.Join(sessionDir, sessionID+".json")
 	info, err := clineRegularFileInfo(metaPath, allowMissing)
 	if err == nil && info != nil {
-		return parser.SingleFileMatch{Path: metaPath}, true
+		return sourceset.SingleFileMatch{Path: metaPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 func clineSessionPathParts(
@@ -279,37 +280,37 @@ func clineStoredSourceHintScope(root, path string) (parser.StoredSourceHintScope
 // clineFindFile resolves a raw Cline session ID back to the owning session
 // metadata file. Accepted shapes are the parent ID "<id>" and the teammate ID
 // "<id>__teamtask__<suffix>" that Cline writes into teammate transcripts.
-func clineFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func clineFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	if !parser.IsSafeSinglePathComponent(rawID) || strings.ContainsAny(rawID, "\\/:\x00") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	sessionID := rawID
 	if before, suffix, found := strings.Cut(rawID, "__teamtask__"); found {
 		if suffix == "" {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
 		sessionID = before
 	}
 	if !ValidClineSessionID(sessionID) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	sessionsDir := clineResolveSessionsDir(root)
 	sessionDir := filepath.Join(sessionsDir, sessionID)
 	if !clineSessionDirectoryWithinRoot(root, sessionDir, false) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	metaPath := filepath.Join(sessionDir, sessionID+".json")
 	if !parser.IsWithinRoot(sessionsDir, metaPath) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if _, err := clineRegularFileInfo(metaPath, false); err == nil {
-		return parser.SingleFileMatch{Path: metaPath}, true
+		return sourceset.SingleFileMatch{Path: metaPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 func clineParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	if _, ok := clineClassifyPath(src.Root, src.Path, false); !ok {
 		return nil, nil, fmt.Errorf(
@@ -342,7 +343,7 @@ func clineParseFile(
 }
 
 func clineProviderCapabilities() parser.Capabilities {
-	sourceCaps := parser.JSONLFileProviderSourceCapabilities()
+	sourceCaps := sourceset.JSONLFileProviderSourceCapabilities()
 	sourceCaps.StoredSourceHints = parser.CapabilitySupported
 	return parser.Capabilities{
 		Source: sourceCaps,

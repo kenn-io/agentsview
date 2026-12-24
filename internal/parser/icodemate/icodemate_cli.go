@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Icodemate exposes two storage families under the single icodemate agent:
@@ -22,7 +23,7 @@ import (
 // owned here, relabeling every parsed session onto Icodemate's agent and
 // icodemate: ID prefix.
 
-var _ parser.SourceSet = (*icodemateCLISourceSet)(nil)
+var _ sourceset.SourceSet = (*icodemateCLISourceSet)(nil)
 
 type icodemateCLISourceSet struct {
 	claude.ClaudeSourceSet

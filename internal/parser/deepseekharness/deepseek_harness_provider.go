@@ -10,15 +10,16 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const deepSeekHarnessSessionPrefix = "deepseek-harness:"
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	inner := parser.NewSourceSetFactory(
+	inner := sourceset.NewSourceSetFactory(
 		def,
 		deepSeekHarnessProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newDeepSeekHarnessSourceSet(cfg.Roots)
 		},
 	)
@@ -34,12 +35,12 @@ type deepSeekHarnessProviderFactory struct {
 }
 
 func (f deepSeekHarnessProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	provider := f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)
+	provider := f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)
 	return &deepSeekHarnessProvider{SourceSetProvider: provider}
 }
 
 type deepSeekHarnessProvider struct {
-	*parser.SourceSetProvider
+	*sourceset.SourceSetProvider
 }
 
 func (p *deepSeekHarnessProvider) FindSource(
@@ -54,20 +55,20 @@ func (p *deepSeekHarnessProvider) FindSource(
 	return p.Sources.FindSource(ctx, req)
 }
 
-func newDeepSeekHarnessSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentDeepSeekHarness, roots,
-		parser.WithRecursive(),
-		parser.WithExtensions(".jsonl", ".zstd"),
-		parser.WithIncludePath(isPreferredDeepSeekHarnessSourcePath),
-		parser.WithProjectHint(deepSeekHarnessProjectHint),
-		parser.WithSessionIDFromPath(deepSeekHarnessSessionIDFromPath),
-		parser.WithLookupIDValid(func(rawID string) bool {
+func newDeepSeekHarnessSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentDeepSeekHarness, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithExtensions(".jsonl", ".zstd"),
+		sourceset.WithIncludePath(isPreferredDeepSeekHarnessSourcePath),
+		sourceset.WithProjectHint(deepSeekHarnessProjectHint),
+		sourceset.WithSessionIDFromPath(deepSeekHarnessSessionIDFromPath),
+		sourceset.WithLookupIDValid(func(rawID string) bool {
 			return strings.TrimSpace(rawID) != ""
 		}),
-		parser.WithCompanionFiles(deepSeekHarnessAlternateSourceFiles),
-		parser.WithCompanionTranscript(deepSeekHarnessAlternateSourcePath),
-		parser.WithParseFile(deepSeekHarnessParseFile),
-		parser.WithForceReplace(),
+		sourceset.WithCompanionFiles(deepSeekHarnessAlternateSourceFiles),
+		sourceset.WithCompanionTranscript(deepSeekHarnessAlternateSourcePath),
+		sourceset.WithParseFile(deepSeekHarnessParseFile),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -282,7 +283,7 @@ func deepSeekHarnessProjectHint(root, path string) string {
 }
 
 func deepSeekHarnessProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	return parser.Capabilities{

@@ -6,29 +6,30 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		qoderProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newQoderSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newQoderSourceSet(cfg.Roots) },
 	)
 }
 
-func newQoderSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentQoder, roots,
-		parser.WithRecursive(),
-		parser.WithSymlinkFollowing(),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isQoderSourcePath),
-		parser.WithProjectHint(qoderProjectHintFromPath),
-		parser.WithSessionIDFromPath(qoderSessionIDFromPath),
-		parser.WithLookupIDValid(isQoderLookupID),
-		parser.WithParseFile(qoderParseFile),
-		parser.WithForceReplace(),
-		parser.WithCompanionFiles(qoderCompanionFiles),
-		parser.WithCompanionTranscript(qoderCompanionTranscript),
+func newQoderSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentQoder, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isQoderSourcePath),
+		sourceset.WithProjectHint(qoderProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(qoderSessionIDFromPath),
+		sourceset.WithLookupIDValid(isQoderLookupID),
+		sourceset.WithParseFile(qoderParseFile),
+		sourceset.WithForceReplace(),
+		sourceset.WithCompanionFiles(qoderCompanionFiles),
+		sourceset.WithCompanionTranscript(qoderCompanionTranscript),
 	)
 }
 
@@ -154,7 +155,7 @@ func qoderCompanionTranscript(companionPath string) (string, bool) {
 }
 
 func qoderProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.MultiSessionSource = parser.CapabilitySupported
 	source.ExcludedSessions = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported

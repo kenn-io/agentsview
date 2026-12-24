@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
 )
 
@@ -183,7 +184,7 @@ type windsurfSourceSet struct {
 }
 
 func newWindsurfSourceSet(roots []string) windsurfSourceSet {
-	return windsurfSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return windsurfSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {

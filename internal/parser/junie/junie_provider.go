@@ -18,10 +18,11 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type junieSourceSet struct {
-	parser.JSONLSourceSet
+	sourceset.JSONLSourceSet
 	indexCache *junieIndexCache
 }
 
@@ -66,10 +67,10 @@ func (c *junieIndexCache) stateLocked(root string) *junieRootState {
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	indexCache := new(junieIndexCache)
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		junieProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newJunieSourceSetWithCache(cfg.Roots, indexCache)
 		},
 	)
@@ -79,16 +80,16 @@ func newJunieSourceSetWithCache(
 	roots []string, indexCache *junieIndexCache,
 ) junieSourceSet {
 	return junieSourceSet{
-		JSONLSourceSet: parser.NewDirectoryJSONLSourceSet(parser.AgentJunie, roots,
-			parser.WithPrepareDiscovery(indexCache.prepareDiscovery),
-			parser.WithIncludePath(func(_, path string) bool {
+		JSONLSourceSet: sourceset.NewDirectoryJSONLSourceSet(parser.AgentJunie, roots,
+			sourceset.WithPrepareDiscovery(indexCache.prepareDiscovery),
+			sourceset.WithIncludePath(func(_, path string) bool {
 				return filepath.Base(path) == "events.jsonl"
 			}),
-			parser.WithSessionIDFromPath(func(_, path string) string {
+			sourceset.WithSessionIDFromPath(func(_, path string) string {
 				return filepath.Base(filepath.Dir(path))
 			}),
-			parser.WithParseFile(indexCache.parseFile),
-			parser.WithForceReplace(),
+			sourceset.WithParseFile(indexCache.parseFile),
+			sourceset.WithForceReplace(),
 		).JSONLSourceSet,
 		indexCache: indexCache,
 	}
@@ -103,7 +104,7 @@ func (s junieSourceSet) FindSource(
 	if err != nil || !found {
 		return source, found, err
 	}
-	src, ok := source.Opaque.(parser.JSONLSource)
+	src, ok := source.Opaque.(sourceset.JSONLSource)
 	if !ok {
 		return parser.SourceRef{}, false, errors.New("junie source path unavailable")
 	}
@@ -179,7 +180,7 @@ func (s junieSourceSet) sourcesForSessionIDs(
 	sources := make([]parser.SourceRef, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
 		path := filepath.Join(root, sessionID, "events.jsonl")
-		if !parser.IsDirectoryJSONLPath(root, path) {
+		if !sourceset.IsDirectoryJSONLPath(root, path) {
 			continue
 		}
 		dirPath := filepath.Dir(path)
@@ -236,7 +237,7 @@ func (s junieSourceSet) Fingerprint(
 	if err := ctx.Err(); err != nil {
 		return parser.SourceFingerprint{}, err
 	}
-	src, ok := source.Opaque.(parser.JSONLSource)
+	src, ok := source.Opaque.(sourceset.JSONLSource)
 	if !ok {
 		return parser.SourceFingerprint{}, errors.New("junie source path unavailable")
 	}
@@ -307,7 +308,7 @@ func changedJunieSummaryIDs(
 	return changed
 }
 
-func (c *junieIndexCache) prepareDiscovery(ctx context.Context, preparation parser.JSONLDiscoveryPreparation) error {
+func (c *junieIndexCache) prepareDiscovery(ctx context.Context, preparation sourceset.JSONLDiscoveryPreparation) error {
 	root := preparation.Root
 	indexPath := filepath.Join(root, "index.jsonl")
 	snapshot, present, err := loadJunieIndexSnapshot(ctx, indexPath, openJunieRoot)
@@ -510,7 +511,7 @@ func (c *junieIndexCache) parseFile(
 }
 
 func junieProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	source.ChangedPathRelevance = parser.CapabilitySupported
 	return parser.Capabilities{

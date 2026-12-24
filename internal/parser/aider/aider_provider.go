@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Aider appends every run to a single history file
@@ -29,21 +30,21 @@ import (
 // syncs that extract the file to a different temp directory. It is threaded
 // into the option closures by the build func and is nil for local sync.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(
+	return sourceset.NewMultiSessionProviderFactory(
 		def,
 		aiderProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
 			identity := cfg.PathRewriter
-			return parser.NewMultiSessionContainerSourceSet(
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentAider,
 				cfg.Roots,
-				parser.WithContainerDiscovery(aiderDiscoverContainers),
-				parser.WithStreamingSourceDiscovery(
-					func(ctx context.Context, root string, yield func(parser.MultiSessionMatch) error) error {
+				sourceset.WithContainerDiscovery(aiderDiscoverContainers),
+				sourceset.WithStreamingSourceDiscovery(
+					func(ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error) error {
 						return streamAiderContainers(ctx, root, func(container string) error {
 							idPath := aiderIdentityForPath(container, identity)
 							if err := streamAiderRunIndexes(ctx, container, idPath, func(idx int, rawID string) error {
-								return yield(parser.MultiSessionMatch{
+								return yield(sourceset.MultiSessionMatch{
 									Path:      AiderVirtualPath(container, idx),
 									Container: container, MemberID: strconv.Itoa(idx),
 									ReconciliationIdentity: rawID,
@@ -55,15 +56,15 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 						})
 					},
 				),
-				parser.WithWatchRoots(aiderWatchRoots),
-				parser.WithChangedPathClassifier(aiderClassifyPath),
-				parser.WithMemberLookup(
-					func(_ context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+				sourceset.WithWatchRoots(aiderWatchRoots),
+				sourceset.WithChangedPathClassifier(aiderClassifyPath),
+				sourceset.WithMemberLookup(
+					func(_ context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 						return aiderFindMember(root, rawID, identity)
 					},
 				),
-				parser.WithReconciliationIdentity(
-					func(ctx context.Context, match parser.MultiSessionMatch) (string, error) {
+				sourceset.WithReconciliationIdentity(
+					func(ctx context.Context, match sourceset.MultiSessionMatch) (string, error) {
 						return aiderReconciliationIdentity(ctx, match, identity)
 					},
 					func(fullSessionID string) string {
@@ -72,8 +73,8 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				),
 				// A canonical remote-sync path (rewritten identity) must map
 				// back onto a local history file before it can classify.
-				parser.WithStoredPathFallback(
-					func(root, path string) (parser.MultiSessionMatch, bool) {
+				sourceset.WithStoredPathFallback(
+					func(root, path string) (sourceset.MultiSessionMatch, bool) {
 						return aiderStoredPathFallback(root, path, identity)
 					},
 				),
@@ -81,25 +82,25 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				// RequireFreshSource resync must confirm the index still hashes to
 				// the requested run before trusting the stored path; otherwise an
 				// inserted or removed earlier run silently resyncs the wrong run.
-				parser.WithFreshStoredMember(
-					func(src parser.MultiSessionSource, rawID string) bool {
+				sourceset.WithFreshStoredMember(
+					func(src sourceset.MultiSessionSource, rawID string) bool {
 						return aiderStoredMemberMatchesRawID(src, rawID, identity)
 					},
 				),
-				parser.WithContextFingerprint(aiderFingerprintSourceContext),
-				parser.WithContainerParse(
-					func(src parser.MultiSessionSource, req parser.ParseRequest) ([]parser.ParseResult, error) {
+				sourceset.WithContextFingerprint(aiderFingerprintSourceContext),
+				sourceset.WithContainerParse(
+					func(src sourceset.MultiSessionSource, req parser.ParseRequest) ([]parser.ParseResult, error) {
 						return aiderParseContainer(src, req.Machine, identity)
 					},
 				),
-				parser.WithContextMemberParse(
-					func(ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error) {
+				sourceset.WithContextMemberParse(
+					func(ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error) {
 						return aiderParseMemberContext(ctx, src, req.Machine, identity)
 					},
 				),
 				// Every run shares the history file's content hash, so a write
 				// re-parses and re-stamps every run.
-				parser.WithContainerHashStamping(),
+				sourceset.WithContainerHashStamping(),
 			)
 		},
 	)
@@ -376,7 +377,7 @@ func replayCachedAiderRuns(
 }
 
 func aiderReconciliationIdentity(
-	ctx context.Context, match parser.MultiSessionMatch, identity func(string) string,
+	ctx context.Context, match sourceset.MultiSessionMatch, identity func(string) string,
 ) (string, error) {
 	idx, err := strconv.Atoi(match.MemberID)
 	if err != nil {
@@ -437,14 +438,14 @@ func aiderWatchRoots(roots []string) []parser.WatchRoot {
 // and run. A virtual "<history>#<idx>" path resolves to that single run; a bare
 // history file resolves to the whole container (MemberID == ""). aider performs
 // no existence check, so allowMissing is unused.
-func aiderClassifyPath(root, path string, _ bool) (parser.MultiSessionMatch, bool) {
+func aiderClassifyPath(root, path string, _ bool) (sourceset.MultiSessionMatch, bool) {
 	root = filepath.Clean(root)
 	if historyPath, idx, ok := parser.ParseAiderVirtualPath(path); ok {
 		historyPath = filepath.Clean(historyPath)
 		if _, ok := parser.RelUnder(root, historyPath); !ok {
-			return parser.MultiSessionMatch{}, false
+			return sourceset.MultiSessionMatch{}, false
 		}
-		return parser.MultiSessionMatch{
+		return sourceset.MultiSessionMatch{
 			Path:      path,
 			Container: historyPath,
 			MemberID:  strconv.Itoa(idx),
@@ -452,19 +453,19 @@ func aiderClassifyPath(root, path string, _ bool) (parser.MultiSessionMatch, boo
 	}
 	path = filepath.Clean(path)
 	if filepath.Base(path) != parser.AiderHistoryFile {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	if _, ok := parser.RelUnder(root, path); !ok {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{Path: path, Container: path}, true
+	return sourceset.MultiSessionMatch{Path: path, Container: path}, true
 }
 
 func aiderFindMember(
 	root, rawID string, identity func(string) string,
-) (parser.MultiSessionMatch, bool) {
+) (sourceset.MultiSessionMatch, bool) {
 	if rawID == "" {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	for _, df := range discoverAiderSessions(root) {
 		virtualPath, ok := aiderVirtualPathForRawIDWithID(
@@ -477,14 +478,14 @@ func aiderFindMember(
 			return match, true
 		}
 	}
-	return parser.MultiSessionMatch{}, false
+	return sourceset.MultiSessionMatch{}, false
 }
 
 func aiderStoredPathFallback(
 	root, path string, identity func(string) string,
-) (parser.MultiSessionMatch, bool) {
+) (sourceset.MultiSessionMatch, bool) {
 	if path == "" {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	for _, df := range discoverAiderSessions(root) {
 		localPath, ok := localAiderPathForCanonicalHint(df.Path, path, identity)
@@ -495,7 +496,7 @@ func aiderStoredPathFallback(
 			return match, true
 		}
 	}
-	return parser.MultiSessionMatch{}, false
+	return sourceset.MultiSessionMatch{}, false
 }
 
 // localAiderPathForCanonicalHint maps a canonical hint (the identity path, or a
@@ -558,7 +559,7 @@ func aiderVirtualPathForRawIDWithID(
 // unreadable file, an out-of-range index, or a remote identity that does not
 // reproduce the stored hash) returns false so the base re-resolves by raw ID.
 func aiderStoredMemberMatchesRawID(
-	src parser.MultiSessionSource, rawID string, identity func(string) string,
+	src sourceset.MultiSessionSource, rawID string, identity func(string) string,
 ) bool {
 	if rawID == "" {
 		return false
@@ -591,7 +592,7 @@ func aiderRawIDAtWithID(historyPath, idPath string, idx int) (string, bool) {
 	), true
 }
 
-func aiderFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (parser.SourceFingerprint, error) {
+func aiderFingerprintSource(ctx context.Context, src sourceset.MultiSessionSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: %w", src.Container, err)
@@ -601,7 +602,7 @@ func aiderFingerprintSource(ctx context.Context, src parser.MultiSessionSource) 
 			"stat %s: source is a directory", src.Container,
 		)
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Container)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -617,7 +618,7 @@ func aiderCachedFingerprintKey(path string) string {
 }
 
 func aiderFingerprintSourceContext(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
 	encoded, found, err := parser.ReconciliationCacheGet(
 		ctx, aiderCachedFingerprintKey(src.Container),
@@ -636,7 +637,7 @@ func aiderFingerprintSourceContext(
 }
 
 func aiderParseMember(
-	src parser.MultiSessionSource, machine string, identity func(string) string,
+	src sourceset.MultiSessionSource, machine string, identity func(string) string,
 ) (*parser.ParseResult, error) {
 	idx, err := strconv.Atoi(src.MemberID)
 	if err != nil {
@@ -654,7 +655,7 @@ func aiderParseMember(
 }
 
 func aiderParseMemberContext(
-	ctx context.Context, src parser.MultiSessionSource, machine string,
+	ctx context.Context, src sourceset.MultiSessionSource, machine string,
 	identity func(string) string,
 ) (*parser.ParseResult, error) {
 	idx, err := strconv.Atoi(src.MemberID)
@@ -691,7 +692,7 @@ func aiderParseMemberContext(
 }
 
 func aiderParseContainer(
-	src parser.MultiSessionSource, machine string, identity func(string) string,
+	src sourceset.MultiSessionSource, machine string, identity func(string) string,
 ) ([]parser.ParseResult, error) {
 	idPath := aiderIdentityForPath(src.Container, identity)
 	return parseAiderRunsWithID(src.Container, idPath, machine)
@@ -699,7 +700,7 @@ func aiderParseContainer(
 
 func aiderProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.MultiSessionContainerSourceCapabilities(
+		Source: sourceset.MultiSessionContainerSourceCapabilities(
 			parser.CapabilityNotApplicable,
 			parser.CapabilityUnsupported,
 		),

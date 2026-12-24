@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*antigravityProvider)(nil)
@@ -201,13 +202,13 @@ type antigravitySourceSet struct {
 
 func newAntigravitySourceSet(cfg parser.ProviderConfig) antigravitySourceSet {
 	return antigravitySourceSet{
-		roots:       parser.CleanJSONLRoots(cfg.Roots),
+		roots:       sourceset.CleanJSONLRoots(cfg.Roots),
 		remote:      cfg.PathRewriter != nil,
 		remoteRoots: antigravityRemoteRoots(cfg),
 	}
 }
 
-var antigravityContainerSpec = parser.InstanceContainerSpec{
+var antigravityContainerSpec = sourceset.InstanceContainerSpec{
 	Agent:              parser.AgentAntigravity,
 	DirectMarkers:      []string{"conversations", "brain"},
 	SessionRootEntries: []string{"annotations", "conversations", "brain", parser.AntigravitySummariesDBName, parser.AntigravitySummariesDBName + "-wal", parser.AntigravitySummariesDBName + "-shm"},
@@ -235,14 +236,14 @@ func ExpandAntigravityRoots(agent parser.AgentType, configured []string) ([]stri
 	return expandedAntigravityRoots(configured, spec)
 }
 
-func antigravityChangedRoot(root string, req parser.ChangedPathRequest, spec parser.InstanceContainerSpec, matches func(string, string) bool) (string, bool) {
+func antigravityChangedRoot(root string, req parser.ChangedPathRequest, spec sourceset.InstanceContainerSpec, matches func(string, string) bool) (string, bool) {
 	if child, ok := spec.InstanceRootForPath(root, req.Path); ok {
 		return child, req.WatchRoot == "" || parser.SamePath(root, req.WatchRoot) || matches(child, req.WatchRoot)
 	}
 	return root, req.WatchRoot == "" || matches(root, req.WatchRoot)
 }
 
-func expandedAntigravityRoots(configured []string, spec parser.InstanceContainerSpec) ([]string, error) {
+func expandedAntigravityRoots(configured []string, spec sourceset.InstanceContainerSpec) ([]string, error) {
 	var roots []string
 	var expandErr error
 	seen := make(map[string]struct{}, len(configured))
@@ -758,7 +759,7 @@ func antigravityWatchRootMatches(root, watchRoot string) bool {
 }
 
 func antigravityProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.ForceReplaceOnParse = parser.CapabilitySupported
 	source.ChangedPathRelevance = parser.CapabilitySupported

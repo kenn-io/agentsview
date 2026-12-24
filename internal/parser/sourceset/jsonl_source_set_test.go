@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -10,8 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/parsertest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -25,7 +28,7 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "upper.JSONL"), "{}\n")
 
 	roots := []string{root}
-	sources := NewJSONLSourceSet(AgentCodex, roots,
+	sources := NewJSONLSourceSet(parser.AgentCodex, roots,
 		WithRecursive(),
 		WithKey(func(root, path string) string {
 			return mustRelSlash(t, root, path)
@@ -48,10 +51,10 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 		"a.jsonl",
 		"b.jsonl",
 		"nested/c.jsonl",
-	}, refKeys(discovered))
-	assert.Equal(t, []string{"", "", "nested"}, refProjects(discovered))
+	}, parsertest.SourceKeys(discovered))
+	assert.Equal(t, []string{"", "", "nested"}, parsertest.SourceProjects(discovered))
 	for _, source := range discovered {
-		assert.Equal(t, AgentCodex, source.Provider)
+		assert.Equal(t, parser.AgentCodex, source.Provider)
 		assert.Equal(t, source.DisplayPath, source.FingerprintKey)
 		assert.NotEmpty(t, source.DisplayPath)
 		assert.IsType(t, JSONLSource{}, source.Opaque)
@@ -62,9 +65,9 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 	t.Run("configured root is not a directory", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "root.jsonl")
 		testkit.WriteSourceFile(t, root, "{}\n")
-		set := NewJSONLSourceSet(AgentCodex, []string{root})
+		set := NewJSONLSourceSet(parser.AgentCodex, []string{root})
 
-		err := set.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
+		err := set.DiscoverEach(t.Context(), func(parser.SourceRef) error { return nil })
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not a directory")
@@ -77,18 +80,18 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		))
 		testkit.WriteSourceFile(t, filepath.Join(root, "z-healthy.jsonl"), "{}\n")
 		set := NewJSONLSourceSet(
-			AgentCodex, []string{root}, WithFollowSymlinkFiles(),
+			parser.AgentCodex, []string{root}, WithFollowSymlinkFiles(),
 		)
 		var yielded []string
 
-		err := set.DiscoverEach(t.Context(), func(source SourceRef) error {
+		err := set.DiscoverEach(t.Context(), func(source parser.SourceRef) error {
 			yielded = append(yielded, source.DisplayPath)
 			return nil
 		})
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, os.ErrNotExist)
-		var incomplete DiscoveryIncompleteError
+		var incomplete parser.DiscoveryIncompleteError
 		require.ErrorAs(t, err, &incomplete)
 		assert.Equal(t, []string{filepath.Join(root, "z-healthy.jsonl")}, yielded)
 	})
@@ -107,18 +110,18 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		// following file symlinks, whose own stat failure would mask
 		// the directory-descent path under test; build the
 		// directory-only configuration directly.
-		set := jsonlSourceSetFromOptions(AgentCodex, []string{root},
+		set := jsonlSourceSetFromOptions(parser.AgentCodex, []string{root},
 			JSONLSourceSetOptions{Recursive: true, FollowSymlinkDirs: true})
 		var yielded []string
 
-		err := set.DiscoverEach(t.Context(), func(source SourceRef) error {
+		err := set.DiscoverEach(t.Context(), func(source parser.SourceRef) error {
 			yielded = append(yielded, source.DisplayPath)
 			return nil
 		})
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, os.ErrNotExist)
-		var incomplete DiscoveryIncompleteError
+		var incomplete parser.DiscoveryIncompleteError
 		require.ErrorAs(t, err, &incomplete)
 		assert.Equal(t, []string{filepath.Join(root, "z-healthy.jsonl")}, yielded)
 	})
@@ -127,7 +130,7 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		root := t.TempDir()
 		healthy := filepath.Join(root, "z-healthy.jsonl")
 		testkit.WriteSourceFile(t, healthy, "{}\n")
-		ctx := WithStreamingDirectoryReader(t.Context(), func(
+		ctx := parser.WithStreamingDirectoryReader(t.Context(), func(
 			_ context.Context, _ string, yield func(os.DirEntry) error,
 		) error {
 			if err := yield(testkit.FailingInfoDirEntry{
@@ -141,16 +144,16 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 			}
 			return yield(entries[0])
 		})
-		set := NewJSONLSourceSet(AgentCodex, []string{root})
+		set := NewJSONLSourceSet(parser.AgentCodex, []string{root})
 		var yielded []string
 
-		err := set.DiscoverEach(ctx, func(source SourceRef) error {
+		err := set.DiscoverEach(ctx, func(source parser.SourceRef) error {
 			yielded = append(yielded, source.DisplayPath)
 			return nil
 		})
 
 		require.ErrorIs(t, err, os.ErrNotExist)
-		var incomplete DiscoveryIncompleteError
+		var incomplete parser.DiscoveryIncompleteError
 		require.ErrorAs(t, err, &incomplete)
 		assert.Equal(t, []string{healthy}, yielded)
 	})
@@ -162,10 +165,10 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		healthy := filepath.Join(root, "z-healthy.jsonl")
 		testkit.WriteSourceFile(t, healthy, "{}\n")
 		injected := errors.New("nested directory read failed")
-		ctx := WithStreamingDirectoryReader(t.Context(), func(
+		ctx := parser.WithStreamingDirectoryReader(t.Context(), func(
 			ctx context.Context, dir string, yield func(os.DirEntry) error,
 		) error {
-			if SamePath(dir, nested) {
+			if parser.SamePath(dir, nested) {
 				return injected
 			}
 			entries, err := os.ReadDir(dir)
@@ -179,16 +182,16 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 			}
 			return nil
 		})
-		set := NewJSONLSourceSet(AgentCodex, []string{root}, WithRecursive())
+		set := NewJSONLSourceSet(parser.AgentCodex, []string{root}, WithRecursive())
 		var yielded []string
 
-		err := set.DiscoverEach(ctx, func(source SourceRef) error {
+		err := set.DiscoverEach(ctx, func(source parser.SourceRef) error {
 			yielded = append(yielded, source.DisplayPath)
 			return nil
 		})
 
 		require.ErrorIs(t, err, injected)
-		var incomplete DiscoveryIncompleteError
+		var incomplete parser.DiscoveryIncompleteError
 		require.ErrorAs(t, err, &incomplete)
 		assert.Equal(t, []string{healthy}, yielded)
 	})
@@ -197,11 +200,11 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		root := t.TempDir()
 		testkit.WriteSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
 		testkit.WriteSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
-		set := NewJSONLSourceSet(AgentCodex, []string{root})
+		set := NewJSONLSourceSet(parser.AgentCodex, []string{root})
 		injected := errors.New("stop consumer")
 		calls := 0
 
-		err := set.DiscoverEach(t.Context(), func(SourceRef) error {
+		err := set.DiscoverEach(t.Context(), func(parser.SourceRef) error {
 			calls++
 			return injected
 		})
@@ -221,21 +224,21 @@ func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(unrelated, "broken")); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
-	set := NewJSONLSourceSet(AgentType("filesystem"), []string{root}, WithRecursive(), WithSymlinkFollowing(),
+	set := NewJSONLSourceSet(parser.AgentType("filesystem"), []string{root}, WithRecursive(), WithSymlinkFollowing(),
 		WithKey(func(root, path string) string { return mustRelSlash(t, root, path) }),
 	)
-	var sources []SourceRef
-	err := set.DiscoverScopesEach(t.Context(), []ReconciliationScope{{
-		TraversalRoots: []string{root}, PhysicalProofScopes: []StoredSourceHintScope{
+	var sources []parser.SourceRef
+	err := set.DiscoverScopesEach(t.Context(), []parser.ReconciliationScope{{
+		TraversalRoots: []string{root}, PhysicalProofScopes: []parser.StoredSourceHintScope{
 			{Path: requested}, {Path: filepath.Join(root, "project")},
 		},
-	}}, func(source SourceRef) error {
+	}}, func(source parser.SourceRef) error {
 		sources = append(sources, source)
 		return nil
 	})
 	require.NoError(t, err, "an inaccessible unrequested sibling must not affect the scoped stream")
-	assert.Equal(t, []SourceRef{{
-		Provider: AgentType("filesystem"), Key: "project/child/session.jsonl",
+	assert.Equal(t, []parser.SourceRef{{
+		Provider: parser.AgentType("filesystem"), Key: "project/child/session.jsonl",
 		DisplayPath: path, FingerprintKey: path,
 		Opaque: JSONLSource{Root: root, Path: path, RelPath: "project/child/session.jsonl"},
 	}}, sources)
@@ -262,15 +265,15 @@ func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
 		{name: "both", dirs: true, files: true, want: []string{file, filepath.Join(link, "session.jsonl")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set := jsonlSourceSetFromOptions(AgentType("filesystem"), []string{root}, JSONLSourceSetOptions{
+			set := jsonlSourceSetFromOptions(parser.AgentType("filesystem"), []string{root}, JSONLSourceSetOptions{
 				Recursive: true, FollowSymlinkDirs: tc.dirs, FollowSymlinkFiles: tc.files,
 			})
 			var paths []string
-			err := set.DiscoverScopesEach(t.Context(), []ReconciliationScope{{
-				TraversalRoots: []string{root}, PhysicalProofScopes: []StoredSourceHintScope{
+			err := set.DiscoverScopesEach(t.Context(), []parser.ReconciliationScope{{
+				TraversalRoots: []string{root}, PhysicalProofScopes: []parser.StoredSourceHintScope{
 					{Path: file}, {Path: filepath.Join(link, "session.jsonl")},
 				},
-			}}, func(source SourceRef) error {
+			}}, func(source parser.SourceRef) error {
 				paths = append(paths, source.DisplayPath)
 				return nil
 			})
@@ -288,7 +291,7 @@ func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 	testkit.WriteSourceFile(t, filepath.Join(root, "drop.jsonl"), "{}\n")
 	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "skip.jsonl"), "{}\n")
 
-	sources := NewJSONLSourceSet(AgentGptme, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentGptme, []string{root},
 		WithExtensions(".jsonl", ".ndjson"),
 		WithInclude(func(path string, _ os.FileInfo) bool {
 			return filepath.Base(path) != "drop.jsonl"
@@ -301,7 +304,7 @@ func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 	assert.Equal(t, []string{
 		filepath.Join(root, "keep.jsonl"),
 		filepath.Join(root, "keep.ndjson"),
-	}, refPaths(discovered))
+	}, parsertest.SourceDisplayPaths(discovered))
 }
 
 func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
@@ -312,7 +315,7 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 	testkit.WriteSourceFile(t, path, content)
 	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "notes.txt"), "{}\n")
 
-	sources := NewJSONLSourceSet(AgentCodex, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRecursive(),
 		WithContentHashing(),
 	)
@@ -327,7 +330,7 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
+		parser.ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
 	)
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
@@ -337,7 +340,7 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 
 	ignored, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      filepath.Join(root, "nested", "notes.txt"),
 			EventKind: "write",
 			WatchRoot: root,
@@ -348,7 +351,7 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 
 	outside, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      filepath.Join(t.TempDir(), "session-1.jsonl"),
 			EventKind: "write",
 			WatchRoot: root,
@@ -357,14 +360,14 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, outside)
 
-	found, ok, err := sources.FindSource(t.Context(), FindSourceRequest{
+	found, ok, err := sources.FindSource(t.Context(), parser.FindSourceRequest{
 		StoredFilePath: path,
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, path, found.DisplayPath)
 
-	foundByID, ok, err := sources.FindSource(t.Context(), FindSourceRequest{
+	foundByID, ok, err := sources.FindSource(t.Context(), parser.FindSourceRequest{
 		RawSessionID: "session-1",
 	})
 	require.NoError(t, err)
@@ -390,7 +393,7 @@ func TestJSONLSourceSetWatchRootsReturnsBoundedMetadata(t *testing.T) {
 	otherRoot := filepath.Join(t.TempDir(), "sessions")
 	companionCalls := 0
 	sources := NewJSONLSourceSet(
-		AgentCodex,
+		parser.AgentCodex,
 		[]string{root, otherRoot},
 		WithRecursive(),
 		WithCompanionFiles(func(transcriptPath string) []string {
@@ -402,15 +405,15 @@ func TestJSONLSourceSetWatchRootsReturnsBoundedMetadata(t *testing.T) {
 	roots, err := sources.WatchRoots(t.Context())
 	require.NoError(t, err)
 	require.Len(t, roots, 2)
-	assert.Equal(t, WatchRoot{
+	assert.Equal(t, parser.WatchRoot{
 		Path:        root,
 		Recursive:   true,
-		DebounceKey: string(AgentCodex) + ":jsonl:" + root,
+		DebounceKey: string(parser.AgentCodex) + ":jsonl:" + root,
 	}, roots[0])
-	assert.Equal(t, WatchRoot{
+	assert.Equal(t, parser.WatchRoot{
 		Path:        otherRoot,
 		Recursive:   true,
-		DebounceKey: string(AgentCodex) + ":jsonl:" + otherRoot,
+		DebounceKey: string(parser.AgentCodex) + ":jsonl:" + otherRoot,
 	}, roots[1])
 	assert.Zero(t, companionCalls,
 		"root scheduling must not enumerate transcripts or companions")
@@ -420,13 +423,13 @@ func TestJSONLSourceSetChangedPathClassifiesDeletedFiles(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "nested", "deleted.jsonl")
-	sources := NewJSONLSourceSet(AgentCodex, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRecursive(),
 	)
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{Path: path, EventKind: "remove", WatchRoot: root},
+		parser.ChangedPathRequest{Path: path, EventKind: "remove", WatchRoot: root},
 	)
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
@@ -436,10 +439,10 @@ func TestJSONLSourceSetChangedPathClassifiesDeletedFiles(t *testing.T) {
 	assert.Equal(t, "nested/deleted.jsonl", changed[0].Opaque.(JSONLSource).RelPath)
 
 	shallowPath := filepath.Join(root, "nested", "ignored.jsonl")
-	shallowSources := NewJSONLSourceSet(AgentCodex, []string{root})
+	shallowSources := NewJSONLSourceSet(parser.AgentCodex, []string{root})
 	changed, err = shallowSources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{Path: shallowPath, EventKind: "remove", WatchRoot: root},
+		parser.ChangedPathRequest{Path: shallowPath, EventKind: "remove", WatchRoot: root},
 	)
 	require.NoError(t, err)
 	assert.Empty(t, changed)
@@ -451,13 +454,13 @@ func TestJSONLSourceSetChangedPathRejectsExistingNonRegularPath(t *testing.T) {
 	path := filepath.Join(root, "nested", "not-a-source.jsonl")
 	require.NoError(t, os.MkdirAll(path, 0o755))
 
-	sources := NewJSONLSourceSet(AgentCodex, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRecursive(),
 	)
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
+		parser.ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
 	)
 	require.NoError(t, err)
 	assert.Empty(t, changed)
@@ -466,7 +469,7 @@ func TestJSONLSourceSetChangedPathRejectsExistingNonRegularPath(t *testing.T) {
 func TestJSONLSourceSetChangedPathUsesPathOnlyFilterForDeletedFiles(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	sources := NewJSONLSourceSet(AgentCodex, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRecursive(),
 		WithIncludePath(func(root, path string) bool {
 			return filepath.Base(path) == "events.jsonl"
@@ -475,7 +478,7 @@ func TestJSONLSourceSetChangedPathUsesPathOnlyFilterForDeletedFiles(t *testing.T
 
 	ignored, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      filepath.Join(root, "session", "notes.jsonl"),
 			EventKind: "remove",
 			WatchRoot: root,
@@ -486,7 +489,7 @@ func TestJSONLSourceSetChangedPathUsesPathOnlyFilterForDeletedFiles(t *testing.T
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      filepath.Join(root, "session", "events.jsonl"),
 			EventKind: "remove",
 			WatchRoot: root,
@@ -505,7 +508,7 @@ func TestJSONLSourceSetDescendPathPrunesSources(t *testing.T) {
 	testkit.WriteSourceFile(t, keepPath, "{}\n")
 	testkit.WriteSourceFile(t, skipPath, "{}\n")
 
-	sources := NewJSONLSourceSet(AgentCodex, []string{root},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRecursive(),
 		WithDescendPath(func(root, path string) bool {
 			return filepath.Base(path) != "skip"
@@ -519,14 +522,14 @@ func TestJSONLSourceSetDescendPathPrunesSources(t *testing.T) {
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{Path: skipPath, EventKind: "write", WatchRoot: root},
+		parser.ChangedPathRequest{Path: skipPath, EventKind: "write", WatchRoot: root},
 	)
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 
 	removed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      filepath.Join(root, "skip", "removed.jsonl"),
 			EventKind: "remove",
 			WatchRoot: root,
@@ -545,7 +548,7 @@ func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
 	testkit.WriteSourceFile(t, firstPath, "{}\n")
 	testkit.WriteSourceFile(t, secondPath, "{}\n")
 
-	sources := NewJSONLSourceSet(AgentCodex, []string{firstRoot, secondRoot},
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{firstRoot, secondRoot},
 		WithKey(func(_, path string) string {
 			return filepath.Base(path)
 		}),
@@ -558,7 +561,7 @@ func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
 
 	found, ok, err := sources.FindSource(
 		t.Context(),
-		FindSourceRequest{StoredFilePath: secondPath},
+		parser.FindSourceRequest{StoredFilePath: secondPath},
 	)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -566,7 +569,7 @@ func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
 
 	changed, err := sources.SourcesForChangedPath(
 		t.Context(),
-		ChangedPathRequest{
+		parser.ChangedPathRequest{
 			Path:      secondPath,
 			EventKind: "write",
 			WatchRoot: secondRoot,
@@ -591,7 +594,7 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 		return rawID != "" && !strings.HasPrefix(rawID, "raw:")
 	}
 
-	normalizing := NewJSONLSourceSet(AgentCodex, []string{root},
+	normalizing := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithRawSessionIDForLookup(func(rawID string) string {
 			return strings.TrimPrefix(rawID, "raw:")
 		}),
@@ -600,7 +603,7 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 
 	found, ok, err := normalizing.FindSource(
 		t.Context(),
-		FindSourceRequest{RawSessionID: "raw:session-1"},
+		parser.FindSourceRequest{RawSessionID: "raw:session-1"},
 	)
 	require.NoError(t, err)
 	require.True(t, ok, "normalized raw session ID must resolve its source")
@@ -609,13 +612,13 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 	// Without the normalizer the identical request is gated out: the raw form
 	// fails LookupIDValid and never matches the on-disk session ID. This locks
 	// in that the normalization step is what enables both checks.
-	unnormalized := NewJSONLSourceSet(AgentCodex, []string{root},
+	unnormalized := NewJSONLSourceSet(parser.AgentCodex, []string{root},
 		WithLookupIDValid(rejectsRaw),
 	)
 
 	_, ok, err = unnormalized.FindSource(
 		t.Context(),
-		FindSourceRequest{RawSessionID: "raw:session-1"},
+		parser.FindSourceRequest{RawSessionID: "raw:session-1"},
 	)
 	require.NoError(t, err)
 	assert.False(t, ok, "un-normalized raw session ID must not resolve")
@@ -624,7 +627,7 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 func TestJSONLSourceSetMissingRootAndInvalidLookupAreNoops(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	sources := NewJSONLSourceSet(AgentCodex, []string{
+	sources := NewJSONLSourceSet(parser.AgentCodex, []string{
 		filepath.Join(root, "missing"),
 	})
 
@@ -632,7 +635,7 @@ func TestJSONLSourceSetMissingRootAndInvalidLookupAreNoops(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, discovered)
 
-	found, ok, err := sources.FindSource(t.Context(), FindSourceRequest{
+	found, ok, err := sources.FindSource(t.Context(), parser.FindSourceRequest{
 		RawSessionID: "../session",
 	})
 	require.NoError(t, err)

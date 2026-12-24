@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // TestCodebuffFindFile_RejectsHostileRawIDs pins the fail-closed
@@ -94,7 +95,7 @@ func TestCodebuffChangedPathRelevance(t *testing.T) {
 	rootB := t.TempDir()
 	ts := "2026-07-15T10-00-00.000Z"
 	sessionDir := filepath.Join(rootA, "proj", "chats", ts)
-	sourceSet := codebuffSourceSet{parser.SingleFileSourceSet{
+	sourceSet := codebuffSourceSet{sourceset.SingleFileSourceSet{
 		Agent: parser.AgentCodebuff,
 		Roots: []string{rootA, rootB},
 	}}

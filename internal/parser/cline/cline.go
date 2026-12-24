@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type clineSessionMetadata struct {
@@ -1217,7 +1218,7 @@ func clineFingerprintSource(ctx context.Context, path string) (parser.SourceFing
 	}
 
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "metadata", path, info); err != nil {
+	if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "metadata", path, info); err != nil {
 		return parser.SourceFingerprint{}, err
 	}
 
@@ -1232,7 +1233,7 @@ func clineFingerprintSource(ctx context.Context, path string) (parser.SourceFing
 		if ts := msgInfo.ModTime().UnixNano(); ts > fp.MTimeNS {
 			fp.MTimeNS = ts
 		}
-		if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "messages", msgPath, msgInfo); err != nil {
+		if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "messages", msgPath, msgInfo); err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}
@@ -1250,7 +1251,7 @@ func clineFingerprintSource(ctx context.Context, path string) (parser.SourceFing
 			continue
 		}
 		teammatePath := filepath.Join(sessionDir, name)
-		teammateInfo, err := parser.SiblingMetadataFileInfoStrict(teammatePath)
+		teammateInfo, err := sourceset.SiblingMetadataFileInfoStrict(teammatePath)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -1259,7 +1260,7 @@ func clineFingerprintSource(ctx context.Context, path string) (parser.SourceFing
 			if ts := teammateInfo.ModTime().UnixNano(); ts > fp.MTimeNS {
 				fp.MTimeNS = ts
 			}
-			if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "teammate:"+name, teammatePath, teammateInfo); err != nil {
+			if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "teammate:"+name, teammatePath, teammateInfo); err != nil {
 				return parser.SourceFingerprint{}, err
 			}
 		}
