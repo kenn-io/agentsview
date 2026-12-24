@@ -141,6 +141,7 @@ func parseGeminiJSONL(
 		summary     string
 		records     = make([]gjson.Result, 0)
 		recordIDs   = make(map[string]int)
+		withdrawn   = make(map[int]bool)
 	)
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -185,8 +186,13 @@ func parseGeminiJSONL(
 			summary = value.Str
 		}
 
-		msgType := rec.Get("type").Str
-		if msgType != "user" && msgType != "gemini" {
+		if target := rec.Get("$rewindTo"); target.Exists() {
+			if start, ok := recordIDs[target.Str]; ok {
+				for i := start; i < len(records); i++ {
+					delete(recordIDs, records[i].Get("id").Str)
+					withdrawn[i] = true
+				}
+			}
 			continue
 		}
 		msgID := rec.Get("id").Str
@@ -210,8 +216,14 @@ func parseGeminiJSONL(
 	}
 
 	messages := make([]ParsedMessage, 0, len(records))
-	for _, rec := range records {
-		messages = append(messages, parseGeminiMessage(rec, len(messages))...)
+	for i, rec := range records {
+		parsed := parseGeminiMessage(rec, len(messages))
+		if withdrawn[i] {
+			for j := range parsed {
+				parsed[j].withdraw()
+			}
+		}
+		messages = append(messages, parsed...)
 	}
 	return buildGeminiSession(
 		path, project, machine, info,
