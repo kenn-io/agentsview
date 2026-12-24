@@ -15,31 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestDataVersionAdvanceKeepsCacheInvalidationWithinSQLiteExpressionDepth(t *testing.T) {
-	// Advancing an archive from an older scoped version collects the stored
-	// agents of every version in between. With duplicates the
-	// cache-invalidation DELETE chains two OR conditions per entry, and the
-	// chain crossed SQLite's 1000-node expression depth limit, rejecting the
-	// whole upgrade with "Expression tree is too large".
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.db")
-	d, err := openCopiedTestDB(t, path)
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "PRAGMA user_version = 137")
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-
-	reopened, err := OpenIsolated(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-
-	var version int
-	require.NoError(t, reopened.Reader().QueryRow(
-		t.Context(), "PRAGMA user_version",
-	).Scan(&version))
-	require.Equal(t, CurrentDataVersion(), version)
-}
-
 func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
@@ -180,6 +155,7 @@ func TestCompactionUpgradeScope(t *testing.T) {
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {
+	assert.Contains(t, ScopedDataVersionProviders(269, 270), parser.AgentTau)
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(265, 266))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))

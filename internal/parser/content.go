@@ -282,11 +282,7 @@ func inlineBase64ImageURL(mediaType, data string) (string, bool) {
 	if data == "" {
 		return "", false
 	}
-	return base64ImageURL(strings.ToLower(mediaType), data), true
-}
-
-func base64ImageURL(mediaType, data string) string {
-	return "data:" + mediaType + ";base64," + data
+	return "data:" + strings.ToLower(mediaType) + ";base64," + data, true
 }
 
 func decodeImageBearingContentArray(content gjson.Result) (string, bool) {

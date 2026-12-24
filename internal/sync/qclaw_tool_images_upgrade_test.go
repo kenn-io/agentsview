@@ -16,13 +16,13 @@ import (
 
 func TestQClawInlineToolImageUpgrade(t *testing.T) {
 	t.Parallel()
-	const (
+	var (
 		id        = "image-upgrade"
 		sessionID = "qclaw:main:" + id
 		caption   = "Workspace screenshot"
 		png       = toolImagePNG
 	)
-	const transcript = `{"type":"session","version":3,"id":"image-upgrade","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/example"}
+	transcript := `{"type":"session","version":3,"id":"image-upgrade","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/example"}
 {"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Show a screenshot"}]}}
 {"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"read_img","name":"read","arguments":{"path":"image.png"}}]}}
 {"type":"message","id":"m3","timestamp":"2026-09-22T10:00:03Z","message":{"role":"toolResult","toolCallId":"read_img","content":[{"type":"text","text":"` + caption + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"}]}}

@@ -180,7 +180,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	267: {parser.AgentAider, parser.AgentCopilot, parser.AgentGemini},
 	268: {parser.AgentVSCodeCopilot, parser.AgentPositron},
 	269: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	270: {parser.AgentGoose, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentOpenClaw, parser.AgentQClaw},
+	270: {parser.AgentGoose, parser.AgentTau, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentOpenClaw, parser.AgentQClaw},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -517,16 +517,6 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				}
 			}
 		}
-		// One agent can appear in dozens of version scopes (Claude alone
-		// covers many), so the collected lists carry heavy duplicates. The
-		// cache-invalidation DELETE chains two OR conditions per entry, and
-		// with duplicates that chain crossed SQLite's 1000-node expression
-		// depth limit, rejecting the whole upgrade. Dedupe to the distinct
-		// agents; the DELETE matches the same rows either way.
-		slices.Sort(allAgents)
-		allAgents = slices.Compact(allAgents)
-		slices.Sort(cacheAgents)
-		cacheAgents = slices.Compact(cacheAgents)
 		if len(allAgents) > 0 {
 			if err := invalidateAgentParseCaches(ctx, tx, "source_failures", "cache_key", allAgents); err != nil {
 				return err

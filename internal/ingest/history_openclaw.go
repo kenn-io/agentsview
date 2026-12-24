@@ -264,22 +264,26 @@ func openClawToolCallCoversStored(
 	if !openClawResultEventsCoverStored(cur.ResultEvents, stored.ResultEvents) {
 		return false
 	}
-	if stored.ResultContent == "" {
+	withheld := stored.ResultContent == ""
+	body := db.SanitizeUTF8(stored.ResultContent)
+	if withheld {
 		if stored.ResultContentLength <= 0 || cur.ResultContentLength == stored.ResultContentLength {
 			return true
 		}
-		caption, blocked, ok := parser.OpenClawLegacyImageCaption(rawResult)
-		return ok && (stored.ResultContentLength == len(caption) || stored.ResultContentLength == blocked)
-	}
-	body := db.SanitizeUTF8(stored.ResultContent)
-	if db.SanitizeUTF8(cur.ResultContent) == body {
+	} else if db.SanitizeUTF8(cur.ResultContent) == body {
 		return true
 	}
-	caption, _, ok := parser.OpenClawLegacyImageCaption(rawResult)
+	caption, blocked, ok := parser.OpenClawLegacyImageCaption(rawResult)
 	if !ok {
 		return false
 	}
-	if caption == body {
+	matches := func(result string) bool {
+		if withheld {
+			return len(result) == stored.ResultContentLength
+		}
+		return db.SanitizeUTF8(result) == body
+	}
+	if matches(caption) || (withheld && blocked == stored.ResultContentLength) {
 		return true
 	}
 	// An earlier sync may have dropped or offloaded the same image.
@@ -289,7 +293,7 @@ func openClawToolCallCoversStored(
 		projected, _ := projectOpenClawToolResultImagesForComparison(
 			[]db.Message{{ToolCalls: []db.ToolCall{{ResultContent: inline}}}}, ContentOptions{ToolResultImages: policy},
 		)
-		if db.SanitizeUTF8(projected[0].ToolCalls[0].ResultContent) == body {
+		if matches(projected[0].ToolCalls[0].ResultContent) {
 			return true
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"image/color"
 	pngcodec "image/png"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestOpenClawShortenedLegacySourcePreservesArchive(t *testing.T) {
@@ -142,11 +144,11 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 	}
 }
 
-const toolImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
 
 func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 	t.Parallel()
-	const (
+	var (
 		id            = "image-upgrade"
 		sessionID     = "openclaw:main:" + id
 		legacyCaption = "Screenshot: workspace"
@@ -165,6 +167,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		replaceText  bool
 		stripResult  bool
 		switchToKeep bool
+		blockRead    bool
 		unblock      bool
 		control      bool
 		jsonText     bool
@@ -172,6 +175,8 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		{name: "keep", policy: config.ToolResultImagesKeep},
 		{name: "drop then keep", policy: config.ToolResultImagesDrop, switchToKeep: true},
 		{name: "offload then keep", policy: config.ToolResultImagesOffload, switchToKeep: true},
+		{name: "drop then block", policy: config.ToolResultImagesDrop, blockRead: true},
+		{name: "offload then block", policy: config.ToolResultImagesOffload, blockRead: true},
 		{name: "escaped control", control: true},
 		{name: "unblocked", blocked: []string{"Read"}, unblock: true},
 		{name: "image-like text", jsonText: true},
@@ -222,7 +227,8 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			imageResult := func(caption string) string {
 				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
 			}
-			if tc.switchToKeep {
+			projected := tc.switchToKeep || tc.blockRead
+			if projected {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult("workspace"))
 			}
 			database := dbtest.OpenTestDB(t)
@@ -272,20 +278,24 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 					legacyLength++ // The original parser joined caption blocks with a newline.
 				}
 				require.Equal(t, legacyLength, legacy.ResultContentLength)
-			} else if tc.switchToKeep {
+			} else if projected {
 				require.Contains(t, legacy.ResultContent, "agentsview_image")
 			} else {
 				require.Equal(t, legacyCaption, legacy.ResultContent)
 			}
-			if tc.switchToKeep || tc.unblock {
+			if projected || tc.unblock {
 				engine.Close()
-				cfg.ToolResultImages = config.ToolResultImagesKeep
-				cfg.BlockedResultCategories = nil
+				if tc.blockRead {
+					cfg.BlockedResultCategories = []string{"Read"}
+				} else {
+					cfg.ToolResultImages = config.ToolResultImagesKeep
+					cfg.BlockedResultCategories = nil
+				}
 				database.SetToolResultImages(cfg.ToolResultImages)
 				engine = sync.NewEngine(t.Context(), database, cfg)
-				redacted = false
+				redacted = tc.blockRead
 			}
-			if !tc.switchToKeep {
+			if !projected {
 				require.NoError(t, database.SetSessionDataVersion(t.Context(), sessionID, 252))
 			}
 			if tc.previousUser {
@@ -301,7 +311,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			} else if tc.jsonText {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`,
 					resultStart+`{"type":"text","text":"[{\"type\":\"text\",\"text\":\"Screenshot: workspace\"},{\"type\":\"agentsview_image\",\"version\":99,\"media_type\":\"image/png\"}]"}]}}`)
-			} else if !tc.switchToKeep {
+			} else if !projected {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult(caption))
 			}
 			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, 4, ?, 1700000000004)`,
@@ -321,7 +331,11 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))
 			if redacted {
 				assert.Empty(t, call.ResultContent)
-				assert.Greater(t, call.ResultContentLength, legacy.ResultContentLength)
+				if tc.blockRead {
+					assert.Positive(t, call.ResultContentLength)
+				} else {
+					assert.Greater(t, call.ResultContentLength, legacy.ResultContentLength)
+				}
 				return
 			}
 			result := call.ResultContent

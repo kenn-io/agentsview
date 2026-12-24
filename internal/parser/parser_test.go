@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -341,7 +342,7 @@ func TestDecodeContent(t *testing.T) {
 	}
 }
 
-const toolImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
 
 func TestDecodeContent_ToolResultImages(t *testing.T) {
 
@@ -435,7 +436,7 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 }
 
 func TestNativeInlineToolResultImagePackageRegression(t *testing.T) {
-	const (
+	var (
 		png     = toolImagePNG
 		caption = "native tool image caption"
 		want    = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"` + caption + `","type":"text"}]`

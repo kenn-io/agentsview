@@ -204,7 +204,7 @@ func TestOpenClawLegacyImageCaption(t *testing.T) {
 }
 
 func TestOpenClawToolResultContentLengthConsistency(t *testing.T) {
-	const (
+	var (
 		png       = toolImagePNG
 		wantImage = `[{"image_url":"data:image/png;base64,` + png + `","type":"input_image"},{"text":"caption","type":"text"}]`
 	)
