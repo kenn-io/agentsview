@@ -37,7 +37,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 		}
 		if !resolveAgentHasOnDiskSource(def) {
 			for _, dir := range resolvedDirs {
-				if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				if _, err := os.Stat(dir); err == nil {
 					unsupportedAgents = append(unsupportedAgents, def.DisplayName)
 					break
 				}

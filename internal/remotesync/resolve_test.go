@@ -100,6 +100,8 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 	claudeDir := filepath.Join(root, "claude")
 	missingDir := filepath.Join(root, "missing")
 	codexDir := filepath.Join(root, ".codex", "sessions")
+	crushDB := filepath.Join(root, "crush.db")
+	require.NoError(t, os.WriteFile(crushDB, nil, 0o600))
 	devinDir := filepath.Join(root, "devin")
 	warpDir := filepath.Join(root, "warp")
 	aiderRoot := filepath.Join(root, "code")
@@ -131,6 +133,7 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir, missingDir},
 			parser.AgentCodex:  {codexDir},
+			parser.AgentCrush:  {crushDB},
 			parser.AgentDevin:  {devinDir, t.TempDir()},
 			parser.AgentGoose:  {missingDir},
 			parser.AgentWarp:   {warpDir},
@@ -144,7 +147,7 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 
 	assert.Equal(t, []string{claudeDir}, targets.Dirs[parser.AgentClaude])
 	assert.Equal(t, []string{codexDir}, targets.Dirs[parser.AgentCodex])
-	assert.ElementsMatch(t, []string{"Devin", "Warp"}, targets.UnsupportedAgents)
+	assert.ElementsMatch(t, []string{"Charm Crush", "Devin", "Warp"}, targets.UnsupportedAgents)
 	assert.NotContains(t, targets.Dirs, parser.AgentDevin)
 	assert.NotContains(t, targets.Dirs, parser.AgentWarp)
 	assert.Equal(t, []string{aiderHistory}, targets.Dirs[parser.AgentAider])
