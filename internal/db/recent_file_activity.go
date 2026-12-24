@@ -201,29 +201,28 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	searchClause := filePathSearchClause(p.Search, b)
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
-	countExpr := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"
+	countExpr := "COUNT(*) OVER (PARTITION BY tc.project, tc.file_path)"
 	sessionCountExpr := "COUNT(DISTINCT session_id)"
 	lastActivity, timestamp := "fp.last_activity_at", "r.timestamp"
 	if b.dialect.signedWindowCounts {
 		rowNumber, rowSuffix = "toInt64(row_number()", ")"
-		countExpr = "toInt64(count() OVER (PARTITION BY s.project, tc.file_path))"
+		countExpr = "toInt64(count() OVER (PARTITION BY tc.project, tc.file_path))"
 		sessionCountExpr = "toInt64(uniqExact(session_id))"
 	}
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
+	filePath := "tc.file_path"
+	if b.dialect.name == "sqlite" {
+		filePath = "agentsview_resolve_path(tc.file_path, s.cwd)"
+	}
 	query := `
-WITH ranked AS (
-  SELECT s.project AS project, tc.file_path AS file_path,
+WITH activity AS (
+  SELECT s.project AS project, ` + filePath + ` AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
          tc.call_index AS call_index, m.ordinal AS ordinal,
-         m.timestamp AS timestamp, ` + callKey + ` AS call_key,
-         ` + rowNumber + ` OVER (
-           PARTITION BY s.project, tc.file_path
-           ORDER BY ` + b.dialect.instant("m.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
-                    m.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
-         ` + countExpr + ` AS call_count
+         m.timestamp AS timestamp, ` + callKey + ` AS call_key
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
@@ -231,7 +230,16 @@ WITH ranked AS (
     AND tc.file_path IS NOT NULL AND tc.file_path <> ''
     AND s.deleted_at IS NULL
     ` + projectClause + `
-    ` + searchClause + `
+),
+ranked AS (
+  SELECT tc.*,
+         ` + rowNumber + ` OVER (
+           PARTITION BY tc.project, tc.file_path
+           ORDER BY ` + b.dialect.instant("tc.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
+                    tc.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
+         ` + countExpr + ` AS call_count
+  FROM activity tc
+  WHERE 1 = 1 ` + searchClause + `
 ),
 session_counts AS (
   SELECT project, file_path, ` + sessionCountExpr + ` AS session_count

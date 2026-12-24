@@ -217,7 +217,7 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 					wantArgs = append(wantArgs, raw.Project, "team", "tools", raw.Project)
 				}
 				if raw.Search != "" {
-					filters += " AND " + d.search
+					assert.Contains(t, got, "FROM activity tc WHERE 1 = 1 AND "+matrixSQL(d, d.search, 2+len(wantArgs))+" ),")
 					wantArgs = append(wantArgs, `%a\%\_\\b%`)
 				}
 				if raw.Limit != 5 {

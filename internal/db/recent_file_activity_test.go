@@ -360,3 +360,32 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }
+
+func TestRecentFileActivityRecordedDirectories(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "one", 1, 0, "package.json", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "two", 1, 0, "package.json", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "absolute", 1, 0, "/proj/one/package.json", "2026-06-24T12:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/' || id")
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.True(t, page.HasMore)
+	file := page.Files[0]
+	assert.Equal(t, "/proj/one/package.json", file.FilePath)
+	assert.Equal(t, 2, file.CallCount)
+	assert.Equal(t, 2, file.SessionCount)
+	require.Len(t, file.Calls, 2)
+	assert.Equal(t, "absolute", file.Calls[0].SessionID)
+	assert.Equal(t, "one", file.Calls[1].SessionID)
+
+	page, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "/proj/two/"})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "/proj/two/package.json", page.Files[0].FilePath)
+	assert.Equal(t, 1, page.Files[0].CallCount)
+}
