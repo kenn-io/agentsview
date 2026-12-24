@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/testutil"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
@@ -46,7 +48,7 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 		"distinct runs get distinct session IDs")
 
 	// Run 0 has one prompt and an assistant heading.
-	assert.Equal(t, time.Date(2026, 6, 9, 14, 1, 0, 0, time.UTC), r0.Session.StartedAt)
+	assert.Equal(t, time.Date(2026, 6, 9, 14, 1, 0, 0, time.Local).UTC(), r0.Session.StartedAt) //nolint:forbidigo // Aider records local wall time.
 	assert.Equal(t, r0.Session.StartedAt, r0.Session.EndedAt,
 		"a run has no separate end time")
 	assert.Equal(t, "add a retry to the webhook", r0.Session.FirstMessage)
@@ -57,7 +59,7 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 	assert.Equal(t, AiderVirtualPath(fixtureAider(), 0), r0.Session.File.Path)
 
 	// Run 1: header 15:30:00, its own first prompt and message stream.
-	assert.Equal(t, time.Date(2026, 6, 9, 15, 30, 0, 0, time.UTC), r1.Session.StartedAt)
+	assert.Equal(t, time.Date(2026, 6, 9, 15, 30, 0, 0, time.Local).UTC(), r1.Session.StartedAt) //nolint:forbidigo // Aider records local wall time.
 	assert.Contains(t, r1.Session.FirstMessage, "make the timeout configurable")
 	assert.Equal(t, 1, r1.Session.UserMessageCount)
 
@@ -100,7 +102,7 @@ func TestParseAiderRunSingle(t *testing.T) {
 	require.NotNil(t, sess)
 	require.NotEmpty(t, msgs)
 	assert.Contains(t, sess.FirstMessage, "make the timeout configurable")
-	assert.Equal(t, time.Date(2026, 6, 9, 15, 30, 0, 0, time.UTC), sess.StartedAt)
+	assert.Equal(t, time.Date(2026, 6, 9, 15, 30, 0, 0, time.Local).UTC(), sess.StartedAt) //nolint:forbidigo // Aider records local wall time.
 
 	// The trailing header-only run (index 2) yields no session.
 	sess2, msgs2, err := parseAiderRun(fixtureAider(), 2, "m")
@@ -390,14 +392,14 @@ func TestParseAiderTimestamp(t *testing.T) {
 		ok   bool
 	}{
 		{
-			name: "valid naive local assumed UTC",
+			name: "valid local time",
 			in:   "2026-06-09 14:01:00",
-			want: time.Date(2026, 6, 9, 14, 1, 0, 0, time.UTC),
+			want: time.Date(2026, 6, 9, 14, 1, 0, 0, time.Local).UTC(), //nolint:forbidigo // Aider records local wall time.
 			ok:   true,
 		},
 		{
 			"trailing space tolerated", "2026-06-09 14:01:00 ",
-			time.Date(2026, 6, 9, 14, 1, 0, 0, time.UTC), true,
+			time.Date(2026, 6, 9, 14, 1, 0, 0, time.Local).UTC(), true, //nolint:forbidigo // Aider records local wall time.
 		},
 		{"garbage rejected", "not a date", time.Time{}, false},
 		{"empty rejected", "", time.Time{}, false},
@@ -771,4 +773,13 @@ func TestAiderHistoryCwd(t *testing.T) {
 		require.NotNil(t, sess)
 		assert.Equal(t, tc.want, sess.Cwd, tc.identity)
 	}
+}
+
+func TestAiderLocalTimestamp(t *testing.T) {
+	if !testutil.InPinnedZone(t, 9) {
+		return
+	}
+	started, ok := parseAiderTimestamp("2026-12-20 08:30:00")
+	require.True(t, ok)
+	assert.Equal(t, "2026-12-19T23:30:00Z", started.UTC().Format(time.RFC3339))
 }

@@ -435,18 +435,20 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   :global(:root:not([data-message-role-patterns])) .message :global(.tool-block:not(.in-group)) {
     border-left: none;
   }
-  .message-header { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-bottom: 6px; }
+  /* A narrow pane can't hold the actions and metadata on one line, so
+     both the header and the metadata wrap. */
+  .message-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 22px; margin-bottom: 6px; }
   .role-icon {
     width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; font-size: 10px; font-weight: 700; color: white; flex-shrink: 0; line-height: 1;
   }
   .role-label { font-size: 12px; font-weight: 600; letter-spacing: 0; }
-  .timestamp { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .header-meta { margin-left: auto; display: flex; align-items: center; gap: 16px; min-width: 0; }
-  .message-tokens { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+  .timestamp { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .header-meta { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 16px; min-width: 0; }
+  .message-tokens { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
   .message-model {
     font-size: 10px; color: var(--text-muted); padding: 1px 4px; border-radius: 3px;
-    background: var(--bg-tertiary); white-space: nowrap; flex-shrink: 0; opacity: 0.8;
+    background: var(--bg-tertiary); min-width: 0; overflow-wrap: anywhere; opacity: 0.8;
   }
   .turn-summary {
     font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
@@ -474,7 +476,12 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .pin-btn.pinned { color: var(--accent-blue); }
   .pin-btn:active { transform: var(--press-transform); }
   .message-header :global(.prompt-mode) { opacity: 0; transition: opacity 0.15s; }
-  .message-header:has(:global(.prompt-mode)) { flex-wrap: wrap; row-gap: 4px; }
+  /* On a phone the metadata takes its own lines under the actions, sharing
+     their left edge. A user header has only the date, which stays right. */
+  @media (max-width: 640px) {
+    .message-header { margin-bottom: 10px; }
+    .message:not(.is-user) .header-meta { flex-basis: 100%; margin-left: 0; justify-content: flex-start; }
+  }
   /* A phone's first row is full, and there the two choices would read as more
      actions, so they take a row of their own. The empty ::after forces the break. */
   @media (max-width: 640px) {
@@ -535,7 +542,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .markdown :global(img) { max-width: 100%; border-radius: var(--radius-sm); }
   .markdown :global(strong) { font-weight: 600; }
   .message.compact { padding: 9px 10px; }
-  .compact .message-header { gap: 6px; margin-bottom: 6px; }
+  .compact .message-header { column-gap: 6px; margin-bottom: 6px; }
   .compact .role-icon { width: 18px; height: 18px; font-size: 10px; }
   .compact .role-label { font-size: 11px; }
   .compact .timestamp,

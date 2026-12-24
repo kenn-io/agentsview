@@ -91,9 +91,7 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(parse
 			timestampKey := result.Session.StartedAt.UTC().Format(time.RFC3339Nano)
 			occurrence := occurrencesByTimestamp[timestampKey]
 			occurrencesByTimestamp[timestampKey] = occurrence + 1
-			idInput := timestampKey + "\x00" + strconv.Itoa(occurrence)
-			hash := sha256.Sum256([]byte(idInput))
-			result.Session.ID = "gemini-apps:" + hex.EncodeToString(hash[:])
+			result.Session.ID = GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		}
 	}
 	for _, plan := range plans {
@@ -107,6 +105,13 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(parse
 		return summary, errors.New("input contains no admissible Prompted records")
 	}
 	return summary, nil
+}
+
+// GeminiAppsTakeoutID identifies an activity by UTC timestamp and zero-based occurrence.
+func GeminiAppsTakeoutID(at time.Time, occurrence int) string {
+	idInput := at.UTC().Format(time.RFC3339Nano) + "\x00" + strconv.Itoa(occurrence)
+	hash := sha256.Sum256([]byte(idInput))
+	return "gemini-apps:" + hex.EncodeToString(hash[:])
 }
 
 func countPlannedResults(plans []geminiAppsFilePlan) int {

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Session Format Source Inventory
@@ -2478,6 +2478,11 @@ fixtures retain this field; missing identities remain source-local.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
   `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
+- **Skills (checked 2026-12-23 at `v0.74.1`):** An `activate_skill` tool call
+  names the skill in `args.name`; see
+  [activate-skill.ts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/tools/activate-skill.ts#L29-L34).
+  Agentsview records it as the call's skill name. Data version 271 reparses
+  Gemini sources (`TestGeminiSkillName`).
 - **Agentsview:** `internal/parser/gemini/gemini.go` and
   `internal/parser/gemini/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -4833,6 +4838,12 @@ schemas keep their existing ordering behavior.
   message falls back to that title only when the session has no user message.
   Managed sessions keep their title in a resource-store `session_metadata`
   record, which Agentsview does not read.
+- **Skills (checked 2026-12-23):** A `skill` tool call names the skill in
+  `args.skill`; see
+  [skill.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/tools/skill.ts#L36-L41).
+  Agentsview records it as the call's skill name. A call with `args.query`
+  instead only reads skill descriptions, so it has no skill name and isn't
+  counted. Data version 271 reparses Qwen sources (`TestQwenSkillName`).
 - **Agentsview:** `internal/parser/qwen/qwen.go` and
   `internal/parser/qwen/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
@@ -6932,7 +6943,7 @@ schemas keep their existing ordering behavior.
   `tokens.total` shows output excludes it, and a v2 projection always adds it.
 - **Agentsview:** `internal/parser/opencode/icodemate.go` delegates to
   `internal/parser/opencode/opencode.go` for the VSCode OpenCode path;
-  `internal/parser/claude/claude_discovery.go` parses the Claude-format CLI projects
+  `internal/parser/icodemate/icodemate_cli.go` parses the Claude-format CLI projects
   transcripts, and `internal/parser/icodemate/icodemate_provider.go` fans the configured
   roots out to whichever layout each root owns. Product-specific divergence is
   a known limitation. Reverified 2026-08-22 with controlled compatible-format

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -250,4 +251,40 @@ func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
 	require.Len(t, pins, 1)
 	assert.Equal(t, 0, pins[0].Ordinal)
 	assert.Equal(t, new("keep this note"), pins[0].Note)
+}
+
+func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
+	local := time.Local                           //nolint:forbidigo // Aider headers use the process time zone.
+	t.Cleanup(func() { time.Local = local })      //nolint:forbidigo // Restore the process time zone.
+	time.Local = time.FixedZone("UTC+9", 9*60*60) //nolint:forbidigo // Distinguish local Aider headers from legacy UTC values.
+
+	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(270, 271))
+	database := openTestDB(t)
+	path := writeAiderHistory(t)
+	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
+	before := newAiderProviderTestEngine(database, path, false).processFile(t.Context(), file)
+	require.NoError(t, before.err)
+	require.Len(t, before.results, 2)
+	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
+		*version = 270
+		session.StartedAt = strPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
+		session.EndedAt = session.StartedAt
+	})
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {filepath.Dir(filepath.Dir(path))}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	want := []string{"2026-06-09T05:01:00Z", "2026-06-09T06:30:00Z"}
+	for i, run := range before.results {
+		after, err := database.GetSessionFull(t.Context(), run.Session.ID)
+		require.NoError(t, err)
+		require.NotNil(t, after)
+		assert.Equal(t, run.Session.File.Path, *after.FilePath)
+		assert.Equal(t, want[i], *after.StartedAt)
+		assert.Equal(t, after.StartedAt, after.EndedAt)
+		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), run.Session.ID))
+	}
 }
