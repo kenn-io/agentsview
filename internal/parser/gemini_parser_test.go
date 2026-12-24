@@ -721,6 +721,34 @@ func TestParseGeminiSession_ToolErrors(t *testing.T) {
 	}
 }
 
+func TestGeminiRewind(t *testing.T) {
+	sess, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "replacement", msgs[3].Content)
+	for _, msg := range msgs[1:3] {
+		assert.True(t, msg.IsSystem)
+		assert.NotEmpty(t, msg.Content)
+	}
+	assert.Equal(t, 50, msgs[2].ContextTokens)
+	assert.Equal(t, 12, msgs[2].OutputTokens)
+}
+
+func TestGeminiRewindToInfo(t *testing.T) {
+	t.Parallel()
+	content := `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"kept"}
+{"id":"notice","type":"info"}
+{"id":"second","type":"user","content":"discard"}
+{"$rewindTo":"notice"}`
+	_, msgs, err := parseGeminiTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.False(t, msgs[0].IsSystem)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[1].SourceSubtype)
+}
+
 func TestGeminiImagePrompt(t *testing.T) {
 	s, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-12-21T12-00-images.json", "project", "local")
 	require.NoError(t, err)

@@ -714,3 +714,21 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 		})
 	}
 }
+
+func TestRewindVersionScope(t *testing.T) {
+	d := testDB(t)
+	for agent, marker := range map[string]string{"codex": "thread_rolled_back", "gemini": "$rewindTo", "qwen": "rewind"} {
+		texts := []string{"ordinary"}
+		if agent != "qwen" {
+			texts = append(texts, marker)
+		}
+		for _, text := range texts {
+			path := filepath.Join(t.TempDir(), "example.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+			var matched bool
+			query := "SELECT " + dataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
+			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
+		}
+	}
+}

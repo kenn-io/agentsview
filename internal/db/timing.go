@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -278,6 +280,21 @@ func (db *DB) queryCallRows(
 	return out, rows.Err()
 }
 
+func visibleTimingRows(turns []TurnRow, calls []CallRow) ([]TurnRow, []CallRow) {
+	withdrawn := map[int64]bool{}
+	for _, turn := range turns {
+		if turn.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			withdrawn[turn.MessageID] = true
+		}
+	}
+	if len(withdrawn) == 0 {
+		return turns, calls
+	}
+	turns = slices.DeleteFunc(slices.Clone(turns), func(t TurnRow) bool { return withdrawn[t.MessageID] })
+	calls = slices.DeleteFunc(slices.Clone(calls), func(c CallRow) bool { return withdrawn[c.MessageID] })
+	return turns, calls
+}
+
 // AssembleTiming stitches scanned per-turn and per-call rows plus
 // session metadata into a SessionTiming. Pure logic — shared by the
 // SQLite and PostgreSQL backends. `now` is captured by the caller so
@@ -285,13 +302,13 @@ func (db *DB) queryCallRows(
 func AssembleTiming(
 	sess *Session, turns []TurnRow, calls []CallRow, now time.Time,
 ) *SessionTiming {
-	running := sess.EndedAt == nil || *sess.EndedAt == ""
+	turns, calls = visibleTimingRows(turns, calls)
 
 	out := &SessionTiming{
 		SessionID:  sess.ID,
 		ByCategory: []CategoryTotal{},
 		Turns:      []TurnTiming{},
-		Running:    running,
+		Running:    sess.EndedAt == nil || *sess.EndedAt == "",
 	}
 
 	switch {

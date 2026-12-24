@@ -185,6 +185,8 @@ func chCountCalls(messageKey string) string {
 	return fmt.Sprintf(db.ToolCallCountSQL, "tc", messageKey, "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)")
 }
 
+const chUnknownToolSessions = "session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)"
+
 // chActivityBucketsFromFactsSQL is ActivityBucketsSQL without a model
 // filter. Sessions with current dashboard facts contribute their stored
 // counts; only the rest join messages and tool_calls, so a mirror whose
@@ -232,8 +234,8 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			FROM filtered_sessions fs
 			JOIN (
 				SELECT session_id, message_ordinal, call_index, tool_name, tool_use_id
-				FROM tool_calls
-				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
+				FROM tool_calls tc
+				WHERE ` + chUnknownToolSessions + chExcludeWithdrawnCalls(chUnknownToolSessions) + `
 			) tc ON tc.session_id = fs.id
 			GROUP BY bucket
 		)
@@ -361,7 +363,7 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN ` + ph + `) s ON s.id = tc.session_id
 			` + chToolMessageJoin(ph) + `
-			WHERE tc.session_id IN ` + ph + readbase.AnalyticsAndClause(pred) + `
+			WHERE tc.session_id IN ` + ph + chExcludeWithdrawnCalls("session_id IN "+ph) + readbase.AnalyticsAndClause(pred) + `
 			GROUP BY tc.session_id, tc.category,
 				trim(tc.tool_name), ` + group + `
 			SETTINGS join_algorithm = 'partial_merge'`
@@ -445,8 +447,7 @@ func (s analyticsSQL) VisitSkills(ctx context.Context, f db.AnalyticsFilter, ids
 			JOIN (SELECT id, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN `+ph+`) s ON s.id = tc.session_id
 			`+chToolMessageJoin(ph)+`
-			WHERE tc.session_id IN `+ph+`
-				AND trim(tc.skill_name) != ''
+			WHERE tc.session_id IN `+ph+chExcludeWithdrawnCalls("session_id IN "+ph)+` AND trim(tc.skill_name) != ''
 				`+readbase.AnalyticsAndClause(pred)+`
 			GROUP BY tc.session_id, trim(tc.skill_name),
 				`+group, slices.Concat(args, groupArgs)...)

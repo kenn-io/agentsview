@@ -162,8 +162,7 @@ func (SessionQueries) SidebarRootPageSQL(f db.SessionFilter, dialect db.QueryDia
 	rootFilter := f
 	rootFilter.IncludeChildren = false
 	rootFilter.Starred = false
-	where, args := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	where += " AND " + db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	where, args := db.BuildSidebarRootSQL(rootFilter, dialect)
 	if count && !f.Starred {
 		return CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), where), args
 	}

@@ -848,9 +848,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (260: count Cline session costs instead of adding message estimates.)
 // (261: retain shell exit codes, typed skills, and prompt attachments.)
 // (262: interpret offset-free gptme timestamps as local time.)
+// (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 262
+	dataVersion                         = 263
 )
 
 const archiveOnlyVersionBase = 1 << 20
