@@ -1552,7 +1552,8 @@ columns cover the query, so SQLite doesn't read stored tool output. Add any new
 Recent Reads force `idx_messages_analytics_metadata` because, on large archives,
 SQLite can choose rowid lookups that read message bodies. Check the index's
 columns before forcing it: daemons build or widen both indexes after they start
-serving, and read-only archives may lack them.
+serving, and read-only archives may lack them. Tools requires every current
+column; Recent Edits and Recent Reads require only `ordinal`.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

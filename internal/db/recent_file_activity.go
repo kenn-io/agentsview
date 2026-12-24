@@ -105,11 +105,15 @@ func (db *DB) RecentFileActivity(
 	return ScanRecentFileActivity(rows, p)
 }
 
-// queryFileActivity forces the metadata index only when it has the columns the
-// Tools page requires.
+// Older five-column metadata indexes cover file activity, which reads ordinal
+// but not source_subtype.
+const metadataIndexHasOrdinalSQL = `SELECT EXISTS (
+	SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata') WHERE name = 'ordinal')`
+
+// queryFileActivity forces the metadata index only when it covers the query.
 func (db *DB) queryFileActivity(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	covered, err := indexHasColumns(ctx, db.getReader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
-	if err != nil {
+	var covered bool
+	if err := db.getReader().QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
 		return nil, err
 	}
 	if !covered {
