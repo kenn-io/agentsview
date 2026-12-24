@@ -136,6 +136,9 @@ database from backup, keep only one active writer for that restored origin.
   usage total the next time they change, or after
   `agentsview source sync --full --target <folder>` on the computer that owns
   them.
+- If you clear the parent of a session received from another computer, it comes
+  back when that session next changes on its own computer, but a different
+  parent you assign stays.
 - Sessions that an older version rejected can show `missing manifest` after you
   upgrade. Run `agentsview source sync --full --target <folder>` on the computer
   that owns them, then sync again on the receiving computer.
