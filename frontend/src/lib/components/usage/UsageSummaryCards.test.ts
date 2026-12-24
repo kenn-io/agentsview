@@ -340,6 +340,20 @@ describe("UsageSummaryCards", () => {
     },
   );
 
+  it("keeps the range's partial credits note when a free project is selected", async () => {
+    const range = summary();
+    range.totals.copilotUnpricedModels = ["demo-preview"];
+    usage.referenceSummary = range;
+    usage.selectedProjectKey = "pl1:sha256:free";
+    usage.summary = summary();
+    usage.summary.totals.copilotUnpricedModels = [];
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    expect(cardValue("Copilot AI Credits")).toBe("0");
+    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview");
+  });
+
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();
 
