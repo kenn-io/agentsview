@@ -900,50 +900,9 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 // Every import attempt that reaches the importer broadcasts, because a failed
 // import can still commit title-only changes. Uploads rejected before the
 // importer runs leave open lists alone.
+// An import that adds or updates nothing leaves the embedding and extraction
+// schedulers alone. Even a partial import must notify them of committed changes.
 func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
-	for _, tt := range []struct {
-		name, path, file string
-		data             []byte
-		wantCode         int
-		titleOnly        bool
-	}{
-		{"chatgpt", "/api/v1/import/chatgpt", "export.zip", chatGPTExportZip(t, chatGPTRefusalConv), http.StatusOK, false},
-		{"chatgpt partial", "/api/v1/import/chatgpt", "export.zip", chatGPTExportZip(t, chatGPTRefusalConv, "["), http.StatusInternalServerError, false},
-		{"claude-ai title only then malformed", "/api/v1/import/claude-ai", "conversations.json", []byte(strings.ReplaceAll("["+claudeAIUploadConv+",{", "SSE Test", "Renamed chat")), http.StatusInternalServerError, true},
-		{"chatgpt rejected zip", "/api/v1/import/chatgpt", "export.zip", []byte("not a zip"), http.StatusBadRequest, false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			srv := testServer(t, 5*time.Second)
-			if tt.titleOnly {
-				postImport(t, srv, tt.path, tt.file, []byte("["+claudeAIUploadConv+"]"), false)
-			}
-			srv.broadcaster = NewBroadcaster(0)
-			events, unsubscribe := srv.broadcaster.Subscribe()
-			defer unsubscribe()
-			req := importRequest(t, tt.path, tt.file, tt.data, false)
-			rec := httptest.NewRecorder()
-			srv.mux.ServeHTTP(rec, req)
-			require.Equal(t, tt.wantCode, rec.Code, "body: %s", rec.Body.String())
-
-			if tt.wantCode == http.StatusBadRequest {
-				// Emit delivers synchronously, so a broadcast would already be buffered.
-				assert.Empty(t, events, "rejected upload broadcast sessions")
-				return
-			}
-			select {
-			case event := <-events:
-				assert.Equal(t, "sessions", event.Scope)
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "import attempt did not broadcast sessions")
-			}
-		})
-	}
-}
-
-// Conversations an archive import commits must reach the embedding and
-// extraction schedulers, even when a later part of the export fails. An import
-// that writes no transcript leaves them alone.
-func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
 	t.Parallel()
 	const claudeAI, chatGPT = "/api/v1/import/claude-ai", "/api/v1/import/chatgpt"
 	claudeAIExport := []byte("[" + claudeAIUploadConv + "]")
@@ -957,10 +916,12 @@ func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
 		{"claude-ai new", claudeAI, "conversations.json", nil, claudeAIExport, http.StatusOK, 1},
 		{"claude-ai new then malformed", claudeAI, "conversations.json", nil, []byte("[" + claudeAIUploadConv + ",{"), http.StatusInternalServerError, 1},
 		{"claude-ai renamed", claudeAI, "conversations.json", claudeAIExport, bytes.ReplaceAll(claudeAIExport, []byte("SSE Test"), []byte("Renamed chat")), http.StatusOK, 1},
+		{"claude-ai title only then malformed", claudeAI, "conversations.json", claudeAIExport, []byte(strings.ReplaceAll("["+claudeAIUploadConv+",{", "SSE Test", "Renamed chat")), http.StatusInternalServerError, 1},
 		{"claude-ai unchanged", claudeAI, "conversations.json", claudeAIExport, claudeAIExport, http.StatusOK, 0},
 		{"chatgpt new", chatGPT, "export.zip", nil, chatGPTExport, http.StatusOK, 1},
 		{"chatgpt updated", chatGPT, "export.zip", chatGPTExport, chatGPTExportZip(t, chatGPTRefusalConvWithAppend), http.StatusOK, 1},
 		{"chatgpt new then malformed", chatGPT, "export.zip", nil, chatGPTExportZip(t, chatGPTRefusalConv, "["), http.StatusInternalServerError, 1},
+		{"chatgpt rejected zip", chatGPT, "export.zip", nil, []byte("not a zip"), http.StatusBadRequest, 0},
 		{"chatgpt unchanged", chatGPT, "export.zip", chatGPTExport, chatGPTExport, http.StatusOK, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -974,11 +935,26 @@ func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
 				mutations, recall = 0, 0
 			}
 
+			srv.broadcaster = NewBroadcaster(0)
+			events, unsubscribe := srv.broadcaster.Subscribe()
+			defer unsubscribe()
 			rec := httptest.NewRecorder()
 			srv.mux.ServeHTTP(rec, importRequest(t, tt.path, tt.file, tt.data, false))
 			require.Equal(t, tt.wantCode, rec.Code, "body: %s", rec.Body.String())
 			assert.Equal(t, tt.wantNotified, mutations, "session mutation notifications")
 			assert.Equal(t, tt.wantNotified, recall, "recall corpus notifications")
+
+			if tt.wantCode == http.StatusBadRequest {
+				// Emit delivers synchronously, so a broadcast would already be buffered.
+				assert.Empty(t, events, "rejected upload broadcast sessions")
+				return
+			}
+			select {
+			case event := <-events:
+				assert.Equal(t, "sessions", event.Scope)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "import attempt did not broadcast sessions")
+			}
 		})
 	}
 }
