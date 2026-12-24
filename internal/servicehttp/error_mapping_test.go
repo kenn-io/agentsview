@@ -386,10 +386,10 @@ func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 
 func TestRecentFileActivityVersionGate(t *testing.T) {
 	srv, requests := fixedServer(t, http.StatusOK, `{}`)
-	svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 76})
+	svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 80})
 	for _, category := range []string{"", "Read"} {
 		page, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Category: category})
-		require.ErrorContains(t, err, "server API version 76 does not support recent file activity")
+		require.ErrorContains(t, err, "server API version 80 does not support recent file activity outcomes")
 		assert.Nil(t, page)
 	}
 	assert.Zero(t, requests.Load())

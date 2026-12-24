@@ -31,20 +31,24 @@ type FileToolCall struct {
 	CallIndex       int    `json:"call_index"`
 	ToolName        string `json:"tool_name"`
 	Category        string `json:"category"`
+	Outcome         string `json:"outcome" enum:"completed,errored,unknown"`
 	Timestamp       string `json:"timestamp,omitempty"`
 	CallFingerprint string `json:"call_fingerprint" doc:"Tool name and input fingerprint a jump checks, since some agents derive tool IDs from position"`
 }
 
 // FileActivity is one (project, file_path) group, newest call first.
 type FileActivity struct {
-	Project        string         `json:"project"`
-	FilePath       string         `json:"file_path"`
-	CallCount      int            `json:"call_count"`
-	SessionCount   int            `json:"session_count"`
-	LastActivityAt string         `json:"last_activity_at,omitempty"`
-	LastSessionID  string         `json:"last_session_id"`
-	Calls          []FileToolCall `json:"calls"`
-	CallsTruncated bool           `json:"calls_truncated"`
+	Project                string         `json:"project"`
+	FilePath               string         `json:"file_path"`
+	CallCount              int            `json:"call_count"`
+	SessionCount           int            `json:"session_count"`
+	LastActivityAt         string         `json:"last_activity_at,omitempty"`
+	LastSessionID          string         `json:"last_session_id"`
+	LastOutcome            string         `json:"last_outcome" enum:"completed,errored,unknown"`
+	LastCompletedAt        string         `json:"last_completed_at,omitempty"`
+	LastCompletedSessionID string         `json:"last_completed_session_id,omitempty"`
+	Calls                  []FileToolCall `json:"calls"`
+	CallsTruncated         bool           `json:"calls_truncated"`
 }
 
 // RecentFileActivityResult is one page of recent file activity.
@@ -108,8 +112,10 @@ func (db *DB) RecentFileActivity(
 // ScanRecentFileActivity groups the matching tool calls into files,
 // preserving row order, and applies has_more and per-file truncation. Shared
 // by all three backends. Rows must be selected in this exact order: project,
-// file_path, call_count, session_count, last_activity_at, last_session_id, session_id, ordinal,
-// tool_use_id, call_index, tool_name, category, timestamp, input_json.
+// file_path, call_count, session_count, last_activity_at, last_session_id,
+// last_outcome, last_completed_at, last_completed_session_id, session_id,
+// ordinal, tool_use_id, call_index, tool_name, category, timestamp, outcome,
+// input_json.
 func ScanRecentFileActivity(
 	rows *sql.Rows, p RecentFileActivityParams,
 ) (RecentFileActivityResult, error) {
@@ -120,45 +126,30 @@ func ScanRecentFileActivity(
 	files := []FileActivity{}
 	idx := map[fileKey]int{}
 	for rows.Next() {
-		var (
-			project, filePath, lastSessionID     string
-			callCount, sessionCount              int
-			ordinal, callIndex                   int
-			sessionID, toolName, cat             string
-			toolUseID                            sql.NullString
-			lastActivityAt, timestamp, inputJSON sql.NullString
-		)
-		if err := rows.Scan(&project, &filePath, &callCount, &sessionCount, &lastActivityAt,
-			&lastSessionID, &sessionID, &ordinal, &toolUseID, &callIndex,
-			&toolName, &cat, &timestamp, &inputJSON); err != nil {
+		var file FileActivity
+		var call FileToolCall
+		var lastActivityAt, lastCompletedAt, lastCompletedID, toolUseID, timestamp, inputJSON sql.NullString
+		if err := rows.Scan(&file.Project, &file.FilePath, &file.CallCount, &file.SessionCount,
+			&lastActivityAt, &file.LastSessionID, &file.LastOutcome, &lastCompletedAt, &lastCompletedID,
+			&call.SessionID, &call.Ordinal, &toolUseID, &call.CallIndex, &call.ToolName, &call.Category,
+			&timestamp, &call.Outcome, &inputJSON); err != nil {
 			return RecentFileActivityResult{}, fmt.Errorf("scanning recent file activity: %w", err)
 		}
-		key := fileKey{project, filePath}
+		key := fileKey{file.Project, file.FilePath}
 		i, ok := idx[key]
 		if !ok {
-			files = append(files, FileActivity{
-				Project:        project,
-				FilePath:       filePath,
-				CallCount:      callCount,
-				SessionCount:   sessionCount,
-				LastActivityAt: lastActivityAt.String,
-				LastSessionID:  lastSessionID,
-				Calls:          []FileToolCall{},
-				CallsTruncated: callCount > p.MaxCallsPerFile,
-			})
+			file.LastActivityAt = lastActivityAt.String
+			file.LastCompletedAt = lastCompletedAt.String
+			file.LastCompletedSessionID = lastCompletedID.String
+			file.CallsTruncated = file.CallCount > p.MaxCallsPerFile
+			files = append(files, file)
 			i = len(files) - 1
 			idx[key] = i
 		}
-		files[i].Calls = append(files[i].Calls, FileToolCall{
-			SessionID:       sessionID,
-			Ordinal:         ordinal,
-			ToolUseID:       toolUseID.String,
-			CallIndex:       callIndex,
-			ToolName:        toolName,
-			Category:        cat,
-			Timestamp:       timestamp.String,
-			CallFingerprint: (signals.ToolCallRow{ToolName: toolName, InputJSON: inputJSON.String}).Fingerprint(),
-		})
+		call.ToolUseID = toolUseID.String
+		call.Timestamp = timestamp.String
+		call.CallFingerprint = (signals.ToolCallRow{ToolName: call.ToolName, InputJSON: inputJSON.String}).Fingerprint()
+		files[i].Calls = append(files[i].Calls, call)
 	}
 	if err := rows.Err(); err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("iterating recent file activity: %w", err)
@@ -279,18 +270,30 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
 	filters := fileActivityFilters(p, b)
 
-	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
-	rowNumber, rowSuffix := "ROW_NUMBER()", ""
-	countExpr := "COUNT(*) OVER (PARTITION BY tc.project, tc.path_key)"
-	sessionCountExpr := "COUNT(DISTINCT session_id)"
-	lastActivity, timestamp := "fp.last_activity_at", "r.timestamp"
-	if b.dialect.signedWindowCounts {
-		rowNumber, rowSuffix = "toInt64(row_number()", ")"
-		countExpr = "toInt64(count() OVER (PARTITION BY tc.project, tc.path_key))"
-		sessionCountExpr = "toInt64(uniqExact(session_id))"
+	// A result without a status is a normal completion for providers such
+	// as Claude. An absent event must stay unknown even on ClickHouse, where
+	// a LEFT JOIN can fill the missing status with an empty string.
+	limitPH, offsetPH := b.Add(p.Limit+1), b.Add(p.Offset)
+	failed := inPredicate("e.status", signals.FailureEventStatuses(), b)
+	completed := inPredicate("e.status", append(signals.CompletedToolStatuses(), ""), b)
+	patchPrefixes := []string{"apply_patch verification failed: "} // Keep in sync with friction.codexPatchFailed.
+	for digit := '1'; digit <= '9'; digit++ {
+		patchPrefixes = append(patchPrefixes, "Exit code: "+string(digit))
 	}
-	if b.dialect.fileActivityTimestamp != nil {
-		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
+	prefixTests := make([]string, 0, len(patchPrefixes))
+	for _, prefix := range patchPrefixes {
+		prefixTests = append(prefixTests, fmt.Sprintf("substr(e.content, 1, %d) = %s", len(prefix), b.Add(prefix)))
+	}
+	capPH := b.Add(p.MaxCallsPerFile)
+	sessionCountExpr := "COUNT(DISTINCT session_id)"
+	if b.dialect.signedWindowCounts {
+		sessionCountExpr = "uniqExact(session_id)"
+	}
+	formatTime := func(col string) string {
+		if b.dialect.fileActivityTimestamp != nil {
+			return b.dialect.fileActivityTimestamp(col)
+		}
+		return col
 	}
 	messageJoin, callKey, callJoin := "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key"
 	prefix, filePath := "WITH ", "tc.file_path"
@@ -304,9 +307,15 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		messageJoin, callKey = "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
+	// Codex can project one patch into multiple calls sharing the index-zero result.
+	// Other patches have distinct IDs and results at each call index.
+	// Only the first completed call has both outcome = completed and
+	// completed_count = 1. Rank events only after selecting the file page.
+	const byFile = "PARTITION BY project, path_key"
+	newest := byFile + " ORDER BY " + b.dialect.instant("timestamp") + " DESC NULLS LAST, session_id DESC, ordinal DESC, call_index DESC"
 	query := prefix + `activity AS (
   SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
-         tc.session_id AS session_id, tc.tool_name AS tool_name,
+         tc.session_id AS session_id, s.agent AS agent, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
          tc.call_index AS call_index, m.ordinal AS ordinal,
          m.timestamp AS timestamp, ` + callKey + ` AS call_key
@@ -316,37 +325,73 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
   INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + `
   ` + filters + `
 ),
-ranked AS (
+calls AS (
   SELECT tc.*,
-         ` + rowNumber + ` OVER (
+         ` + b.dialect.SignedAggregate(`row_number() OVER (
            PARTITION BY tc.project, tc.path_key
-           ORDER BY ` + b.dialect.instant("tc.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
-                    tc.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
-         ` + countExpr + ` AS call_count
+           ORDER BY `+b.dialect.instant("tc.timestamp")+` DESC NULLS LAST, tc.session_id DESC,
+                    tc.ordinal DESC, tc.call_index DESC)`) + ` AS rn,
+         ` + b.dialect.SignedAggregate("COUNT(*) OVER (PARTITION BY tc.project, tc.path_key)") + ` AS call_count
   FROM activity tc
 ),
-session_counts AS (
-  SELECT project, path_key, ` + sessionCountExpr + ` AS session_count
-  FROM ranked
-  GROUP BY project, path_key
-),
 file_page AS (
-  SELECT tc.project AS project, tc.path_key AS path_key, tc.file_path AS file_path,
-         tc.call_count AS call_count, sc.session_count AS session_count,
-         tc.timestamp AS last_activity_at,
-         tc.session_id AS last_session_id, tc.ordinal AS last_ordinal,
-         tc.call_index AS last_call_index
-  FROM ranked tc
-  JOIN session_counts sc ON sc.project = tc.project AND sc.path_key = tc.path_key
-  WHERE tc.rn = 1
+  SELECT project, path_key, file_path, timestamp AS last_activity_at,
+         session_id AS last_session_id, ordinal AS last_ordinal,
+         call_index AS last_call_index
+  FROM calls
+  WHERE rn = 1
   ORDER BY ` + b.dialect.instant("last_activity_at") + ` DESC NULLS LAST, last_session_id DESC,
            last_ordinal DESC, last_call_index DESC, file_path DESC
   LIMIT ` + limitPH + ` OFFSET ` + offsetPH + `
+),
+terminal AS (
+  SELECT c.project AS project, c.path_key AS path_key,
+         c.session_id AS session_id, c.tool_name AS tool_name,
+         c.category AS category, c.tool_use_id AS tool_use_id,
+         c.call_index AS call_index, c.ordinal AS ordinal, c.timestamp AS timestamp,
+         c.call_key AS call_key, c.rn AS rn, c.call_count AS call_count,
+         CASE WHEN e.session_id IS NULL OR e.session_id = '' THEN 'unknown'
+              WHEN ` + failed + ` THEN 'errored'
+              WHEN c.agent = 'codex' AND c.tool_name = 'apply_patch' AND e.source = 'custom_tool_call_output' AND (e.status = 'completed' OR e.status = '') AND e.patch_state IN (1, 2) THEN CASE WHEN e.patch_state = 1 THEN 'errored' ELSE 'unknown' END
+              WHEN ` + completed + ` THEN 'completed'
+              ELSE 'unknown' END AS outcome,
+         row_number() OVER (
+           PARTITION BY c.session_id, c.ordinal, c.call_index
+           ORDER BY CASE WHEN e.call_index = c.call_index THEN 0 ELSE 1 END, e.event_index DESC) AS event_rank
+  FROM calls c
+  JOIN file_page fp ON fp.project = c.project AND fp.path_key = c.path_key
+  LEFT JOIN (
+    SELECT e.session_id, e.tool_call_message_ordinal, e.call_index, e.tool_use_id,
+           e.event_index, e.status, e.source,
+           CASE WHEN e.source = 'custom_tool_call_output' THEN CASE WHEN (` + strings.Join(prefixTests, " OR ") + `) THEN 1 WHEN e.content = '' THEN 2 ELSE 0 END ELSE 0 END AS patch_state
+    FROM tool_result_events e
+    WHERE (e.session_id, e.tool_call_message_ordinal) IN
+      (SELECT DISTINCT c.session_id, c.ordinal FROM calls c JOIN file_page fp ON fp.project = c.project AND fp.path_key = c.path_key)
+  ) e ON e.session_id = c.session_id AND e.tool_call_message_ordinal = c.ordinal
+    AND (e.call_index = c.call_index OR (e.call_index = 0 AND c.agent = 'codex'
+      AND c.tool_name = 'apply_patch' AND c.tool_use_id <> '' AND e.tool_use_id = c.tool_use_id))
+),
+ranked AS (
+  SELECT terminal.*,
+         COUNT(CASE WHEN outcome = 'completed' THEN 1 END) OVER (` + newest + `) AS completed_count
+  FROM terminal
+  WHERE event_rank = 1
+),
+file_stats AS (
+  SELECT project, path_key,
+         MAX(CASE WHEN outcome = 'completed' AND completed_count = 1 THEN timestamp END) AS last_completed_at,
+         MAX(CASE WHEN outcome = 'completed' AND completed_count = 1 THEN session_id END) AS last_completed_session_id,
+         ` + b.dialect.SignedAggregate(sessionCountExpr) + ` AS session_count
+  FROM ranked
+  GROUP BY project, path_key
 )
-SELECT fp.project, fp.file_path, fp.call_count, fp.session_count, ` + lastActivity + `,
-       fp.last_session_id, r.session_id, r.ordinal, r.tool_use_id,
-       r.call_index, r.tool_name, r.category, ` + timestamp + `, input_tc.input_json
+SELECT fp.project, fp.file_path, r.call_count, sc.session_count, ` + formatTime("fp.last_activity_at") + `,
+       fp.last_session_id, latest.outcome, ` + formatTime("sc.last_completed_at") + `, sc.last_completed_session_id,
+       r.session_id, r.ordinal, r.tool_use_id,
+       r.call_index, r.tool_name, r.category, ` + formatTime("r.timestamp") + `, r.outcome, input_tc.input_json
 FROM file_page fp
+JOIN file_stats sc ON sc.project = fp.project AND sc.path_key = fp.path_key
+JOIN ranked latest ON latest.project = fp.project AND latest.path_key = fp.path_key AND latest.rn = 1
 JOIN ranked r ON r.project = fp.project AND r.path_key = fp.path_key
 JOIN tool_calls input_tc ON ` + callJoin + `
 WHERE r.rn <= ` + capPH + `

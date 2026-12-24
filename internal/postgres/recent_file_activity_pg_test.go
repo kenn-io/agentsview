@@ -151,6 +151,36 @@ func reAddEdit(
 	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
+func TestPGRecentFileActivityCodexPatchProjections(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	for i, id := range []string{"old", "new"} {
+		reInsertSession(t, pg, id, "proj", "")
+		reInsertMessage(t, pg, id, 1, []string{"2026-06-24T10:00:00Z", "2026-06-24T10:01:00Z"}[i])
+		_, err := pg.ExecContext(t.Context(), `UPDATE sessions SET agent = 'codex' WHERE id = $1`, id)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(t.Context(), `INSERT INTO tool_calls (session_id, message_ordinal, call_index, tool_name, category, tool_use_id, file_path) VALUES ($1, 1, 0, 'apply_patch', 'Edit', 'patch', 'ticket.txt'), ($1, 1, 1, 'apply_patch', 'Edit', 'patch', 'other.txt'), ($1, 1, 2, 'apply_patch', 'Edit', 'patch#2', 'distinct.txt')`, id)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(t.Context(), `INSERT INTO tool_result_events (session_id, tool_call_message_ordinal, call_index, tool_use_id, source, status, content) VALUES ($1, 1, 0, 'patch', 'custom_tool_call_output', 'completed', $2), ($1, 1, 2, 'patch#2', 'tool_result', 'completed', '')`, id, []string{"Exit code: 0\n", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n"}[i])
+		require.NoError(t, err)
+	}
+	store := reNewStore(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 3)
+	for _, f := range res.Files {
+		if f.FilePath == "distinct.txt" {
+			assert.Equal(t, "completed", f.LastOutcome)
+			continue
+		}
+		assert.Equal(t, "errored", f.LastOutcome, f.FilePath)
+		assert.Equal(t, "old", f.LastCompletedSessionID, f.FilePath)
+	}
+}
+
 func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
@@ -164,6 +194,11 @@ func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
 	reInsertSession(t, pg, "second", "proj", "")
 	reInsertMessage(t, pg, "second", 1, "2026-06-24T09:00:00Z")
 	reInsertToolCall(t, pg, "second", 1, 0, path, "Read")
+	_, err := pg.ExecContext(t.Context(), `INSERT INTO tool_result_events
+		(session_id, tool_call_message_ordinal, call_index, source, status, content)
+		VALUES ('first', 1, 2, 'tool_result', 'errored', 'Cannot edit'),
+		       ('second', 1, 0, 'tool_result', '', 'Saved')`)
+	require.NoError(t, err)
 
 	store := reNewStore(t, pgURL)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -179,12 +214,20 @@ func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
 	assert.Equal(t, "Read", f.Calls[0].Category)
 	assert.Equal(t, "first", f.Calls[0].SessionID)
 	assert.Equal(t, 2, f.Calls[0].CallIndex)
+	assert.Equal(t, "errored", f.LastOutcome)
+	assert.Equal(t, "errored", f.Calls[0].Outcome)
+	assert.Equal(t, "second", f.LastCompletedSessionID)
+	completedAt, err := time.Parse(time.RFC3339, f.LastCompletedAt)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-06-24T09:00:00Z", completedAt.UTC().Format(time.RFC3339))
 
 	edits, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, 1, edits.Files[0].CallCount)
 	assert.Equal(t, 1, edits.Files[0].SessionCount)
+	assert.Equal(t, "unknown", edits.Files[0].LastOutcome)
+	assert.Empty(t, edits.Files[0].LastCompletedSessionID)
 }
 
 // TestPGRecentFileActivityGroupingAndOrdering mirrors TestRecentFileActivityGroupingAndOrdering.

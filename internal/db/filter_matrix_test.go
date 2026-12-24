@@ -217,14 +217,16 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 					wantArgs = append(wantArgs, raw.Project, "team", "tools", raw.Project)
 				}
 				if raw.Limit != 5 {
-					wantArgs = append(wantArgs, 51, 0, 20)
+					wantArgs = append(wantArgs, 51, 0)
 				} else {
-					wantArgs = append(wantArgs, 6, 3, 2)
+					wantArgs = append(wantArgs, 6, 3)
 				}
 				if filters != "" {
 					assert.Contains(t, got, "AND s.deleted_at IS NULL "+normalize(matrixSQL(d, filters, 2))+" ),")
 				}
-				assert.Equal(t, wantArgs, b.Args())
+				require.GreaterOrEqual(t, len(b.Args()), len(wantArgs)+1)
+				assert.Equal(t, wantArgs, b.Args()[:len(wantArgs)])
+				assert.Equal(t, p.MaxCallsPerFile, b.Args()[len(b.Args())-1])
 			}
 		})
 	}

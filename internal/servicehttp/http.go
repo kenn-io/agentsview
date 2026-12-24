@@ -678,7 +678,7 @@ func (b *httpBackend) ChildSessions(
 func (b *httpBackend) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
 ) (*db.RecentFileActivityResult, error) {
-	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
+	if err := b.requireAPIVersion(ctx, service.FileActivityOutcomeAPIVersion, "recent file activity outcomes"); err != nil {
 		return nil, err
 	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
