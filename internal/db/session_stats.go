@@ -344,16 +344,17 @@ func computeToolAndModelMix(stats *SessionStats, sessionIDs []string, facts sess
 func accumulateToolMix(
 	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
 ) error {
-	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT tc.session_id, tc.category, ` + sqliteToolCallCount + `
+	ph := multiRowPlaceholders(len(sessionIDs), 1)
+	q := `WITH batch(id) AS (VALUES ` + ph + `)
+		SELECT tc.session_id, tc.category, ` + sqliteToolCallCount + `
 		FROM tool_calls tc
-		WHERE tc.session_id IN ` + ph + `
+		WHERE tc.session_id IN (SELECT id FROM batch)
 			AND tc.message_id NOT IN (
 				SELECT id FROM messages
-				WHERE session_id IN ` + ph + ` AND source_subtype = '` + parser.SourceSubtypeWithdrawn + `'
+				WHERE session_id IN (SELECT id FROM batch) AND source_subtype = '` + parser.SourceSubtypeWithdrawn + `'
 			)
 		GROUP BY tc.session_id, tc.category`
-	rows, err := reader.QueryContext(ctx, q, append(args, args...)...)
+	rows, err := reader.QueryContext(ctx, q, stringArgs(sessionIDs)...)
 	if err != nil {
 		return fmt.Errorf("querying tool_calls mix: %w", err)
 	}

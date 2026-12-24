@@ -3566,3 +3566,21 @@ func TestGetSessionStatsExcludesWithdrawnCalls(t *testing.T) {
 	require.NotNil(t, stats.Outcomes)
 	assert.Zero(t, stats.Outcomes.ToolRetryRate)
 }
+
+func TestGetSessionStatsToolMixAcrossBatches(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	start := hoursAgo(1)
+	for i := range 501 {
+		id := fmt.Sprintf("batch-%03d", i)
+		insertSessionFixture(t, d, sessionFixture{
+			id: id, agent: "claude", userMsgs: 1, startedAt: start,
+		})
+		seedToolCallsByCategory(t, d, id, []string{"Read"})
+	}
+	forceReaderVarLimit(t, d, 999)
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.Equal(t, 501, stats.ToolMix.ByCategory["Read"])
+}
