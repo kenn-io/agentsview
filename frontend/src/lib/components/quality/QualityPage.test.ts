@@ -333,6 +333,26 @@ describe("QualityPage", () => {
     }
   });
 
+  it("removes an agent repeated in the Sessions URL with one click", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    router.params = { agent: "claude,claude" };
+    sessions.initFromParams(router.params);
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      await fireEvent.click(screen.getByTitle("Remove Claude filter"));
+      await tick();
+
+      expect([analytics.agent, sessions.filters.agent]).toEqual(["", ""]);
+      expect(screen.queryByTitle("Remove Claude filter")).toBeNull();
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.agent = "";
+    }
+  });
+
   it("shows one chip per value when carried lists repeat one", async () => {
     const savedFilters = sessions.filters;
     const branch = branchFilterToken("pl1:sha256:alpha", "main");

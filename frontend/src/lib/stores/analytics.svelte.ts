@@ -329,13 +329,8 @@ class AnalyticsStore {
 
   toggleAgent(agent: string) {
     const current = this.agent ? this.agent.split(",") : [];
-    const idx = current.indexOf(agent);
-    if (idx >= 0) {
-      current.splice(idx, 1);
-    } else {
-      current.push(agent);
-    }
-    this.agent = current.join(",");
+    const next = current.includes(agent) ? current.filter((a) => a !== agent) : [...current, agent];
+    this.agent = next.join(",");
     sessions.filters.agent = this.agent;
     sessions.activeSessionId = null;
     void sessions.load();
