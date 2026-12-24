@@ -1222,21 +1222,6 @@ func TestGetSessionStats_Velocity_ZeroActive(t *testing.T) {
 		"MessagesPerActiveHour")
 }
 
-func TestGetSessionStats_ToolMixSkipsWithdrawn(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSessionFixture(t, d, sessionFixture{id: "chat", agent: "gemini", userMsgs: 1, startedAt: hoursAgo(1)})
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
-		{SessionID: "chat", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", Category: "Read"}}},
-		{SessionID: "chat", Ordinal: 2, Role: "assistant", HasToolUse: true, SourceSubtype: "withdrawn", ToolCalls: []ToolCall{{ToolName: "Edit", Category: "Edit"}}},
-	}))
-
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
-	require.NoError(t, err)
-	assert.Equal(t, 1, stats.ToolMix.TotalCalls)
-	assert.Equal(t, map[string]int{"Read": 1}, stats.ToolMix.ByCategory)
-}
-
 func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -1250,13 +1235,16 @@ func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
 	seedToolCallsByCategory(t, d, "tm1",
 		[]string{"Bash", "Bash", "Edit", "Read"})
 
-	// Session tm2: 2 tool_calls (Grep, Bash).
+	// Session tm2: Grep and Bash count, but the rewound Edit does not.
 	insertSessionFixture(t, d, sessionFixture{
 		id: "tm2", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(3),
 	})
 	seedToolCallsByCategory(t, d, "tm2",
 		[]string{"Grep", "Bash"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "tm2", Ordinal: 3, Role: "assistant", HasToolUse: true, SourceSubtype: "withdrawn", ToolCalls: []ToolCall{{ToolName: "Edit", Category: "Edit"}}},
+	}))
 
 	// Session mm1: 2 claude-opus-4-7 assistant messages (1000 + 2000).
 	insertSessionFixture(t, d, sessionFixture{

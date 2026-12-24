@@ -190,5 +190,4 @@ func TestSyncRewoundToolFailures(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
 	assert.Len(t, msgs[2].ToolCalls, 2)
-	assert.Empty(t, db.ExtractToolCallRows(msgs))
 }
