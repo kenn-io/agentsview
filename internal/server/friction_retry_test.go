@@ -153,7 +153,7 @@ func TestFrictionObservedRetryIgnoresCodexTextBoundaries(t *testing.T) {
 				SessionID: id, Kind: "error", Detector: "error", ToolName: "exec_command", MessageOrdinal: new(0), CallIndex: new(0), Text: "command not found",
 			}
 			require.NoError(t, te.db.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
-				Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v7", Findings: []db.FrictionFinding{finding}},
+				Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v8", Findings: []db.FrictionFinding{finding}},
 			}))
 			findings := readRetryFindings(t, te, id)
 			require.Len(t, findings, 1)

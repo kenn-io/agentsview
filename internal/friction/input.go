@@ -117,6 +117,10 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	slices.SortStableFunc(calls, func(a, b RawToolCall) int {
 		return cmp.Or(cmp.Compare(a.MessageOrdinal, b.MessageOrdinal), cmp.Compare(a.CallIndex, b.CallIndex))
 	})
+	for i := range calls {
+		c := &calls[i]
+		c.EventStatus = CodexPatchStatus(c.ToolName, c.LastEventSource, c.EventStatus, c.LastEventContent)
+	}
 
 	msgTime := make(map[int]time.Time, len(msgs))
 	patchEvents := make(map[int]bool)
@@ -141,7 +145,6 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
-		c.EventStatus = CodexPatchStatus(c.ToolName, c.LastEventSource, c.EventStatus, c.LastEventContent)
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
 			Failed:   signals.IsFailure(c.row()),

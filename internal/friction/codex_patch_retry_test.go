@@ -9,6 +9,21 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 )
 
+func TestFailedCodexPatchesTriggerRetryLoop(t *testing.T) {
+	var calls []RawToolCall
+	for i := range 3 {
+		calls = append(calls, RawToolCall{
+			MessageOrdinal: i, ToolName: "apply_patch", InputJSON: "patch",
+			EventStatus: "completed", LastEventSource: "custom_tool_call_output",
+			LastEventContent: "Exit code: 1\nWall time: 0.1 seconds\nOutput:\nFailed to write file a",
+		})
+	}
+	in := BuildSessionInput("s1", Dims{Agent: "codex"}, false, nil, calls, BuildOptions{})
+	got := DetectPatterns("s1", false, in.Patterns)
+	require.Len(t, got, 1)
+	assert.Equal(t, "pattern.retry_loop", got[0].Detector)
+}
+
 func TestCodexPatchRowsDoNotInterruptRetryFinding(t *testing.T) {
 	var msgs []RawMessage
 	var calls []RawToolCall
