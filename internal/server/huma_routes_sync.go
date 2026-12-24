@@ -1141,6 +1141,9 @@ func remoteSyncTopLevelError(err error) string {
 	if fileErr, ok := errors.AsType[*syncpkg.FileReadError](err); ok {
 		return fileErr.Error()
 	}
+	if vaultErr, ok := errors.AsType[archivesource.MissingVaultError](err); ok {
+		return vaultErr.Error()
+	}
 	if isHTTPRemoteCoordinatorError(err) {
 		return remotesync.FailureSummary(err)
 	}

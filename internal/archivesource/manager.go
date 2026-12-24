@@ -42,6 +42,15 @@ type retryState struct {
 	next            time.Time
 }
 
+// MissingVaultError names the attachment that needs the original session files.
+type MissingVaultError struct{ Source string }
+
+func (e MissingVaultError) Error() string {
+	return fmt.Sprintf("archive source %q: %s", e.Source, errMissingVault)
+}
+
+func (e MissingVaultError) Unwrap() error { return errMissingVault }
+
 // DrainError reports unfinished attachment ingestion. Committed SQLite history
 // remains available to push, and later drains retry unfinished sources.
 type DrainError struct{ Err error }
@@ -180,7 +189,7 @@ func (m *Manager) drain(progress syncer.ProgressFunc, scheduled bool) (syncer.Sy
 		stats, err := m.drainAttachment(source, progress, scheduled)
 		total.Merge(stats)
 		if errors.Is(err, errMissingVault) {
-			result = errors.Join(result, fmt.Errorf("archive source %q: %w", source.Name, err))
+			result = errors.Join(result, MissingVaultError{Source: source.Name})
 		} else if err != nil {
 			result = errors.Join(result, fmt.Errorf("archive source %q incomplete; later syncs retry it: %w", source.Name, err))
 		}

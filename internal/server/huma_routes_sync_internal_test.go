@@ -1281,6 +1281,28 @@ func TestRunRemoteSyncRequestRebuildContinuesAfterDNSFailure(t *testing.T) {
 	}
 }
 
+func TestRunRemoteSyncRequestMissingArchiveVault(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	dir := t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(dir, "sessions.db"), nil)
+	f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "retired", Directory: dir}}
+	stubRunRemoteHostSync(t, func(context.Context, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		return remotesync.SyncStats{}, &remotesync.StatusError{Code: http.StatusForbidden, Detail: "private response body"}
+	})
+
+	response := f.srv.runRemoteSyncRequest(
+		t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db),
+		remoteSyncRequest{IncludeLocal: true, Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP}}}, nil,
+	)
+
+	assert.Contains(t, response.Error, `archive source "retired"`)
+	assert.Contains(t, response.Error, "agentsview archive capture")
+	assert.Contains(t, response.Error, "agentsview archive import --seed")
+	assert.NotContains(t, response.Error, "private response body")
+	require.Len(t, response.Failures, 1)
+	assert.NotContains(t, response.Failures[0].Err, "private response body")
+}
+
 func TestRunRemoteSyncRequestIncrementalKeepsActiveHTTPPath(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	prepareCalls := 0
