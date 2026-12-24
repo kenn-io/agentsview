@@ -109,7 +109,7 @@ func (s *Server) humaSetGithubConfig(
 	err = s.cfg.SaveGithubToken(token)
 	s.mu.Unlock()
 	if err != nil {
-		return nil, apiError(http.StatusInternalServerError, "failed to save token")
+		return nil, configSaveError("save GitHub token", err)
 	}
 	return &jsonOutput[setGithubConfigResponse]{
 		Body: setGithubConfigResponse{Success: true, Username: username},

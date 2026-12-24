@@ -2915,8 +2915,16 @@ func (c *Config) SettingInFile(key string) bool {
 	if err != nil {
 		return true
 	}
-	_, ok := existing[key]
-	return ok
+	return configField(existing, key) != nil
+}
+
+func configField(table map[string]any, key string) any {
+	for name, value := range table {
+		if strings.EqualFold(name, key) {
+			return value
+		}
+	}
+	return nil
 }
 
 // NormalizeAgentHomes validates a settings update for alternate agent
@@ -4732,6 +4740,9 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				setConfigField(table, "enabled", frictionEnabled)
 			}
 			for key, value := range patch {
+				if interval, ok := value.(time.Duration); ok {
+					value = interval.String()
+				}
 				setConfigField(existing, key, value)
 			}
 
@@ -5015,37 +5026,40 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		server["api_key_file"] = apiKeyFile
 	}
 	existing, candidate, err := c.vectorSetupCandidateFrom(c.readConfigMapOrLegacy, func(section map[string]any) {
-		embeddings, _ := section["embeddings"].(map[string]any)
-		oldModel, _ := embeddings["model"].(string)
-		_, hasServers := embeddings["servers"]
-		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
+		embeddings := childTable(section, "embeddings")
+		oldModel, _ := configField(embeddings, "model").(string)
+		hasServers := configField(embeddings, "servers") != nil
+		nomic := hasImplicitNomicRecipe(func(key string) bool { return configField(embeddings, key) != nil })
 		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
-			servers, _ := embeddings["servers"].(map[string]any)
-			name, _ := embeddings["default_server"].(string)
+			servers, _ := configField(embeddings, "servers").(map[string]any)
+			name, _ := configField(embeddings, "default_server").(string)
 			if name == "" && len(servers) == 1 {
 				for name = range servers {
 				}
 			}
 			previous, _ := servers[name].(map[string]any)
 			for _, key := range []string{"timeout", "batch_size", "max_batch_tokens", "concurrency", "max_retries"} {
-				if value, ok := previous[key]; ok {
+				if value := configField(previous, key); value != nil {
 					server[key] = value
 				}
 			}
 		}
-		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
-			embeddings = make(map[string]any)
-		}
-		if resetRecipe {
-			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
-				delete(embeddings, key)
+		changeRecipe := oldModel != model && !preserveDefaultModelConfig
+		if changeRecipe {
+			for _, key := range []string{"max_input_chars", "model_context_tokens", "request_dimensions"} {
+				setConfigField(embeddings, key, nil)
 			}
 		}
-		delete(embeddings, "default_server")
-		embeddings["model"] = model
-		embeddings["dimension"] = dimension
-		embeddings["servers"] = map[string]any{"default": server}
+		if changeRecipe || resetRecipe {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
+				setConfigField(embeddings, key, nil)
+			}
+		}
+		setConfigField(embeddings, "default_server", nil)
+		setConfigField(embeddings, "model", model)
+		setConfigField(embeddings, "dimension", dimension)
+		setConfigField(embeddings, "servers", map[string]any{"default": server})
 		if oldModel != model || resetRecipe {
 			defaults := map[string]any{}
 			if hasNomicDefaults(model) {
@@ -5067,12 +5081,11 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				defaults["document_prefix"] = geminiDocumentPrefix
 			}
 			for key, value := range defaults {
-				if _, ok := embeddings[key]; !ok {
-					embeddings[key] = value
+				if configField(embeddings, key) == nil {
+					setConfigField(embeddings, key, value)
 				}
 			}
 		}
-		section["embeddings"] = embeddings
 	})
 	if err != nil {
 		return nil, Config{}, err
@@ -5224,7 +5237,7 @@ func (c *Config) vectorSetupCandidateFrom(
 	if section == nil {
 		section = make(map[string]any)
 	}
-	section["enabled"] = true
+	setConfigField(section, "enabled", true)
 	if mutate != nil {
 		mutate(section)
 	}

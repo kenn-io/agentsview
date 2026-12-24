@@ -543,13 +543,13 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			return err
 		}
 		extract := childTable(childTable(existing, "recall"), "extract")
-		extract["enabled"] = in.Enabled
+		setConfigField(extract, "enabled", in.Enabled)
 		var name, oldKeyFile string
 		var servers, server map[string]any
 		if in.Enabled {
-			extract["model"] = strings.TrimSpace(in.Model)
+			setConfigField(extract, "model", strings.TrimSpace(in.Model))
 			servers = childTable(extract, "servers")
-			name, _ = extract["server"].(string)
+			name, _ = configField(extract, "server").(string)
 			if name == "" && len(servers) == 1 {
 				for name = range servers {
 				}
@@ -557,22 +557,22 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			if name == "" {
 				name = recallSettingsServer
 			}
-			extract["server"] = name
+			setConfigField(extract, "server", name)
 			server = childTable(servers, name)
-			previous, _ := server["endpoint"].(string)
+			previous, _ := configField(server, "endpoint").(string)
 			endpoint := strings.TrimSpace(in.Endpoint)
 			if endpoint == "" {
 				endpoint = previous
 			}
-			server["endpoint"] = endpoint
+			setConfigField(server, "endpoint", endpoint)
 			moved := endpoint != previous
 			if moved {
-				delete(server, "allow_http")
+				setConfigField(server, "allow_http", nil)
 			}
 			if in.APIKey != nil || moved {
-				oldKeyFile, _ = server["api_key_file"].(string)
-				delete(server, "api_key_env")
-				delete(server, "api_key_file")
+				oldKeyFile, _ = configField(server, "api_key_file").(string)
+				setConfigField(server, "api_key_env", nil)
+				setConfigField(server, "api_key_file", nil)
 			}
 		}
 		candidate, err := c.recallExtractCandidate(existing)
@@ -588,7 +588,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			if err := atomicfile.WriteNew(keyFile, []byte(*in.APIKey), atomicfile.WithPrivate()); err != nil {
 				return fmt.Errorf("writing recall API key: %w", err)
 			}
-			server["api_key_file"] = keyFile
+			setConfigField(server, "api_key_file", keyFile)
 			// Startup rejects a key file in an unsafe location, so read the
 			// file back the way startup does before committing the config.
 			if candidate, err = c.recallExtractCandidate(existing); err != nil {

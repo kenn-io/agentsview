@@ -39,11 +39,11 @@ func TestConfigWritersKeepComments(t *testing.T) {
 	}{
 		{"terminal", "", func(c *Config) error { return c.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}) }},
 		{"github", "", func(c *Config) error { return c.SaveGithubToken("new") }},
-		{"vector", "", (*Config).SaveVectorSetup},
-		{"embeddings", "", func(c *Config) error {
+		{"vector", "[vector]\nEnabled = false\n", (*Config).SaveVectorSetup},
+		{"embeddings", "[vector.embeddings]\nModel = 'embeddinggemma'\nmax_input_chars = 1234 # keep\n", func(c *Config) error {
 			return c.SaveVectorEmbeddingsServer("https://embed.example/v1", "embeddinggemma", 768, "", "", false)
 		}},
-		{"recall", "[recall.extract]\nenabled = true\n", func(c *Config) error { return c.SaveRecallExtract(RecallExtractSetup{}) }},
+		{"recall", "[recall.extract]\nEnabled = true\n", func(c *Config) error { return c.SaveRecallExtract(RecallExtractSetup{}) }},
 		{"cursor secret", "cursor_secret = ''\n", (*Config).ensureCursorSecret},
 		{"auth token", "auth_token = ''\n", (*Config).EnsureAuthToken},
 		{"migration", "claude_project_dirs = []\n", (*Config).migrateAgentTables},
@@ -62,6 +62,11 @@ func TestConfigWritersKeepComments(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(data), note)
 			assert.NotEqual(t, note+tt.extra, string(data))
+			assert.NotContains(t, string(data), "Enabled =")
+			if tt.name == "embeddings" {
+				assert.NotContains(t, string(data), "Model =")
+				assert.Contains(t, string(data), "max_input_chars = 1234 # keep")
+			}
 		})
 	}
 }
@@ -335,4 +340,21 @@ func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
 	assert.Equal(t, "UTC", fileCfg.Friction.Timezone)
 	assert.Equal(t, []string{"sessions/{seat}/*"}, fileCfg.Friction.SeatPatterns)
 	assert.True(t, fileCfg.Friction.Kata.AutoFile)
+}
+
+func TestSettingInFileIgnoresCase(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte("Sync_Interval = '30s'\n"), 0o600))
+	assert.True(t, cfg.SettingInFile("sync_interval"))
+	assert.False(t, cfg.SettingInFile("background_sync_interval"))
+}
+
+func TestLoadWithoutAgentMigrationKeepsBOM(t *testing.T) {
+	dir := setupTestEnv(t)
+	path := filepath.Join(dir, configFileName)
+	const data = "\xff\xfeport = 9191\n"
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	cfg, err := LoadReadOnlyAt(dir)
+	require.NoError(t, err)
+	assert.Equal(t, 9191, cfg.Port)
 }
