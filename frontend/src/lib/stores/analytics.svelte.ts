@@ -26,6 +26,7 @@ import {
   isAbortError,
   responseTimingOf,
 } from "../api/runtime.js";
+import { shouldExcludeUnknownProject } from "./sessionFilters.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
@@ -457,7 +458,7 @@ class AnalyticsStore {
   }
 
   get excludeUnknownProject(): boolean {
-    return this.hideUnknownProject && this.project !== "unknown";
+    return shouldExcludeUnknownProject(this);
   }
 
   private baseParams(
