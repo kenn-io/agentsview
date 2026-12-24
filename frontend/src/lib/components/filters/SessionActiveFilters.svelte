@@ -8,6 +8,7 @@
     agentColor,
     agentLabel,
   } from "../../utils/agents.js";
+  import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
   import RemovableFilterChip from "./RemovableFilterChip.svelte";
 
   interface Props {
@@ -41,23 +42,8 @@
     })),
   );
   const selectedStatuses = $derived(
-    sessions.filters.termination
-      .split(",")
-      .filter((s) => s.length > 0),
+    parseTerminationStatuses(sessions.filters.termination),
   );
-
-  function statusLabel(status: string): string {
-    switch (status) {
-      case "active":
-        return m.sidebar_active();
-      case "stale":
-        return m.sidebar_stale();
-      case "unclean":
-        return m.sidebar_unclean();
-      default:
-        return status;
-    }
-  }
 
   // Label, pull request, and message count filters narrow only the session
   // list, so this bar (shown on the usage page) neither lists nor counts them.
@@ -111,7 +97,7 @@
   }
 
   function removeStatusTitle(status: string): string {
-    return m.analytics_filters_remove_status({ status: statusLabel(status) });
+    return m.analytics_filters_remove_status({ status: terminationStatusLabel(status) });
   }
 
   function removeAgent(agent: string) {
@@ -180,7 +166,7 @@
         onclick={() => sessions.toggleTerminationStatus(status)}
         title={removeStatusTitle(status)}
       >
-        {m.analytics_filters_status({ status: statusLabel(status) })}
+        {m.analytics_filters_status({ status: terminationStatusLabel(status) })}
       </RemovableFilterChip>
     {/each}
 

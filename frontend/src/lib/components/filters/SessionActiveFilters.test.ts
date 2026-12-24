@@ -62,4 +62,19 @@ describe("SessionActiveFilters status chips", () => {
     expect(chip("Status: Unclean")).toBeUndefined();
     expect(chip("Status: Stale")).toBeDefined();
   });
+
+  it("shows one chip for a status repeated in the link", () => {
+    sessions.filters.termination = "unclean,unclean,stale";
+
+    component = mount(SessionActiveFilters, { target: document.body });
+    flushSync();
+
+    const labels = [...document.querySelectorAll(".active-filters button")].map((button) =>
+      button.textContent?.trim(),
+    );
+    expect(labels.filter((label) => label?.startsWith("Status:"))).toEqual([
+      "Status: Unclean",
+      "Status: Stale",
+    ]);
+  });
 });
