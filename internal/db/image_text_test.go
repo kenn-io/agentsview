@@ -15,6 +15,26 @@ import (
 	"go.kenn.io/docbank/document/ocr"
 )
 
+func TestImageTextBackfillUpgradesReusedToolIDs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	content := testInlineImageContent()
+	seedUnitSession(t, d, "images", nil, []Message{
+		{Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{
+			{ToolName: "Bash", ToolUseID: "same", ResultContent: content},
+			{ToolName: "Read", ToolUseID: "same", ResultEvents: []ToolResultEvent{{ToolUseID: "same", Content: "later"}}},
+		}},
+	})
+	// Version 2 missed the first screenshot because the second call had an event.
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, imageTextBackfillKey)
+	require.NoError(t, err)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	pending, err := d.PendingImageText(ctx, "test", time.Now(), 20)
+	require.NoError(t, err)
+	require.Equal(t, []string{RetainedToolResultImages(content)[0].SHA256}, pending)
+}
+
 func TestImageTextBackfillAndCopy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

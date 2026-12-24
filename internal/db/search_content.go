@@ -3168,8 +3168,9 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
  WHERE o.call_id=tc.id AND %s AND `+noToolResultEventsSQL+` AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
 	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant',COALESCE(tc.tool_name, ''),tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
- FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
- WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
+ FROM sessions s %s
+ CROSS JOIN tool_result_events tre ON tre.id=o.event_id AND tre.session_id=s.id %s
+ WHERE %s AND tre.%s%s`, legacy, cache, eventAnchorJoin, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
 	return []string{call, event}
 }
 

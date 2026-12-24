@@ -17,7 +17,7 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var done int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value>=2`, imageTextBackfillKey).Scan(&done); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value>=3`, imageTextBackfillKey).Scan(&done); err != nil {
 		return err
 	}
 	if done != 0 {
@@ -26,7 +26,7 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, imageTextBackfillKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,3)`, imageTextBackfillKey); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT session_id FROM tool_calls WHERE result_content LIKE '%image%' OR result_content LIKE '%data:%' UNION SELECT session_id FROM tool_result_events WHERE content LIKE '%image%' OR content LIKE '%data:%' UNION SELECT session_id FROM messages WHERE role='user' AND content LIKE '%![image](%'`)
