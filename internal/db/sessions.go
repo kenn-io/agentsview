@@ -36,6 +36,10 @@ var ErrSessionExcluded = errors.New("session excluded")
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
 
+// ErrLongerCopyStored reports that the archive holds more messages of the same
+// session from another copy of its file. The caller skips the shorter copy.
+var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
+
 // legacyDeletionCauseSourceMissing identifies rows written before source
 // availability was separated from user deletion. It is used only to migrate
 // or copy an older archive without preserving the accidental trash state.
@@ -482,6 +486,10 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
+	// KeepLongerCopy is transient write intent. The write is refused with
+	// ErrLongerCopyStored when the archive holds more messages of this session
+	// from a file with the same name in another folder.
+	KeepLongerCopy bool `json:"-"`
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -2250,14 +2258,16 @@ func upsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion int
+	var previousDataVersion, previousMessageCount int
+	var previousFilePath string
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
+		&previousMessageCount, &previousFilePath,
 	)
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
@@ -2286,6 +2296,12 @@ func upsertSessionExec(
 	}
 	if deletedAt.Valid {
 		return sessionUpsertResult{}, ErrSessionTrashed
+	}
+	// Counts from another parser version are not comparable.
+	if s.KeepLongerCopy && s.FilePath != nil && previousDataVersion == dataVersion &&
+		previousMessageCount > s.MessageCount && previousFilePath != *s.FilePath &&
+		filepath.Base(previousFilePath) == filepath.Base(*s.FilePath) {
+		return sessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
 	// retain the exact-row check above without another database query.

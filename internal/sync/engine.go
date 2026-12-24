@@ -200,7 +200,8 @@ func (metrics *reconciliationRuntimeMetrics) snapshot(
 func isIntentionalSessionSkip(err error) bool {
 	return errors.Is(err, db.ErrSessionExcluded) ||
 		errors.Is(err, db.ErrSessionTrashed) ||
-		errors.Is(err, db.ErrSessionPushConflict)
+		errors.Is(err, db.ErrSessionPushConflict) ||
+		errors.Is(err, db.ErrLongerCopyStored)
 }
 
 // Emitter is notified after a sync pass writes data. Implementations
@@ -13040,6 +13041,11 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
 	s, msgs := candidate.Session, candidate.Messages
+	// Claude-format agents compare their copies during discovery, and OpenClaw
+	// ranks its files, where a shorter one can be preferred on purpose. Agents
+	// whose files can share a session ID store each file on its own.
+	s.KeepLongerCopy = !isClaudeFormatAgent(pw.sess.Agent) && pw.sess.Agent != parser.AgentOpenClaw &&
+		!parser.SharesSessionIDs(pw.sess.Agent)
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}

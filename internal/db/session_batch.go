@@ -265,7 +265,8 @@ func (db *DB) WriteSessionBatchContext(
 				writtenUsageIDs = append(writtenUsageIDs, copyID)
 			}
 		case errors.Is(err, ErrSessionExcluded),
-			errors.Is(err, ErrSessionTrashed):
+			errors.Is(err, ErrSessionTrashed),
+			errors.Is(err, ErrLongerCopyStored):
 			if rerr := rollbackSavepoint(ctxTx, savepoint); rerr != nil {
 				return result, rerr
 			}
@@ -394,7 +395,8 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 			result.WrittenIndexes = nil
 			switch {
 			case errors.Is(err, ErrSessionExcluded),
-				errors.Is(err, ErrSessionTrashed):
+				errors.Is(err, ErrSessionTrashed),
+				errors.Is(err, ErrLongerCopyStored):
 				result.ExcludedSessions++
 				result.ExcludedIDs = append(
 					result.ExcludedIDs,
