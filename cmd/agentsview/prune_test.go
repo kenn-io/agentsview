@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	avsync "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
@@ -184,7 +186,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 	}
 	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Equal(t, 0, removed)
+	assert.Empty(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
 	assert.FileExists(t, path)
@@ -199,7 +201,7 @@ func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
 	}
 	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Zero(t, removed)
+	assert.Empty(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Zero(t, kept)
 	assert.FileExists(t, prefix)
@@ -645,7 +647,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Equal(t, 1, removed)
+	assert.Len(t, removed, 1)
 	assert.Equal(t, int64(9), reclaimed)
 
 	// File should be gone.
@@ -664,7 +666,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Equal(t, 0, removed)
+	assert.Empty(t, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -675,7 +677,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Equal(t, 0, removed)
+	assert.Empty(t, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -735,30 +737,41 @@ func (f pruneConfirmation) Read(b []byte) (int, error) {
 }
 
 func TestPrunerKeepsChangedTranscript(t *testing.T) {
-	for _, duringPrompt := range []bool{false, true} {
-		t.Run(fmt.Sprintf("duringPrompt=%t", duringPrompt), func(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []string{"before", "prompt", "deletion"} {
+		t.Run(stage, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			path := filepath.Join(t.TempDir(), "child.jsonl")
-			require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+			dbtest.WriteTestFile(t, path, []byte("old"))
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			dbtest.SeedSession(t, d, "parent", "test")
 			dbtest.SeedSession(t, d, "other", "test")
 			dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) {
 				s.ParentSessionID = new("parent")
-				s.Agent, s.FilePath, s.FileSize, s.FileMtime = "claude", new(path), new(info.Size()), new(info.ModTime().UnixNano())
+				s.Agent, s.FilePath, s.FileMtime = "claude", new(path), new(info.ModTime().UnixNano())
 			})
 			p, out := newTestPruner(t, d, "yes\n")
-			if duringPrompt {
-				p.In = pruneConfirmation(func() {
-					later := info.ModTime().Add(10 * time.Second)
-					require.NoError(t, os.Chtimes(path, later, later))
-				})
-			} else {
-				require.NoError(t, os.WriteFile(path, []byte("old and new"), 0o600))
-				require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+			change := func() {
+				later := info.ModTime().Add(time.Minute)
+				require.NoError(t, os.Chtimes(path, later, later))
 			}
-			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}}))
+			filter := db.PruneFilter{Project: "test"}
+			if stage == "deletion" {
+				candidates, err := d.FindPruneCandidates(t.Context(), filter)
+				require.NoError(t, err)
+				files := pruneFilePaths(candidates, nil)
+				require.Len(t, files, 1)
+				change()
+				require.NoError(t, p.deleteCandidates(t.Context(), &filter, candidates, files, nil))
+			} else {
+				if stage == "prompt" {
+					p.In = pruneConfirmation(change)
+				} else {
+					change()
+				}
+				require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: filter}))
+			}
 			assert.FileExists(t, path)
 			assert.Contains(t, out.String(), path)
 			assert.Contains(t, out.String(), "source sync")
@@ -771,40 +784,92 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 	}
 }
 
-func TestPrunerChecksCompanionTranscript(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	for _, id := range []string{"changed", "unchanged"} {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "history_item.json")
-		messages := filepath.Join(dir, "ui_messages.json")
-		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
-		require.NoError(t, os.WriteFile(messages, []byte("[]"), 0o600))
-		info, err := os.Stat(messages)
-		require.NoError(t, err)
-		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
-		dbtest.SeedSession(t, d, id, "test", func(s *db.Session) {
-			s.Agent, s.FilePath, s.FileSize, s.FileMtime = "roocode", new(path), new(int64(4)), new(info.ModTime().UnixNano())
+func TestPrunerIDsRejectChangedSession(t *testing.T) {
+	t.Parallel()
+	for _, duringPrompt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duringPrompt=%t", duringPrompt), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			dir := t.TempDir()
+			ids := []string{"unchanged", "changed"}
+			for _, id := range ids {
+				path := filepath.Join(dir, id)
+				dbtest.WriteTestFile(t, path, []byte("old"))
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				dbtest.SeedSession(t, d, id, "test", func(s *db.Session) {
+					s.FilePath, s.FileMtime = new(path), new(info.ModTime().UnixNano())
+				})
+			}
+			change := func() {
+				wal := filepath.Join(dir, "changed-wal")
+				dbtest.WriteTestFile(t, wal, []byte("new"))
+				later := time.Now().Add(time.Minute)
+				require.NoError(t, os.Chtimes(wal, later, later))
+			}
+			p, _ := newTestPruner(t, d, "yes\n")
+			if duringPrompt {
+				p.In = pruneConfirmation(change)
+			} else {
+				change()
+			}
+			err := p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: ids}})
+			require.ErrorContains(t, err, `"changed"`)
+			for _, id := range ids {
+				assert.FileExists(t, filepath.Join(dir, id))
+				s, err := d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				assert.NotNil(t, s)
+			}
 		})
-		if id == "changed" {
-			require.NoError(t, os.WriteFile(messages, []byte("[{}]"), 0o600))
-		}
 	}
-	p, _ := newTestPruner(t, d, "")
-	require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
-	sessions, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{Project: "test"})
-	require.NoError(t, err)
-	require.Len(t, sessions, 1)
-	assert.Equal(t, "changed", sessions[0].ID)
 }
 
-func TestDeleteFilesKeepsLateAppend(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
-	files := pruneFilePaths([]db.Session{{Agent: "claude", FilePath: new(path), FileSize: new(int64(3))}}, nil)
-	require.Len(t, files, 1)
-	require.NoError(t, os.WriteFile(path, []byte("old and new"), 0o600))
-	removed, reclaimed := deleteFiles(files)
-	assert.Zero(t, removed)
-	assert.Zero(t, reclaimed)
-	assert.FileExists(t, path)
+func TestPrunerUnchangedSyncedTranscripts(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentVSCodeCopilot, parser.AgentClaude} {
+		t.Run(string(agent), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+			var path string
+			switch agent {
+			case parser.AgentCodex:
+				root = filepath.Join(root, "sessions")
+				name := "rollout-2025-01-01T00-00-00-" + id + ".jsonl"
+				data, err := os.ReadFile(filepath.Join("../../internal/parser/testdata/data-version-corpus/codex/2025/01/01", name))
+				require.NoError(t, err)
+				path = filepath.Join(root, "2025/01/01", name)
+				dbtest.WriteTestFile(t, path, data)
+			case parser.AgentVSCodeCopilot:
+				dir := filepath.Join(root, "workspaceStorage", "abc123")
+				path = filepath.Join(dir, "chatSessions", id+".json")
+				dbtest.WriteTestFile(t, path, []byte(`{"version":3,"sessionId":"`+id+`","creationDate":1786000235709,"requests":[{"requestId":"r1","timestamp":1786000291425,"message":{"text":"hi"},"response":[{"value":"hello"}]}]}`))
+				dbtest.WriteTestFile(t, filepath.Join(dir, "workspace.json"), []byte(`{"folder":"file:///work/project"}`))
+			case parser.AgentClaude:
+				path = filepath.Join(root, "project", id+".jsonl")
+				dbtest.WriteTestFile(t, path, []byte(`{"type":"user","uuid":"u1","timestamp":"2025-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+{"type":`))
+			}
+			engine := avsync.NewEngine(t.Context(), d, avsync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			if agent == parser.AgentCodex {
+				index := filepath.Join(filepath.Dir(root), "session_index.jsonl")
+				dbtest.WriteTestFile(t, index, []byte(`{"id":"`+id+`","thread_name":"New title"}`+"\n"))
+				later := time.Now().Add(time.Minute)
+				require.NoError(t, os.Chtimes(index, later, later))
+			}
+			filter := db.PruneFilter{Agent: string(agent)}
+			rows, err := d.FindPruneCandidates(t.Context(), filter)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.NotNil(t, rows[0].FileMtime)
+			p, _ := newTestPruner(t, d, "")
+			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: filter, Yes: true}))
+			assert.NoFileExists(t, path)
+			s, err := d.GetSessionFull(t.Context(), rows[0].ID)
+			require.NoError(t, err)
+			assert.Nil(t, s)
+		})
+	}
 }

@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	avsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // PruneConfig holds parsed CLI options for the prune command.
@@ -46,34 +45,25 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
-	if len(cfg.Filter.IDs) > 0 {
-		eligible := map[string]bool{}
-		for _, s := range candidates {
-			eligible[s.ID] = true
-		}
-		var problems []string
-		for _, id := range cfg.Filter.IDs {
-			if !eligible[id] {
-				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters", id))
-			}
-		}
-		if len(problems) > 0 {
-			return fmt.Errorf("cannot prune requested sessions: %s", strings.Join(problems, "; "))
-		}
+	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates, nil)
+	if err != nil {
+		return err
 	}
-
+	if len(candidates) == 0 && len(cfg.Filter.KeepIDs) > 0 {
+		return nil
+	}
 	if len(candidates) == 0 {
 		fmt.Fprintln(p.Out,
 			"No sessions to delete: none match the filters, or every match has child sessions that don't or is a subagent of a session being kept.")
 		return nil
 	}
 
-	candidates, shared, err := p.unchangedCandidates(ctx, &cfg.Filter, candidates)
-	if err != nil || len(candidates) == 0 {
-		return err
+	shared, err := p.DB.PruneSharedPaths(ctx, candidates)
+	if err != nil {
+		return fmt.Errorf("checking source files: %w", err)
 	}
 	removable := pruneFilePaths(candidates, shared)
-	filesKept := writeSummary(p.Out, candidates, shared)
+	writeSummary(p.Out, candidates, shared)
 	if len(cfg.Filter.IDs) > 0 {
 		fmt.Fprintln(p.Out, "\nSession IDs:")
 		for _, s := range candidates {
@@ -100,31 +90,66 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	// The transcript may have changed while the user read the prompt.
 	confirmed := len(candidates)
-	candidates, shared, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates)
-	if err != nil || len(candidates) == 0 {
+	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates, nil)
+	if err != nil {
+		return err
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if len(candidates) < confirmed {
+		shared, err = p.DB.PruneSharedPaths(ctx, candidates)
+		if err != nil {
+			return fmt.Errorf("checking source files: %w", err)
+		}
+		selected := make(map[string]bool, len(candidates))
+		for _, s := range candidates {
+			selected[s.ID] = true
+		}
+		removable = slices.DeleteFunc(removable, func(s *db.Session) bool {
+			return !selected[s.ID] || keepSourceFile(*s, shared)
+		})
+	}
+	return p.deleteCandidates(ctx, &cfg.Filter, candidates, removable, shared)
+}
+
+func checkPruneIDs(ids []string, candidates []db.Session) error {
+	if len(ids) > 0 {
+		eligible := map[string]bool{}
+		for _, s := range candidates {
+			eligible[s.ID] = true
+		}
+		var problems []string
+		for _, id := range ids {
+			if !eligible[id] {
+				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters", id))
+			}
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("cannot prune requested sessions: %s", strings.Join(problems, "; "))
+		}
+	}
+
+	return nil
+}
+
+func (p *Pruner) deleteCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, removable []*db.Session, shared map[string]bool) error {
+	removed, bytesReclaimed := deleteFiles(removable)
+	// A file can change between confirmation and its turn in deleteFiles.
+	candidates, err := p.unchangedCandidates(ctx, filter, candidates, removed)
+	if err != nil {
 		return err
 	}
 	ids := make([]string, len(candidates))
 	for i, s := range candidates {
 		ids[i] = s.ID
 	}
-	if len(candidates) < confirmed {
-		filesKept = keptSourceFiles(candidates, shared)
-		selected := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			selected[id] = true
-		}
-		removable = slices.DeleteFunc(removable, func(s *db.Session) bool {
-			return !selected[s.ID] || keepSourceFile(*s, shared)
-		})
-	}
 	deleted, err := p.DB.DeleteSessions(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("deleting sessions: %w", err)
 	}
-
-	filesRemoved, bytesReclaimed := deleteFiles(removable)
-
+	filesKept := keptSourceFiles(candidates, shared)
+	filesRemoved := len(removed)
 	fmt.Fprintf(p.Out,
 		"\nDeleted %d session%s, removed %d file%s"+
 			" (%s reclaimed)",
@@ -137,18 +162,15 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	return nil
 }
 
-func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session) ([]db.Session, map[string]bool, error) {
+func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, removed map[string]bool) ([]db.Session, error) {
 	before := len(filter.KeepIDs)
 	for _, s := range candidates {
-		if s.FilePath == nil || (s.FileSize == nil && s.FileMtime == nil) || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath == nil || s.FileMtime == nil || removed[*s.FilePath] {
 			continue
 		}
 		path := *s.FilePath
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		if transcriptMatches(&s, info) {
+		info, _ := os.Stat(path)
+		if !transcriptChanged(&s, info) {
 			continue
 		}
 		fmt.Fprintf(p.Out, "Skipping %s: %s changed since the last sync. To update the archive, run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n", s.ID, path)
@@ -159,14 +181,13 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 		var err error
 		candidates, err = p.DB.FindPruneCandidates(ctx, *filter)
 		if err != nil {
-			return nil, nil, fmt.Errorf("finding unchanged candidates: %w", err)
+			return nil, fmt.Errorf("finding unchanged candidates: %w", err)
 		}
 	}
-	shared, err := p.DB.PruneSharedPaths(ctx, candidates)
-	if err != nil {
-		return nil, nil, fmt.Errorf("checking source files: %w", err)
+	if removed == nil {
+		return candidates, checkPruneIDs(filter.IDs, candidates)
 	}
-	return candidates, shared, nil
+	return candidates, nil
 }
 
 func confirm(r io.Reader, w io.Writer, msg string) bool {
@@ -180,7 +201,7 @@ func confirmScanned(scanner *bufio.Scanner, w io.Writer, msg string) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) int {
+func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 	var totalSize int64
 	trashed := 0
 	byProject := map[string]int{}
@@ -220,7 +241,6 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) in
 		count := byProject[proj]
 		fmt.Fprintf(w, "  %-40s %d\n", proj, count)
 	}
-	return kept
 }
 
 func writeKeptFiles(w io.Writer, verb string, count int) {
@@ -249,9 +269,15 @@ func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	return count
 }
 
-func transcriptMatches(s *db.Session, info os.FileInfo) bool {
-	size, mtime, err := avsync.TranscriptStat(parser.AgentType(s.Agent), *s.FilePath, info)
-	return err == nil && (s.FileSize == nil || *s.FileSize == size) && (s.FileMtime == nil || *s.FileMtime == mtime)
+func transcriptChanged(s *db.Session, info os.FileInfo) bool {
+	if s.FileMtime == nil {
+		return false
+	}
+	if info != nil && info.ModTime().UnixNano() > *s.FileMtime {
+		return true
+	}
+	wal, err := os.Stat(*s.FilePath + "-wal")
+	return err == nil && wal.ModTime().UnixNano() > *s.FileMtime
 }
 
 func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session {
@@ -282,14 +308,14 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session
 	return paths
 }
 
-func deleteFiles(paths []*db.Session) (int, int64) {
-	removed := 0
+func deleteFiles(paths []*db.Session) (map[string]bool, int64) {
+	removed := make(map[string]bool)
 	var reclaimed int64
 
 	for _, s := range paths {
 		path := *s.FilePath
 		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || !transcriptMatches(s, info) {
+		if err != nil || !info.Mode().IsRegular() || transcriptChanged(s, info) {
 			log.Printf("warning: did not delete %s: it changed or became unavailable during pruning", path)
 			continue
 		}
@@ -302,7 +328,7 @@ func deleteFiles(paths []*db.Session) (int, int64) {
 			}
 			continue
 		}
-		removed++
+		removed[path] = true
 		reclaimed += info.Size()
 
 		// Remove parent directory if empty (session subdirs).

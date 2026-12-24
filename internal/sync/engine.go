@@ -11649,7 +11649,18 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 		// MultiFileStatHasher assertion in buildProviderStatHashers.
 		// It is kept as a defensive fallback for that
 		// hasher-failed-to-register case, not as a production path.
-		size, mtime := codebuffEffectiveStat(path, info)
+		dir := filepath.Dir(path)
+		size := info.Size()
+		mtime := info.ModTime().UnixNano()
+		for _, name := range []string{"run-state.json", "chat-meta.json"} {
+			companion := filepath.Join(dir, name)
+			if ci, err := os.Stat(companion); err == nil {
+				size += ci.Size()
+				if ts := ci.ModTime().UnixNano(); ts > mtime {
+					mtime = ts
+				}
+			}
+		}
 		effectiveInfo := fakeSnapshotInfo{
 			fSize:  size,
 			fMtime: mtime,
