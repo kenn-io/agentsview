@@ -227,7 +227,7 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 
 	for _, want := range []string{
 		"Template ID: friction_review",
-		frictionErrTitle,
+		`"title":"[friction/error] Bash"`,
 		`"recurring":true`,
 		`"digest_occurrences":2`,
 		`"frustrations":1`,
@@ -242,7 +242,7 @@ func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
 	} {
 		assert.Contains(t, prompt, want)
 	}
-	for _, notWant := range []string{frictionReviewTextMark, frictionReviewEvidMark, frictionFrustMark, `"signals"`, `"fr-3"`, "diagnostic:event-a", `"kind":"diagnostic"`} {
+	for _, notWant := range []string{"exit status 1", frictionReviewTextMark, frictionReviewEvidMark, frictionFrustMark, `"signals"`, `"fr-3"`, "diagnostic:event-a", `"kind":"diagnostic"`} {
 		assert.NotContains(t, prompt, notWant)
 	}
 

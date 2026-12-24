@@ -2936,9 +2936,10 @@ On the **Friction Log** page, **Generate summary** asks your configured
 digest (nothing generates summaries on a schedule). The model receives the
 digest counts, P0 alerts, up to 20 pattern titles ranked by occurrences, and up
 to 20 grouped diagnostic sources and messages. Pattern titles can include up to
-80 characters of the text that triggered a correction, workaround, or deferral;
-frustration titles are withheld because they quote the user. The model never
-receives session finding text, evidence, or transcripts. The summary is labeled
+80 characters of the text that triggered a correction, workaround, or deferral.
+Error titles name only the tool, and frustration titles are withheld because
+they quote the user. Beyond these titles, the model never receives session
+finding text, evidence, or transcripts. The summary is labeled
 as model-written and cannot alter findings, digests, or recurrence. Repeating
 the request returns the saved summary until the digest changes, and saved
 summaries also appear under **Recall → Generated insights** as **Friction

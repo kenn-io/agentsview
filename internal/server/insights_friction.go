@@ -115,7 +115,7 @@ func (s *Server) buildFrictionReviewPayload(
 		}
 		occurrences = append(occurrences, insight.CannedFrictionOccurrence{
 			SubjectID: sig.SubjectID, Kind: string(sig.Kind),
-			Title: sig.Title(), Fingerprint: sig.Fingerprint(),
+			Title: sig.Title(), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
 		})
 	}
 	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)

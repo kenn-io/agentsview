@@ -10,12 +10,16 @@ import (
 )
 
 func testFrictionFinding(session, kind, title, fingerprint string) CannedFrictionOccurrence {
-	return CannedFrictionOccurrence{SubjectID: session, Kind: kind, Title: title, Fingerprint: fingerprint}
+	tool := ""
+	if kind == "error" {
+		tool = "Bash"
+	}
+	return CannedFrictionOccurrence{SubjectID: session, Kind: kind, Title: title, ToolName: tool, Fingerprint: fingerprint}
 }
 
 func TestRankCannedFrictionPatterns(t *testing.T) {
 	const date = "2025-01-15"
-	errTitle := "[friction/error] Bash: exit status 1"
+	errTitle := "[friction/error] Bash: ERROR-RAW exit status 1"
 	wkTitle := "[friction/workaround] for now: hardcode the port"
 	dfTitle := "[friction/deferral] s3: defer"
 	inTitle := "[friction/interruption] s4"
@@ -32,7 +36,7 @@ func TestRankCannedFrictionPatterns(t *testing.T) {
 	}
 	firstSeen := map[string]string{"fl1:bb": "2025-01-10", "fl1:cc": date}
 	all := []CannedFrictionPattern{
-		{Ref: "friction:pattern:01", Fingerprint: "fl1:bb", Kind: "error", Title: errTitle, DigestOccurrences: 2, DigestSessions: 2, FirstSeenDate: "2025-01-10", Recurring: true},
+		{Ref: "friction:pattern:01", Fingerprint: "fl1:bb", Kind: "error", Title: "[friction/error] Bash", DigestOccurrences: 2, DigestSessions: 2, FirstSeenDate: "2025-01-10", Recurring: true},
 		{Ref: "friction:pattern:02", Fingerprint: "fl1:cc", Kind: "workaround", Title: wkTitle, DigestOccurrences: 2, DigestSessions: 1, FirstSeenDate: date, Recurring: false},
 		{Ref: "friction:pattern:03", Fingerprint: "fl1:dd", Kind: "interruption", Title: inTitle, DigestOccurrences: 2, DigestSessions: 1, FirstSeenDate: date, Recurring: false},
 		{Ref: "friction:pattern:04", Fingerprint: "fl1:aa", Kind: "deferral", Title: dfTitle, DigestOccurrences: 1, DigestSessions: 1, FirstSeenDate: date, Recurring: false},
