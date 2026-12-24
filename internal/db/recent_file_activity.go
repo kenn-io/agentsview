@@ -221,6 +221,16 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
     ` + projectClause
 }
 
+func matchesActivityPath(display, recorded, search string) bool {
+	if strings.Contains(foldFilePath(recorded), search) {
+		return true
+	}
+	if IsWindowsAbsolutePath(display) {
+		search = strings.ReplaceAll(search, `\`, "/")
+	}
+	return strings.Contains(foldFilePath(display), search)
+}
+
 // ResolveActivityPaths includes unchanged paths so the ranking join excludes
 // new path pairs that arrived after discovery.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
@@ -247,8 +257,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		}
 		key, display := recordedPathKey(recorded, cwd)
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
-		folded := foldFilePath(display)
-		if strings.Contains(folded, search) || strings.Contains(foldFilePath(recorded), search) {
+		if matchesActivityPath(display, recorded, search) {
 			matched[fileKey{project, key}] = true
 		}
 	}

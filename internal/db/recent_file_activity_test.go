@@ -392,6 +392,20 @@ func TestRecentFileActivityRecordedDirectories(t *testing.T) {
 	assert.Equal(t, 1, page.Files[0].CallCount)
 }
 
+func TestRecentFileActivityFullWindowsSearch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "win", 1, 0, "src/App.tsx", "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = ? WHERE id = 'win'", `C:\Work`)
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `c:\work\src\app.tsx`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "C:/Work/src/App.tsx", page.Files[0].FilePath)
+}
+
 func TestRecentFileActivityWindowsPath(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
