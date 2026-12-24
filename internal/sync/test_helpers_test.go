@@ -33,7 +33,7 @@ const (
 type emptyDBFixture struct {
 	engine                  *sync.Engine
 	database                *db.DB
-	path, first, last       string
+	path, first, last, live string
 	messages                int
 	removeFirst, removeLast func()
 	recreate                func()
@@ -47,7 +47,7 @@ func testEmptyDBPreservesSessions(t *testing.T, setup func(*testing.T) emptyDBFi
 				t.Parallel()
 				f := setup(t)
 				t.Cleanup(f.engine.Close)
-				require.Equal(t, 2, f.engine.SyncAll(t.Context(), nil).Synced)
+				require.Equal(t, 3, f.engine.SyncAll(t.Context(), nil).Synced)
 				f.removeFirst()
 				require.False(t, f.engine.SyncAll(t.Context(), nil).Aborted)
 				assertSessionMessageCount(t, f.database, f.first, f.messages)
@@ -75,8 +75,8 @@ func testEmptyDBPreservesSessions(t *testing.T, setup func(*testing.T) emptyDBFi
 				}
 				page, err := f.database.Search(t.Context(), db.SearchFilter{Query: "hello"})
 				require.NoError(t, err)
-				require.Len(t, page.Results, 2)
-				assert.ElementsMatch(t, []string{f.first, f.last}, []string{page.Results[0].SessionID, page.Results[1].SessionID})
+				require.Len(t, page.Results, 3)
+				assert.ElementsMatch(t, []string{f.first, f.last, f.live}, []string{page.Results[0].SessionID, page.Results[1].SessionID, page.Results[2].SessionID})
 			})
 		}
 	}

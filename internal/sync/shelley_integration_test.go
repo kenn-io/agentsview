@@ -264,10 +264,15 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 		seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
 			"claude-sonnet-4-6", "", true,
 			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
-		engine, database := newShelleyEngine(t, dir)
+		// A rebuild needs a live session to swap archives.
+		liveDir := t.TempDir()
+		seedShelleyConvo(t, createShelleyDB(t, liveDir), "cLIVE", "live", "/home/u/dev/app",
+			"claude-sonnet-4-6", "", true,
+			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+		engine, database := newShelleyEngine(t, dir, liveDir)
 		return emptyDBFixture{
 			engine: engine, database: database, path: path,
-			first: "shelley:cGONE1", last: "shelley:cMAIN1", messages: 2,
+			first: "shelley:cGONE1", last: "shelley:cMAIN1", live: "shelley:cLIVE", messages: 2,
 			removeFirst: func() { deleteShelleyConvo(t, path, "cGONE1") },
 			removeLast:  func() { deleteShelleyConvo(t, path, "cMAIN1") },
 			recreate:    func() { createShelleyDB(t, dir) },

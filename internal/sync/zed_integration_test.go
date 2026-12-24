@@ -358,14 +358,16 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "threads", "threads.db")
 		createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
+		liveDir := t.TempDir()
+		createZedThreadsDB(t, filepath.Join(liveDir, "threads", "threads.db"), []zedThreadFixture{zedTestThread("live")})
 		database := dbtest.OpenTestDB(t)
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-			AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
+			AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir, liveDir}},
 			Machine:   "local",
 		})
 		return emptyDBFixture{
 			engine: engine, database: database, path: path,
-			first: "zed:first", last: "zed:last", messages: 1,
+			first: "zed:first", last: "zed:last", live: "zed:live", messages: 1,
 			removeFirst: func() { deleteZedThread(t, path, "first") },
 			removeLast:  func() { deleteZedThread(t, path, "last") },
 			recreate:    func() { createZedThreadsDB(t, path, nil) },

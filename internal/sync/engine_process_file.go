@@ -43,7 +43,6 @@ type processResult struct {
 	// use the source estimate. Skips use zero.
 	sourceBytes                int64
 	sqliteContainerResultPath  string
-	emptySharedContainer       bool
 	results                    []parser.ParseResult
 	excludedSessionIDs         []string
 	emptyPlaceholderSessionIDs []string
@@ -1530,7 +1529,6 @@ func (e *Engine) processProviderFile(
 		emptyPlaceholderSessionIDs := append([]string(nil), outcome.EmptyPlaceholderSessionIDs...)
 		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
-		var emptySharedContainer bool
 		if file.Agent == parser.AgentKiro &&
 			parser.KiroSQLiteSourcePresent(source) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
@@ -1572,7 +1570,6 @@ func (e *Engine) processProviderFile(
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
-			emptySharedContainer = sharedContainerExists && outcome.SkipReason == parser.SkipNoSession && len(outcome.SourceErrors) == 0
 			sourceFileMissing := false
 			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
 				_, statErr := e.lstatSource(statPath)
@@ -1596,7 +1593,6 @@ func (e *Engine) processProviderFile(
 			}
 		}
 		skipRes := processResult{
-			emptySharedContainer: emptySharedContainer,
 			// A complete Kiro source can report no current rows while still
 			// owning stored members that need source-missing reconciliation.
 			skip:                       !outcome.ForceReplace && len(missingMembers) == 0 && len(emptyPlaceholderSessionIDs) == 0,
