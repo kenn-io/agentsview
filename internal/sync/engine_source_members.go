@@ -80,10 +80,11 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 	}
 	// During a Shelley rebuild the replacement database has no prior members.
 	reader := e.db
-	if agent == parser.AgentShelley && e.archiveStore != nil {
-		archive, ok := e.archiveStore.(*db.DB)
+	if agent == parser.AgentShelley {
+		store := e.historyStore()
+		archive, ok := store.(*db.DB)
 		if !ok {
-			return nil, fmt.Errorf("archive %T does not support Shelley source membership lookup", e.archiveStore)
+			return nil, fmt.Errorf("archive %T does not support Shelley source membership lookup", store)
 		}
 		reader = archive
 	}

@@ -246,6 +246,30 @@ func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 	assert.Equal(t, "shelley:cMAIN1", sess.ID)
 }
 
+func TestShelleyConversationWithoutMessagesStaysPresent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := createShelleyMainDB(t, dir)
+	seedShelleyConvo(t, path, "cAUX1", "aux", "/home/u/dev/app",
+		"claude-sonnet-4-6", "", true,
+		"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+	engine, database := newShelleyEngine(t, dir)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer conn.Close()
+	for _, id := range []string{"cMAIN1", "cAUX1"} {
+		_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE conversation_id = ?", id)
+		require.NoError(t, err)
+		require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+		sess, err := database.GetSessionFull(t.Context(), "shelley:cMAIN1")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Nil(t, sess.SourceMissingAt)
+		assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	}
+}
+
 func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
 	for _, reset := range []string{"cleared", "recreated"} {

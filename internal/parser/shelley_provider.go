@@ -26,7 +26,7 @@ func newShelleyProviderFactory(def AgentDef) ProviderFactory {
 				WithChangedPathClassifier(shelleyClassifyPath),
 				WithMemberLookup(shelleyFindMember),
 				WithContextFingerprint(shelleyFingerprintSource),
-				WithContextContainerParse(shelleyParseContainer),
+				WithContainerParseOutcome(shelleyParseContainer),
 				WithContextMemberParse(shelleyParseMember),
 				// Special case: confirm a stored conversation still exists for
 				// RequireFreshSource lookups.
@@ -190,37 +190,55 @@ func shelleyParseMember(ctx context.Context,
 
 func shelleyParseContainer(ctx context.Context,
 	src multiSessionSource, req ParseRequest,
-) ([]ParseResult, error) {
+) (ParseOutcome, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return ParseOutcome{ResultSetComplete: true, SkipReason: SkipNoSession}, nil
 		}
-		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
+		return ParseOutcome{}, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
 	conn, err := OpenShelleyDB(src.Container)
 	if err != nil {
-		return nil, err
+		return ParseOutcome{}, err
 	}
 	defer conn.Close()
-	metas, err := ListShelleyConversationMetas(ctx, conn, src.Container)
+	// Discovery joins messages for fingerprints, omitting conversations
+	// with no messages. Reconcile against the conversation rows themselves.
+	rows, err := conn.QueryContext(ctx, "SELECT conversation_id FROM conversations ORDER BY conversation_id")
 	if err != nil {
-		return nil, err
+		return ParseOutcome{}, err
 	}
-	results := make([]ParseResult, 0, len(metas))
-	for _, meta := range metas {
-		result, err := parseShelleyConversationFromDB(ctx,
-			conn, src.Container, meta.RawID, req.Machine, dbInfo,
-		)
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return ParseOutcome{}, err
+		}
+		if IsValidSessionID(id) {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ParseOutcome{}, err
+	}
+	outcome := ParseOutcome{ResultSetComplete: true, ForceReplace: true}
+	for _, id := range ids {
+		result, err := parseShelleyConversationFromDB(ctx, conn, src.Container, id, req.Machine, dbInfo)
 		if err != nil {
-			return nil, err
+			return ParseOutcome{}, err
 		}
 		if result == nil {
+			outcome.PreservedSessionIDs = append(outcome.PreservedSessionIDs, shelleyIDPrefix+id)
 			continue
 		}
-		results = append(results, *result)
+		outcome.Results = append(outcome.Results, ParseResultOutcome{Result: *result, DataVersion: DataVersionCurrent})
 	}
-	return results, nil
+	if len(outcome.Results) == 0 {
+		outcome.SkipReason = SkipNoSession
+	}
+	return outcome, nil
 }
 
 // shelleyDBPath resolves the shared shelley.db under root, returning "" when

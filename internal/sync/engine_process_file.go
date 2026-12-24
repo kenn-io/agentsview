@@ -1521,16 +1521,16 @@ func (e *Engine) processProviderFile(
 		providerWideFailureCount++
 	}
 	providerFailureCount := providerWideFailureCount
+	preservedSessionIDs := append(providerPreservedSessionIDs(provider, source), outcome.PreservedSessionIDs...)
 	if outcome.SkipReason != parser.SkipNone {
 		if outcome.SkipReason == parser.SkipUnsupportedSource {
 			e.anomalies.recordUnsupportedSourceLayout(string(file.Agent), file.Path)
 		}
 		excludedSessionIDs := append([]string(nil), outcome.ExcludedSessionIDs...)
 		emptyPlaceholderSessionIDs := append([]string(nil), outcome.EmptyPlaceholderSessionIDs...)
-		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
-		if file.Agent == parser.AgentKiro &&
-			parser.KiroSQLiteSourcePresent(source) &&
+		if ((file.Agent == parser.AgentKiro && parser.KiroSQLiteSourcePresent(source)) ||
+			(file.Agent == parser.AgentShelley && outcome.ForceReplace && len(preservedSessionIDs) > 0)) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 			// Only a present SQLite container owns a complete membership set.
 			// Current and legacy JSONL sources can legitimately parse to no
@@ -1565,19 +1565,18 @@ func (e *Engine) processProviderFile(
 			omnigentContainerExists :=
 				parser.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
-			sharedContainerExists := (file.Agent == parser.AgentShelley ||
-				file.Agent == parser.AgentTrae ||
-				file.Agent == parser.AgentCursorIDE) &&
-				parser.IsRegularFile(providerDiscoveredPath(source))
+			// A complete Shelley parse establishes membership even if the DB
+			// is replaced or becomes unreadable before reconciliation.
+			sharedContainerExists := file.Agent == parser.AgentShelley ||
+				(file.Agent == parser.AgentTrae || file.Agent == parser.AgentCursorIDE) &&
+					parser.IsRegularFile(providerDiscoveredPath(source))
 			sourceFileMissing := false
-			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
+			if statPath := validatedProviderSourceStatPath(file.Path); !sharedContainerExists && statPath != "" {
 				_, statErr := e.lstatSource(statPath)
 				sourceFileMissing = os.IsNotExist(statErr)
 			}
-			if e.pathRewriter != nil ||
-				(providerVirtualSourceContainerExists(file.Path) ||
-					omnigentContainerExists || sharedContainerExists ||
-					sourceFileMissing) {
+			if e.pathRewriter != nil || sharedContainerExists || omnigentContainerExists ||
+				providerVirtualSourceContainerExists(file.Path) || sourceFileMissing {
 				// The provider re-resolved this exact virtual member against a
 				// still-present shared container, or authoritatively parsed an
 				// empty shared container, or the backing
@@ -1627,7 +1626,6 @@ func (e *Engine) processProviderFile(
 	parsedResults := admission.emitted
 	parsedCount := len(parsedResults)
 	excludedSessionIDs := append([]string(nil), outcome.ExcludedSessionIDs...)
-	preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 	var missingMembers []sourceMissingMember
 	// Parse-diff intentionally reports a removed Trae member through its
 	// presence sweep. It never filters unchanged results or writes tombstones,

@@ -1076,8 +1076,10 @@ type ParseRequest struct {
 // result must use a session-scoped path when the backing source can produce more
 // than one logical session.
 type ParseOutcome struct {
-	Results            []ParseResultOutcome
-	ExcludedSessionIDs []string
+	// PreservedSessionIDs identifies members still present without a parseable transcript.
+	PreservedSessionIDs []string
+	Results             []ParseResultOutcome
+	ExcludedSessionIDs  []string
 	// EmptyPlaceholderSessionIDs names deterministic session IDs for files
 	// that currently carry no recoverable session data (such as encrypted
 	// Antigravity CLI implicit/*.pb files without companions). Sync deletes
