@@ -1064,6 +1064,8 @@ func jsonlPush(
 		return
 	}
 	// VS Code sets the array length before appending any new items.
+	// A checkpoint restore only hides later turns, so they can be redone. VS Code
+	// removes them when it saves the next prompt, so a rewind never saves an empty chat.
 	if spliceIdx != nil {
 		idx := max(0, min(*spliceIdx, len(arr)))
 		arr = slices.Delete(arr, idx, len(arr))
