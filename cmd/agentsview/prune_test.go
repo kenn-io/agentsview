@@ -516,6 +516,49 @@ func TestPruner_PruneScenarios(t *testing.T) {
 	}
 }
 
+func TestPrunerKeepsStarsAndPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"star", "pin", "both", "other", "parent"} {
+		dbtest.SeedSession(t, d, id, "test")
+	}
+	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
+	for _, id := range []string{"star", "both", "child"} {
+		_, err := d.StarSession(ctx, id)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"pin", "both"} {
+		dbtest.SeedMessages(t, d, dbtest.UserMsg(id, 0, "keep this"))
+		msgs, err := d.GetMessages(ctx, id, 0, 1, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		_, err = d.PinMessage(ctx, id, msgs[0].ID, new("decision"))
+		require.NoError(t, err)
+	}
+	p, out := newTestPruner(t, d, "yes\n")
+	for _, dryRun := range []bool{true, false} {
+		out.Reset()
+		require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: dryRun}))
+		assert.Contains(t, out.String(), "Keeping 4 sessions with stars or pinned messages.")
+		assert.Contains(t, out.String(), "Found 1 session (")
+		other, err := d.GetSession(ctx, "other")
+		require.NoError(t, err)
+		assert.Equal(t, dryRun, other != nil)
+	}
+	out.Reset()
+	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
+	assert.Contains(t, out.String(), "Keeping 4 sessions with stars or pinned messages.")
+	assert.NotContains(t, out.String(), "none match")
+	assert.NotContains(t, out.String(), "sync --full")
+	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{IDs: []string{"star", "pin", "both"}}, Yes: true}))
+	for _, id := range []string{"star", "pin", "both"} {
+		session, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		assert.Nil(t, session)
+	}
+}
+
 func TestPrunerIDs(t *testing.T) {
 	for _, dryRun := range []bool{true, false} {
 		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
