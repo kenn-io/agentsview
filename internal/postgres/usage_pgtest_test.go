@@ -1996,7 +1996,7 @@ func TestStoreSessionUsageWithSubagentsParity(t *testing.T) {
 // TestStoreGetSessionUsage_CodebuffCostOnlyReported pins the
 // PostgreSQL aggregator acceptance for Codebuff/Freebuff's
 // parser-emitted cost-only usage event. The Codebuff parser
-// (internal/parser/codebuff.go) attributes the session cost
+// (internal/parser/codebuff/codebuff.go) attributes the session cost
 // to the agent template (e.g. "base2-deepseek") rather than
 // the agent name so the per-model breakdown in the usage
 // report stays granular. The PG aggregator must accept that

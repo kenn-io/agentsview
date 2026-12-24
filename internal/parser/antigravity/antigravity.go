@@ -1334,7 +1334,7 @@ func executorEffortForModel(model, executorModel string) string {
 //   - Adding or modifying suffixes alters historical session parsing: always
 //     bump dataVersion in internal/db/db.go, update the provenance notes in
 //     docs/internal/session-format-sources.md, and add regression tests in
-//     internal/parser/antigravity_test.go.
+//     internal/parser/antigravity/antigravity_test.go.
 func stripAntigravityExperimentalVariant(model string) string {
 	if base, ok := strings.CutSuffix(model, "-exp-b"); ok {
 		return base

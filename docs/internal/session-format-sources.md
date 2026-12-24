@@ -200,7 +200,7 @@ carry no header and count as typed.
   own `stop_sequence` stays `clean`. Cowork, Qoder, and iCodemate share the
   parser, but none of them was observed writing this record, so the rule
   applies to Claude Code only. See `claudeStopReason` in
-  `internal/parser/claude.go`.
+  `internal/parser/claude/claude.go`.
 
 - **Starting folder:** Claude-format transcript records can carry a top-level
   `cwd`, as in `internal/parser/testdata/claude/valid_session.jsonl`. The
@@ -421,13 +421,13 @@ fixtures retain this field; missing identities remain source-local.
   reparsing only for new URLs, and rejection when a recognized PR URL
   disagrees with its repository or number. The record does not say whether the
   session opened the pull request. Undocumented upstream; evidence is
-  `no-public-source`. See `claudePRLink` in `internal/parser/claude.go` and
+  `no-public-source`. See `claudePRLink` in `internal/parser/claude/claude.go` and
   `internal/parser/pr_links.go`. AgentsView also extracts URLs from retained
   user prompts across providers; a mention does not establish active work.
 
 - **Continuation parsing (2026-10-01):** Rechecked the native provider with the
   synthetic two-parent fixture in
-  `internal/parser/claude_subagent_parent_test.go`. An unreadable companion
+  `internal/parser/claude/claude_subagent_parent_test.go`. An unreadable companion
   fails the parse instead of returning a partial session for replacement.
   Directory enumeration and candidate stat errors also fail full and
   incremental parsing; restoring access lets a retry include both transcripts.
@@ -515,7 +515,7 @@ fixtures retain this field; missing identities remain source-local.
   persistence implementation. The evidence class remains `no-public-source`.
   Agentsview retains peer-origin user records as system `peer_message` rows,
   preserving their text and excluding them from human turn counts and
-  previews. Synthetic regressions in `internal/parser/claude_peer_test.go`
+  previews. Synthetic regressions in `internal/parser/claude/claude_peer_test.go`
   cover full and incremental parsing, content blocks, delivery notices, and
   rewind identity. Data version 166 reparses Claude, Cowork, Qoder, and
   iCodeMate sources in place. The archive regression checks that unchanged
@@ -703,8 +703,8 @@ fixtures retain this field; missing identities remain source-local.
   semantics. Reverified 2026-08-22 that activity buckets carry the selected
   Claude input-token snapshots identically across SQLite and PostgreSQL.
 
-- **Agentsview:** `internal/parser/claude.go` and
-  `internal/parser/claude_provider.go`; local observations and fixtures are
+- **Agentsview:** `internal/parser/claude/claude.go` and
+  `internal/parser/claude/claude_provider.go`; local observations and fixtures are
   the implementation evidence for fields not documented upstream. Reverified
   2026-07-22 against local CLI transcripts: `type=attachment` records with
   `attachment.type=queued_command` are written mid-stream, in file order
@@ -748,7 +748,7 @@ fixtures retain this field; missing identities remain source-local.
   injected `sessionKind:"bg"` on every chain entry. Older Claude Code versions
   write no pointer back to the original session (no Codex-style
   `forked_from_id`) into the new transcript, so
-  `internal/parser/claude_lineage.go` establishes lineage from sibling content
+  `internal/parser/claude/claude_lineage.go` establishes lineage from sibling content
   overlap anchored on the asymmetric `bg` stamp. Verified 2026-11-27 against
   Claude Code 2.1.332 by forking a transcript with
   `--resume <session> --fork-session`: ahead of the replayed chain, the fork
@@ -874,8 +874,8 @@ fixtures retain this field; missing identities remain source-local.
   Agentsview derives money from its pricing catalog; no provider-reported cost
   is consumed.
 
-- **Agentsview:** `internal/parser/openclaude.go` plus the shared Claude parsing
-  code in `internal/parser/claude.go`; the producer writes the same
+- **Agentsview:** `internal/parser/openclaude/openclaude.go` plus the shared Claude parsing
+  code in `internal/parser/claude/claude.go`; the producer writes the same
   project-scoped JSONL family that the parser consumes.
 
 - **Project-directory layout reverified 2026-07-23:** the pinned session writer
@@ -898,8 +898,8 @@ fixtures retain this field; missing identities remain source-local.
 - **Usage and cost:** Nested assistant records carry Claude-style input, output,
   cache-creation, and cache-read tokens with model IDs. Agentsview
   catalog-prices them; no persisted USD total is consumed.
-- **Agentsview:** `internal/parser/cowork.go`,
-  `internal/parser/cowork_paths.go`, and `internal/parser/cowork_provider.go`.
+- **Agentsview:** `internal/parser/cowork/cowork.go`,
+  `internal/parser/cowork_paths.go`, and `internal/parser/cowork/cowork_provider.go`.
 - **Merge into Claude (checked 2026-12-07):** Anthropic merged Cowork into the
   main Claude chat starting
   [2026-09-16](https://claude.com/resources/articles/cowork-is-now-claude). On
@@ -1838,7 +1838,7 @@ fixtures retain this field; missing identities remain source-local.
   row still wins. Reverified 2026-09-06 against OpenAI's Luna Reserve help
   article
     <https://help.openai.com/en/articles/20001499-luna-reserve-in-codex-and-chatgpt-work>
-    and Codex `turn_context` model seeding in `internal/parser/codex.go`. With
+    and Codex `turn_context` model seeding in `internal/parser/codex/codex.go`. With
     the `amazon-bedrock` provider, Codex reports `openai.gpt-5.4`,
     `openai.gpt-5.6-luna`, `openai.gpt-5.6-terra`, and `openai.gpt-6-astra`.
     Reverified 2026-09-10 against Codex's
@@ -1892,8 +1892,8 @@ fixtures retain this field; missing identities remain source-local.
   ordinals do not shift. TraeX, Augure Code, and Open Interpreter share this
   decoder.
 
-- **Agentsview:** `internal/parser/codex.go` and
-  `internal/parser/codex_provider.go`; usage is taken from the last-turn
+- **Agentsview:** `internal/parser/codex/codex.go` and
+  `internal/parser/codex/codex_provider.go`; usage is taken from the last-turn
   counters rather than repeatedly counting cumulative totals. Reverified
   2026-09-20 against the pinned protocol types and
   `TestCodexUserTextMixedInjectedBlocks`: recognized injected context is
@@ -2066,7 +2066,7 @@ fixtures retain this field; missing identities remain source-local.
   emits repeated IDs.
 
 - **Archive projection (2026-09-04):** Rechecked the pre-version-100
-  `flushPendingAgentResultsContext` in `internal/parser/codex.go`: it emitted
+  `flushPendingAgentResultsContext` in `internal/parser/codex/codex.go`: it emitted
   unpaired agent results as unmarked user rows. Archive copies under
   `transcripts` discard those legacy user rows, including indistinguishable
   prompts; version-100 rows use the tool-result marker. Reverified 2026-09-05
@@ -2120,13 +2120,13 @@ fixtures retain this field; missing identities remain source-local.
   `cache_creation_input_tokens` is unread on purpose; the only capture has 0
   and no source shows whether it sits inside `input_tokens`. Empty usage
   objects leave the response available for a later valid record.
-- **Agentsview:** `internal/parser/traex.go` relabels the shared Codex parser
-  (`internal/parser/codex.go`, `internal/parser/codex_provider.go`) onto the
+- **Agentsview:** `internal/parser/codex/traex.go` relabels the shared Codex parser
+  (`internal/parser/codex/codex.go`, `internal/parser/codex/codex_provider.go`) onto the
   `traex:` ID namespace, and `internal/sync` gates the format-shaped branches
   on `isCodexFormatAgent`. The `session_index.jsonl` and S3 branches stay
   Codex-only because TraeX writes no index file and has no archive layout.
 - **Archive projection (2026-09-04):** Rechecked `relabelCodexResultAsTraeX` in
-  `internal/parser/traex.go`: the shared Codex parser produces the same
+  `internal/parser/codex/traex.go`: the shared Codex parser produces the same
   unmarked legacy notification rows. Transcript-only archive copies apply the
   same pre-version-100 user-row removal as Codex.
 
@@ -2157,8 +2157,8 @@ fixtures retain this field; missing identities remain source-local.
   Augure slugs (`ossington-5`, `ossington-4-1`, `rosedale-1`) absent from the
   pricing catalog, so their events price as unpriced until catalog coverage
   appears.
-- **Agentsview:** `internal/parser/augure.go` relabels the shared Codex parser
-  (`internal/parser/codex.go`, `internal/parser/codex_provider.go`) onto the
+- **Agentsview:** `internal/parser/codex/augure.go` relabels the shared Codex parser
+  (`internal/parser/codex/codex.go`, `internal/parser/codex/codex_provider.go`) onto the
   `augure-code:` ID namespace, and `internal/sync` gates the format-shaped
   branches on `isCodexFormatAgent`. The `session_index.jsonl` and S3 branches
   stay Codex-only because Augure Code writes no index file and has no archive
@@ -2199,8 +2199,8 @@ fixtures retain this field; missing identities remain source-local.
   Codex parser counts the record and skips its matching `token_count`. Open
   Interpreter targets open models through third-party providers. The sample
   used `glm-5.2`. Slugs absent from the pricing catalog stay unpriced.
-- **Agentsview:** `internal/parser/openinterpreter.go` relabels the shared Codex
-  parser (`internal/parser/codex.go`, `internal/parser/codex_provider.go`)
+- **Agentsview:** `internal/parser/codex/openinterpreter.go` relabels the shared Codex
+  parser (`internal/parser/codex/codex.go`, `internal/parser/codex/codex_provider.go`)
   onto the `open-interpreter:` ID namespace, and `parser.IsCodexFormatAgent`
   gates the Codex-format branches in sync, archive rebuilds, and the
   PostgreSQL mirror. The fork writes `session_index.jsonl`, but thread titles
@@ -2238,8 +2238,8 @@ fixtures retain this field; missing identities remain source-local.
   a present-zero, estimated 0 does not masquerade as $0. Models observed are
   proprietary Augure slugs (`ossington-5`), absent from the pricing catalog,
   so their events price as unpriced until catalog coverage appears.
-- **Agentsview:** `internal/parser/augure_desktop.go` relabels the shared Hermes
-  provider (`internal/parser/hermes.go`, `internal/parser/hermes_provider.go`)
+- **Agentsview:** `internal/parser/hermes/augure_desktop.go` relabels the shared Hermes
+  provider (`internal/parser/hermes/hermes.go`, `internal/parser/hermes/hermes_provider.go`)
   onto the `augure-desktop:` ID prefix through the `hermesProviderSpec` seam;
   `internal/sync` treats it like Hermes for fingerprint-hash freshness and
   provider fingerprint file info. The default roots are marker-named, which
@@ -2347,8 +2347,8 @@ fixtures retain this field; missing identities remain source-local.
   Data version 163 reparses available Copilot CLI sources in place without
   changing session or source identities.
 
-- **Agentsview:** `internal/parser/copilot.go` and
-  `internal/parser/copilot_provider.go`. Reverified 2026-07-28 against local
+- **Agentsview:** `internal/parser/copilot/copilot.go` and
+  `internal/parser/copilot/copilot_provider.go`. Reverified 2026-07-28 against local
   Copilot CLI 1.0.76-0 transcripts: `tool.execution_start` and
   `tool.execution_complete` carry the same `data.toolCallId` and independent
   RFC3339 `timestamp` values, providing an exact execution interval even when
@@ -2478,8 +2478,8 @@ fixtures retain this field; missing identities remain source-local.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
   `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
-- **Agentsview:** `internal/parser/gemini.go` and
-  `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
+- **Agentsview:** `internal/parser/gemini/gemini.go` and
+  `internal/parser/gemini/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
   metadata is attached separately from message content; its writer emits zero
   defaults when usage arrives. Hosted transport preserves the parser’s
@@ -2592,7 +2592,7 @@ fixtures retain this field; missing identities remain source-local.
   above.
 - **Usage and cost:** Takeout activity records expose no authoritative token,
   cache, reasoning, credit, or monetary-cost fields to Agentsview.
-- **Agentsview:** `internal/parser/gemini_apps_takeout.go` and
+- **Agentsview:** `internal/parser/webchat/gemini_apps_takeout.go` and
   `internal/importer/gemini_apps.go`; the CLI-only import path does not affect
   Gemini CLI discovery or parsing.
 - **Chrome Sync format:** gemini.google.com answers batchexecute POSTs to
@@ -2648,7 +2648,7 @@ fixtures retain this field; missing identities remain source-local.
   reply that never completes from being fetched forever. The live probe
   predates the 2026-11-17 move onto the shared Sync runner; the move was
   verified with synthetic tests and the sanitized captures only.
-- **Chrome Sync code:** `internal/parser/gemini_apps_web.go`,
+- **Chrome Sync code:** `internal/parser/webchat/gemini_apps_web.go`,
   `internal/importer/gemini_apps_sync.go`, and
   `frontend/chrome-extension/gemini_fetch.js`.
 
@@ -2683,7 +2683,7 @@ fixtures retain this field; missing identities remain source-local.
   each array keeps its first entry.
 - **Usage and cost:** responses name a `model` but expose no token, credit, or
   monetary-cost fields.
-- **Agentsview:** `internal/parser/grok_web.go` and
+- **Agentsview:** `internal/parser/webchat/grok_web.go` and
   `internal/importer/grok_web_sync.go`. The `grok-web` type is import-only and
   does not affect Grok Build discovery or parsing.
 - **Chrome Sync requests:** `internal/importer/browser_requests/grok-web.txt`
@@ -2978,9 +2978,9 @@ fixtures retain this field; missing identities remain source-local.
   compaction. See `TestGrokAgentHostDeduplicatesMigratedLegacySession` and
   `TestGrokAgentHostMigratedUpdateCounts`.
 
-- **Agentsview:** `internal/parser/grok.go`,
-  `internal/parser/grok_agent_host.go`, `internal/parser/grok_compaction.go`,
-  `internal/parser/grok_provider.go`, colocated tests, and the sanitized
+- **Agentsview:** `internal/parser/grok/grok.go`,
+  `internal/parser/grok/grok_agent_host.go`, `internal/parser/grok/grok_compaction.go`,
+  `internal/parser/grok/grok_provider.go`, colocated tests, and the sanitized
   fixtures in `internal/parser/testdata/grok-build`. The `compacted` fixture
   follows the record shapes of local Grok Build sessions with invented
   content.
@@ -3025,8 +3025,8 @@ fixtures retain this field; missing identities remain source-local.
   create a session with `parentID`. AgentsView counts these sessions and
   [checkpoint-writer, ask-tool fork, and workflow children](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/session/session.ts#L528-L533)
   as subagents based on their recorded parent.
-- **Agentsview:** `internal/parser/mimocode.go` delegates to
-  `internal/parser/opencode.go`; compare MiMo's pinned schema with OpenCode
+- **Agentsview:** `internal/parser/opencode/mimocode.go` delegates to
+  `internal/parser/opencode/opencode.go`; compare MiMo's pinned schema with OpenCode
   whenever their shared parser changes.
 
 ## Open Code Review (`opencodereview`)
@@ -3075,8 +3075,8 @@ fixtures retain this field; missing identities remain source-local.
   cache counts outside the prompt total. JSONL usage records omit that
   distinction, so those fallback or proxy records may undercount. AgentsView
   does not consume a producer-reported monetary total.
-- **Agentsview:** `internal/parser/opencodereview.go` and
-  `internal/parser/opencodereview_provider.go`.
+- **Agentsview:** `internal/parser/opencodereview/opencodereview.go` and
+  `internal/parser/opencodereview/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
 
@@ -3623,9 +3623,9 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   lists `ollama/*-cloud` rows at $0; those exact rows still win, and local tags
   such as `:27b-mlx` or `:latest` stay unpriced.
 
-- **Agentsview:** `internal/parser/opencode.go`,
-  `internal/parser/opencode_provider.go`, and
-  `internal/parser/opencode_storage_state.go`; legacy and database layouts are
+- **Agentsview:** `internal/parser/opencode/opencode.go`,
+  `internal/parser/opencode/opencode_provider.go`, and
+  `internal/parser/opencode/opencode_storage_state.go`; legacy and database layouts are
   both intentional compatibility targets. File-backed snapshots retain the
   session JSON byte length in parsed session metadata so persisted `file_size`
   matches the provider fingerprint and an unchanged cold-start sync stops
@@ -3662,7 +3662,7 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   reasoning rule applies. Kilo's v2 writer stores `cost: 0` and no
   `time.streamed`, so its v2 rows record no cost (see the `opencode` V2 cost
   check).
-- **Agentsview:** `internal/parser/kilo.go` uses the OpenCode family parser.
+- **Agentsview:** `internal/parser/opencode/kilo.go` uses the OpenCode family parser.
   Kilo migrations mean the pinned current source must be compared with legacy
   fixtures when changing compatibility.
 
@@ -3702,8 +3702,8 @@ schemas keep their existing ordering behavior.
   USD cost, and `usageMissing` flag. `task_metadata.json` does not carry the
   RooCode-style ID/token/cost wiring; token and cost totals are derived from
   the transcript itself.
-- **Agentsview:** `internal/parser/kilo_legacy.go` and
-  `internal/parser/kilo_legacy_provider.go`; the parser borrows RooCode's
+- **Agentsview:** `internal/parser/kilolegacy/kilo_legacy.go` and
+  `internal/parser/kilolegacy/kilo_legacy_provider.go`; the parser borrows RooCode's
   Cline message handling (tool-call pairing, reasoning, compact boundaries,
   error linking). New sessions stopped after the OpenCode migration.
   Reverified 2026-09-16 against the parser and
@@ -3728,8 +3728,8 @@ schemas keep their existing ordering behavior.
   cache-write, and cache-read tokens plus `totalCost` and optional API profile
   identity. Agentsview consumes the reported cost, including explicit zero,
   instead of replacing it with catalog pricing.
-- **Agentsview:** `internal/parser/roocode.go` and
-  `internal/parser/roocode_provider.go`; observed older Roo/Cline message
+- **Agentsview:** `internal/parser/roocode/roocode.go` and
+  `internal/parser/roocode/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.
 
 ## Cline CLI (`cline`)
@@ -3776,8 +3776,8 @@ schemas keep their existing ordering behavior.
   Agentsview stores such a message as a hidden usage-only row. When any
   message carries metrics, the session aggregate event keeps only the reported
   cost, so the row does not double count.
-- **Agentsview:** `internal/parser/cline.go` and
-  `internal/parser/cline_provider.go`. User input in `<id>.messages.json` is
+- **Agentsview:** `internal/parser/cline/cline.go` and
+  `internal/parser/cline/cline_provider.go`. User input in `<id>.messages.json` is
   wrapped in `<user_input mode="...">` envelopes and can contain internal
   `<mode_notice>` blocks upon mode switching. Agentsview strips these wrapper
   and notice tags across all turns so operator prompts and session names
@@ -3825,8 +3825,8 @@ schemas keep their existing ordering behavior.
   token data, plus per-call and accumulated cost. Agentsview currently reads
   transcript events only and exposes none of those persisted metrics; that is
   a parser limitation.
-- **Agentsview:** `internal/parser/openhands.go` and
-  `internal/parser/openhands_provider.go`; `TASKS.json` is legacy supplemental
+- **Agentsview:** `internal/parser/openhands/openhands.go` and
+  `internal/parser/openhands/openhands_provider.go`; `TASKS.json` is legacy supplemental
   state rather than a requirement of the pinned current producer.
 - **Project discovery reverified 2026-09-08:** The pinned SDK's
   [terminal observation](https://github.com/OpenHands/software-agent-sdk/blob/4fe565663af2b4f1130a6e0dac7566b002bfe9b4/openhands-tools/openhands/tools/terminal/definition.py)
@@ -3834,7 +3834,7 @@ schemas keep their existing ordering behavior.
   recorded paths without inspecting those directories on the receiving
   machine; local sessions retain filesystem-based Git project discovery.
 - **Archive projection (2026-09-04):** Rechecked `formatOpenHandsAction` in
-  `internal/parser/openhands.go`: terminal and custom-tool headers embed the
+  `internal/parser/openhands/openhands.go`: terminal and custom-tool headers embed the
   event summary, which is not stored separately in tool-call rows.
   Transcript-only archive copies discard the tail from a summary-bearing
   header, retaining the preceding prose and tool label. Appended thinking is
@@ -3944,12 +3944,12 @@ schemas keep their existing ordering behavior.
   per-message token, cache, reasoning, credit, or monetary-cost fields. The
   captured store adds no priced usage fields consumed by agentsview.
 
-- **Agentsview:** `internal/parser/cursor.go`,
-  `internal/parser/cursor_paths.go`, and `internal/parser/cursor_provider.go`;
+- **Agentsview:** `internal/parser/cursor/cursor.go`,
+  `internal/parser/cursor/cursor_paths.go`, and `internal/parser/cursor/cursor_provider.go`;
   workspace identity uses a filesystem-backed unique-match resolver, while
   role and attribution boundaries are reconstructed from Markdown. A
   subagent's parent link is derived from its path at parse time.
-  `internal/parser/cursor_store.go` enriches the matching transcript UUID by
+  `internal/parser/cursor/cursor_store.go` enriches the matching transcript UUID by
   following only the selected root's turn tree in one deferred read-only
   transaction (`mode=ro`), without mutating SQL. Discovery and archive identity
   remain the transcript source (`cursor:<agentId>`). The chats directory is
@@ -4074,8 +4074,8 @@ schemas keep their existing ordering behavior.
   credit, or monetary-cost fields were observed in `composerData` or bubble
   documents. Agentsview emits no usage events for this agent; cost is
   unpriced.
-- **Agentsview:** `internal/parser/cursor_ide.go` and
-  `internal/parser/cursor_ide_provider.go`, built on the shared
+- **Agentsview:** `internal/parser/cursor/cursor_ide.go` and
+  `internal/parser/cursor/cursor_ide_provider.go`, built on the shared
   `multiSessionContainerSourceSet` framework (see Zed, below). Fingerprinting
   never hashes the full database (86MB+ locally, 500MB+ reported in the wild):
   a container-level fingerprint uses whole-file size, composite mtime, and a
@@ -4154,8 +4154,8 @@ schemas keep their existing ordering behavior.
   reaches the local thread file. Agentsview uses `title` as the session name.
   The first message is the first user message and falls back to the title only
   when there is none.
-- **Agentsview:** `internal/parser/amp.go` and
-  `internal/parser/amp_provider.go`.
+- **Agentsview:** `internal/parser/amp/amp.go` and
+  `internal/parser/amp/amp_provider.go`.
 
 ## VS Code Copilot (`vscode-copilot`)
 
@@ -4170,8 +4170,8 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Request metadata can persist prompt and output tokens plus
   the resolved model, but has no cache split or provider-reported USD cost in
   the consumed shape. Copilot credits are not treated as currency.
-- **Agentsview:** `internal/parser/vscode_copilot.go` and
-  `internal/parser/vscode_copilot_provider.go`; both compact snapshots and
+- **Agentsview:** `internal/parser/vscode/vscode_copilot.go` and
+  `internal/parser/vscode/vscode_copilot_provider.go`; both compact snapshots and
   operation logs are supported. Reverified 2026-08-12 against the VS Code
   1.132 JSONL artifact from
   [#1351](https://github.com/kenn-io/agentsview/issues/1351): completed tools
@@ -4255,7 +4255,7 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** The consumed state exposes no reliable token, cache,
   reasoning, or USD fields. Windsurf credit accounting is not converted to
   monetary cost.
-- **Agentsview:** `internal/parser/windsurf_provider.go` and the shared VS
+- **Agentsview:** `internal/parser/windsurf/windsurf_provider.go` and the shared VS
   Code-state helpers; database keys are reverse-engineered implementation
   evidence. A tab's `chatTitle` becomes the shared `customTitle` and so the
   session name; whether Windsurf ever sets it from a user rename is unknown.
@@ -4275,7 +4275,7 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** The consumed session list provides optional model identity
   but no token, cache, reasoning, credit, or USD fields. Agentsview leaves
   usage and cost unavailable rather than estimating them.
-- **Agentsview:** `internal/parser/trae_provider.go`; the storage key and JSON
+- **Agentsview:** `internal/parser/trae/trae_provider.go`; the storage key and JSON
   shape are based on observed local databases and controlled fixtures.
   Reverified 2026-08-19 with a controlled two-session database reduced to one
   session and then zero sessions, plus a deleted container: complete parses
@@ -4314,8 +4314,8 @@ schemas keep their existing ordering behavior.
   `gen_ai.usage.output_tokens`, with model attributes when emitted. Cache and
   reasoning splits are absent in the consumed data. Copilot credits are not
   USD; Agentsview does not synthesize a currency value from them.
-- **Agentsview:** `internal/parser/visualstudio_copilot.go`,
-  `internal/parser/visualstudio_copilot_provider.go`, and
+- **Agentsview:** `internal/parser/visualstudio/visualstudio_copilot.go`,
+  `internal/parser/visualstudio/visualstudio_copilot_provider.go`, and
   `docs/internal/visual-studio-copilot-traces.md`.
 
 ## Pi (`pi`)
@@ -4499,7 +4499,7 @@ schemas keep their existing ordering behavior.
   all 101 `/skill:` expansions matched that regex and no other skill-injection
   format appeared in user messages. OhMyPi uses a separate custom message
   built from prompt templates, so it does not produce this format. Agentsview
-  splits a matching user message (`internal/parser/pi.go`,
+  splits a matching user message (`internal/parser/pi/pi.go`,
   `piSkillExpansionRE` / `parsePiUserMessages`) into a `skill_invocation`
   system row (`[Skill: NAME]\nBODY\n[/Skill]`, source UUID `<entry id>:skill`)
   and a user row with the trimmed args, or `/skill:NAME` when there are none
@@ -4518,7 +4518,7 @@ schemas keep their existing ordering behavior.
   to the nearest visible ancestor. Data version 241 reparses OMP, OMO,
   StepCode, Direct API, and Prime Agent archives, and Pi sessions whose
   transcripts may contain `bashExecution`.
-- **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
+- **Agentsview:** `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the
   parser attributed 1,316 `read` calls whose `path` or `file_path` named a
@@ -4556,7 +4556,7 @@ schemas keep their existing ordering behavior.
 
 - **Raw capture (2026-12-09):** Reverified for flat session roots and
   path-valued fork parents using the shared Pi-family raw capture planner
-  (`internal/parser/pi_raw_capture.go`). Coverage: `TestPiRawCaptureFamily`,
+  (`internal/parser/pi/pi_raw_capture.go`). Coverage: `TestPiRawCaptureFamily`,
   `TestProviderParserHostedPiFamilyParents`, and
   `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 
@@ -4585,7 +4585,7 @@ schemas keep their existing ordering behavior.
   retroactively update an earlier assistant message.
 
 - **Agentsview:** Prime Agent is registered through the Pi-family parser in
-  `internal/parser/pi.go` and `internal/parser/pi_provider.go`, with its own
+  `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`, with its own
   flat-root discovery, `prime-agent:` session identity, and `parentSession`
   path handling. Reverified 2026-08-06 against a live Prime Agent v0.7.0
   session: the flat transcript filename UUID can differ from the session
@@ -4636,7 +4636,7 @@ schemas keep their existing ordering behavior.
   shape as Pi. Agentsview catalog-prices the tokens.
 
 - **Agentsview:** OMO is registered through the Pi-family provider in
-  `internal/parser/pi.go` and `internal/parser/pi_provider.go` with its own
+  `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go` with its own
   `omo:` session identity, so its sessions never share the Pi or Oh My Pi
   agent. It reuses Pi's recursive discovery, header-ID lookup, and
   `parentSession` fork and subagent lineage. `OMO_DIR` or `omo_dirs` override
@@ -4698,7 +4698,7 @@ schemas keep their existing ordering behavior.
   catalog; provider reporting notes are not treated as exact persisted USD.
 
 - **Agentsview:** Oh My Pi is registered through the Pi-family provider in
-  `internal/parser/pi.go` and `internal/parser/pi_provider.go`. Reverified
+  `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`. Reverified
   2026-09-03 that OMP exposes on-demand skill content through `read` calls
   with a `skill://<name>` path, percent-decodes namespaced skill names, and
   accepts a relative resource path after the name. Agentsview attributes only
@@ -4738,7 +4738,7 @@ schemas keep their existing ordering behavior.
   catalog.
 
 - **Agentsview:** StepCode reuses the Pi-family provider in
-  `internal/parser/pi.go` and `internal/parser/pi_provider.go`; no separate
+  `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`; no separate
   parser is needed. Its registry entry supplies its own agent root
   (`.stepcode/agent/sessions`) and its own session-ID prefix, so StepCode
   transcripts never merge into Pi's. `STEP_CODING_AGENT_DIR` re-roots the
@@ -4774,7 +4774,7 @@ schemas keep their existing ordering behavior.
   [Direct API Sessions](../token-usage.md#direct-api-sessions).
 
 - **Agentsview:** Direct API reuses the Pi-family provider in
-  `internal/parser/pi.go` and `internal/parser/pi_provider.go`; no separate
+  `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`; no separate
   parser is needed. Its registry entry supplies the default directory
   (`.agentsview/direct-api`), the `DIRECT_API_DIR` override, the
   `direct_api_dirs` config key, and the `direct-api:` session-ID prefix, so
@@ -4833,8 +4833,8 @@ schemas keep their existing ordering behavior.
   message falls back to that title only when the session has no user message.
   Managed sessions keep their title in a resource-store `session_metadata`
   record, which Agentsview does not read.
-- **Agentsview:** `internal/parser/qwen.go` and
-  `internal/parser/qwen_provider.go`.
+- **Agentsview:** `internal/parser/qwen/qwen.go` and
+  `internal/parser/qwen/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
   stores background notifications and scheduled prompts as `type:"user"`
   records with `subtype` `notification` or `cron`; see
@@ -4907,8 +4907,8 @@ schemas keep their existing ordering behavior.
   it stores them with `source_type = 'inherited'` and no usage. Messages
   without a timestamp count as the fork's own. Data version 252 reparses
   existing sessions.
-- **Agentsview:** `internal/parser/commandcode.go` and
-  `internal/parser/commandcode_provider.go`.
+- **Agentsview:** `internal/parser/commandcode/commandcode.go` and
+  `internal/parser/commandcode/commandcode_provider.go`.
 
 ## DeepSeek TUI (`deepseek-tui`)
 
@@ -4926,8 +4926,8 @@ schemas keep their existing ordering behavior.
   cost snapshots and displayed high-water marks. It does not persist a
   dependable input/output/cache/reasoning token split. Agentsview currently
   emits no usage event from this metadata; that is a parser limitation.
-- **Agentsview:** `internal/parser/deepseek_tui.go` and
-  `internal/parser/deepseek_tui_provider.go`; both `.codewhale` and legacy
+- **Agentsview:** `internal/parser/deepseektui/deepseek_tui.go` and
+  `internal/parser/deepseektui/deepseek_tui_provider.go`; both `.codewhale` and legacy
   `.deepseek` roots are intentional.
 
 ## DeepSeek Harness (`deepseek-harness`)
@@ -5072,9 +5072,9 @@ schemas keep their existing ordering behavior.
   request headers, and compaction summaries carry model IDs. Harness persists
   no USD amount; Agentsview prices recognized models from its catalog.
 
-- **Agentsview:** `internal/parser/deepseek_harness.go`,
-  `internal/parser/deepseek_harness_format.go`, and
-  `internal/parser/deepseek_harness_provider.go`. Released generations 0
+- **Agentsview:** `internal/parser/deepseekharness/deepseek_harness.go`,
+  `internal/parser/deepseekharness/deepseek_harness_format.go`, and
+  `internal/parser/deepseekharness/deepseek_harness_provider.go`. Released generations 0
   through 4 are accepted, and discovery prefers the newest canonical
   generation in a session directory. Only events at or after a child's
   inherited cut contribute transcript rows and usage, while the full log
@@ -5152,8 +5152,8 @@ schemas keep their existing ordering behavior.
   the event JSON through the same decoder as JSONL. This layout was measured
   on 2026-09-22; a database missing required columns is reported as
   unsupported.
-- **Agentsview:** `internal/parser/openclaw.go` and
-  `internal/parser/openclaw_sqlite.go`.
+- **Agentsview:** `internal/parser/openclaw/openclaw.go` and
+  `internal/parser/openclaw/openclaw_sqlite.go`.
 - **Source selection (rechecked 2026-09-27):** Isolated duplicate-file fixtures
   verify that discovery and session-ID lookup select the same legacy copy
   across configured roots: live files before archives, then the newer copy.
@@ -5217,7 +5217,7 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Compatible records can contain input, output, cache-read,
   cache-write, model, and reported total cost. As for OpenClaw, Agentsview
   catalog-prices tokens and keeps `usage.cost.total` as a recorded cost.
-- **Agentsview:** `internal/parser/qclaw.go` has its own decoder for the
+- **Agentsview:** `internal/parser/openclaw/qclaw.go` has its own decoder for the
   OpenClaw record shape. Like OpenClaw, it keeps an assistant message with
   usage and no text or tool call as a hidden usage-only row (rechecked
   2026-11-11).
@@ -5266,8 +5266,8 @@ schemas keep their existing ordering behavior.
   layout that carries per-step usage has no public producer to show a
   usage-only step. Agentsview does not add hidden usage rows for Kimi.
 
-- **Agentsview:** `internal/parser/kimi.go` and
-  `internal/parser/kimi_provider.go`.
+- **Agentsview:** `internal/parser/kimi/kimi.go` and
+  `internal/parser/kimi/kimi_provider.go`.
 
 - **Session names (2026-09-30):** Kimi CLI keeps a session's title in
   `custom_title` in the `state.json` beside `wire.jsonl`. `/title` (alias
@@ -5284,7 +5284,7 @@ schemas keep their existing ordering behavior.
   file.
 
 - **Archive projection (2026-09-04):** Rechecked `formatKimiToolUse` in
-  `internal/parser/kimi.go`: its Glob header embeds the raw pattern. Copied
+  `internal/parser/kimi/kimi.go`: its Glob header embeds the raw pattern. Copied
   transcript-only rows now use that formatter with path-only inputs to remove
   arguments while retaining tool labels and file paths. The shared decoder
   gives Kimi Work the same rendering and copy behavior.
@@ -5321,8 +5321,8 @@ schemas keep their existing ordering behavior.
   Agentsview keeps the assistant tool-call message as the pending usage target
   across the user-role tool result, attaches the trailing `step.end` usage,
   and treats `usage.record` only as a fallback so the step is counted once.
-- **Agentsview:** `internal/parser/kimi_work_provider.go` constrains discovery
-  to user conversations, delegates wire decoding to `internal/parser/kimi.go`,
+- **Agentsview:** `internal/parser/kimi/kimi_work_provider.go` constrains discovery
+  to user conversations, delegates wire decoding to `internal/parser/kimi/kimi.go`,
   and rewrites the provider identity and aggregate usage-event keys to
   `kimi-work`.
 
@@ -5358,7 +5358,7 @@ schemas keep their existing ordering behavior.
   input, and result match, so a result that arrives after its call is stored
   even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
   `TestSyncClaudeAIStoresLateToolResult`).
-- **Agentsview:** `internal/parser/claude_ai.go` parses exports;
+- **Agentsview:** `internal/parser/webchat/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.
 - **Browser sync:** The browser reads organizations, paginated conversation
@@ -5582,7 +5582,7 @@ schemas keep their existing ordering behavior.
   in the input. Data version 153 reparses Codex Cloud mirrors in place.
   Covered by `TestCodexCloudGeneratedImageBecomesImageResult`.
 - **Agentsview:** `internal/codexcloud/` fetches and mirrors threads;
-  `internal/parser/codex_cloud_provider.go` discovers mirror files. Design,
+  `internal/parser/codex/codex_cloud_provider.go` discovers mirror files. Design,
   limits, and open probes: [codex-cloud-source.md](codex-cloud-source.md).
 
 ## ChatGPT Export (`chatgpt`)
@@ -5604,7 +5604,7 @@ schemas keep their existing ordering behavior.
   data. A reply without `model_slug` stays unattributed; the parser does not
   take a model from other replies (`TestImportChatGPTUnknownModels`,
   2026-12-22).
-- **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
+- **Agentsview:** `internal/parser/webchat/chatgpt.go`; graph ancestry is flattened for
   display and the importer does not claim billing completeness. Imports are
   untrusted input, so a parent chain that revisits a node stops at the repeat
   and keeps the nodes reached before it
@@ -5670,7 +5670,7 @@ schemas keep their existing ordering behavior.
   ([MacRumors](https://www.macrumors.com/2026/10/07/chatgpt-intelligent-ui/),
   checked 2026-12-08), JSX-like components such as `<Cite/>`, `<Entity/>`,
   `<Link/>`, `<CodeBlock>`, and layout widgets (`<box>`, `<grid>`, `<text>`).
-  The parser converts both to markdown (`internal/parser/chatgpt_markup.go`).
+  The parser converts both to markdown (`internal/parser/webchat/chatgpt_markup.go`).
   A private-use citation resolves through the message's `content_references`
   `grouped_webpages` entry whose `items[].refs` list the same result types and
   indices (the text's turn number differs from the metadata's `turn_index`);
@@ -5801,8 +5801,8 @@ schemas keep their existing ordering behavior.
   currently consumes none of those sidecar usage fields, so it emits no Kiro
   usage or cost metrics.
 
-- **Agentsview:** `internal/parser/kiro.go`, `internal/parser/kiro_sqlite.go`,
-  and `internal/parser/kiro_provider.go`; both generations must remain
+- **Agentsview:** `internal/parser/kiro/kiro.go`, `internal/parser/kiro/kiro_sqlite.go`,
+  and `internal/parser/kiro/kiro_provider.go`; both generations must remain
   discoverable. SQLite project attribution uses `conversations_v2.key`, with
   recorded environment metadata as the fallback when the key is empty. Bulk
   and single-session parsing honor the caller's filesystem-discovery policy;
@@ -5843,8 +5843,8 @@ schemas keep their existing ordering behavior.
   serializer or a versioned disk schema.
 - **Usage and cost:** Model metadata may be present, but the consumed format
   exposes no authoritative token, cache, reasoning, credit, or monetary cost.
-- **Agentsview:** `internal/parser/kiro_ide.go` and
-  `internal/parser/kiro_ide_provider.go`.
+- **Agentsview:** `internal/parser/kiro/kiro_ide.go` and
+  `internal/parser/kiro/kiro_ide_provider.go`.
 
 ## Cortex (`cortex`)
 
@@ -5865,8 +5865,8 @@ schemas keep their existing ordering behavior.
   Snowflake does not publish the producer or a versioned schema.
 - **Usage and cost:** The consumed files expose transcript content but no token,
   cache, reasoning, credit, or USD accounting.
-- **Agentsview:** `internal/parser/cortex.go` and
-  `internal/parser/cortex_provider.go`.
+- **Agentsview:** `internal/parser/cortex/cortex.go` and
+  `internal/parser/cortex/cortex_provider.go`.
 
 ## Hermes Agent (`hermes`)
 
@@ -6035,8 +6035,8 @@ schemas keep their existing ordering behavior.
   because their titles are discarded. Resync copies preserve stored job IDs,
   including imported sessions. Archived runs whose sources were gone before
   upgrading stay individual sessions unless they already have a stored job ID.
-- **Agentsview:** `internal/parser/hermes.go` and
-  `internal/parser/hermes_provider.go`; database and file generations are both
+- **Agentsview:** `internal/parser/hermes/hermes.go` and
+  `internal/parser/hermes/hermes_provider.go`; database and file generations are both
   recognized. Transcript projects use `platform`. A non-empty `state.db`
   source takes precedence over transcript platform for grouping as well as
   project. Explicit non-cron sources clear the job and its retention flag;
@@ -6100,8 +6100,8 @@ schemas keep their existing ordering behavior.
   are cumulative totals, so per-request token bounds do not apply and peak
   context stays unknown. Bring-your-own-key models are recorded as
   `custom:<name>-<index>` and stay unpriced without a custom pricing entry.
-- **Agentsview:** `internal/parser/factory.go` and
-  `internal/parser/factory_provider.go`.
+- **Agentsview:** `internal/parser/factory/factory.go` and
+  `internal/parser/factory/factory_provider.go`.
 
 ## Forge (`forge`)
 
@@ -6123,7 +6123,7 @@ schemas keep their existing ordering behavior.
   `length` reply with no text, reasoning, or tool call is stored as an
   assistant message with usage and `content: ""`. Agentsview stores it as a
   hidden usage-only row.
-- **Agentsview:** `internal/parser/forge.go`. Reverified 2026-09-10 with
+- **Agentsview:** `internal/parser/forge/forge.go`. Reverified 2026-09-10 with
   isolated SQLite fixtures: hosted WAL snapshots use immutable reads in
   read-only materializations; live reads retain uncheckpointed WAL rows.
   Producer schema and usage semantics are unchanged.
@@ -6192,8 +6192,8 @@ schemas keep their existing ordering behavior.
   identities are prefixed with the session id to stay unique under
   cross-session usage deduplication. Verified against a live Devin CLI
   database 2026-09-17.
-- **Agentsview:** `internal/parser/devin.go` and
-  `internal/parser/devin_provider.go`; metric aliases are implementation
+- **Agentsview:** `internal/parser/devin/devin.go` and
+  `internal/parser/devin/devin_provider.go`; metric aliases are implementation
   evidence because the upstream schema is unavailable.
 
 ## Piebald (`piebald`)
@@ -6212,7 +6212,7 @@ schemas keep their existing ordering behavior.
   cache-write, model, and service-tier data. The official analyzer derives
   price from those fields; it does not read a persisted provider USD total.
   Agentsview likewise normalizes the counters and catalog-prices the result.
-- **Agentsview:** `internal/parser/piebald.go`. Reverified 2026-09-17 with
+- **Agentsview:** `internal/parser/piebald/piebald.go`. Reverified 2026-09-17 with
   isolated SQLite fixtures: hosted WAL snapshots use immutable reads in
   read-only materializations; live reads retain uncheckpointed WAL rows. The
   parser probes `chats` and uses an empty SQL literal when `current_directory`
@@ -6252,7 +6252,7 @@ schemas keep their existing ordering behavior.
   not attributable per-request billing tokens, cache splits, or reasoning, so
   it reports them as session metrics and does not derive USD from them.
 
-- **Agentsview:** `internal/parser/warp.go` and `internal/parser/warp_paths.go`.
+- **Agentsview:** `internal/parser/warp/warp.go` and `internal/parser/warp_paths.go`.
   Reverified 2026-09-10 with isolated SQLite fixtures: hosted WAL snapshots
   use immutable reads in read-only materializations; live reads retain
   uncheckpointed WAL rows. Producer schema and usage semantics are unchanged.
@@ -6271,8 +6271,8 @@ schemas keep their existing ordering behavior.
   metadata and model identity, but the Positron provider currently exposes no
   usage events. Cache, reasoning, and monetary cost are therefore absent from
   Agentsview analytics for this provider.
-- **Agentsview:** `internal/parser/positron_provider.go` and the shared decoding
-  in `internal/parser/vscode_copilot.go`; the lack of usage export is a parser
+- **Agentsview:** `internal/parser/positron/positron_provider.go` and the shared decoding
+  in `internal/parser/vscode/vscode_copilot.go`; the lack of usage export is a parser
   limitation, not proof that upstream never records metadata. Session names
   follow the VS Code Copilot `customTitle` rule.
 
@@ -6321,7 +6321,7 @@ schemas keep their existing ordering behavior.
   other values, including `anthropic`, price at base catalog rates, custom
   pricing overrides are never adjusted, and explicit reported costs stay
   authoritative.
-- **Agentsview:** `internal/parser/posit_assistant_provider.go`; current schema
+- **Agentsview:** `internal/parser/positassistant/posit_assistant_provider.go`; current schema
   details are based on observed files and fixtures. Reverified 2026-08-22
   against the samples reported in
   [#1466](https://github.com/kenn-io/agentsview/issues/1466): the parser folds
@@ -6381,7 +6381,7 @@ schemas keep their existing ordering behavior.
   cache-creation, cache-read, computed total, and model data. Agentsview emits
   usage events and derives monetary price from its catalog rather than a
   provider-reported USD value.
-- **Agentsview:** `internal/parser/zcode.go`; table and column semantics remain
+- **Agentsview:** `internal/parser/zcode/zcode.go`; table and column semantics remain
   reverse-engineered implementation evidence. Rechecked 2026-09-10 against
   isolated SQLite fixtures: stable WAL snapshots parse read-only, live WAL
   rows remain visible, and a damaged usage-table page preserves session
@@ -6429,8 +6429,8 @@ schemas keep their existing ordering behavior.
   or estimated costs. Older schemas without the ledger fall back to the
   session's accumulated counters and cost.
 
-- **Agentsview:** `internal/parser/goose.go` and
-  `internal/parser/goose_provider.go`; the provider uses per-session content
+- **Agentsview:** `internal/parser/goose/goose.go` and
+  `internal/parser/goose/goose_provider.go`; the provider uses per-session content
   fingerprints and bounded SQLite row cursors for watcher events, while a
   periodic full reconciliation covers metadata-only edits and row deletes.
   Rechecked 2026-09-10: the pinned session manager enables WAL, and a SQLite
@@ -6459,8 +6459,8 @@ schemas keep their existing ordering behavior.
   token usage with model identity. It does not provide per-message cache or
   reasoning splits in the consumed shape. Agentsview emits one aggregate usage
   event and catalog-prices it.
-- **Agentsview:** `internal/parser/zed.go`, `internal/parser/zed_helpers.go`,
-  and `internal/parser/zed_provider.go`.
+- **Agentsview:** `internal/parser/zed/zed.go`, `internal/parser/zed/zed_helpers.go`,
+  and `internal/parser/zed/zed_provider.go`.
 
 ## Antigravity IDE (`antigravity`)
 
@@ -6543,10 +6543,10 @@ schemas keep their existing ordering behavior.
   identifies the call. Data version 199 reparses `antigravity` and
   `antigravity-cli` sources in place.
 
-- **Agentsview:** `internal/parser/antigravity.go`,
-  `internal/parser/antigravity_proto.go`,
-  `internal/parser/antigravity_brain_transcript.go`, and
-  `internal/parser/antigravity_provider.go`. The database decode, with brain
+- **Agentsview:** `internal/parser/antigravity/antigravity.go`,
+  `internal/parser/protobuf_fields.go`,
+  `internal/parser/antigravity/antigravity_brain_transcript.go`, and
+  `internal/parser/antigravity/antigravity_provider.go`. The database decode, with brain
   transcript fills, is the transcript whenever the database decodes on its
   own. When the database yields nothing, the IDE uses a trajectory sidecar
   that covers every database step, or falls back to the brain transcript. If a
@@ -6744,10 +6744,10 @@ schemas keep their existing ordering behavior.
   automated-session classification. Evidence remains `no-public-source`. Data
   version 214 reparses existing `antigravity-cli` sources in place.
 
-- **Agentsview:** `internal/parser/antigravity_cli.go`,
-  `internal/parser/antigravity_crypto.go`,
-  `internal/parser/antigravity_brain_transcript.go`, and
-  `internal/parser/antigravity_cli_provider.go`. Plaintext brain transcripts
+- **Agentsview:** `internal/parser/antigravity/antigravity_cli.go`,
+  `internal/parser/antigravity/antigravity_crypto.go`,
+  `internal/parser/antigravity/antigravity_brain_transcript.go`, and
+  `internal/parser/antigravity/antigravity_cli_provider.go`. Plaintext brain transcripts
   at `brain/<uuid>/.system_generated/logs/transcript.jsonl` stand in for the
   SQLite decode only when that decode yields no transcript, as described under
   the `antigravity` step schema. The brain transcript is then used only when
@@ -6829,7 +6829,7 @@ schemas keep their existing ordering behavior.
   `antigravity-cli`, expands per-instance roots dynamically across both T3
   Code and user-configured meta-harness containers
   (`internal/config/meta_harnesses.go`, `internal/parser/instance_container.go`,
-  and `internal/parser/antigravity_cli_provider.go`), and imports titles
+  and `internal/parser/antigravity/antigravity_cli_provider.go`), and imports titles
   into `session_name` on parse and native-title reconciliation (excluding
   `implicit/` sessions) with precedence `conversation_summaries.title`, then
   `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
@@ -6903,8 +6903,8 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Although records may resemble Claude streaming events,
   Agentsview does not expose token, cache, reasoning, credit, or USD
   accounting for iFlow.
-- **Agentsview:** `internal/parser/iflow.go` and
-  `internal/parser/iflow_provider.go`; field interpretation is based on
+- **Agentsview:** `internal/parser/iflow/iflow.go` and
+  `internal/parser/iflow/iflow_provider.go`; field interpretation is based on
   observed files rather than upstream authority.
 
 ## ICodeMate (`icodemate`)
@@ -6930,10 +6930,10 @@ schemas keep their existing ordering behavior.
   Without producer source, the `opencode` entry's reasoning rule applies by
   inference: a v1 record adds reasoning to output only when its own
   `tokens.total` shows output excludes it, and a v2 projection always adds it.
-- **Agentsview:** `internal/parser/icodemate.go` delegates to
-  `internal/parser/opencode.go` for the VSCode OpenCode path;
-  `internal/parser/icodemate_cli.go` parses the Claude-format CLI projects
-  transcripts, and `internal/parser/icodemate_provider.go` fans the configured
+- **Agentsview:** `internal/parser/opencode/icodemate.go` delegates to
+  `internal/parser/opencode/opencode.go` for the VSCode OpenCode path;
+  `internal/parser/claude/claude_discovery.go` parses the Claude-format CLI projects
+  transcripts, and `internal/parser/icodemate/icodemate_provider.go` fans the configured
   roots out to whichever layout each root owns. Product-specific divergence is
   a known limitation. Reverified 2026-08-22 with controlled compatible-format
   fixtures: the CLI parser uses the Claude UUID/parent UUID graph, coalesces
@@ -6984,8 +6984,8 @@ schemas keep their existing ordering behavior.
   counters. Upstream prompt totals include cache, so Agentsview subtracts
   cache to obtain uncached input and keeps reasoning separate. Monetary cost
   is catalog-derived.
-- **Agentsview:** `internal/parser/workbuddy.go` and
-  `internal/parser/workbuddy_provider.go`; counter semantics are
+- **Agentsview:** `internal/parser/workbuddy/workbuddy.go` and
+  `internal/parser/workbuddy/workbuddy_provider.go`; counter semantics are
   implementation evidence.
 
 ## CodeBuddy (`codebuddy`)
@@ -7024,17 +7024,17 @@ schemas keep their existing ordering behavior.
 - **Verification boundary:** CBC 5.x parsing, active replay, compaction,
   persisted tool-result sidecars, subagents, `codebuddy.db` metadata, and
   coexistence with 4.x manifests are covered by synthetic regression fixtures
-  in `internal/parser/codebuddy_cbc_test.go` and
+  in `internal/parser/codebuddy/codebuddy_cbc_test.go` and
   `internal/sync/codebuddy_integration_test.go`. IDE 4.x behavior was
-  reverified on 2026-09-17 with `internal/parser/codebuddy_test.go` and
+  reverified on 2026-09-17 with `internal/parser/codebuddy/codebuddy_test.go` and
   `internal/sync/codebuddy_integration_test.go` (composite fingerprints,
   equal-size/same-mtime rewrites, workspace metadata changes, empty/invalid
   manifests, deleted messages). Neither family has an upstream public schema;
   do not treat counter semantics as audited billing parity.
-- **Agentsview:** `internal/parser/codebuddy_provider.go` composes the shared
+- **Agentsview:** `internal/parser/codebuddy/codebuddy_provider.go` composes the shared
   `claudeSourceSet` (5.x) with the legacy `codeBuddySourceSet` (4.x);
-  `internal/parser/codebuddy_cbc.go` parses 5.x CBC transcripts and optional
-  `codebuddy.db` metadata; `internal/parser/codebuddy.go` parses 4.x
+  `internal/parser/codebuddy/codebuddy_cbc.go` parses 5.x CBC transcripts and optional
+  `codebuddy.db` metadata; `internal/parser/codebuddy/codebuddy.go` parses 4.x
   manifests. Counter semantics are implementation evidence.
 
 ## Zencoder (`zencoder`)
@@ -7052,10 +7052,10 @@ schemas keep their existing ordering behavior.
 - **Skills:** AgentsView records each named `type: "skill"` block in a user
   message as a direct use, in block order. The existing system row keeps the
   skill body.
-- **Agentsview:** `internal/parser/zencoder.go` and
-  `internal/parser/zencoder_provider.go`.
+- **Agentsview:** `internal/parser/zencoder/zencoder.go` and
+  `internal/parser/zencoder/zencoder_provider.go`.
 - **Archive projection (2026-09-04):** Rechecked the pre-version-100
-  `internal/parser/zencoder.go`: system blocks inside tool results became
+  `internal/parser/zencoder/zencoder.go`: system blocks inside tool results became
   unmarked, system-flagged user rows. Transcript-only archive copies discard
   these legacy system-flagged rows, including indistinguishable notices;
   version-100 rows use the tool-result marker.
@@ -7105,8 +7105,8 @@ schemas keep their existing ordering behavior.
   [tool results](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/tools/base.py#L1043).
   Parser data version 242 reparses unchanged gptme sources in place to import
   this output without changing source or session identities.
-- **Agentsview:** `internal/parser/gptme.go` and
-  `internal/parser/gptme_provider.go`.
+- **Agentsview:** `internal/parser/gptme/gptme.go` and
+  `internal/parser/gptme/gptme_provider.go`.
 
 ## Qoder (`qoder`)
 
@@ -7164,9 +7164,9 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** The consumed files provide transcript and model/session
   metadata but no authoritative token, cache, reasoning, credit, or USD events
   to Agentsview.
-- **Agentsview:** `internal/parser/qoder.go` and
-  `internal/parser/qoder_provider.go`, with titles read through
-  `internal/parser/qoder_titles.go` and applied per sync pass in
+- **Agentsview:** `internal/parser/qoder/qoder.go` and
+  `internal/parser/qoder/qoder_provider.go`, with titles read through
+  `internal/parser/qoder/qoder_titles.go` and applied per sync pass in
   `internal/sync/native_titles.go`.
 
 ## QwenPaw (`qwenpaw`)
@@ -7183,8 +7183,8 @@ schemas keep their existing ordering behavior.
   blocks but no per-message billing usage. QwenPaw has separate token-usage
   services, but Agentsview does not join that accounting store to session
   files; cache, reasoning totals, and USD cost are therefore absent.
-- **Agentsview:** `internal/parser/qwenpaw.go` and
-  `internal/parser/qwenpaw_provider.go`. Reverified 2026-09-16 against the
+- **Agentsview:** `internal/parser/qwenpaw/qwenpaw.go` and
+  `internal/parser/qwenpaw/qwenpaw_provider.go`. Reverified 2026-09-16 against the
   parser: first-message previews keep at most 300 runes without a suffix. The
   shared truncation helper preserves that display rule; the recorded format
   and usage handling are unchanged.
@@ -7209,8 +7209,8 @@ schemas keep their existing ordering behavior.
   Agentsview catalog-prices the tokens and keeps `cost_usd` as a recorded
   cost (data version 176), which prices the message only when the catalog has
   no rate for its model. Indirect calls in `other_usage_data` are not read.
-- **Agentsview:** `internal/parser/shelley.go` and
-  `internal/parser/shelley_provider.go`.
+- **Agentsview:** `internal/parser/shelley/shelley.go` and
+  `internal/parser/shelley/shelley_provider.go`.
 
 ## Mistral Vibe (`vibe`)
 
@@ -7337,8 +7337,8 @@ schemas keep their existing ordering behavior.
   session the Vibe 3.1.2 CLI wrote at store minor 10, before and after a
   `session_relocated` record written through the producer's
   `UnifiedSessionStore.relocate_session`.
-- **Agentsview:** `internal/parser/vibe.go`, `internal/parser/vibe_unified.go`,
-  and `internal/parser/vibe_provider.go`.
+- **Agentsview:** `internal/parser/vibe/vibe.go`, `internal/parser/vibe/vibe_unified.go`,
+  and `internal/parser/vibe/vibe_provider.go`.
 
 ## Aider (`aider`)
 
@@ -7356,8 +7356,8 @@ schemas keep their existing ordering behavior.
   history.
 - **Working directory:** The folder containing `.aider.chat.history.md`; the
   parser does not read one from the Markdown.
-- **Agentsview:** `internal/parser/aider.go` and
-  `internal/parser/aider_provider.go`; roles and run boundaries are
+- **Agentsview:** `internal/parser/aider/aider.go` and
+  `internal/parser/aider/aider_provider.go`; roles and run boundaries are
   reconstructed from Markdown.
 
 ## Poolside Agent CLI (`poolside`)
@@ -7382,8 +7382,8 @@ schemas keep their existing ordering behavior.
   persisted in `tool_call.inference.end` events. The model is recorded in
   `tool_call.inference.start` and paired by `step_id`. No authoritative USD
   cost is persisted; Agentsview computes cost from its pricing catalog.
-- **Agentsview:** `internal/parser/poolside.go` and
-  `internal/parser/poolside_provider.go`; single-file provider with NDJSON
+- **Agentsview:** `internal/parser/poolside/poolside.go` and
+  `internal/parser/poolside/poolside_provider.go`; single-file provider with NDJSON
   line-by-line parsing.
 
 ## Reasonix (`reasonix`)
@@ -7436,8 +7436,8 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** The consumed session records do not currently yield
   authoritative per-message token, cache, reasoning, credit, or monetary-cost
   events to Agentsview.
-- **Agentsview:** `internal/parser/reasonix.go` and
-  `internal/parser/reasonix_provider.go`; discovery spans multiple roots and
+- **Agentsview:** `internal/parser/reasonix/reasonix.go` and
+  `internal/parser/reasonix/reasonix_provider.go`; discovery spans multiple roots and
   uses metadata sidecars for identity. The parser replays schemas 1, 3, 4, and
   5 in place of the checkpoint, without loading schema 3's external images. A
   torn or corrupt record, or a mismatched `message_index`, stops the replay
@@ -7494,8 +7494,8 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Session usage can contain input and output tokens,
   per-model breakdowns, and an optional authoritative USD total. An absent
   cost remains unset so Agentsview can use catalog pricing.
-- **Agentsview:** `internal/parser/omnigent.go` and
-  `internal/parser/omnigent_provider.go`; fixtures under
+- **Agentsview:** `internal/parser/omnigent/omnigent.go` and
+  `internal/parser/omnigent/omnigent_provider.go`; fixtures under
   `internal/parser/testdata/omnigent/` provide observed event-shape evidence.
 
 ## Codebuff (`codebuff`)
@@ -7538,8 +7538,8 @@ schemas keep their existing ordering behavior.
   family. `contextTokenBaseline.model` is a context anchor, not a billing model.
   `contextTokenCount` is context occupancy, not billed tokens. No per-message
   input/output/cache tokens are persisted. Freebuff has no credits.
-- **Agentsview:** `internal/parser/codebuff.go` and
-  `internal/parser/codebuff_provider.go`. Each positive per-message `credits`
+- **Agentsview:** `internal/parser/codebuff/codebuff.go` and
+  `internal/parser/codebuff/codebuff_provider.go`. Each positive per-message `credits`
   becomes a reported-cost event; transcripts without them fall back to
   `creditsUsed`. Each nested agent block becomes a linked subagent session
   that shares the transcript's source identity. Attachments are stored as
@@ -7607,8 +7607,8 @@ schemas keep their existing ordering behavior.
 - **Subagents:** v0.0.208 threads have `fork_source_thread_id` and
   `coordinator_thread_id` columns. Agentsview does not record these
   relationships yet.
-- **Agentsview:** `internal/parser/freebuff_desktop.go` and
-  `internal/parser/freebuff_desktop_provider.go`. Roots default to the
+- **Agentsview:** `internal/parser/freebuff/freebuff_desktop.go` and
+  `internal/parser/freebuff/freebuff_desktop_provider.go`. Roots default to the
   `projects` directory so `state.json` auth material one level up stays out of
   discovery and raw capture. Per-turn tokens and optional `costUsd` are stored
   in `ParsedMessage.TokenUsage` (with `recorded_cost_microdollars` via
@@ -7650,7 +7650,7 @@ schemas keep their existing ordering behavior.
 - **Model switches:** structured values identify configured provider/model
   transitions, not automatic fallbacks or response aliases. Per-response
   identities take precedence; do not parse display prose for billing facts.
-- **Agentsview:** `internal/parser/evener.go` and `evener_provider.go`. Fixtures
+- **Agentsview:** `internal/parser/evener/evener.go` and `evener_provider.go`. Fixtures
   are synthetic and cover semantic content, usage, metadata and fork behavior.
   Empty compaction labels and literal text matching those labels carry
   distinct source types while retaining their transcript text. Capture
@@ -7720,7 +7720,7 @@ schemas keep their existing ordering behavior.
   exposes input, output, cache-read, and cache-write usage. AgentsView keeps
   its normalized JSON keys sorted so unchanged usage compares byte-for-byte
   equal after reparsing.
-- **Agentsview:** `internal/parser/tau.go` and `internal/parser/tau_provider.go`
+- **Agentsview:** `internal/parser/tau/tau.go` and `internal/parser/tau/tau_provider.go`
   read each transcript once, exclude the exact `index.jsonl` basename, use the
   filename for ordinary session identity, and encode the project directory
   plus a stable hash of the canonical configured root into `default.jsonl`
@@ -7770,8 +7770,8 @@ schemas keep their existing ordering behavior.
   tagged with the most recent assistant message's model, and reports no
   per-message token data.
 
-- **Agentsview:** `internal/parser/crush.go` and
-  `internal/parser/crush_provider.go` require the `messages.parts` column as
+- **Agentsview:** `internal/parser/crush/crush.go` and
+  `internal/parser/crush/crush_provider.go` require the `messages.parts` column as
   the format marker (the `goose_db_version` table belongs to Crush's vendored
   goose migration tool and proves nothing), expand `projects.json` entries
   into provider roots, attribute each session to the project directory above
@@ -7885,8 +7885,8 @@ schemas keep their existing ordering behavior.
   matching the Goose policy; it is not silently replaced with zero or an
   estimate.
 
-- **Agentsview:** `internal/parser/junie.go` and
-  `internal/parser/junie_provider.go` discover only direct
+- **Agentsview:** `internal/parser/junie/junie.go` and
+  `internal/parser/junie/junie_provider.go` discover only direct
   `sessions/<session-id>/events.jsonl` members, use content hashing for
   freshness, normalize final messages and model usage, and treat discovery as
   authoritative for provider membership. Missing roots do not block discovery
@@ -8091,8 +8091,8 @@ schemas keep their existing ordering behavior.
   2026-10-13. `-internal` model ids have no published rate and stay unpriced.
   Approval-review usage (`automated_review_completed` and the
   `approval-review/` logs) is not counted.
-- **Agentsview:** `internal/parser/muse.go` and
-  `internal/parser/muse_provider.go` discover only the date tree and
+- **Agentsview:** `internal/parser/muse/muse.go` and
+  `internal/parser/muse/muse_provider.go` discover only the date tree and
   `subagent/<child-id>` chains, so `tool-outputs/`, `approval-review/`, and
   `.msp-view-v1/` are never read. Each log is its own session with ID
   `muse:<directory-name>`. Records from other streams mirrored into a parent
@@ -8173,8 +8173,8 @@ schemas keep their existing ordering behavior.
   per first-user source; none is a capture.
   `TestMusePersonalSessionKindUsesFirstUserItem` covers sessions with no user
   item and other edge cases inline.
-- **Agentsview:** `internal/parser/muse_personal.go` and
-  `internal/parser/muse_personal_provider.go` require UUID layout and matching
+- **Agentsview:** `internal/parser/muse/muse_personal.go` and
+  `internal/parser/muse/muse_personal_provider.go` require UUID layout and matching
   version-1 header identity. Recognized future transcript versions and
   duplicate session identities leave discovery incomplete so they cannot
   authorize raw custody tombstones. Sessions use `muse-personal:<session_id>`.
