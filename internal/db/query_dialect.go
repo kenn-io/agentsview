@@ -722,15 +722,21 @@ func sidebarRootPredicate(f SessionFilter, b *QueryBuilder, alias, match string)
 	}
 	// A matching descendant already supplies the parent's annotation.
 	member := SessionTreeMemberPredicate(f, d, "p")
-	nested := "NOT " + BuildCanonicalRootWhere(d, "p", false)
+	nested := "NOT " + BuildCanonicalRootWhere(d, "p", false) + " AND " + hasParent(d, "p", "g", "g.deleted_at IS NULL")
 	visible := member + " AND (" + nested + " OR (" + sessionBaseMatch(f, b, "p.", false) + "))"
-	missing := alias + ".parent_session_id NOT IN (SELECT p.id FROM sessions p WHERE " + visible + ")"
-	if d.name == "sqlite" {
-		missing = "NOT EXISTS (SELECT 1 FROM sessions p WHERE " + d.ParentRelation(alias, "p") + " AND " + visible + ")"
-	} else if d.sidebarParentEdges != "" {
-		missing = alias + ".id NOT IN (SELECT edge.child_id FROM " + d.sidebarParentEdges + " edge JOIN sessions p ON p.id=edge.parent_id WHERE " + visible + ")"
+	return match + " AND (" + canonical + " OR (" + alias + ".relationship_type = 'continuation' AND NOT " + hasParent(d, alias, "p", visible) + "))"
+}
+
+// hasParent is true when child has a parent, aliased parent, passing where.
+func hasParent(d QueryDialect, child, parent, where string) string {
+	sessions := "sessions " + parent
+	switch {
+	case d.name == "sqlite":
+		return "EXISTS (SELECT 1 FROM " + sessions + " WHERE " + d.ParentRelation(child, parent) + " AND " + where + ")"
+	case d.sidebarParentEdges != "":
+		return child + ".id IN (SELECT edge.child_id FROM " + d.sidebarParentEdges + " edge JOIN " + sessions + " ON " + parent + ".id=edge.parent_id WHERE " + where + ")"
 	}
-	return match + " AND (" + canonical + " OR (" + alias + ".relationship_type = 'continuation' AND " + missing + "))"
+	return child + ".parent_session_id IN (SELECT " + parent + ".id FROM " + sessions + " WHERE " + where + ")"
 }
 
 // StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.

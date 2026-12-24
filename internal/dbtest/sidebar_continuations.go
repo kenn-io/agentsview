@@ -35,6 +35,12 @@ func SeedSidebarContinuations(t *testing.T, d *db.DB) {
 	seed("first", "chain", "", "2026-01-01", 2)
 	seed("middle", "chain", "first", "2026-01-02", 1)
 	seed("last", "chain", "middle", "2026-01-03", 2)
+	seed("binned", "binned", "", "2026-01-01", 2)
+	seed("hidden", "binned", "binned", "2026-01-02", 1)
+	seed("kept", "binned", "hidden", "2026-01-03", 2)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "binned"))
+	seed("old", "purged", "purged-parent", "2026-01-01", 2)
+	seed("recent", "purged", "old", "2026-01-02", 2)
 }
 
 func AssertSidebarContinuations(t *testing.T, store interface {
@@ -51,6 +57,8 @@ func AssertSidebarContinuations(t *testing.T, store interface {
 		{"one prompt", db.SessionFilter{Project: "resumed", ExcludeOneShot: true}, []string{"newer"}},
 		{"date", db.SessionFilter{Project: "resumed", DateFrom: "2026-01-02"}, []string{"newer"}},
 		{"middle", db.SessionFilter{Project: "chain", ExcludeOneShot: true}, []string{"first", "middle", "last"}},
+		{"below trash", db.SessionFilter{Project: "binned", ExcludeOneShot: true}, []string{"kept"}},
+		{"below purged", db.SessionFilter{Project: "purged", DateFrom: "2026-01-02"}, []string{"recent"}},
 		{"label", db.SessionFilter{Project: "resumed", Labels: []string{"role=worker"}}, []string{"older", "newer"}},
 		{"status", db.SessionFilter{Project: "resumed", Termination: "clean"}, []string{"newer"}},
 	} {
