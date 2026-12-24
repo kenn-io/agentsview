@@ -1,7 +1,7 @@
 {
-  "version": 262,
+  "version": 263,
   "bump": true,
-  "digest": "56d83199f2692dd64e104ebdc6e265ed555e8cb771f66c50fdc272b282fc25dc",
+  "digest": "59ee5422ca3d483715c1c946f424dd620ddb46e939328ae43ab593b6d32a9cb5",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -95,7 +95,8 @@
       "2026/12/21/rollout-2026-12-21T00-00-00-12345678-1234-4234-8234-123456789abc.jsonl": "78392a39b293ff033da9e7888b699f6488f9c064c0f5729cfb0c752073f33b22",
       "2026/12/21/rollout-2026-12-21T01-00-00-12345678-1234-4234-8234-123456789abd.jsonl": "5d08c382a8061f58797d53b72913ac7f5a3704361eedfc03f36697e9fbf2f187",
       "experiment/case/.codex-run-v1-fixture/sessions/2026/01/01/rollout-2026-01-01T10-00-00-77777777-7777-4777-8777-777777777777.jsonl": "275b260de063c554d8e1ded9d548b4a091e3e2689f11085c8647a259f42a3ddc",
-      "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c"
+      "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c",
+      "2026/12/13/rollout-2026-12-13T11-00-00-0198c0de-0000-7000-8000-000000004334.jsonl": "58580dd53a37ed43eb61500f5d24bef137f4eecfc46418d99df6dffb0857ca54"
     },
     "codex-cloud": {
       "account-key/thread-a.jsonl.zstd": "32ebbfc31cd4b33482ce3afd70c35cbebe832f5b8de802173f407e6f857bb9a2"
@@ -120,7 +121,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
-      "crush.db#session": "f142506e607bb7aff582e203dc278e9d3f14006d0c8585aa4208becaf98539f5"
+      "crush.db#session": "cbbf5a8962cedad11efecbcf11c3891cf7b451dc3337c33c6bdeb8b40f0a3d64"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "6c3b3caa3f4e60fe73253830a9c2c79417247dfe125c9ff16a2245469a6a3f68"
@@ -129,7 +130,7 @@
       "state.vscdb": "c1c9ccc97aa77f557e666b2867a46ddcb77dc2414d146d2f549ac1b47596e0dc"
     },
     "deepseek-harness": {
-      "--workspace-example--/watch-id/session.v4.jsonl": "3ec5cae58a432711a855e7b33e96351c1757728b1dbe707356c140b4b08de11a"
+      "--workspace-example--/watch-id/session.v4.jsonl": "b5b4297113de078e76576b59b888c07074f929c1f5e3a3cf0545a6778ed34453"
     },
     "deepseek-tui": {
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"
@@ -164,7 +165,8 @@
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
       "tmp/project/chats/session-2026-06-19T12-01-typed.json": "b52fcffcd7aff6a7be7235d94f7a9a6a89fae87c668f24044ebd787b57891550",
       "tmp/project/chats/session-2026-06-20T12-00-errors.json": "12c8a084dea48be2bf34e773ffc989ea5980113a6117131bc0a00c48d86627d4",
-      "tmp/project/chats/session-2026-12-21T12-00-images.json": "19a1f3f0142dcce0ade4d3e13126aeae13ed0aaf491991458ef3808ce7faaded"
+      "tmp/project/chats/session-2026-12-21T12-00-images.json": "19a1f3f0142dcce0ade4d3e13126aeae13ed0aaf491991458ef3808ce7faaded",
+      "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl": "7369398b7750b82f7b23debbb6dabd960b1dab139f2fdedc3ed5676f7e6d23ff"
     },
     "goose": {
       "data/sessions/sessions.db#child": "08a9ed6e7928b737a83ac8b268150aede81d5ab43ff8c1f088e0c1b7ecc254e0",
@@ -315,7 +317,8 @@
       "project/chats/session-error.jsonl": "b0950b0ca570b1c443321fd8b79aeb432672051512d800856325385e0803c90a",
       "project/chats/session-images.jsonl": "af7ed4b1aac96f74d34ba357f14110f53b6ea575b6ad99789c88b79e98173414",
       "project/chats/session-tools.jsonl": "8d3a58397a930a3ef7a819b300d51d098607efd63a05d5f7ff8003fa806f0d9f",
-      "project/chats/session-typed.jsonl": "3893184d11f7e65b7ced50c220e771cd7a4a2abfc2cd7475e58e1f1b164acf03"
+      "project/chats/session-typed.jsonl": "3893184d11f7e65b7ced50c220e771cd7a4a2abfc2cd7475e58e1f1b164acf03",
+      "project/chats/session-rewind.jsonl": "381578092b3947706b6a09b8f4f381f70a40bcf3020d5cc3906626b40ae0ef1b"
     },
     "qwenpaw": {
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"

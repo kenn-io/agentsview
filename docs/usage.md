@@ -494,6 +494,10 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 ### Forks and subagent sessions
 
+When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
+
+AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too.
+
 AgentsView automatically detects conversation forks in Claude Code sessions, for
 example when you use "retry from here" to branch a conversation. Large forks
 (more than 3 user turns) appear as separate session entries grouped with their
@@ -632,7 +636,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide (e.g. `unknown`)                                                                         |
+| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit

@@ -28,7 +28,12 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 		"(root_session.parent_session_id IS NULL OR root_session.parent_session_id NOT IN (SELECT id FROM sessions))")
 	assert.Contains(t, normalized,
 		"COALESCE(root_session.started_at, root_session.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
-	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
+	assert.Contains(t, normalized,
+		"COALESCE(p.started_at, p.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
+	assert.Equal(t, []any{
+		"p", "2026-07-01T00:00:00Z", // root
+		"p", "2026-07-01T00:00:00Z", // parent
+	}, args)
 }
 
 func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {

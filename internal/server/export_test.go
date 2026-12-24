@@ -1085,6 +1085,64 @@ func TestGenerateExportMarkdown_OmitsEmptyOptionalAttributes(t *testing.T) {
 	})
 }
 
+func TestExportToolHeadersWithoutSavedInput(t *testing.T) {
+	t.Parallel()
+	msg := db.Message{
+		Role: "assistant", HasToolUse: true, Content: "[List:  src ]\n[Bash]\n$ npm test",
+		ToolCalls: []db.ToolCall{
+			{ToolName: "list_directory"},
+			{ToolName: "run_shell_command", Category: "Bash"},
+		},
+	}
+	out := generateExportMarkdown(&db.Session{Agent: "gemini"}, []db.Message{msg}, exportMarkdownOptions{})
+	listing, shell, found := strings.Cut(out, `name="run_shell_command"`)
+	require.True(t, found)
+	assert.Contains(t, listing, `name="list_directory"`)
+	assert.Contains(t, listing, "<tool_body><![CDATA[\n src \n]]></tool_body>")
+	assert.NotContains(t, listing, "$ npm test")
+	assert.Contains(t, shell, "$ npm test")
+}
+
+func TestExportToolHeaders(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ agent, header, name, input string }{
+		{"gemini", "[List: ]", "list_directory", `{"dir_path":""}`},
+		{"gemini", "[List: src]", "list_directory", `{"dir_path":"src"}`},
+		{"gemini", "[List: app/[id]]", "list_directory", `{"dir_path":"app/[id]"}`},
+		{"amp", "[Find: docs]", "finder", `{"query":"docs"}`},
+		{"amp", "[Web: example.org]", "read_web_page", `{"url":"example.org"}`},
+		{"amp", "[Undo: a.go]", "undo_edit", `{"path":"a.go"}`},
+	} {
+		t.Run(tt.name+tt.header, func(t *testing.T) {
+			t.Parallel()
+			session := &db.Session{Agent: tt.agent}
+			msg := db.Message{
+				Role: "assistant", HasToolUse: true, Content: tt.header + "\n[Bash]\n$ npm test",
+				ToolCalls: []db.ToolCall{
+					{ToolName: tt.name, InputJSON: tt.input, ResultContent: "app.js"},
+					{ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
+				},
+			}
+			if tt.agent == "gemini" {
+				msg.Content = "[Thinking]\n[List: docs]\n[/Thinking]\n" + msg.Content
+			}
+			out := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+			first, shell, found := strings.Cut(out, `name="run_shell_command"`)
+			require.True(t, found)
+			assert.Contains(t, first, `name="`+tt.name+`"`)
+			assert.Contains(t, first, "app.js")
+			assert.NotContains(t, first, "npm test")
+			assert.Contains(t, shell, "$ npm test")
+			assert.Contains(t, shell, "12 passed")
+		})
+	}
+	for _, line := range []string{"See [List: src]", "[List](url)", "[Find files]", "[Find]: https://example.org"} {
+		segments := parseMarkdownText(line, true, false, false)
+		require.Len(t, segments, 1, line)
+		assert.Equal(t, markdownSegmentText, segments[0].Type, line)
+	}
+}
+
 func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *testing.T) {
 	t.Parallel()
 	session := testSession()
@@ -1760,6 +1818,25 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
+	}
+}
+
+func TestExportsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	session := testSession()
+	msgs := []db.Message{
+		{SessionID: "test-id", Ordinal: 0, Role: "user", Content: "use port 8080", IsSystem: true, SourceSubtype: "withdrawn"},
+		{SessionID: "test-id", Ordinal: 1, Role: "assistant", Content: "using 8080", IsSystem: true, SourceSubtype: "withdrawn"},
+		{SessionID: "test-id", Ordinal: 2, Role: "user", Content: "build finished", IsSystem: true},
+		{SessionID: "test-id", Ordinal: 3, Role: "user", Content: "use port 9090"},
+	}
+	for name, out := range map[string]string{
+		"html":     generateExportHTML(session, msgs),
+		"markdown": generateExportMarkdown(session, msgs, exportMarkdownOptions{}),
+	} {
+		assert.NotContains(t, out, "8080", name)
+		assert.Contains(t, out, "build finished", name)
+		assert.Contains(t, out, "use port 9090", name)
 	}
 }
 
