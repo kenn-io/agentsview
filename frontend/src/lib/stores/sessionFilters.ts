@@ -231,7 +231,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
     machine: params["machine"] ?? "",
     branch: params["git_branch"] ?? "",
     agent: params["agent"] ?? "",
-    termination: params["termination"] ?? "",
+    termination: (params["termination"] ?? "").replace(/\s/g, ""),
     date: params["date"] ?? "",
     dateFrom: params["date_from"] ?? "",
     dateTo: params["date_to"] ?? "",
