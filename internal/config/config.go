@@ -2915,16 +2915,8 @@ func (c *Config) SettingInFile(key string) bool {
 	if err != nil {
 		return true
 	}
-	return configField(existing, key) != nil
-}
-
-func configField(table map[string]any, key string) any {
-	for name, value := range table {
-		if strings.EqualFold(name, key) {
-			return value
-		}
-	}
-	return nil
+	_, ok := existing[key]
+	return ok
 }
 
 // NormalizeAgentHomes validates a settings update for alternate agent
@@ -2978,7 +2970,7 @@ func (c *Config) ensureCursorSecret() error {
 		if err != nil {
 			return err
 		}
-		if secret, ok := configField(existing, "cursor_secret").(string); ok && secret != "" {
+		if secret, ok := existing["cursor_secret"].(string); ok && secret != "" {
 			c.CursorSecret = secret
 			return nil
 		}
@@ -3012,20 +3004,9 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 	return existing, nil
 }
 
-func splitConfigBOM(data []byte) (string, []byte) {
-	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
-		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
-			return mark, rest
-		}
-	}
-	return "", data
-}
-
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
-	for name := range existing {
-		if strings.EqualFold(name, key) {
-			return c.writeConfigValue(key, value)
-		}
+	if _, present := existing[key]; present {
+		return c.writeConfigValue(key, value)
 	}
 
 	data, err := readSharedFile(c.configPath())
@@ -3033,8 +3014,13 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 		return fmt.Errorf("reading config: %w", err)
 	}
 	var buf bytes.Buffer
-	mark, data := splitConfigBOM(data)
-	buf.WriteString(mark)
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
+	}
 
 	// Insert before any table, keeping the original TOML and its comments intact.
 	fmt.Fprintf(&buf, "%s = %q\n", key, value)
@@ -3044,62 +3030,9 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 
 func (c *Config) writeConfigValue(key string, value any) error {
 	return c.editConfig(func(doc map[string]any) error {
-		if _, isTable := value.(map[string]any); isTable {
-			for name := range doc {
-				if name != key && strings.EqualFold(name, key) {
-					return fmt.Errorf("rename [%s] to [%s] before saving", name, key)
-				}
-			}
-		}
-		setConfigField(doc, key, value)
+		doc[key] = value
 		return nil
 	})
-}
-
-// Unlike provider IDs, table names decoded into struct fields ignore case.
-func configStructTable(doc map[string]any, key string) (map[string]any, error) {
-	name, err := configFieldName(doc, key)
-	if err != nil {
-		return nil, err
-	}
-	return configTable(doc, name)
-}
-
-func configFieldName(doc map[string]any, key string) (string, error) {
-	found := ""
-	for name := range doc {
-		if strings.EqualFold(name, key) {
-			if found != "" {
-				return "", fmt.Errorf("multiple spellings of [%s]; combine them before saving", key)
-			}
-			found = name
-		}
-	}
-	if found != "" {
-		key = found
-	}
-	return key, nil
-}
-
-// Startup matches struct fields without regard to case. Remove every spelling
-// of a changed field so a stale value can't override the saved one.
-func setConfigField(table map[string]any, key string, value any) {
-	for name := range table {
-		if strings.EqualFold(name, key) {
-			delete(table, name)
-		}
-	}
-	if value != nil {
-		table[key] = value
-	}
-}
-
-// setOptionalConfigField writes value, but doesn't add an empty setting to a
-// table that never had it.
-func setOptionalConfigField(table map[string]any, key, value string) {
-	if value != "" || configField(table, key) != nil {
-		setConfigField(table, key, value)
-	}
 }
 
 // editConfig runs under the caller's config lock.
@@ -3122,12 +3055,11 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 var ErrConfigEdit = errors.New("cannot edit config.toml")
 
 func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
-	mark, data := splitConfigBOM(data)
 	edited, err := configedit.Edit(data, configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}, change)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
-	return append([]byte(mark), edited...), nil
+	return edited, nil
 }
 
 // writeConfigFileAtomically replaces the config so a failed write leaves the
@@ -4643,13 +4575,13 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 
 	return c.withConfigLock(func() error {
 		if err := c.editConfig(func(doc map[string]any) error {
-			terminal, err := configStructTable(doc, "terminal")
+			terminal, err := configTable(doc, "terminal")
 			if err != nil {
 				return err
 			}
-			setConfigField(terminal, "mode", tc.Mode)
-			setOptionalConfigField(terminal, "custom_bin", tc.CustomBin)
-			setOptionalConfigField(terminal, "custom_args", tc.CustomArgs)
+			terminal["mode"] = tc.Mode
+			terminal["custom_bin"] = tc.CustomBin
+			terminal["custom_args"] = tc.CustomArgs
 			return nil
 		}); err != nil {
 			return err
@@ -4740,10 +4672,8 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 	}
 	return c.withConfigLock(func() error {
 		if err := c.editConfig(func(existing map[string]any) error {
-			if len(agentHomes) > 0 || len(agentDirs) > 0 {
-				if _, err := convertAgentTableMap(existing); err != nil {
-					return err
-				}
+			if _, err := convertAgentTableMap(existing); err != nil {
+				return err
 			}
 			if err := setAgentList(existing, "homes", agentHomes); err != nil {
 				return err
@@ -4753,23 +4683,27 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				return err
 			}
 			if hasFriction {
-				table, err := configStructTable(existing, "friction")
+				table, err := configTable(existing, "friction")
 				if err != nil {
 					return err
 				}
-				setConfigField(table, "enabled", frictionEnabled)
+				table["enabled"] = frictionEnabled
 			}
 			for key, value := range patch {
+				if value == nil {
+					delete(existing, key)
+					continue
+				}
 				if interval, ok := value.(time.Duration); ok {
 					value = interval.String()
 				}
-				setConfigField(existing, key, value)
+				existing[key] = value
 			}
 
 			// When require_auth is written, remove the legacy
 			// remote_access key so it cannot override on next load.
 			if _, ok := patch["require_auth"]; ok {
-				setConfigField(existing, "remote_access", nil)
+				delete(existing, "remote_access")
 			}
 
 			return nil
@@ -4922,7 +4856,7 @@ func (c *Config) EnsureAuthToken() error {
 		if err != nil {
 			return err
 		}
-		if token, ok := configField(existing, "auth_token").(string); ok && token != "" {
+		if token, ok := existing["auth_token"].(string); ok && token != "" {
 			c.AuthToken = token
 			return nil
 		}
@@ -5045,41 +4979,38 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 	if apiKeyFile != "" {
 		server["api_key_file"] = apiKeyFile
 	}
-	existing, candidate, err := c.vectorSetupCandidateFrom(c.readEmbeddingsConfigMap, func(section map[string]any) {
-		embeddings, _ := configTable(section, "embeddings") // checked on read
-		oldModel, _ := configField(embeddings, "model").(string)
-		hasServers := configField(embeddings, "servers") != nil
-		nomic := hasImplicitNomicRecipe(func(key string) bool { return configField(embeddings, key) != nil })
+	existing, candidate, err := c.vectorSetupCandidateFrom(c.readConfigMapOrLegacy, func(section map[string]any) {
+		embeddings, _ := section["embeddings"].(map[string]any)
+		oldModel, _ := embeddings["model"].(string)
+		_, hasServers := embeddings["servers"]
+		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
 		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
-			servers, _ := configField(embeddings, "servers").(map[string]any)
-			name, _ := configField(embeddings, "default_server").(string)
+			servers, _ := embeddings["servers"].(map[string]any)
+			name, _ := embeddings["default_server"].(string)
 			if name == "" && len(servers) == 1 {
 				for name = range servers {
 				}
 			}
 			previous, _ := servers[name].(map[string]any)
 			for _, key := range []string{"timeout", "batch_size", "max_batch_tokens", "concurrency", "max_retries"} {
-				if value := configField(previous, key); value != nil {
+				if value, ok := previous[key]; ok {
 					server[key] = value
 				}
 			}
 		}
-		changeRecipe := oldModel != model && !preserveDefaultModelConfig
-		if changeRecipe {
-			for _, key := range []string{"max_input_chars", "model_context_tokens", "request_dimensions"} {
-				setConfigField(embeddings, key, nil)
-			}
+		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
+			embeddings = make(map[string]any)
 		}
-		if changeRecipe || resetRecipe {
+		if resetRecipe {
 			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
-				setConfigField(embeddings, key, nil)
+				delete(embeddings, key)
 			}
 		}
-		setConfigField(embeddings, "default_server", nil)
-		setConfigField(embeddings, "model", model)
-		setConfigField(embeddings, "dimension", dimension)
-		setConfigField(embeddings, "servers", map[string]any{"default": server})
+		delete(embeddings, "default_server")
+		embeddings["model"] = model
+		embeddings["dimension"] = dimension
+		embeddings["servers"] = map[string]any{"default": server}
 		if oldModel != model || resetRecipe {
 			defaults := map[string]any{}
 			if hasNomicDefaults(model) {
@@ -5101,11 +5032,12 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				defaults["document_prefix"] = geminiDocumentPrefix
 			}
 			for key, value := range defaults {
-				if configField(embeddings, key) == nil {
-					setConfigField(embeddings, key, value)
+				if _, ok := embeddings[key]; !ok {
+					embeddings[key] = value
 				}
 			}
 		}
+		section["embeddings"] = embeddings
 	})
 	if err != nil {
 		return nil, Config{}, err
@@ -5114,33 +5046,6 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
 	return existing, candidate, nil
-}
-
-// readEmbeddingsConfigMap is readConfigMapOrLegacy for a save that edits
-// [vector.embeddings], refusing a file where that table is ambiguous.
-func (c *Config) readEmbeddingsConfigMap() (map[string]any, error) {
-	existing, err := c.readConfigMapOrLegacy()
-	if err != nil {
-		return nil, err
-	}
-	section, _ := existing["vector"].(map[string]any)
-	if err := checkEmbeddingsTable(section); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
-	}
-	return existing, nil
-}
-
-func checkEmbeddingsTable(section map[string]any) error {
-	for name := range section {
-		if name != "embeddings" && strings.EqualFold(name, "embeddings") {
-			return fmt.Errorf("rename [vector.%s] to [vector.embeddings] before saving", name)
-		}
-	}
-	if section == nil {
-		return nil
-	}
-	_, err := configTable(section, "embeddings")
-	return err
 }
 
 // VectorExplicitlyDisabled reports a saved opt-out.
@@ -5284,7 +5189,7 @@ func (c *Config) vectorSetupCandidateFrom(
 	if section == nil {
 		section = make(map[string]any)
 	}
-	setConfigField(section, "enabled", true)
+	section["enabled"] = true
 	if mutate != nil {
 		mutate(section)
 	}

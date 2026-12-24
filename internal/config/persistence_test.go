@@ -23,8 +23,8 @@ func readConfigFile(t *testing.T, dir string) Config {
 
 func TestSaveSettingsKeepsComments(t *testing.T) {
 	cfg := Config{DataDir: t.TempDir()}
-	const note = "# Keep this token here\ngithub_token  = 'keep'\nclaude_project_dirs = []\n"
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(note), 0o600))
+	const note = "# Keep this token here\ngithub_token  = 'keep'\n"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(note+"claude_project_dirs = []\n"), 0o600))
 	require.NoError(t, cfg.SaveSettings(map[string]any{"zoom_level": ZoomLevel120}))
 	data, err := os.ReadFile(cfg.configPath())
 	require.NoError(t, err)
@@ -39,11 +39,11 @@ func TestConfigWritersKeepComments(t *testing.T) {
 	}{
 		{"terminal", "", func(c *Config) error { return c.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}) }},
 		{"github", "", func(c *Config) error { return c.SaveGithubToken("new") }},
-		{"vector", "[vector]\nEnabled = false\n", (*Config).SaveVectorSetup},
-		{"embeddings", "[vector.embeddings]\nModel = 'embeddinggemma'\nmax_input_chars = 1234 # keep\n", func(c *Config) error {
+		{"vector", "[vector]\nenabled = false\n", (*Config).SaveVectorSetup},
+		{"embeddings", "[vector.embeddings]\nmodel = 'embeddinggemma'\nmax_input_chars = 1234 # keep\n", func(c *Config) error {
 			return c.SaveVectorEmbeddingsServer("https://embed.example/v1", "embeddinggemma", 768, "", "", false)
 		}},
-		{"recall", "[recall.extract]\nEnabled = true\n", func(c *Config) error { return c.SaveRecallExtract(RecallExtractSetup{}) }},
+		{"recall", "[recall.extract]\nenabled = true\n", func(c *Config) error { return c.SaveRecallExtract(RecallExtractSetup{}) }},
 		{"cursor secret", "cursor_secret = ''\n", (*Config).ensureCursorSecret},
 		{"auth token", "auth_token = ''\n", (*Config).EnsureAuthToken},
 		{"migration", "claude_project_dirs = []\n", (*Config).migrateAgentTables},
@@ -62,25 +62,11 @@ func TestConfigWritersKeepComments(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(data), note)
 			assert.NotEqual(t, note+tt.extra, string(data))
-			assert.NotContains(t, string(data), "Enabled =")
 			if tt.name == "embeddings" {
-				assert.NotContains(t, string(data), "Model =")
 				assert.Contains(t, string(data), "max_input_chars = 1234 # keep")
 			}
 		})
 	}
-}
-
-func TestSaveTerminalConfigKeepsOtherFields(t *testing.T) {
-	cfg := Config{DataDir: t.TempDir()}
-	const extra = "# Local option\nother  =  'keep'\n"
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte("[Terminal]\nMode = 'auto'\n"+extra), 0o600))
-	require.NoError(t, cfg.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"}))
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.Contains(t, string(data), extra)
-	assert.NotContains(t, string(data), "auto")
-	assert.Equal(t, "clipboard", readConfigFile(t, cfg.DataDir).Terminal.Mode)
 }
 
 func TestSaveSettingsUnsafeEditLeavesFileAlone(t *testing.T) {
@@ -98,7 +84,7 @@ func TestSaveSettingsUnsafeEditLeavesFileAlone(t *testing.T) {
 func TestSaveSettingsDisablesLegacyRemoteAccess(t *testing.T) {
 	dir := setupTestEnv(t)
 	const note = "# Local port\nport  =  9191\n"
-	writeRawConfig(t, dir, note+"REMOTE_ACCESS = true\nremote_access = true\nRequire_Auth = true\n")
+	writeRawConfig(t, dir, note+"remote_access = true\nrequire_auth = true\n")
 	cfg, err := LoadMinimal()
 	require.NoError(t, err)
 	require.True(t, cfg.RequireAuth)
@@ -340,21 +326,4 @@ func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
 	assert.Equal(t, "UTC", fileCfg.Friction.Timezone)
 	assert.Equal(t, []string{"sessions/{seat}/*"}, fileCfg.Friction.SeatPatterns)
 	assert.True(t, fileCfg.Friction.Kata.AutoFile)
-}
-
-func TestSettingInFileIgnoresCase(t *testing.T) {
-	cfg := Config{DataDir: t.TempDir()}
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte("Sync_Interval = '30s'\n"), 0o600))
-	assert.True(t, cfg.SettingInFile("sync_interval"))
-	assert.False(t, cfg.SettingInFile("background_sync_interval"))
-}
-
-func TestLoadWithoutAgentMigrationKeepsBOM(t *testing.T) {
-	dir := setupTestEnv(t)
-	path := filepath.Join(dir, configFileName)
-	const data = "\xff\xfeport = 9191\n"
-	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
-	cfg, err := LoadReadOnlyAt(dir)
-	require.NoError(t, err)
-	assert.Equal(t, 9191, cfg.Port)
 }

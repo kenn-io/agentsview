@@ -538,33 +538,41 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, extract, err := c.readRecallExtractTables()
+		existing, err := c.readConfigMap()
 		if err != nil {
 			return err
 		}
-		setConfigField(extract, "enabled", in.Enabled)
-		var oldKeyFile string
-		var server map[string]any
+		extract := childTable(childTable(existing, "recall"), "extract")
+		extract["enabled"] = in.Enabled
+		var name, oldKeyFile string
+		var servers, server map[string]any
 		if in.Enabled {
-			setConfigField(extract, "model", strings.TrimSpace(in.Model))
-			server, err = recallSettingsTable(extract)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrConfigEdit, err)
+			extract["model"] = strings.TrimSpace(in.Model)
+			servers = childTable(extract, "servers")
+			name, _ = extract["server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
 			}
-			previous, _ := configField(server, "endpoint").(string)
+			if name == "" {
+				name = recallSettingsServer
+			}
+			extract["server"] = name
+			server = childTable(servers, name)
+			previous, _ := server["endpoint"].(string)
 			endpoint := strings.TrimSpace(in.Endpoint)
 			if endpoint == "" {
 				endpoint = previous
 			}
-			setConfigField(server, "endpoint", endpoint)
+			server["endpoint"] = endpoint
 			moved := endpoint != previous
 			if moved {
-				setConfigField(server, "allow_http", nil)
+				delete(server, "allow_http")
 			}
 			if in.APIKey != nil || moved {
-				oldKeyFile, _ = configField(server, "api_key_file").(string)
-				setConfigField(server, "api_key_env", nil)
-				setConfigField(server, "api_key_file", nil)
+				oldKeyFile, _ = server["api_key_file"].(string)
+				delete(server, "api_key_env")
+				delete(server, "api_key_file")
 			}
 		}
 		candidate, err := c.recallExtractCandidate(existing)
@@ -580,7 +588,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			if err := atomicfile.WriteNew(keyFile, []byte(*in.APIKey), atomicfile.WithPrivate()); err != nil {
 				return fmt.Errorf("writing recall API key: %w", err)
 			}
-			setConfigField(server, "api_key_file", keyFile)
+			server["api_key_file"] = keyFile
 			// Startup rejects a key file in an unsafe location, so read the
 			// file back the way startup does before committing the config.
 			if candidate, err = c.recallExtractCandidate(existing); err != nil {
@@ -660,48 +668,14 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	return extract, resolveRecallExtractSecrets(&extract)
 }
 
-func (c *Config) readRecallExtractTables() (existing, extract map[string]any, err error) {
-	if existing, err = c.readConfigMap(); err != nil {
-		return nil, nil, err
+// childTable returns the table at parent[key], creating it when absent.
+func childTable(parent map[string]any, key string) map[string]any {
+	table, ok := parent[key].(map[string]any)
+	if !ok {
+		table = make(map[string]any)
+		parent[key] = table
 	}
-	recall, err := configTable(existing, "recall")
-	if err == nil {
-		extract, err = configStructTable(recall, "extract")
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
-	}
-	return existing, extract, nil
-}
-
-func recallSettingsTable(extract map[string]any) (map[string]any, error) {
-	servers, err := configStructTable(extract, "servers")
-	if err != nil {
-		return nil, err
-	}
-	key, err := configFieldName(extract, "server")
-	if err != nil {
-		return nil, err
-	}
-	name, _ := extract[key].(string)
-	if name == "" && len(servers) == 1 {
-		for name = range servers {
-		}
-	}
-	if name == "" {
-		name = recallSettingsServer
-	}
-	setConfigField(extract, "server", name)
-	server, err := configTable(servers, name)
-	if err != nil {
-		return nil, err
-	}
-	for _, field := range []string{"endpoint", "api_key_file"} {
-		if _, err := configFieldName(server, field); err != nil {
-			return nil, err
-		}
-	}
-	return server, nil
+	return table
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section
