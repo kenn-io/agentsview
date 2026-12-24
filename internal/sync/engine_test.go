@@ -12660,10 +12660,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			archive := openTestDB(t)
-			path := "/data/source"
-			if tc.agent == parser.AgentHermes {
-				path = "/data/state.db#session"
-			}
+			const path = "/data/source"
 			stored := db.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
 			if tc.project != "" {
 				stored.Project = tc.project

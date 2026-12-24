@@ -118,6 +118,9 @@ func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
 		require.NoError(t, os.WriteFile(row.path, []byte("source data"), 0o600))
 		dbtest.SeedSession(t, d, row.agent, "test", func(s *db.Session) {
 			s.Agent, s.FilePath, s.FileSize = row.agent, new(row.path), new(int64(11))
+			if row.agent == "hermes" {
+				s.FileMtime = new(int64(1))
+			}
 		})
 	}
 	pruner, out := newTestPruner(t, d, "")
@@ -778,7 +781,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 			}
 			assert.FileExists(t, path)
 			assert.Contains(t, out.String(), path)
-			assert.Contains(t, out.String(), "restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`")
+			assert.Contains(t, out.String(), "restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`")
 			for _, id := range []string{"parent", "child", "other"} {
 				s, err := d.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
@@ -904,11 +907,44 @@ func TestPrunerTouchedTranscriptAfterSync(t *testing.T) {
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			later := time.Now().Add(time.Minute)
 			require.NoError(t, os.Chtimes(path, later, later))
-			engine.SyncAll(t.Context(), nil)
-
-			p, _ := newTestPruner(t, d, "")
-			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: string(agent)}, Yes: true}))
+			p, out := newTestPruner(t, d, "")
+			cfg := PruneConfig{Filter: db.PruneFilter{Agent: string(agent)}, Yes: true}
+			require.NoError(t, p.Prune(t.Context(), cfg))
+			require.FileExists(t, path)
+			require.Contains(t, out.String(), "AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full")
+			require.Equal(t, 1, engine.ResyncAll(t.Context(), nil).Synced)
+			require.NoError(t, p.Prune(t.Context(), cfg))
 			assert.NoFileExists(t, path)
+		})
+	}
+}
+
+func TestPrunerKeepsUncheckedTranscript(t *testing.T) {
+	t.Parallel()
+	for _, suffix := range []string{"", "-wal"} {
+		t.Run("transcript"+suffix, func(t *testing.T) {
+			t.Parallel()
+			d := dbtest.OpenTestDB(t)
+			path := filepath.Join(t.TempDir(), "chat.jsonl")
+			if suffix != "" {
+				dbtest.WriteTestFile(t, path, []byte("old"))
+			}
+			if err := os.Symlink(path+suffix, path+suffix); err != nil {
+				t.Skipf("cannot create symlink loop: %v", err)
+			}
+			_, statErr := os.Stat(path + suffix)
+			require.Error(t, statErr)
+			require.False(t, os.IsNotExist(statErr))
+			dbtest.SeedSession(t, d, "chat", "test", func(s *db.Session) {
+				s.Agent, s.FilePath, s.FileMtime = "claude", new(path), new(time.Now().Add(time.Minute).UnixNano())
+			})
+			p, out := newTestPruner(t, d, "")
+			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
+			session, err := d.GetSession(t.Context(), "chat")
+			require.NoError(t, err)
+			assert.NotNil(t, session)
+			assert.Contains(t, out.String(), "changed since the last sync or could not be checked")
+			assert.Contains(t, out.String(), statErr.Error())
 		})
 	}
 }

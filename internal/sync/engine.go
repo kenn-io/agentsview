@@ -10956,8 +10956,8 @@ func (e *Engine) providerSourceUnchangedInDB(
 		return false
 	}
 	statsMatch := storedSize == fingerprint.Size && storedMtime == fingerprint.MTimeNS
-	if _, _, member := parser.ParseVirtualSourcePathForBase(source.DisplayPath, "state.db"); !statsMatch &&
-		!member && agent != parser.AgentFreebuffDesktop && !parser.HasOpenCodeStorageFingerprint(fingerprint.Hash) {
+	if !statsMatch && (fingerprint.Hash == "" ||
+		(!providerFingerprintHashEstablishesFreshness(agent) && !parser.HasOpenCodeStorageFingerprint(fingerprint.Hash))) {
 		return false
 	}
 	var storedHash string

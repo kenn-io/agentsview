@@ -159,15 +159,15 @@ func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, 
 func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session) ([]db.Session, error) {
 	before := len(filter.KeepIDs)
 	for _, s := range candidates {
-		if s.FilePath == nil || s.FileMtime == nil {
+		if s.FilePath == nil || s.FileMtime == nil || keepSourceFile(s, nil) {
 			continue
 		}
-		path := *s.FilePath
-		info, _ := os.Stat(path)
-		if !transcriptChanged(&s, info) {
+		info, err := os.Stat(*s.FilePath)
+		changed, detail := transcriptChanged(&s, info, err)
+		if !changed {
 			continue
 		}
-		fmt.Fprintf(p.Out, "Skipping %s: %s changed since the last sync. To update the archive, restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n", s.ID, path)
+		fmt.Fprintf(p.Out, "Skipping %s: changed since the last sync or could not be checked (%s). To update the archive, restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`.\n", s.ID, detail)
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if len(filter.KeepIDs) > before {
@@ -260,18 +260,18 @@ func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	return count
 }
 
-func transcriptChanged(s *db.Session, info os.FileInfo) bool {
-	if s.FileMtime == nil {
-		return false
+func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string) {
+	if err != nil && !os.IsNotExist(err) {
+		return true, err.Error()
 	}
-	if info != nil && info.ModTime().UnixNano() > *s.FileMtime {
-		return true
+	if s.FileMtime == nil || (info != nil && info.ModTime().UnixNano() > *s.FileMtime) {
+		return s.FileMtime != nil, *s.FilePath
 	}
 	wal, err := os.Stat(*s.FilePath + "-wal")
 	if err != nil {
-		return false
+		return !os.IsNotExist(err), err.Error()
 	}
-	return parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime
+	return parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime, *s.FilePath
 }
 
 func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session {
@@ -309,7 +309,7 @@ func deleteFiles(paths []*db.Session) (int, int64) {
 	for _, s := range paths {
 		path := *s.FilePath
 		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || transcriptChanged(s, info) {
+		if changed, _ := transcriptChanged(s, info, err); err != nil || !info.Mode().IsRegular() || changed {
 			log.Printf("warning: did not delete %s: it changed or became unavailable during pruning", path)
 			continue
 		}
