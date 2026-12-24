@@ -2134,7 +2134,7 @@ func (s *Server) humaResumeSession(
 	switch session.Agent {
 	case "antigravity-cli":
 		responseCmd = commandWithDir(responseCmd, launchDir)
-	case "claude", "kiro", "pi":
+	case "claude", "gemini", "kiro", "pi":
 		if host != "" {
 			responseCmd = commandWithDir(responseCmd, launchDir)
 		} else {

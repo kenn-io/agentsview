@@ -684,6 +684,23 @@ func TestResumeSession(t *testing.T) {
 		assert.Equal(t, "copilot --resume=model-bearing", resp.Command)
 	})
 
+	t.Run("gemini_command_only", func(t *testing.T) {
+		projectDir := t.TempDir()
+		te.seedSession(t, "gemini:abc-123", "project", 1, func(s *db.Session) {
+			s.Agent = "gemini"
+			s.Cwd = projectDir
+		})
+		w := te.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assertSamePath(t, "cwd", resp.Cwd, projectDir)
+		assert.Equal(t, resumeInDir(resp.Cwd, "gemini --resume abc-123"), resp.Command)
+	})
+
 	t.Run("kiro current-store command only", func(t *testing.T) {
 		projectDir := t.TempDir()
 		te.seedSession(t, "kiro:sqlite-chat", "kiro_app", 3, func(s *db.Session) {
@@ -1388,7 +1405,7 @@ func TestResumeRemoteCwd(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				want := tc.command
-				if cwd != "" && (tc.agent == "claude" || tc.agent == "kiro") {
+				if cwd != "" && (tc.agent == "claude" || tc.agent == "gemini" || tc.agent == "kiro") {
 					want = resumeInDir(cwd, want)
 				}
 				assert.Equal(t, want, resp.Command)
