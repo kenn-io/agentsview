@@ -21,8 +21,10 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			t.Parallel()
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			query := BuildRecentFileActivityQuery(p, b, "")
-			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
+			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
+			plan := queryPlanOf(t, d, query, b.Args()...)
+			assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*recorded=\?`, plan)
+			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
 		})
 	}
 }
@@ -405,4 +407,24 @@ func TestRecentFileActivityWindowsPath(t *testing.T) {
 	assert.Equal(t, "C:/Work/src/App.tsx", page.Files[0].FilePath)
 	assert.Equal(t, 2, page.Files[0].CallCount)
 	assert.Len(t, page.Files[0].Calls, 2)
+}
+
+func TestRecentFileActivityLiteralBackslash(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "unix", 1, 0, `a\b.go`, "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "unix", 2, 0, "a/b.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "unknown", 1, 0, `src\app.py`, "2026-06-24T12:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'unix'")
+	require.NoError(t, err)
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `a\b.go`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 2)
+	assert.Equal(t, "/repo/a/b.go", page.Files[0].FilePath)
+	assert.Equal(t, `/repo/a\b.go`, page.Files[1].FilePath)
+	page, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `src\app.py`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, `src\app.py`, page.Files[0].FilePath)
 }

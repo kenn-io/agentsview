@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
@@ -53,7 +54,7 @@ type RecentFileActivityResult struct {
 
 // NormalizeRecentFileActivityParams clamps paging parameters for all three backends.
 func NormalizeRecentFileActivityParams(p RecentFileActivityParams) RecentFileActivityParams {
-	p.Search = strings.ReplaceAll(strings.TrimSpace(p.Search), `\`, "/")
+	p.Search = strings.TrimSpace(p.Search)
 	if p.Limit <= 0 || p.Limit > 200 {
 		p.Limit = 50
 	}
@@ -78,7 +79,23 @@ func (db *DB) RecentFileActivity(
 	}
 	defer release()
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := BuildRecentFileActivityQuery(p, b, "")
+	var pairs [][4]string
+	err = ResolveActivityPaths(ctx, p, SQLiteQueryDialect(), db.getReader().QueryContext, func(cwd, recorded, key, display string) error {
+		pairs = append(pairs, [4]string{cwd, recorded, key, display})
+		return nil
+	})
+	if err != nil {
+		return RecentFileActivityResult{}, err
+	}
+	if len(pairs) == 0 {
+		return RecentFileActivityResult{Files: []FileActivity{}}, nil
+	}
+	data, err := json.Marshal(pairs)
+	if err != nil {
+		return RecentFileActivityResult{}, err
+	}
+	paths := b.Add(string(data))
+	query := BuildRecentFileActivityQuery(p, b, paths)
 	rows, err := db.getReader().QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
@@ -203,11 +220,6 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
     ` + projectClause
 }
 
-func activityDisplayPath(recorded, cwd string) string {
-	display, _ := resolvedPath(recorded, cwd)
-	return display
-}
-
 // ResolveActivityPaths includes unchanged paths so the ranking join excludes
 // new path pairs that arrived after discovery.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
@@ -222,22 +234,47 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
 	defer rows.Close()
+	type pair struct{ cwd, recorded, key, display string }
+	var pairs []pair
+	matched := make(map[string]bool)
+	search := foldFilePath(p.Search)
+	slash := strings.ReplaceAll(search, `\`, "/")
 	for rows.Next() {
 		var cwd, recorded string
 		if err := rows.Scan(&cwd, &recorded); err != nil {
 			return err
 		}
-		if err := add(cwd, recorded, ResolveRecordedPath(recorded, cwd), activityDisplayPath(recorded, cwd)); err != nil {
-			return err
+		key, display := recordedPathKey(recorded, cwd)
+		if search == "" {
+			if err := add(cwd, recorded, key, display); err != nil {
+				return err
+			}
+			continue
+		}
+		pairs = append(pairs, pair{cwd, recorded, key, display})
+		folded := foldFilePath(display)
+		if strings.Contains(folded, search) || strings.Contains(folded, slash) {
+			matched[key] = true
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Include every spelling of a matching file in counts and expanded calls.
+	for _, path := range pairs {
+		if matched[path.key] {
+			if err := add(path.cwd, path.recorded, path.key, path.display); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// BuildRecentFileActivityQuery ranks calls by resolved key and searches the newest spelling.
+// BuildRecentFileActivityQuery ranks calls by resolved key.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
 	filters := fileActivityFilters(p, b)
-	searchClause := filePathSearchClause(p.Search, b)
+
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
 	countExpr := "COUNT(*) OVER (PARTITION BY tc.project, tc.path_key)"
@@ -252,16 +289,19 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
 	messageJoin, callKey, callJoin := "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key"
-	pathKey, filePath, pathJoin := "agentsview_resolve_path(tc.file_path, s.cwd)", "agentsview_display_path(tc.file_path, s.cwd)", ""
-	if b.dialect.name != "sqlite" {
+	prefix := "WITH "
+	if b.dialect.name == "sqlite" {
+		// Materialize once so SQLite can index the join instead of walking JSON per edit.
+		prefix = `WITH paths(cwd, recorded, resolved, display) AS MATERIALIZED (
+  SELECT value ->> 0, CAST(value ->> 1 AS TEXT), value ->> 2, value ->> 3 FROM json_each(` + paths + `)
+), `
+		paths = "paths"
+	} else {
 		messageJoin, callKey = "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
-		pathJoin = "INNER JOIN " + paths + " ON paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path"
-		pathKey, filePath = "paths.resolved", "paths.display"
 	}
-	query := `
-WITH activity AS (
-  SELECT s.project AS project, ` + pathKey + ` AS path_key, ` + filePath + ` AS file_path,
+	query := prefix + `activity AS (
+  SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
          tc.call_index AS call_index, m.ordinal AS ordinal,
@@ -269,7 +309,7 @@ WITH activity AS (
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
-  ` + pathJoin + `
+  INNER JOIN ` + paths + ` ON paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path
   ` + filters + `
 ),
 ranked AS (
@@ -294,7 +334,7 @@ file_page AS (
          tc.call_index AS last_call_index
   FROM ranked tc
   JOIN session_counts sc ON sc.project = tc.project AND sc.path_key = tc.path_key
-  WHERE tc.rn = 1 ` + searchClause + `
+  WHERE tc.rn = 1
   ORDER BY ` + b.dialect.instant("last_activity_at") + ` DESC NULLS LAST, last_session_id DESC,
            last_ordinal DESC, last_call_index DESC, file_path DESC
   LIMIT ` + limitPH + ` OFFSET ` + offsetPH + `

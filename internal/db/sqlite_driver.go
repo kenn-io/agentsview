@@ -196,12 +196,6 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := configureSQLiteConnection(conn); err != nil {
 		return err
 	}
-	if err := conn.RegisterFunc("agentsview_resolve_path", ResolveRecordedPath, true); err != nil {
-		return err
-	}
-	if err := conn.RegisterFunc("agentsview_display_path", activityDisplayPath, true); err != nil {
-		return err
-	}
 	if err := conn.RegisterFunc("agentsview_fold_path", foldFilePath, true); err != nil {
 		return err
 	}

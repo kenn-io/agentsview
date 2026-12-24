@@ -12,15 +12,15 @@ import (
 )
 
 type filterMatrixDialect struct {
-	name                                string
-	dialect                             QueryDialect
-	trueSQL, falseSQL, activity, search string
+	name                        string
+	dialect                     QueryDialect
+	trueSQL, falseSQL, activity string
 }
 
 var filterMatrixDialects = []filterMatrixDialect{
-	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), `tc.file_path LIKE ? ESCAPE '\'`},
-	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", `tc.file_path ILIKE ? ESCAPE E'\\'`},
-	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "tc.file_path ILIKE ?"},
+	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?")},
+	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz"},
+	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')"},
 }
 
 func matrixSQL(d filterMatrixDialect, sql string, offset int) string {
@@ -215,10 +215,6 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 				if raw.Project != "" {
 					filters += " AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL)))"
 					wantArgs = append(wantArgs, raw.Project, "team", "tools", raw.Project)
-				}
-				if raw.Search != "" {
-					assert.Contains(t, got, "WHERE tc.rn = 1 AND "+matrixSQL(d, d.search, 2+len(wantArgs))+" ORDER BY")
-					wantArgs = append(wantArgs, `%a\%\_/b%`)
 				}
 				if raw.Limit != 5 {
 					wantArgs = append(wantArgs, 51, 0, 20)

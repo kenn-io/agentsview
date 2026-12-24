@@ -42,11 +42,16 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
+	key, _ := recordedPathKey(recorded, cwd)
+	return key
+}
+
+func recordedPathKey(recorded, cwd string) (key, display string) {
 	resolved, win := resolvedPath(recorded, cwd)
 	if win {
-		return strings.ToLower(resolved)
+		return strings.ToLower(resolved), resolved
 	}
-	return resolved
+	return resolved, resolved
 }
 
 func resolvedPath(recorded, cwd string) (string, bool) {
