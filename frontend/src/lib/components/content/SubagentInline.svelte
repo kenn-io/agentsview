@@ -130,14 +130,18 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // Some agents' stored counts run above the rows of a complete list, so only a
   // full page is reported as cut off.
   let cutOffLabel = $derived(
-    messages && messages.length >= MESSAGE_LIMIT && tokenSourceSession &&
-    tokenSourceSession.message_count > messages.length
-      ? m.subagent_inline_first_messages({
-          shown: formatFullCount(messages.length),
-          total: formatFullCount(tokenSourceSession.message_count),
-        })
+    messages && messages.length >= MESSAGE_LIMIT
+      ? firstMessagesLabel(messages.length, tokenSourceSession?.message_count)
       : null,
   );
+  // A nested subagent whose details request failed has no total.
+  function firstMessagesLabel(loaded: number, total: number | undefined) {
+    const shown = formatFullCount(loaded);
+    if (total === undefined) return m.subagent_inline_first_messages_no_total({ shown });
+    return total > loaded
+      ? m.subagent_inline_first_messages({ shown, total: formatFullCount(total) })
+      : null;
+  }
   let subagentModel = $derived(
     messages && tokenSourceSession &&
     messages.length >= tokenSourceSession.message_count

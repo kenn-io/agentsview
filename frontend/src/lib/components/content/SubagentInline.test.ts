@@ -106,6 +106,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+async function sessionDetails(total: number | undefined) {
+  if (total === undefined) throw new Error("Details failed");
+  return makeSession({ message_count: total });
+}
+
 // Parsed content is cached by message id, so each reply needs its own.
 function reply(content: string, id: number) {
   return {
@@ -194,27 +199,32 @@ describe("SubagentInline", () => {
   it.each([
     { total: 1200, status: "First 1,000 of 1,200 messages" },
     { total: 1000, status: undefined },
-  ])("sets the cut-off notice for 1,000 of $total messages", async ({ total, status }) => {
-    const original = new Set(ui.visibleBlocks);
-    ui.setBlockVisible("hook", false);
-    try {
-      const hooks = Array.from({ length: 999 }, (_, i) => ({
-        ...hook,
-        id: 1000 + i,
-        ordinal: i + 1,
-      }));
-      getMessages.mockResolvedValue({
-        messages: [...reply("first step", 603).messages, ...hooks],
-        count: 1000,
-      });
-      getSession.mockResolvedValue(makeSession({ message_count: total }));
-      const { component } = await mountExpanded();
-      expect(document.querySelector(".subagent-status")?.textContent?.trim()).toBe(status);
-      await unmount(component);
-    } finally {
-      ui.visibleBlocks = original;
-    }
-  });
+    // A nested subagent whose details request fails has no total.
+    { total: undefined, status: "First 1,000 messages" },
+  ])(
+    "sets the cut-off notice for 1,000 loaded messages and a total of $total",
+    async ({ total, status }) => {
+      const original = new Set(ui.visibleBlocks);
+      ui.setBlockVisible("hook", false);
+      try {
+        const hooks = Array.from({ length: 999 }, (_, i) => ({
+          ...hook,
+          id: 1000 + i,
+          ordinal: i + 1,
+        }));
+        getMessages.mockResolvedValue({
+          messages: [...reply("first step", 603).messages, ...hooks],
+          count: 1000,
+        });
+        getSession.mockImplementation(() => sessionDetails(total));
+        const { component } = await mountExpanded();
+        expect(document.querySelector(".subagent-status")?.textContent?.trim()).toBe(status);
+        await unmount(component);
+      } finally {
+        ui.visibleBlocks = original;
+      }
+    },
+  );
 
   it("omits the cut-off line when a short list has fewer messages than reported", async () => {
     getMessages.mockResolvedValue({

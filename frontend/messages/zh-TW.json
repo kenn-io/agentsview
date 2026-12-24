@@ -396,6 +396,7 @@
   "subagent_inline_loading": "正在載入...",
   "subagent_inline_no_messages": "無訊息",
   "subagent_inline_first_messages": "前 {shown} 則訊息（共 {total} 則）",
+  "subagent_inline_first_messages_no_total": "前 {shown} 則訊息",
   "skill_block_label": "技能：{name}",
   "tool_block_copy_input": "複製輸入",
   "tool_block_copied_input": "已複製輸入",
