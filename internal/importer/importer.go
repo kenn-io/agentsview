@@ -332,6 +332,8 @@ func upsertConversation(
 	sess.BumpLocalModifiedAt = true
 	if metadataOnly {
 		err = store.UpsertSession(ctx, sess)
+	} else if existing != nil && s.Agent == parser.AgentGeminiApps {
+		err = replaceGeminiAppsActivity(ctx, store, result, msgs)
 	} else {
 		err = store.UpsertSessionWithMessages(ctx, sess, msgs)
 	}

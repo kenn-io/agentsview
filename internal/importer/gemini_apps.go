@@ -46,7 +46,7 @@ func ImportGeminiApps(
 			result.Session.Machine = resolvedImportMachine(
 				result.Session.Machine, machine,
 			)
-			status, err := upsertGeminiAppsActivity(ctx, store, result, fts)
+			status, err := upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
 			stats.record(result.Session.ID, status, err)
 			cb.progress(stats)
 			return nil
@@ -58,32 +58,20 @@ func ImportGeminiApps(
 	return
 }
 
-// upsertGeminiAppsActivity writes one Takeout activity unless the archive
-// already holds a different activity under its ID. Activity IDs come from the
-// timestamp and the record's rank among records sharing it, so after one of
-// two same-second activities is deleted upstream, the survivor takes the
-// deleted one's ID. Takeout never changes an activity's prompt, so an archived
-// session whose prompt differs is a different activity and is kept.
-func upsertGeminiAppsActivity(
-	ctx context.Context,
-	store db.Store,
-	result parser.ParseResult,
-	fts *lazyFTS,
-) (importStatus, error) {
-	archived, err := store.GetAllMessages(ctx, result.Session.ID)
-	if err != nil {
-		return importNew, fmt.Errorf("loading existing messages: %w", err)
+// Takeout assigns IDs by position within a timestamp. Even identical
+// prompts can have different answers, so a change at a shared timestamp
+// could overwrite a different activity after a deletion or reorder.
+func replaceGeminiAppsActivity(ctx context.Context, store db.Store, result parser.ParseResult, msgs []db.Message) error {
+	at := result.Session.StartedAt
+	if result.Session.ID == parser.GeminiAppsTakeoutID(at, 0) {
+		second, err := store.GetSessionFull(ctx, parser.GeminiAppsTakeoutID(at, 1))
+		if err != nil {
+			return fmt.Errorf("checking for a second Gemini activity: %w", err)
+		}
+		if second == nil {
+			_, err = replaceSyncedConversation(ctx, store, result, msgs, true)
+			return err
+		}
 	}
-	incoming := storedFormMessages(
-		store, claudeAIMessages(result.Session.ID, result.Messages),
-	)
-	if len(archived) > 0 && len(incoming) > 0 &&
-		archived[0].Content != incoming[0].Content {
-		return importNew, refuse(RefusalDiverged, errors.New(
-			"archived session holds a different activity with the same timestamp",
-		))
-	}
-	return upsertConversation(
-		ctx, store, result, fts, claudeAIMessages, sameMessages,
-	)
+	return refuse(RefusalDiverged, errors.New("cannot distinguish Gemini activities with the same timestamp"))
 }

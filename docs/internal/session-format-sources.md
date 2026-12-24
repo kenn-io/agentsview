@@ -2544,12 +2544,14 @@ fixtures retain this field; missing identities remain source-local.
   Session IDs use the canonical UTC timestamp plus a zero-based occurrence
   index among `Prompted` records sharing that timestamp. Records with other
   timestamps can be inserted or reordered without changing existing IDs; order
-  remains a tie-breaker only for exact timestamp collisions. Deleting one of two
-  same-second records upstream therefore gives the survivor the deleted
-  record's ID. Takeout never changes a record's prompt, so a re-import whose
-  prompt differs from the archived session under that ID is refused as
-  `diverged` and both archived records stay
-  (`TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities`).
+  remains a tie-breaker only for exact timestamp collisions.
+  Deleting or reordering records can shift those positions, even when two
+  prompts are identical. When the archive has a second occurrence, re-import
+  refuses changed messages as `diverged` and keeps both activities live.
+  This also blocks later answer and formatting updates at that timestamp.
+  For a single occurrence, re-import keeps the previous version in Trash
+  when replacing messages. The same prompt can render differently across
+  versions, for example when table cells move onto one line.
 - **Timestamps:** English rendering such as `Nov 9, 2026, 9:15:42 PM PST`, with
   a plain or narrow no-break space before `AM`/`PM`. The zone is an
   abbreviation for the account's zone when the export ran, so a summer

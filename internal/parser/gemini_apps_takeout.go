@@ -83,16 +83,14 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 		summary.Skipped += plan.skipped
 		summary.Errors += plan.errors
 	}
-	occurrencesByTimestamp := make(map[string]int)
+	occurrencesByTimestamp := make(map[time.Time]int)
 	for planIndex := range plans {
 		for resultIndex := range plans[planIndex].results {
 			result := &plans[planIndex].results[resultIndex]
-			timestampKey := result.Session.StartedAt.UTC().Format(time.RFC3339Nano)
+			timestampKey := result.Session.StartedAt.UTC()
 			occurrence := occurrencesByTimestamp[timestampKey]
 			occurrencesByTimestamp[timestampKey] = occurrence + 1
-			idInput := timestampKey + "\x00" + strconv.Itoa(occurrence)
-			hash := sha256.Sum256([]byte(idInput))
-			result.Session.ID = "gemini-apps:" + hex.EncodeToString(hash[:])
+			result.Session.ID = GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		}
 	}
 	for _, plan := range plans {
@@ -106,6 +104,13 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 		return summary, errors.New("input contains no admissible Prompted records")
 	}
 	return summary, nil
+}
+
+// GeminiAppsTakeoutID identifies a zero-based occurrence at a given instant.
+func GeminiAppsTakeoutID(at time.Time, occurrence int) string {
+	idInput := at.UTC().Format(time.RFC3339Nano) + "\x00" + strconv.Itoa(occurrence)
+	hash := sha256.Sum256([]byte(idInput))
+	return "gemini-apps:" + hex.EncodeToString(hash[:])
 }
 
 func countPlannedResults(plans []geminiAppsFilePlan) int {

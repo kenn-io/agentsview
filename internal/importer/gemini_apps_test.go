@@ -593,3 +593,64 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 	}
 	check()
 }
+
+func TestImportGeminiAppsRepeatedPromptKeepsBothAnswers(t *testing.T) {
+	d := testDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	cell := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "again")
+	first := strings.Replace(cell, "<br></div>", "<br><p>one</p></div>", 1)
+	second := strings.Replace(cell, "<br></div>", "<br><p>two</p></div>", 1)
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, second)), 0o644))
+	initial, err := ImportGeminiApps(t.Context(), d, root, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, initial.Imported)
+
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(second)), 0o644))
+	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	require.NoError(t, err)
+	require.Len(t, stats.Refusals, 1)
+	assert.Equal(t, RefusalDiverged, stats.Refusals[0].Reason)
+	var answers []string
+	for id := range geminiAppsSessionIDs(t, d) {
+		msgs, err := d.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		answers = append(answers, msgs[1].Content)
+	}
+	assert.ElementsMatch(t, []string{"one", "two"}, answers)
+}
+
+func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
+	d := testDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	write := func(prompt, answer string) ImportStats {
+		t.Helper()
+		cell := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", prompt)
+		cell = strings.Replace(cell, "<br></div>", "<br><p>"+answer+"</p></div>", 1)
+		require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(cell)), 0o644))
+		stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+		require.NoError(t, err)
+		require.Zero(t, stats.Errors)
+		return stats
+	}
+	// Earlier versions separated cells and list items with blank lines.
+	require.Equal(t, 1, write("A<br><br>B<br><br>one<br><br>two", "old").Imported)
+	prompt := "<table><tr><td>A</td><td>B</td></tr></table><ol><li>one</li><li>two</li></ol>"
+	require.Equal(t, 1, write(prompt, "new").Updated)
+	require.Equal(t, 1, write(prompt, "new").Skipped)
+	ids := geminiAppsSessionIDs(t, d)
+	require.Len(t, ids, 1)
+	for id := range ids {
+		msgs, err := d.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"A\tB\none\ntwo", "new"}, messageContents(msgs))
+		copies := replacedCopies(t, d, id)
+		require.Len(t, copies, 1)
+		old, err := d.GetAllMessages(t.Context(), copies[0].ID)
+		require.NoError(t, err)
+		require.Len(t, old, 2)
+		assert.Equal(t, "old", old[1].Content)
+	}
+}
