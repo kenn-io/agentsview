@@ -117,6 +117,9 @@ func checkAPIVersionContract(apiVersion int, digest string, records []apiVersion
 			used = true
 		}
 	}
+	if apiVersion < highest {
+		return fmt.Errorf("API version %d is below the highest recorded version; set server.APIVersion back to at least %d", apiVersion, highest)
+	}
 	record, ok := byVersion[apiVersion]
 	if !ok {
 		return fmt.Errorf("API version %d has no contract record; in %s add %s with a one-line summary and its SHA-256 digest in the filename", apiVersion, apiVersionRecordDir, path(apiVersion))
@@ -191,6 +194,10 @@ func TestCheckAPIVersionContract(t *testing.T) {
 
 	t.Run("released version accepts a changed contract", func(t *testing.T) {
 		require.NoError(t, checkAPIVersionContract(15, left.digest, []apiVersionRecord{base}, []string{base.name()}))
+	})
+	t.Run("cannot lower the version while newer records exist", func(t *testing.T) {
+		err := checkAPIVersionContract(15, left.digest, []apiVersionRecord{base, left}, []string{base.name(), left.name()})
+		require.ErrorContains(t, err, "set server.APIVersion back to at least 16")
 	})
 	t.Run("replacing a base record asks to restore it", func(t *testing.T) {
 		old := apiVersionRecord{16, base.digest, base.summaryDigest}
