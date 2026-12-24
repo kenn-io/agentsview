@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -336,19 +337,24 @@ func computeToolAndModelMix(stats *SessionStats, sessionIDs []string, facts sess
 }
 
 // accumulateToolMix fills each session's tool facts for one chunk of IDs.
-// Each row in tool_calls increments that session's matching
+// Each retained call increments that session's matching
 // category bucket and the total counter; empty-string categories are
 // silently grouped under "" so the total stays consistent with
 // GetAnalyticsTools.
 func accumulateToolMix(
 	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
 ) error {
-	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT session_id, category, ` + sqliteToolCallCount + `
+	ph := multiRowPlaceholders(len(sessionIDs), 1)
+	q := `WITH batch(id) AS (VALUES ` + ph + `)
+		SELECT tc.session_id, tc.category, ` + sqliteToolCallCount + `
 		FROM tool_calls tc
-		WHERE session_id IN ` + ph + `
-		GROUP BY session_id, category`
-	rows, err := reader.QueryContext(ctx, q, args...)
+		WHERE tc.session_id IN (SELECT id FROM batch)
+			AND tc.message_id NOT IN (
+				SELECT id FROM messages
+				WHERE session_id IN (SELECT id FROM batch) AND source_subtype = '` + parser.SourceSubtypeWithdrawn + `'
+			)
+		GROUP BY tc.session_id, tc.category`
+	rows, err := reader.QueryContext(ctx, q, stringArgs(sessionIDs)...)
 	if err != nil {
 		return fmt.Errorf("querying tool_calls mix: %w", err)
 	}

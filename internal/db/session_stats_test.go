@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -3535,4 +3536,54 @@ func TestOutcomeStatsRetriesLinkedCheckoutAfterLogFailure(t *testing.T) {
 	assert.Equal(t, "log", out.Skipped[0].Op)
 	assert.Equal(t, 1, out.ReposActive)
 	assert.Equal(t, 1, out.Commits)
+}
+
+func TestGetSessionStatsExcludesWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSessionFixture(t, d, sessionFixture{
+		id: "rewind", agent: "codex", userMsgs: 2, messageCount: 4,
+		startedAt: hoursAgo(5), durationMin: 10,
+	})
+	kept := asstMsg("rewind", 1, "edited two files")
+	kept.ToolCalls = []ToolCall{
+		{ToolName: "apply_patch", ToolUseID: "edit#0", Category: "Edit"},
+		{ToolName: "apply_patch", ToolUseID: "edit#1", Category: "Edit"},
+	}
+	undone := asstMsg("rewind", 3, "read file")
+	undone.IsSystem, undone.SourceSubtype = true, "withdrawn"
+	read := ToolCall{ToolName: "Read", Category: "Read", InputJSON: `{"path":"a.go"}`}
+	undone.ToolCalls = []ToolCall{read, read, read}
+	messages := []Message{kept, undone}
+	insertMessages(t, d, messages...)
+	health := signals.ComputeToolHealth(ExtractToolCallRows(messages))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "rewind", SessionSignalUpdate{ToolRetryCount: health.RetryCount}))
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.ToolMix.TotalCalls)
+	assert.Equal(t, map[string]int{"Edit": 1}, stats.ToolMix.ByCategory)
+	assert.InDelta(t, 1, stats.Distributions.ToolsPerTurn.ScopeAll.Mean, 1e-9)
+	require.NotNil(t, stats.Outcomes)
+	assert.Zero(t, stats.Outcomes.ToolRetryRate)
+}
+
+func TestAccumulateToolMixBindsEachSessionOnce(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	start := hoursAgo(1)
+	ids := []string{"a", "b", "c"}
+	facts := sessionStatsFactsByID{}
+	for _, id := range ids {
+		facts[id] = &sessionStatsFacts{id: id, tools: map[string]int{}}
+		insertSessionFixture(t, d, sessionFixture{
+			id: id, agent: "claude", userMsgs: 1, startedAt: start,
+		})
+		seedToolCallsByCategory(t, d, id, []string{"Read"})
+	}
+	forceReaderVarLimit(t, d, len(ids))
+
+	require.NoError(t, accumulateToolMix(t.Context(), d.rawReader(), facts, ids))
+	for _, id := range ids {
+		assert.Equal(t, 1, facts.session(id).tools["Read"], id)
+	}
 }
