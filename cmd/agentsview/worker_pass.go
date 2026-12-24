@@ -282,6 +282,24 @@ func runWorkerSyncPassExclusive(
 	return stats, ran, err
 }
 
+// Finish deferred visible-text upgrades while the daemon still owns the
+// writer, but leave first-time indexing to the first export.
+func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+	if database.NeedsResync() {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil || !pending {
+		return err
+	}
+	active, err := database.ConversationExportActive(ctx)
+	if err != nil || !active {
+		return err
+	}
+	_, err = database.EnsureConversationExportInitialized(ctx)
+	return err
+}
+
 // workerWritePassLocked is the writer-handoff body: it closes the writer
 // (readers keep serving), releases the write lock, runs the worker, then
 // unconditionally reacquires the lock and reopens the writer. Losing write
@@ -301,6 +319,9 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		log.Printf("prepare conversation export: %v", err)
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}

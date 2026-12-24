@@ -157,7 +157,8 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
 }
 
-func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *writeOwnerLock) {
+	t.Helper()
 	cfg := testConfigWithClaudeFixture(t)
 	cfg.DataDir = testDataDir(t)
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
@@ -167,6 +168,38 @@ func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 	require.NoError(t, seed.Close())
 	promoteScopedUpgradeForTest(t, cfg.DBPath)
 	database, lock := openTestWriteDB(t, cfg)
+	return cfg, database, lock
+}
+
+func TestVisibleConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	cfg, database, lock := scopedConversationArchive(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+	_, err := database.EnsureConversationExportInitialized(t.Context())
+	require.NoError(t, err)
+	raw, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
+	require.NoError(t, raw.Close())
+	require.NoError(t, err)
+
+	called := false
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		called = true
+		page, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+		require.NoError(t, err)
+		require.Len(t, page.Changes, 1)
+		assert.Equal(t, "chat", page.Changes[0].SessionID)
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+	assert.True(t, called)
+}
+
+func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	cfg, database, lock := scopedConversationArchive(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
 	called := false
