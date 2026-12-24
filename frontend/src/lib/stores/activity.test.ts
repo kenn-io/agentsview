@@ -1,3 +1,4 @@
+import { localDateStr } from "../utils/dates.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import type { Report } from "../api/types/activity.js";
 import { testMoney } from "../test/money.js";
@@ -246,6 +247,17 @@ describe("load", () => {
     activity.hydrateFromUrl({ project: "p2", git_branch: "p1\x1fmain" });
     expect(activity.project).toBe("p2");
     expect(activity.branch).toBe("");
+  });
+
+  it("ignores unreadable dates in the URL", () => {
+    for (const date of ["2026-13-45", "yesterday"]) {
+      activity.hydrateFromUrl({ date });
+      expect(activity.date).toBe(localDateStr(new Date()));
+    }
+
+    activity.hydrateFromUrl({ preset: "custom", from: "yesterday", to: "2026-02-30" });
+    expect(activity.from).toBe("");
+    expect(activity.to).toBe("");
   });
 
   it("defaults the automation class to all", async () => {
