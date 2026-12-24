@@ -65,7 +65,7 @@ func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
-			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			if err := execIndexDDL(ctx, conn, t.createSQL()); err != nil {
 				return serveBaseResult{}, fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
@@ -251,16 +251,11 @@ func runServeMaintenanceOnWithHooks(
 		if !ok {
 			continue
 		}
-		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
+		if err := upgradeColumns(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
-		for _, i := range t.indexes {
-			if _, has := existingIndexes[t.name][i.name]; has {
-				continue
-			}
-			if err := addSkipIndex(ctx, conn, t.name, i); err != nil {
-				return err
-			}
+		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
+			return err
 		}
 	}
 	for _, i := range retiredSkipIndexes {
@@ -273,7 +268,7 @@ func runServeMaintenanceOnWithHooks(
 	}
 	if spec, err := usageSessionSnapshotSpec(); err != nil {
 		return err
-	} else if err := convertToLowCardinality(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
+	} else if err := upgradeColumns(ctx, conn, spec.name, existing[spec.name], spec.columns); err != nil {
 		return err
 	}
 	if base.materializePreparesUsage {

@@ -66,6 +66,7 @@ func BenchmarkCodexForkParentTurns(b *testing.B) {
 }
 
 func TestCodexParentTurnCache(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "parent.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("one\n"), 0o600))
 	info, err := os.Stat(path)

@@ -124,6 +124,7 @@ func TestEvents_HostedRevisionChangeKeepsStream(t *testing.T) {
 }
 
 func TestEvents_UnresolvedHostedSessionIsMissing(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{ID: "watch-a", Project: "project", Machine: "test", Agent: "claude"}))
 	store := &watchStateStore{Store: te.db, states: make(map[string]db.SessionWatchState)}
@@ -282,6 +283,7 @@ func TestEvents_SessionVersionIDs(t *testing.T) {
 }
 
 func TestEvents_ParentMarkerTracksChildChanges(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, session := range []db.Session{
 		{ID: "parent-a", Project: "project", Machine: "test", Agent: "claude"},
@@ -356,6 +358,7 @@ func TestEvents_ChildChangeEmitsParentUpdate(t *testing.T) {
 }
 
 func TestEvents_ParentMarkerTracksHostedChildRevision(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, session := range []db.Session{
 		{ID: "parent-a", Project: "project", Machine: "test", Agent: "claude"},

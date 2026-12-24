@@ -1789,11 +1789,9 @@ func writeCodebuffSubagentTranscript(
 	require.NoError(t, os.Chtimes(chatPath, future, future))
 }
 
-// TestSyncCodebuffSubagentSessionLifecycleIsPerSession pins that parent and
-// subagent sessions keep independent trash and cleanup state even though they
-// share one transcript file: trashing one session never removes another, a
-// resync never resurrects a trashed session, and a subagent whose block left
-// the transcript is kept as a source-missing archive row.
+// Trashing a parent takes its subagents. Trashing a subagent affects neither
+// its parent nor its siblings. Resync keeps trashed sessions in the trash
+// and marks subagents missing from the shared transcript as source-missing.
 func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -1825,11 +1823,10 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 			trashed:    []string{childA},
 		},
 		{
-			name:       "trashed parent does not remove its subagents",
+			name:       "trashed parent takes its subagents",
 			trash:      parentID,
 			rewriteIDs: []string{"agent-a", "agent-b"},
-			live:       map[string]int{childA: 2, childB: 2},
-			trashed:    []string{parentID},
+			trashed:    []string{parentID, childA, childB},
 		},
 		{
 			name:          "removed agent block is marked source-missing",
@@ -1921,9 +1918,8 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 		{
 			name:    "trashed parent stays removed after reclassification",
 			trash:   freeParent,
-			live:    []string{paidChild},
-			absent:  []string{paidParent, freeChild},
-			trashed: []string{freeParent},
+			absent:  []string{paidParent, paidChild},
+			trashed: []string{freeParent, freeChild},
 		},
 	}
 	for _, tt := range tests {

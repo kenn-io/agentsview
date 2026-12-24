@@ -296,23 +296,7 @@ func (s *Store) FindSessionIDsByPartial(
 func scanPGSessionRows(
 	rows *sql.Rows,
 ) ([]db.Session, error) {
-	return scanPGSessionRowsWithSource(rows, true)
-}
-
-func scanPGSessionRowsWithSource(
-	rows *sql.Rows, includeSource bool,
-) ([]db.Session, error) {
-	sessions := []db.Session{}
-	for rows.Next() {
-		s, err := scanPGSessionWithSource(rows, includeSource)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"scanning session: %w", err,
-			)
-		}
-		sessions = append(sessions, s)
-	}
-	return sessions, rows.Err()
+	return db.ScanSessionRows(rows, true, false, scanPGSessionWithSource)
 }
 
 func buildPGSessionBaseFilter(
@@ -465,6 +449,7 @@ func (s *Store) ListSessions(
 	if f.IncludeSource {
 		columns = pgSessionCols
 	}
+	columns, activity := dialect.SessionPageColumns(columns, rs)
 	query := "SELECT " + columns +
 		" FROM sessions WHERE " + cursorWhere + " " +
 		pageBuilder.OrderByClause(rs, f) + " " +
@@ -480,7 +465,7 @@ func (s *Store) ListSessions(
 	}
 	defer rows.Close()
 
-	sessions, err := scanPGSessionRowsWithSource(rows, f.IncludeSource)
+	sessions, err := db.ScanSessionRows(rows, f.IncludeSource, activity, scanPGSessionWithSource)
 	if err != nil {
 		return db.SessionPage{}, err
 	}
@@ -511,13 +496,10 @@ func (s *Store) GetSidebarSessionIndex(
 	f.Cursor = ""
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, s.sessionDialect())
-	canonicalRootWhere := db.BuildCanonicalRootWhere(
-		s.sessionDialect(), "sessions", f.IncludeOrphans,
-	)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, s.sessionDialect())
 	var total int
 	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere + " AND " + canonicalRootWhere
+		rootWhere
 	if err := s.pg.QueryRowContext(
 		ctx, countQuery, rootArgs...,
 	).Scan(&total); err != nil {
@@ -582,10 +564,10 @@ func (s *Store) getSidebarSessionIndexPage(
 	countPrefix := ""
 	treeFrom := "FROM sessions s JOIN tree t ON " + dialect.ParentRelation("s", "t")
 	if s.hostedRelations {
-		parentEdges := hostedSidebarParentEdgesSQL()
+		parentEdges := "sidebar_parent_edges AS MATERIALIZED (" + hostedSidebarParentEdgesSQL() + ")"
 		recursivePrefix += parentEdges + ", "
 		countPrefix = "WITH " + parentEdges + " "
-		dialect = dialect.WithParentRelation(func(child, parent string) string {
+		dialect = dialect.WithSidebarParentEdges("sidebar_parent_edges").WithParentRelation(func(child, parent string) string {
 			return "EXISTS (SELECT 1 FROM sidebar_parent_edges pe WHERE pe.child_id=" + child + ".id AND pe.parent_id=" + parent + ".id)"
 		})
 		dialect = dialect.WithOrphanPredicate(func(sessionAlias, _ string) string {
@@ -600,8 +582,7 @@ func (s *Store) getSidebarSessionIndexPage(
 	rootFilter.IncludeChildren = false
 	rootFilter.Cursor = ""
 	rootFilter.Starred = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	canonicalRootWhere := db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, dialect)
 	treeMemberWhere := db.SessionTreeMemberPredicate(f, dialect, "s")
 
 	var total int
@@ -621,7 +602,6 @@ func (s *Store) getSidebarSessionIndexPage(
 					SELECT id
 					FROM sessions
 					WHERE ` + rootWhere + `
-					  AND ` + canonicalRootWhere + `
 				),
 				tree(root_id, id) AS (
 					SELECT id, id FROM root_candidates
@@ -638,7 +618,7 @@ func (s *Store) getSidebarSessionIndexPage(
 				SELECT COUNT(*) FROM eligible_roots`
 		} else {
 			countQuery = countPrefix + "SELECT COUNT(*) FROM sessions WHERE " +
-				rootWhere + " AND " + canonicalRootWhere
+				rootWhere
 		}
 	}
 
@@ -653,7 +633,6 @@ func (s *Store) getSidebarSessionIndexPage(
 			SELECT id
 			FROM sessions
 			WHERE ` + rootWhere + `
-			  AND ` + canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates

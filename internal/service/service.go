@@ -197,7 +197,7 @@ type ContentSearchRequest struct {
 	// Concepts runs one semantic search per concept and keeps only sessions
 	// with evidence for every one. See NormalizeContentSearchRequest.
 	Concepts        []string `json:"concepts,omitempty"`
-	Mode            string   `json:"mode,omitempty"` // substring|regex|fts|terms|semantic|hybrid
+	Mode            string   `json:"mode,omitempty"` // substring|regex|literal|fts|terms|semantic|hybrid
 	KeywordFallback bool     `json:"allow_keyword_fallback,omitempty"`
 	Sources         []string `json:"sources,omitempty"`
 	ExcludeSystem   bool     `json:"exclude_system,omitempty"`
@@ -209,6 +209,7 @@ type ContentSearchRequest struct {
 	// FailedOnly and Tool narrow tool sources; see db.ContentSearchFilter.
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
+	Operation  string `json:"operation,omitempty"`
 
 	Project, ExcludeProject, Machine, Agent string
 	// ProjectKey selects one project by its opaque key instead of Project.
@@ -484,6 +485,13 @@ const RawSessionLookupAPIVersion = 29
 // failed_only and tool content-search filters; older daemons ignore them.
 const ToolSearchFilterAPIVersion = 55
 
+// OperationSearchFilterAPIVersion adds file operation search.
+const OperationSearchFilterAPIVersion = 84
+
+// SearchTimezoneAPIVersion is the first daemon API that applies the session
+// search timezone; older daemons ignore it.
+const SearchTimezoneAPIVersion = 79
+
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.
 const CommitOriginAPIVersion = 35
@@ -585,6 +593,8 @@ type MessageFilter struct {
 // returned window's bounds (nil when Messages is empty) so callers can page
 // on with from = last_ordinal + 1.
 type MessageList struct {
+	Digests            []string       `json:"digests,omitempty" doc:"Digests in messages order"`
+	Unchanged          []int          `json:"unchanged,omitempty" doc:"Ordinals omitted because the caller already has their digests"`
 	Messages           []db.Message   `json:"messages"`
 	DialogueText       map[int]string `json:"dialogue_text,omitempty" doc:"Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification."`
 	Count              int            `json:"count"`

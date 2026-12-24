@@ -25,18 +25,19 @@ import (
 
 func newSessionSearchCommand() *cobra.Command {
 	var (
-		useRegex, useFTS, useSemantic, useHybrid bool
-		in, scope                                string
-		excludeSystem, reveal, failed            bool
-		project, excludeProject, agent, tool     string
-		machine, branch                          string
-		date, dateFrom, dateTo                   string
-		projectKey                               string
-		activeSince, since                       string
-		includeChildren, includeAutomated        bool
-		includeOneShot                           bool
-		excludeSession                           []string
-		limit, cursor, contextN                  int
+		useRegex, useFTS, useSemantic, useHybrid, useLiteral bool
+		in, scope                                            string
+		excludeSystem, reveal, failed                        bool
+		project, excludeProject, agent, tool                 string
+		operation                                            string
+		machine, branch                                      string
+		date, dateFrom, dateTo                               string
+		projectKey                                           string
+		activeSince, since                                   string
+		includeChildren, includeAutomated                    bool
+		includeOneShot                                       bool
+		excludeSession                                       []string
+		limit, cursor, contextN                              int
 	)
 	cmd := &cobra.Command{
 		Use:   "search <pattern>",
@@ -45,11 +46,13 @@ func newSessionSearchCommand() *cobra.Command {
 			"The default is substring search across available sources. " +
 			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; " +
 			"a fully quoted search matches its text only. " +
-			"Choose at most one of --regex, --fts, --semantic, or --hybrid. " +
+			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
+			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +
 			"FTS and semantic/hybrid modes search messages only. " +
 			"--semantic needs an embedding index; without one, --hybrid returns keyword matches with a note on stderr. " +
 			"JSON returns a numeric next_cursor for further matches; repeat the query, search mode, backend, and filters when continuing.",
-		Example: "  agentsview session search 'connection reset' --since 14d --in messages,tool_result --json\n" +
+		Example: "  agentsview session search 'model_reasoning_effort = \"xhigh\"' --literal --in tool_input,tool_result\n" +
+			"  agentsview session search 'connection reset' --since 14d --in messages,tool_result --json\n" +
 			"  agentsview session search 'error TS2322' --failed --tool Bash --json\n" +
 			"  agentsview session search '\"connection\" OR \"reset\"' --fts --json\n" +
 			"  agentsview session search 'why the build failed' --hybrid --scope top --json",
@@ -63,7 +66,7 @@ func newSessionSearchCommand() *cobra.Command {
 				}
 			}
 			mode, err := resolveContentSearchMode(
-				useRegex, useFTS, useSemantic, useHybrid, sources)
+				useRegex, useFTS, useSemantic, useHybrid, useLiteral, sources)
 			if err != nil {
 				return err
 			}
@@ -72,6 +75,9 @@ func newSessionSearchCommand() *cobra.Command {
 			}
 			activeSince, err = resolveSinceFlag(since, activeSince)
 			if err != nil {
+				return err
+			}
+			if err := validateSessionDates(date, dateFrom, dateTo, activeSince); err != nil {
 				return err
 			}
 			gitBranch, err := projectBranchFilter(project, projectKey, branch)
@@ -92,6 +98,7 @@ func newSessionSearchCommand() *cobra.Command {
 				ExcludeSystem:     excludeSystem,
 				FailedOnly:        failed,
 				Tool:              tool,
+				Operation:         operation,
 				Reveal:            reveal,
 				Project:           project,
 				ProjectKey:        projectKey,
@@ -100,6 +107,7 @@ func newSessionSearchCommand() *cobra.Command {
 				GitBranch:         gitBranch,
 				Agent:             agent,
 				Date:              date,
+				Timezone:          localTimezone(),
 				DateFrom:          dateFrom,
 				DateTo:            dateTo,
 				ActiveSince:       activeSince,
@@ -145,6 +153,7 @@ func newSessionSearchCommand() *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
+	flags.BoolVar(&useLiteral, "literal", false, "Match exact, case-sensitive text, including inside JSON tool inputs and results where quotes are escaped")
 	flags.BoolVar(&useRegex, "regex", false, "Treat pattern as an RE2 regex")
 	flags.BoolVar(&useFTS, "fts", false, "Fast tokenized FTS over messages only")
 	flags.BoolVar(&useSemantic, "semantic", false,
@@ -152,13 +161,14 @@ func newSessionSearchCommand() *cobra.Command {
 	flags.BoolVar(&useHybrid, "hybrid", false,
 		"Hybrid semantic + full-text search (reciprocal rank fusion)")
 	flags.StringVar(&in, "in", "",
-		"Comma-separated sources: messages,thinking,tool_input,tool_result (default all; thinking: SQLite, PostgreSQL, and ClickHouse substring/regex only)")
+		"Comma-separated sources: messages,thinking,tool_input,tool_result (default all; thinking: SQLite, PostgreSQL, and ClickHouse substring/regex/literal only)")
 	flags.BoolVar(&excludeSystem, "exclude-system", false,
 		"Exclude system messages (included by default)")
 	flags.BoolVar(&failed, "failed", false,
-		"Search only tool results recorded as failed (substring or regex; implies --in tool_result)")
+		"Search only tool results recorded as failed (substring, regex, or literal; implies --in tool_result)")
+	flags.StringVar(&operation, "operation", "", "Search only calls that read or wrote files: read or write (searches tool input)")
 	flags.StringVar(&tool, "tool", "",
-		"Search only tool inputs and results of calls with this exact tool name (substring or regex)")
+		"Search only tool inputs and results of calls with this exact tool name (substring, regex, or literal)")
 	flags.BoolVar(&reveal, "reveal", false, "Show full secret values (unredacted)")
 	flags.StringVar(&project, "project", "", "Filter by project name")
 	flags.StringVar(&projectKey, "project-key", "", "Filter by project key from 'agentsview project resolve' (cannot be combined with --project)")
@@ -166,12 +176,12 @@ func newSessionSearchCommand() *cobra.Command {
 	flags.StringVar(&machine, "machine", "", machineFilterHelp)
 	flags.StringVar(&branch, "branch", "", "Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "", "Filter by agent")
-	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD")
-	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD")
-	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD")
+	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD (local time)")
+	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD (local time)")
+	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "", "Active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.StringVar(&scope, "scope", "",
 		"Semantic/hybrid result scope: top, all, or subordinate (default all)")
 	flags.BoolVar(&includeChildren, "include-children", false, "Include subagent sessions")
@@ -203,23 +213,25 @@ func validateScopeFlag(scope string, useSemantic, useHybrid bool) error {
 }
 
 // resolveContentSearchMode picks the search mode from the mutually exclusive
-// --regex/--fts/--semantic/--hybrid flags and, for the modes that only search
+// --literal/--regex/--fts/--semantic/--hybrid flags and, for the modes that only search
 // message content ("fts", "semantic", "hybrid"), rejects an explicit --in
 // naming other sources.
 func resolveContentSearchMode(
-	useRegex, useFTS, useSemantic, useHybrid bool, sources []string,
+	useRegex, useFTS, useSemantic, useHybrid, useLiteral bool, sources []string,
 ) (string, error) {
 	modes := 0
-	for _, b := range []bool{useRegex, useFTS, useSemantic, useHybrid} {
+	for _, b := range []bool{useRegex, useFTS, useSemantic, useHybrid, useLiteral} {
 		if b {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return "", cliUsageError(errors.New("--regex, --fts, --semantic and --hybrid are mutually exclusive"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
+		return "", cliUsageError(errors.New("--literal, --regex, --fts, --semantic and --hybrid are mutually exclusive"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
 	}
 	mode := "substring"
 	switch {
+	case useLiteral:
+		mode = "literal"
 	case useRegex:
 		mode = "regex"
 	case useFTS:

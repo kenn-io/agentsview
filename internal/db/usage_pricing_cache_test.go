@@ -14,6 +14,7 @@ import (
 // change to the stored catalog or to the in-memory pricing inputs must still
 // reach the next snapshot.
 func TestUsageSnapshotPricingFollowsPricingChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	capture := func() usageQuerySnapshot {
 		t.Helper()

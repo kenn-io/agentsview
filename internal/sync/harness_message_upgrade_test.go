@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,13 +55,24 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	engine.Close()
 	require.NoError(t, database.Close())
 
+	messages := reparseStaleSession(t, archivePath, cfg, source, id, 219)
+	require.Len(t, messages, 5)
+	assert.Empty(t, messages[0].SourceSubtype)
+	for _, i := range []int{1, 2, 3, 4} {
+		assert.Equal(t, parser.SourceSubtypeHarnessMessage, messages[i].SourceSubtype, "message %d", i)
+		assert.NotEmpty(t, messages[i].Content)
+	}
+}
+
+func reparseStaleSession(t *testing.T, archivePath string, cfg sync.EngineConfig, source, id string, version int) []db.Message {
+	t.Helper()
 	archive, err := sql.Open("sqlite3", archivePath)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `UPDATE messages SET source_subtype = '' WHERE session_id = ?`, id)
+	_, err = archive.ExecContext(t.Context(), `UPDATE messages SET source_subtype = '', source_type = '' WHERE session_id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET data_version = 219 WHERE id = ?`, id)
+	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE id = ?`, version, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 219`)
+	_, err = archive.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
@@ -76,10 +88,44 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), id))
 	messages, err := reopened.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
-	require.Len(t, messages, 5)
-	assert.Empty(t, messages[0].SourceSubtype)
-	for _, i := range []int{1, 2, 3, 4} {
-		assert.Equal(t, parser.SourceSubtypeHarnessMessage, messages[i].SourceSubtype, "message %d", i)
-		assert.NotEmpty(t, messages[i].Content)
+	return messages
+}
+
+func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		agent parser.AgentType
+		dir   string
+	}{
+		{parser.AgentCommandCode, "project"}, {parser.AgentPi, "encoded-cwd"},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			project := filepath.Join(root, tc.dir)
+			require.NoError(t, os.Mkdir(project, 0o700))
+			files := []string{"fork.jsonl"}
+			if tc.agent == parser.AgentPi {
+				files = append(files, "session-123.jsonl")
+			}
+			for _, file := range files {
+				data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", string(tc.agent), tc.dir, file))
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(project, file), data, 0o600))
+			}
+			archivePath := filepath.Join(t.TempDir(), "archive.db")
+			database, err := db.OpenIsolated(t.Context(), archivePath)
+			require.NoError(t, err)
+			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local"}
+			engine := sync.NewEngine(t.Context(), database, cfg)
+			stats := engine.SyncAll(t.Context(), nil)
+			engine.Close()
+			require.NoError(t, database.Close())
+			require.Equal(t, len(files), stats.Synced)
+			messages := reparseStaleSession(t, archivePath, cfg, filepath.Join(project, "fork.jsonl"), string(tc.agent)+":fork", 251)
+			require.Len(t, messages, 2)
+			assert.Equal(t, parser.SourceTypeInherited, messages[0].SourceType)
+			assert.NotEqual(t, parser.SourceTypeInherited, messages[1].SourceType)
+		})
 	}
 }

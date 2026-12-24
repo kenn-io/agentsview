@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -134,6 +135,7 @@ func TestSessionDiagnoseNoSync(t *testing.T) {
 }
 
 func TestSessionDiagnosisHumanBoundsContext(t *testing.T) {
+	t.Parallel()
 	messages := make([]db.Message, 100)
 	for i := range messages {
 		messages[i] = db.Message{Ordinal: i, HasContextTokens: true, ContextTokens: i * 100}
@@ -147,6 +149,7 @@ func TestSessionDiagnosisHumanBoundsContext(t *testing.T) {
 }
 
 func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
+	t.Parallel()
 	ordinal := 3
 	usage := &service.SessionUsageReport{
 		SessionID: "root", Project: "private-project", HasTokenData: true, SubagentCount: 1,
@@ -206,6 +209,7 @@ func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
 }
 
 func TestSessionDiagnosisMissingEvidence(t *testing.T) {
+	t.Parallel()
 	messages := []db.Message{
 		{Ordinal: 0, ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"a.go"}`}}},
 		{Ordinal: 1, ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"a.go"}`}}},
@@ -479,4 +483,16 @@ func testSessionDiagnosis(t *testing.T, id string, usage *service.SessionUsageRe
 	out := buildSessionDiagnosis(id, usage)
 	require.NoError(t, out.readMessages(t.Context(), diagnosisMessageService{messages: messages}))
 	return out
+}
+
+func TestSessionDiagnosisCodexPatchRetries(t *testing.T) {
+	var messages []db.Message
+	for i := range 3 {
+		messages = append(messages,
+			db.Message{Ordinal: 2 * i, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", ToolUseID: strconv.Itoa(i), InputJSON: "same patch"}}},
+			db.Message{Ordinal: 2*i + 1, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", InputJSON: "updated a.go"}}},
+		)
+	}
+	got := testSessionDiagnosis(t, "root", &service.SessionUsageReport{}, messages)
+	assert.Equal(t, []diagnosisRetry{{Tool: "apply_patch", Count: 3, FirstOrdinal: 0, LastOrdinal: 4}}, got.RetryRuns)
 }

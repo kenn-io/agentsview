@@ -143,19 +143,8 @@ func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string,
 // live rows take their current fingerprint once, so the first later usage
 // change is published rather than silently recorded. It also journals sessions
 // that predate the usage change journal, so a change stream replay sends them.
-func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
-	var present bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='usage_key')`).Scan(&present); err != nil {
-		return err
-	}
-	if err := applyColumnMigrations([]schemaColumnMigration{
-		{"conversation_messages", "usage_key", "ALTER TABLE conversation_messages ADD COLUMN usage_key TEXT"},
-		{"conversation_messages", "usage_revision", "ALTER TABLE conversation_messages ADD COLUMN usage_revision INTEGER NOT NULL DEFAULT 0"},
-	}, func(query string, args ...any) rowScanner { return tx.QueryRowContext(ctx, query, args...) },
-		func(query string, args ...any) (sql.Result, error) { return tx.ExecContext(ctx, query, args...) }, nil); err != nil {
-		return err
-	}
-	if !present {
+func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, keyAdded, deferBackfills bool) error {
+	if keyAdded {
 		if deferBackfills {
 			var hasLive bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE removed=0)`).Scan(&hasLive); err != nil {

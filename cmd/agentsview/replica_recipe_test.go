@@ -65,6 +65,7 @@ func deploymentRecipeConfig() config.Config {
 }
 
 func TestAdoptReplicaRecipe(t *testing.T) {
+	t.Parallel()
 	cfg := deploymentRecipeConfig()
 	gen := publishedRecipe()
 	legacy := storage.VectorGenerationInfo{Fingerprint: "legacy", Model: "old", Dimension: 4}
@@ -133,6 +134,7 @@ func TestAdoptReplicaRecipeFailsClosed(t *testing.T) {
 }
 
 func TestDecodeReplicaRecipeRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, c := range []config.VectorEmbeddingsConfig{
 		{Model: "m", Dimension: 8, MaxInputChars: 1000},
 		{Model: "m", Dimension: 8, MaxInputChars: 2000, InputSuffix: "</s>"},

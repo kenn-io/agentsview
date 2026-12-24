@@ -1596,6 +1596,8 @@ components:
           type:
             - string
             - "null"
+        file_path:
+          type: string
         is_sidechain:
           type: boolean
         is_system:
@@ -1619,6 +1621,8 @@ components:
           maxItems: 2
           minItems: 2
           type: array
+        outcome:
+          type: string
         parent_session_id:
           type: string
         project:
@@ -3539,6 +3543,24 @@ components:
         - duration_distribution
         - autonomy_distribution
       type: object
+    DbSessionSourceRevision:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        source_archive_id:
+          type: string
+        source_database_generation:
+          type: string
+        transcript_revision:
+          type: string
+      required:
+        - created_at
+        - transcript_revision
+        - source_archive_id
+        - source_database_generation
+      type: object
     DbSessionStats:
       additionalProperties: false
       properties:
@@ -4703,6 +4725,8 @@ components:
           items:
             type: string
           type: array
+        file_path:
+          type: string
         input_json:
           type: string
         result_content:
@@ -6411,6 +6435,16 @@ components:
         - machine_labels
         - machine_aliases
       type: object
+    MessageChangesInputBody:
+      additionalProperties: false
+      properties:
+        known:
+          items:
+            type: string
+          type: array
+      required:
+        - known
+      type: object
     ModelTotal:
       additionalProperties: false
       properties:
@@ -7180,6 +7214,8 @@ components:
         active_device_count:
           format: int64
           type: integer
+        derivation_enabled:
+          type: boolean
         devices:
           items:
             $ref: "#/components/schemas/RawsyncDeviceStatus"
@@ -8053,6 +8089,11 @@ components:
             type: string
           description: Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification.
           type: object
+        digests:
+          description: Digests in messages order
+          items:
+            type: string
+          type: array
         evidence_source:
           type: string
         first_ordinal:
@@ -8067,6 +8108,12 @@ components:
           type: array
         transcript_revision:
           type: string
+        unchanged:
+          description: Ordinals omitted because the caller already has their digests
+          items:
+            format: int64
+            type: integer
+          type: array
       required:
         - messages
         - count
@@ -9223,6 +9270,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Whether automatic update checks are turned off
+          type: boolean
         disabled_agents:
           items:
             type: string
@@ -9303,6 +9353,7 @@ components:
         - sync_include_cwd_prefixes
         - result_content_blocked_categories
         - tool_result_images
+        - disable_update_check
         - insight_default_agent
         - recall_extract
         - require_auth
@@ -9331,6 +9382,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Turns automatic update checks off or on
+          type: boolean
         disabled_agents:
           items:
             type: string
@@ -21894,6 +21948,16 @@ paths:
     get:
       operationId: get-api-v1-search-content
       parameters:
+        - description: Search recorded file operations in tool input
+          explode: false
+          in: query
+          name: operation
+          schema:
+            description: Search recorded file operations in tool input
+            enum:
+              - read
+              - write
+            type: string
         - description: Pattern to search for; mutually exclusive with concepts
           explode: false
           in: query
@@ -21919,6 +21983,7 @@ paths:
             enum:
               - substring
               - regex
+              - literal
               - fts
               - terms
               - semantic
@@ -22618,12 +22683,12 @@ paths:
           schema:
             description: Start of window
             type: string
-        - description: End of window
+        - description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
           explode: false
           in: query
           name: until
           schema:
-            description: End of window
+            description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
             type: string
         - description: Filter by agent
           explode: false
@@ -24572,6 +24637,30 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-md
       parameters:
+        - description: Apply transcript row visibility even when no block types are hidden
+          explode: false
+          in: query
+          name: visible
+          schema:
+            description: Apply transcript row visibility even when no block types are hidden
+            type: boolean
+        - description: Block types to leave out, matching the transcript View menu
+          explode: true
+          in: query
+          name: hide
+          schema:
+            description: Block types to leave out, matching the transcript View menu
+            items:
+              enum:
+                - user
+                - assistant
+                - thinking
+                - tool
+                - code
+                - system
+                - hook
+              type: string
+            type: array
         - description: Session ID
           in: path
           name: id
@@ -24691,6 +24780,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-messages
       parameters:
+        - description: Include a digest for each message
+          explode: false
+          in: query
+          name: include_digests
+          schema:
+            description: Include a digest for each message
+            type: boolean
         - description: Include classified dialogue text keyed by message ordinal
           explode: false
           in: query
@@ -24862,6 +24958,189 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List session messages
+      tags:
+        - Sessions
+  /api/v1/sessions/{id}/messages/changes:
+    post:
+      operationId: post-api-v1-sessions-id-messages-changes
+      parameters:
+        - description: Include classified dialogue text keyed by message ordinal
+          explode: false
+          in: query
+          name: include_dialogue
+          schema:
+            description: Include classified dialogue text keyed by message ordinal
+            type: boolean
+        - description: Only compact boundary messages
+          explode: false
+          in: query
+          name: compact_boundary
+          schema:
+            description: Only compact boundary messages
+            type: boolean
+        - description: Session ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Session ID
+            type: string
+        - description: Maximum number of messages
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum number of messages
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Message ordering direction
+          explode: false
+          in: query
+          name: direction
+          schema:
+            description: Message ordering direction
+            enum:
+              - asc
+              - desc
+            type: string
+        - description: Starting message ordinal
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Starting message ordinal
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Center a symmetric window on this ordinal (mutually exclusive with from/direction)
+          explode: false
+          in: query
+          name: around
+          schema:
+            description: Center a symmetric window on this ordinal (mutually exclusive with from/direction)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Messages before the around anchor (default 5)
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Messages before the around anchor (default 5)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Messages after the around anchor (default 5)
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Messages after the around anchor (default 5)
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Comma-separated roles to include, e.g. user,assistant
+          explode: false
+          in: query
+          name: roles
+          schema:
+            description: Comma-separated roles to include, e.g. user,assistant
+            type: string
+        - description: Reject the read when the transcript revision no longer matches
+          explode: false
+          in: query
+          name: expected_revision
+          schema:
+            description: Reject the read when the transcript revision no longer matches
+            type: string
+        - description: Opaque archive binding returned by an earlier evidence read
+          explode: false
+          in: query
+          name: evidence_source
+          schema:
+            description: Opaque archive binding returned by an earlier evidence read
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageChangesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceMessageList"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List changed session messages
       tags:
         - Sessions
   /api/v1/sessions/{id}/messages/{messageId}/pin:
@@ -25965,6 +26244,92 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Search within a session
+      tags:
+        - Sessions
+  /api/v1/sessions/{id}/source-revision:
+    get:
+      description: Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+      operationId: get-api-v1-sessions-id-source-revision
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbSessionSourceRevision"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Read session source revision
       tags:
         - Sessions
   /api/v1/sessions/{id}/star:

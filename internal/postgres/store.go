@@ -470,55 +470,42 @@ func (s *Store) RenameSession(ctx context.Context,
 
 // SoftDeleteSession moves a session to user trash.
 func (s *Store) SoftDeleteSession(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx,
-		`UPDATE sessions
-		 SET deleted_at = NOW(),
-		     deletion_cause = NULL,
-		     updated_at = NOW()
-		 WHERE id = $1 AND deleted_at IS NULL`,
-		id,
-	)
-	if err != nil {
-		return mapPGWriteError(
-			"soft deleting session "+id, err,
-		)
-	}
-	return nil
+	_, err := s.SoftDeleteSessions(ctx, []string{id})
+	return err
 }
 
-// SoftDeleteSessions moves multiple sessions to user trash.
+func pgSubagentTree(roots string) string {
+	return `s.id IN (
+		WITH RECURSIVE tree(id) AS (
+			SELECT s.id FROM sessions s WHERE ` + roots + `
+			UNION
+			SELECT child.id FROM sessions child JOIN tree ON child.parent_session_id = tree.id
+			WHERE child.relationship_type = 'subagent'
+		)
+		SELECT id FROM tree
+	)`
+}
+
+var pgTrashedSubagentTree = pgSubagentTree("s.id = $1") +
+	` AND s.deleted_at = (SELECT deleted_at FROM sessions WHERE id = $1)`
+
+// SoftDeleteSessions moves multiple sessions and their subagents to user trash.
 func (s *Store) SoftDeleteSessions(ctx context.Context, ids []string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	total := 0
-	const batchSize = 500
-	for start := 0; start < len(ids); start += batchSize {
-		end := min(start+batchSize, len(ids))
-		pb := &paramBuilder{}
-		placeholders := make([]string, 0, end-start)
-		for _, id := range ids[start:end] {
-			placeholders = append(placeholders, pb.add(id))
-		}
-		res, err := s.pg.ExecContext(ctx,
-			`UPDATE sessions
-			 SET deleted_at = NOW(),
-			     deletion_cause = NULL,
-			     updated_at = NOW()
-			 WHERE id IN (`+strings.Join(placeholders, ",")+
-				`) AND deleted_at IS NULL`,
-			pb.args...,
-		)
-		if err != nil {
-			return total, mapPGWriteError("soft deleting sessions", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total, fmt.Errorf("counting soft deleted sessions: %w", err)
-		}
-		total += int(n)
+	res, err := s.pg.ExecContext(ctx,
+		`UPDATE sessions s SET deleted_at = date_trunc('milliseconds', NOW()),
+		 deletion_cause = NULL, updated_at = NOW()
+		 WHERE s.deleted_at IS NULL AND `+pgSubagentTree("s.id = ANY($1) AND s.deleted_at IS NULL"), ids)
+	if err != nil {
+		return 0, mapPGWriteError("soft deleting sessions", err)
 	}
-	return total, nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("counting soft deleted sessions: %w", err)
+	}
+	return int(n), nil
 }
 
 // RestoreSession restores a trashed session and invalidates source freshness
@@ -533,9 +520,17 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 		return 0, mapPGWriteError("begin restore transaction", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	n, err := restorePGSessionTx(ctx, tx, id)
+	ids, err := queryStrings(ctx, tx, "SELECT s.id FROM sessions s WHERE "+pgTrashedSubagentTree+" ORDER BY s.id FOR UPDATE", id)
 	if err != nil {
-		return 0, mapPGWriteError("restoring session "+id, err)
+		return 0, mapPGWriteError("locking trashed sessions", err)
+	}
+	var n int64
+	for _, member := range ids {
+		count, err := restorePGSessionTx(ctx, tx, member)
+		if err != nil {
+			return 0, mapPGWriteError("restoring session "+member, err)
+		}
+		n += count
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, mapPGWriteError("committing restore transaction", err)
@@ -595,7 +590,7 @@ func (s *Store) deleteSessionIfTrashed(ctx context.Context, id string) (int64, e
 
 	sessionIDs, excludedIDs, scopedIDs, err := readPGTrashedSessionExclusions(
 		ctx, tx,
-		"s.id = $1 AND s.deleted_at IS NOT NULL",
+		pgTrashedSubagentTree,
 		id,
 	)
 	if err != nil {
@@ -642,7 +637,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC LIMIT 500",
+			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

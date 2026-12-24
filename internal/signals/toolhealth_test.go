@@ -8,6 +8,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProviderCallsKeepsPatchResult(t *testing.T) {
+	calls := []ToolCallRow{
+		{ToolName: "apply_patch", ToolUseID: "local"},
+		{ToolName: "apply_patch", ToolUseID: "local", ResultContent: "failed"},
+		{ToolName: "apply_patch", ToolUseID: "full", ResultContent: "FAILED"},
+		{ToolName: "apply_patch", ToolUseID: "full"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", EventStatus: "completed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#2", EventStatus: "error"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#12", EventStatus: "completed"},
+		{ToolName: "apply_patch", ToolUseID: "cloud#1", MessageOrdinal: 1},
+	}
+	assert.Equal(t, []ToolCallRow{calls[1], calls[2], calls[5], calls[7]}, ProviderCalls(calls))
+}
+
 func TestComputeToolHealth_NoCalls(t *testing.T) {
 	got := ComputeToolHealth(nil)
 	assert.Equal(t, ToolHealthSignals{}, got)
@@ -131,7 +145,7 @@ func TestIsFailure_EditWrite(t *testing.T) {
 		{
 			"edit success",
 			"Edit",
-			"Edit applied successfully",
+			"Edit applied successfully\nconst FAILED = 1",
 			false,
 		},
 		{
@@ -672,6 +686,42 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 			}
 			b.StopTimer()
 			require.False(b, anyUnknown)
+		})
+	}
+}
+
+func TestIsFailure_CodexExit(t *testing.T) {
+	for _, tt := range []struct {
+		tool, content string
+		want          bool
+	}{
+		{"exec_command", "Chunk ID: abc\nWall time: 1 seconds\nProcess exited with code 2\nOutput:\nmake", true},
+		{"write_stdin", "Wall time: 2 seconds\nProcess exited with code 1", true},
+		{"exec_command", "Process exited with code 0\nOutput:\ncommand not found", false},
+		{"exec_command", "Output:\nProcess exited with code 1", false},
+		{"shell_command", "Exit code: 2\nWall time: 1 seconds\nOutput:\nmake", true},
+		{"shell", "Exit code: 0\nWall time: 0 seconds\nOutput:\nPermission denied", false},
+		{"Bash", "Process exited with code 1", false},
+	} {
+		call := ToolCallRow{Category: "Bash", ToolName: tt.tool, ResultContent: tt.content}
+		assert.Equal(t, tt.want, IsFailure(call), "%s: %s", tt.tool, tt.content)
+	}
+}
+
+func TestOpenCodeMultiFilePatchHealth(t *testing.T) {
+	for _, status := range []string{"completed", "error"} {
+		t.Run(status, func(t *testing.T) {
+			call := ToolCallRow{ToolName: "patch", ToolUseID: "call_a", EventStatus: status}
+			calls := []ToolCallRow{call, call}
+			assert.Len(t, ProviderCalls(calls), 1)
+			got := ComputeToolHealth(calls)
+			assert.Zero(t, got.RetryCount)
+			want := 0
+			if status == "error" {
+				want = 1
+			}
+			assert.Equal(t, want, got.FailureSignalCount)
+			assert.Equal(t, want, got.ConsecutiveFailureMax)
 		})
 	}
 }

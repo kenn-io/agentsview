@@ -9,6 +9,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     isAbortError,
   } from "../../api/runtime.js";
   import { formatTokenUsage } from "../../utils/format.js";
+  import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
   import { computeMainModel } from "../../utils/model.js";
   import { modelAliases } from "../../stores/modelAliases.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -147,7 +148,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {#if messageCountLabel}
         <span class="toggle-meta">{messageCountLabel}</span>
       {/if}
-      <span class="toggle-session-id">{sessionId.slice(0, 12)}</span>
+      <span class="toggle-session-id">{sessionDisplayId(sessionId).slice(0, 12)}</span>
       {#if subagentTokenSummary}
         <span class="toggle-tokens">({subagentTokenSummary})</span>
       {/if}
@@ -210,14 +211,16 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   .subagent-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
   }
 
   .subagent-toggle {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
+    gap: 4px 6px;
+    /* Wrapped lines start under the label; the chevron hangs to its left. */
+    padding: 6px 10px 6px 28px;
     flex: 1;
     min-width: 0;
     text-align: left;
@@ -236,6 +239,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     align-items: center;
     transition: transform 0.15s;
     flex-shrink: 0;
+    margin-left: -18px;
   }
 
   .toggle-chevron.open {
@@ -273,7 +277,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     gap: 4px;
     font-size: 10px;
     color: var(--text-secondary);
-    padding: 6px 10px;
+    /* Centers on the toggle's first line when its details wrap. */
+    padding: 7px 10px;
     white-space: nowrap;
     flex-shrink: 0;
     text-decoration: none;

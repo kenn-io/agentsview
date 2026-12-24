@@ -48,6 +48,7 @@ func TestPrintRecallEntryReviewLineDefaultsReviewStateToUnreviewedAuto(
 }
 
 func TestPrintRecallEntryHumanDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 
 	err := printRecallEntryHuman(&out, &db.RecallEntry{})

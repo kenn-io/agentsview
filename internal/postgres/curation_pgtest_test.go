@@ -96,6 +96,18 @@ func TestStoreStarsAndPins(t *testing.T) {
 	for _, id := range ids {
 		assert.True(t, wantStars[id], "unexpected starred id %q in %v", id, ids)
 	}
+	// Hiding a trashed session must not clear its persisted star.
+	require.NoError(t, store.SoftDeleteSession(ctx, "cur-star-1"))
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cur-star-2"}, ids)
+	restored, err := store.RestoreSession(ctx, "cur-star-1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"cur-star-1", "cur-star-2"}, ids)
+
 	require.NoError(t, store.UnstarSession(t.Context(), "cur-star-1"), "UnstarSession")
 	ids, err = store.ListStarredSessionIDs(ctx)
 	require.NoError(t, err, "ListStarredSessionIDs after unstar")
@@ -1529,4 +1541,147 @@ func TestPushDropsDevinPinWhenBareAndScopedUUIDsCoexist(t *testing.T) {
 	assert.Empty(t, pins,
 		"bare and scoped uuid rows coexisting must drop the pin, "+
 			"not attach it to an arbitrary candidate")
+}
+
+func TestPushLocalStarsAndPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	local := testDB(t)
+	ps, err := New(ctx, pgURL, "agentsview", local, "curation-machine", true, storage.PusherOptions{Projects: []string{"proj"}})
+	require.NoError(t, err)
+	defer ps.Close()
+	store, err := NewStore(ctx, pgURL, "agentsview", true)
+	require.NoError(t, err)
+	defer store.Close()
+	messages := map[string]int64{}
+	for _, id := range []string{"local", "dashboard", "foreign", "retry", "ties"} {
+		msgs := []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "question", SourceUUID: "question"}}
+		if id == "ties" {
+			msgs = append(msgs, db.Message{SessionID: id, Ordinal: 1, Role: "assistant", Content: "answer"})
+		}
+		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "proj", Cwd: "/work/" + id, Machine: "local", Agent: "codex", MessageCount: len(msgs)}))
+		require.NoError(t, local.InsertMessages(ctx, msgs))
+		rows, err := local.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, rows, len(msgs))
+		messages[id] = rows[0].ID
+	}
+	push := func(full bool) storage.PushResult {
+		t.Helper()
+		result, err := ps.Push(ctx, full, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+		return result
+	}
+	stars := func(want ...string) {
+		t.Helper()
+		got, err := store.ListStarredSessionIDs(ctx)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, got)
+	}
+	pin := func(id, note string) {
+		t.Helper()
+		_, err := local.PinMessage(ctx, id, messages[id], &note)
+		require.NoError(t, err)
+	}
+	checkPin := func(id string, notes ...string) {
+		t.Helper()
+		rows, err := store.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		require.Len(t, rows, len(notes))
+		for i, note := range notes {
+			assert.Equal(t, &note, rows[i].Note)
+		}
+	}
+	checkTiedPin := func(want int) {
+		t.Helper()
+		rows, err := store.ListPinnedMessages(ctx, "ties", "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, want, rows[0].Ordinal)
+	}
+	push(false)
+	raw, err := sql.Open("sqlite3", local.Path())
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(ctx, `INSERT INTO pinned_messages(session_id, message_id, ordinal, created_at)
+		SELECT session_id, id, ordinal, '2026-01-01T00:00:00.000Z' FROM messages WHERE session_id='ties'`)
+	require.NoError(t, err)
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='stale' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
+	_, err = local.StarSession(ctx, "local")
+	require.NoError(t, err)
+	pin("local", "root cause")
+	assert.Zero(t, push(false).SessionsPushed)
+	checkTiedPin(0)
+	stars("local")
+	times, err := local.StarTimesForScope(ctx, nil, nil)
+	require.NoError(t, err)
+	var preserved bool
+	require.NoError(t, ps.pg.QueryRowContext(ctx, `SELECT created_at = $1 FROM starred_sessions WHERE session_id = 'local'`, times["local"]).Scan(&preserved))
+	assert.True(t, preserved, "push must preserve the local star time")
+	checkPin("local", "root cause")
+
+	require.NoError(t, store.UnpinMessage(ctx, "ties", 0))
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET content='answer' WHERE session_id='ties' AND ordinal=1`)
+	require.NoError(t, err)
+	require.NoError(t, store.UnstarSession(ctx, "local"))
+	require.NoError(t, store.UnpinMessage(ctx, "local", 0))
+	_, err = store.PinMessage(ctx, "dashboard", 0, new("dashboard note"))
+	require.NoError(t, err)
+	pin("dashboard", "local note")
+	for _, full := range []bool{false, true} {
+		push(full)
+		stars()
+		checkPin("local")
+		checkPin("dashboard", "dashboard note")
+		checkTiedPin(1)
+	}
+
+	_, err = ps.pg.ExecContext(ctx, `UPDATE sessions SET owner_marker='another-machine' WHERE id='foreign'`)
+	require.NoError(t, err)
+	_, err = local.StarSession(ctx, "foreign")
+	require.NoError(t, err)
+	pin("foreign", "private")
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET role='assistant' WHERE session_id='retry' AND ordinal=0`)
+	require.NoError(t, err)
+	pin("retry", "later")
+	push(false)
+	stars()
+	checkPin("foreign")
+	checkPin("retry")
+	_, err = ps.pg.ExecContext(ctx, `UPDATE messages SET role='user' WHERE session_id='retry' AND ordinal=0`)
+	require.NoError(t, err)
+	push(false)
+	checkPin("retry", "later")
+
+	require.NoError(t, local.UnstarSession(ctx, "local"))
+	_, err = local.StarSession(ctx, "local")
+	require.NoError(t, err)
+	push(false)
+	stars("local")
+
+	mapping, err := local.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/work/local", Layout: db.WorktreeMappingLayoutExplicit,
+		Project: "outside", OriginalProject: "proj", Enabled: true,
+	})
+	require.NoError(t, err)
+	applyMapping := func() {
+		t.Helper()
+		applied, err := local.ApplyWorktreeProjectMappings(ctx, "local")
+		require.NoError(t, err)
+		require.Equal(t, 1, applied.UpdatedSessions)
+		push(false)
+	}
+	applyMapping()
+	var exists bool
+	require.NoError(t, ps.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id='local')`).Scan(&exists))
+	require.False(t, exists)
+	mapping.Project = "proj"
+	_, err = local.UpdateWorktreeProjectMapping(ctx, "local", mapping.ID, mapping)
+	require.NoError(t, err)
+	applyMapping()
+	stars("local")
+	checkPin("local", "root cause")
 }

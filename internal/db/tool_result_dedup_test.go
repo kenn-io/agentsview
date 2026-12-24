@@ -200,6 +200,7 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 // TestSearchSessionFindsDedupedResultContent covers the in-session find bar,
 // which reads the column in SQL instead of loading tool calls.
 func TestSearchSessionFindsDedupedResultContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-find", "proj")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{
@@ -341,6 +342,7 @@ func TestSubagentLinkResultEventInheritsChild(t *testing.T) {
 // re-inflate result_content, while a summary the event does not carry is
 // stored as before.
 func TestSubagentLinkKeepsDedupedSummary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-link", "proj")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{

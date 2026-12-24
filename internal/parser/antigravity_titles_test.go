@@ -172,6 +172,7 @@ func TestAntigravityTitleStoreOwner(t *testing.T) {
 }
 
 func TestAntigravityCLIDirectRootWatchPlanIncludesTitleStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "conversations"), 0o755))
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
@@ -192,6 +193,7 @@ func TestAntigravityCLIDirectRootWatchPlanIncludesTitleStore(t *testing.T) {
 }
 
 func TestPreservesStoredSessionNameAntigravityCLI(t *testing.T) {
+	t.Parallel()
 	assert.True(t, PreservesStoredSessionName(ParsedSession{
 		Agent:              AgentAntigravityCLI,
 		SessionNamePresent: false,
@@ -352,6 +354,7 @@ func TestAntigravityAnnotationTitleStore(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
@@ -393,6 +396,7 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
 	}
@@ -497,6 +501,7 @@ func TestAntigravityResolvedTitlesFor(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesForUnlistableAnnotations(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod permission test requires non-root unix")
 	}

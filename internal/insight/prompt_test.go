@@ -181,6 +181,7 @@ func TestBuildPrompt(t *testing.T) {
 				Type:     "daily_activity",
 				DateFrom: "2025-01-13",
 				DateTo:   "2025-01-17",
+				Timezone: "Asia/Tokyo",
 			},
 			seed: func(t *testing.T, d *db.DB) {
 				t.Helper()
@@ -194,7 +195,7 @@ func TestBuildPrompt(t *testing.T) {
 					s.StartedAt = new("2025-01-17T14:00:00Z")
 				})
 			},
-			wantContains: []string{"Date Range: 2025-01-13 to 2025-01-17"},
+			wantContains: []string{"## Date Range: 2025-01-13 to 2025-01-17\n\nDates are in the Asia/Tokyo timezone. Session timestamps are in UTC.\n"},
 			wantNot:      []string{"Date: 2025"},
 		},
 		{

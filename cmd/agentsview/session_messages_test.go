@@ -1,11 +1,13 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -43,6 +45,7 @@ func TestSessionMessagesFlags_BeforeAfterRequireAround(t *testing.T) {
 // check on every plain `--around N` call. With only --around set, the
 // built filter must leave Direction empty and From nil.
 func TestSessionMessagesFlags_AroundOnlyOmitsDirectionAndFrom(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5"})
 	require.NoError(t, err)
 	require.NotNil(t, filter.Around)
@@ -61,6 +64,7 @@ func TestSessionMessagesFlags_AroundOnlyOmitsDirectionAndFrom(t *testing.T) {
 // service (whose mutual-exclusion error then surfaces), rather than
 // silently dropped.
 func TestSessionMessagesFlags_AroundWithExplicitFromForwardsIt(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5", "--from", "1"})
 	require.NoError(t, err)
 	require.NotNil(t, filter.From)
@@ -70,12 +74,14 @@ func TestSessionMessagesFlags_AroundWithExplicitFromForwardsIt(t *testing.T) {
 // TestSessionMessagesFlags_AroundWithExplicitDirectionForwardsIt mirrors
 // the From case for --direction.
 func TestSessionMessagesFlags_AroundWithExplicitDirectionForwardsIt(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--around", "5", "--direction", "desc"})
 	require.NoError(t, err)
 	assert.Equal(t, "desc", filter.Direction)
 }
 
 func TestSessionMessagesFlags_AroundWithBeforeAfter(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{
 		"--around", "5", "--before", "2", "--after", "3",
 	})
@@ -87,6 +93,7 @@ func TestSessionMessagesFlags_AroundWithBeforeAfter(t *testing.T) {
 }
 
 func TestSessionMessagesFlags_RoleSplitsOnComma(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--role", "user,assistant"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"user", "assistant"}, filter.Roles)
@@ -96,6 +103,7 @@ func TestSessionMessagesFlags_RoleSplitsOnComma(t *testing.T) {
 // comma or stray whitespace (e.g. "user, " or "user,") which must not
 // narrow the filter with a spurious "" role that matches nothing.
 func TestSessionMessagesFlags_RoleTrimsSpacesAndDropsEmpty(t *testing.T) {
+	t.Parallel()
 	filter, err := parseMessagesFlags(t, []string{"--role", "user, assistant, "})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"user", "assistant"}, filter.Roles)
@@ -126,4 +134,17 @@ func TestSessionMessagesAroundNoOtherFlagsSucceeds(t *testing.T) {
 		"before is capped at 4 available messages; after takes the full 5")
 	assert.InDelta(t, float64(1), got.Messages[0]["ordinal"], 0)
 	assert.InDelta(t, float64(10), got.Messages[len(got.Messages)-1]["ordinal"], 0)
+}
+
+func TestPrintMessagesHumanWithdrawn(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	require.NoError(t, printMessagesHuman(&out, &service.MessageList{Messages: []db.Message{
+		{Role: "user", Content: "discarded", SourceSubtype: "withdrawn", IsSystem: true},
+		{Ordinal: 1, Role: "user", Content: "replacement"},
+	}}))
+	assert.Contains(t, out.String(), "#0  [withdrawn]")
+	assert.NotContains(t, out.String(), "discarded")
+	assert.Contains(t, out.String(), "#1  user")
+	assert.Contains(t, out.String(), "replacement")
 }

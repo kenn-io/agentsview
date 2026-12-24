@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -209,7 +210,12 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 	}{
 		name: "nested Antigravity IDE full archive", antigravity: parser.AgentAntigravity,
 		write: func(w io.Writer, stateDB string) error {
-			return WriteArchive(t.Context(), w, TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentAntigravity: {filepath.Dir(filepath.Dir(stateDB))}}})
+			root := filepath.Dir(filepath.Dir(stateDB))
+			targets, err := ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+			if err != nil {
+				return err
+			}
+			return WriteArchive(t.Context(), w, targets)
 		},
 	})
 	for _, tt := range tests {

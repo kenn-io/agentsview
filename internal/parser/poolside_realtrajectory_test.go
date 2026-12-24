@@ -24,6 +24,7 @@ import (
 )
 
 func TestPoolsideRealTrajectoryBreakdown(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("POOLSIDE_REAL_TRAJECTORIES")
 	if dir == "" {
 		t.Skip("set POOLSIDE_REAL_TRAJECTORIES to a directory of trajectory-*.ndjson files to enable real-data validation")

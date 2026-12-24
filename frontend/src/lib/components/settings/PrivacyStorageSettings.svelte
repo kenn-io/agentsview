@@ -2,8 +2,10 @@
   import { Button, Checkbox, IconButton, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import { tick } from "svelte";
   import { XIcon } from "../../icons.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
   import { settings, type ArchiveContentPolicy } from "../../stores/settings.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
   import RestartAction from "./RestartAction.svelte";
   import ToolImageCleanup from "./ToolImageCleanup.svelte";
@@ -175,6 +177,18 @@
       error = settings.saveError ?? m.settings_save_failed();
     }
   }
+
+  // Holds the clicked state while it saves, so a failed save puts the
+  // checkbox back to the saved one.
+  let pendingAutoUpdate: boolean | null = $state(null);
+
+  async function saveAutoUpdate(checked: boolean) {
+    pendingAutoUpdate = checked;
+    const saved = await settings.save({ disable_update_check: !checked });
+    pendingAutoUpdate = null;
+    // The page otherwise checks only when it opens.
+    if (saved && checked) void sync.checkForUpdate();
+  }
 </script>
 
 <div class="privacy-storage">
@@ -328,6 +342,27 @@
     <ArchiveContentSettings />
     <ToolImageCleanup />
   </section>
+
+  {#if settings.disableUpdateCheck !== null}
+    <section class="subsection" aria-labelledby="privacy-updates">
+      <h4 class="subsection-title" id="privacy-updates">{m.update_title()}</h4>
+      <div class="setting-row">
+        <span class="setting-label">{m.settings_updates_label()}</span>
+        <div class="control-stack">
+          <Checkbox
+            label={m.settings_updates_automatic()}
+            checked={pendingAutoUpdate ?? !settings.disableUpdateCheck}
+            disabled={busy}
+            ariaDescribedby="privacy-updates-hint"
+            onchange={(checked) => void saveAutoUpdate(checked)}
+          />
+          <p class="setting-hint" id="privacy-updates-hint">
+            {isRemoteConnection() ? m.settings_updates_remote_hint() : m.settings_updates_hint()}
+          </p>
+        </div>
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>

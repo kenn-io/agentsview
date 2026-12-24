@@ -26,6 +26,7 @@ import {
   normalizeLabelFilters,
   parseWindowDaysParam,
 } from "./sessionRouteParams.js";
+import { joinCsvParts } from "./usageUrl.js";
 import {
   defaultFilters,
   filtersToParams,
@@ -160,6 +161,7 @@ class SessionsStore {
   private liveRefreshStarted = false;
   private unsubEvents: (() => void) | null = null;
   private liveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private starredRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private safetyNetTimer: ReturnType<typeof setInterval> | null = null;
 
   activeSession = $derived.by(() => {
@@ -227,13 +229,24 @@ class SessionsStore {
     if (!sameSessionFields(current, row)) this.replaceAt(index, row);
   }
 
+  get selectedProjects(): string[] {
+    const project = this.filters.project;
+    if (this.projects.some((p) => p.name === project)) return [project];
+    return project
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+  }
+
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
-    // Don't exclude "unknown" when explicitly viewing it.
-    const exclude = f.hideUnknownProject && f.project !== "unknown" ? "unknown" : undefined;
+    const exclude = joinCsvParts(
+      ...f.excludeProjects,
+      f.hideUnknownProject && f.project !== "unknown" ? "unknown" : "",
+    );
     return {
       project: f.project || undefined,
-      exclude_project: exclude,
+      exclude_project: exclude || undefined,
       machine: f.machine || undefined,
       git_branch: f.branch || undefined,
       agent: f.agent || undefined,
@@ -1305,6 +1318,14 @@ class SessionsStore {
     void this.load();
   }
 
+  removeExcludedProject(project: string) {
+    const next = this.filters.excludeProjects.filter((name) => name !== project);
+    if (next.length === this.filters.excludeProjects.length) return;
+    this.filters.excludeProjects = next;
+    this.setActiveSession(null);
+    void this.load();
+  }
+
   removeLabelFilter(label: string) {
     const next = this.filters.labels.filter((l) => l !== label);
     if (next.length === this.filters.labels.length) return;
@@ -1322,10 +1343,12 @@ class SessionsStore {
     void this.load();
   }
 
-  /** Label and pull request filters narrow only the session list; the
+  /** Named exclusions, labels, and pull requests narrow only the session list; the
    *  usage and analytics pages do not apply them. */
   get hasSessionListOnlyFilters(): boolean {
-    return this.filters.labels.length > 0 || !!this.filters.pr;
+    return (
+      this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr
+    );
   }
 
   get hasActiveFilters(): boolean {
@@ -1361,6 +1384,7 @@ class SessionsStore {
     }
     const filters = { ...defaultFilters(), project };
     if (options.preserveLabelsAndPR) {
+      filters.excludeProjects = this.filters.excludeProjects;
       filters.labels = this.filters.labels;
       filters.pr = this.filters.pr;
     }
@@ -1420,6 +1444,21 @@ class SessionsStore {
     this.selectedIds = new Set();
   }
 
+  /** Close the open session if a delete took it, including as a subagent. */
+  private async closeIfDeleted(deleted: Set<string>) {
+    const id = this.activeSessionId;
+    if (!id) return;
+    if (!deleted.has(id)) {
+      try {
+        await SessionsService.getApiV1SessionsById({ id });
+        return;
+      } catch (err) {
+        if (!isNotFoundError(err)) return;
+      }
+    }
+    if (this.activeSessionId === id) this.setActiveSession(null);
+  }
+
   async deleteSession(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsById({ id });
@@ -1427,11 +1466,10 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    if (this.activeSessionId === id) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set([id]));
     this.addRecentlyDeleted([id]);
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
@@ -1443,22 +1481,23 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    const idSet = new Set(ids);
-    if (this.activeSessionId && idSet.has(this.activeSessionId)) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set(ids));
     this.addRecentlyDeleted(ids);
     this.selectedIds = new Set();
     this.selectMode = false;
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
   async restoreSession(id: string) {
     await SessionsService.postApiV1SessionsByIdRestore({ id });
     this.clearRecentlyDeleted(id);
-    this.invalidateFilterCaches();
-    await this.load();
+    // The restore is already committed. A slow refresh must not keep the
+    // Trash action pending or turn an already successful restore into a failure.
+    void this.reloadAfterRestore(true).catch((error: unknown) => {
+      if (!isAbortError(error)) this.sidebarLoadError = failureMessage(error);
+    });
   }
 
   async restoreRecentlyDeleted(deleted: RecentlyDeletedSessions) {
@@ -1469,17 +1508,28 @@ class SessionsStore {
     const results = await Promise.allSettled(
       ids.map((id) => SessionsService.postApiV1SessionsByIdRestore({ id })),
     );
-    const failed = ids.filter((_, i) => results[i]!.status === "rejected");
+    // A 404 means the ID already left Trash, for example restored or purged
+    // with its parent, so there is nothing left to undo.
+    const failed = ids.filter((_, i) => {
+      const result = results[i]!;
+      return result.status === "rejected" && !isNotFoundError(result.reason);
+    });
     this.updateRecentlyDeletedBatch(deleted, failed);
-    this.invalidateFilterCaches();
-    await this.load({ force: true });
+    await this.reloadAfterRestore(failed.length < ids.length);
     if (failed.length > 0) {
       const noun = failed.length === 1 ? "session" : "sessions";
       throw new Error(`Failed to restore ${failed.length} ${noun}`);
     }
   }
 
-  private get metadataParams(): MetadataParams {
+  private async reloadAfterRestore(restored: boolean) {
+    this.invalidateFilterCaches();
+    // Failed IDs are already expiring. Keep Undo retryable during a slow star read.
+    if (restored) void starred.refresh();
+    await this.load({ force: true });
+  }
+
+  get metadataParams(): MetadataParams {
     return {
       include_one_shot: this.filters.includeOneShot || undefined,
       include_automated: this.filters.includeAutomated || undefined,
@@ -1627,6 +1677,7 @@ class SessionsStore {
     this.safetyNetTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void this.load();
+      void starred.refresh();
       this.refreshActiveChildSessions();
       this.bumpActiveSessionUsageVersion();
     }, SAFETY_NET_REFRESH_MS);
@@ -1642,6 +1693,7 @@ class SessionsStore {
     }
     if (event.scope === "sessions" || event.scope === "sync") {
       if (event.scope === "sessions") void this.refreshActiveSession();
+      this.scheduleStarredRefresh();
       this.invalidateProjectCache();
       this.scheduleIndexRefresh();
       this.bumpActiveSessionUsageVersion();
@@ -1662,6 +1714,15 @@ class SessionsStore {
       } else {
         void this.load();
       }
+    }, LIVE_REFRESH_DEBOUNCE_MS);
+  }
+
+  private scheduleStarredRefresh() {
+    // Lifecycle changes and reconnect catch-up also affect visible stars.
+    if (this.starredRefreshTimer !== null) clearTimeout(this.starredRefreshTimer);
+    this.starredRefreshTimer = setTimeout(() => {
+      this.starredRefreshTimer = null;
+      void starred.refresh();
     }, LIVE_REFRESH_DEBOUNCE_MS);
   }
 
@@ -1717,6 +1778,10 @@ class SessionsStore {
       clearTimeout(this.liveRefreshTimer);
       this.liveRefreshTimer = null;
     }
+    if (this.starredRefreshTimer !== null) {
+      clearTimeout(this.starredRefreshTimer);
+      this.starredRefreshTimer = null;
+    }
     if (this.safetyNetTimer !== null) {
       clearInterval(this.safetyNetTimer);
       this.safetyNetTimer = null;
@@ -1737,4 +1802,6 @@ export const sessions = createSessionsStore();
 sync.onSyncComplete(() => {
   sessions.invalidateFilterCaches();
   sessions.refreshSidebarIfAttached();
+  // A mirror's header Refresh completes here without a live sync event.
+  if (sync.readOnly) void starred.refresh();
 });

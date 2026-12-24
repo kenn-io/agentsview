@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -367,7 +368,9 @@ func newBuildStubs(t *testing.T, root string) buildStubs {
 }
 
 func (s buildStubs) env(extra ...string) []string {
-	env := envWithout("PATH", "CALL_LOG")
+	// CI sets DOWNLOAD_RETRY to a wrapper that sleeps between attempts, which
+	// would retry the stubs' deliberate failures.
+	env := envWithout("PATH", "CALL_LOG", "DOWNLOAD_RETRY")
 	env = append(env, "PATH="+s.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env = append(env, "CALL_LOG="+s.logPath)
 	return append(env, extra...)
@@ -477,10 +480,20 @@ func runInWorkspace(
 ) ([]byte, error) {
 	t.Helper()
 
+	// Give the script its own temp dir so a leftover shows up here.
+	temp := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), name, args...)
 	cmd.Dir = root
-	cmd.Env = env
-	return cmd.CombinedOutput()
+	cmd.Env = append(slices.Clip(env), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
+	out, err := cmd.CombinedOutput()
+	entries, readErr := os.ReadDir(temp)
+	require.NoError(t, readErr)
+	var leftovers []string
+	for _, entry := range entries {
+		leftovers = append(leftovers, entry.Name())
+	}
+	assert.Empty(t, leftovers, "%s left files in its temp dir", strings.Join(args, " "))
+	return out, err
 }
 
 func requireUnixShell(t *testing.T) {

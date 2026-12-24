@@ -11,6 +11,7 @@ import (
 )
 
 func TestMuseProviderDiscoversSessionAndSubagentLogs(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(museFixtureRoot())
 	require.NoError(t, err)
 	provider, ok := NewProvider(AgentMuse, ProviderConfig{Roots: []string{root}})
@@ -48,6 +49,7 @@ func TestMuseProviderDiscoversSessionAndSubagentLogs(t *testing.T) {
 }
 
 func TestMuseProviderIgnoresNonSessionFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "2026", "09", "10", "sess-1")
 	ignored := []string{

@@ -25,6 +25,7 @@ func formatTime(ts time.Time) string {
 }
 
 func TestForkDetection_RepeatedUUIDKeepsSmallGapRetry(t *testing.T) {
+	t.Parallel()
 	// Each c record reaches d, so b has three user turns. Repeated visits
 	// to d must not inflate that count past the small-gap retry threshold.
 	content := testjsonl.NewSessionBuilder().
@@ -44,6 +45,7 @@ func TestForkDetection_RepeatedUUIDKeepsSmallGapRetry(t *testing.T) {
 }
 
 func TestForkDetection_LinearSession(t *testing.T) {
+	t.Parallel()
 	// Linear chain: a -> b -> c -> d, all with uuid/parentUuid.
 	// Should return 1 result with 4 messages.
 	content := testjsonl.NewSessionBuilder().
@@ -60,6 +62,7 @@ func TestForkDetection_LinearSession(t *testing.T) {
 }
 
 func TestForkDetection_SequentialForksCountOverlappingSubtrees(t *testing.T) {
+	t.Parallel()
 	// Each fork's first child continues through the later fork points.
 	path := buildForkyClaudeFile(t, 20, 3)
 	results, err := parseClaudeSession(path, "proj", "local")
@@ -70,6 +73,7 @@ func TestForkDetection_SequentialForksCountOverlappingSubtrees(t *testing.T) {
 }
 
 func TestForkDetection_ParentAfterDescendants(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithUUID("2024-01-01T10:00:00Z", "start", "a", "").
 		AddClaudeUserWithUUID("2024-01-01T10:00:01Z", "main1", "b", "a").
@@ -90,6 +94,7 @@ func TestForkDetection_ParentAfterDescendants(t *testing.T) {
 }
 
 func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
+	t.Parallel()
 	// Main branch: a->b->c->d->e->f->g->h (4+ user turns after fork)
 	// Fork from b: i->j
 	// Fork point is at node b, which has children c (first) and i.
@@ -151,6 +156,7 @@ func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
 }
 
 func TestForkDetection_SmallGapRetry(t *testing.T) {
+	t.Parallel()
 	// Main: a(user)->b(asst)->c(user)->d(asst) (1 user turn after fork = small gap)
 	// Retry from b: e(user)->f(asst)
 	// First branch from b has c,d — only 1 user turn (c). ≤3 = small gap.
@@ -248,6 +254,7 @@ func TestForkDetection_IDEEnvelopeWithDiscardedRemainderDoesNotPromoteObsoleteBr
 }
 
 func TestForkDetection_NoUUIDs(t *testing.T) {
+	t.Parallel()
 	// Entries without uuid fields — should work as before, 1 result.
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T10:00:00Z", "hello").
@@ -263,6 +270,7 @@ func TestForkDetection_NoUUIDs(t *testing.T) {
 }
 
 func TestForkDetection_MixedUUIDs(t *testing.T) {
+	t.Parallel()
 	// Some entries have uuid, some don't — fall back to linear.
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T10:00:00Z", "no uuid").
@@ -276,6 +284,7 @@ func TestForkDetection_MixedUUIDs(t *testing.T) {
 }
 
 func TestForkDetection_NestedFork(t *testing.T) {
+	t.Parallel()
 	// Main: a->b->c->d->e->f->g->h->k->l (5 user turns)
 	// Fork from b: m->n->o->p->q->r->s->t->u->v (5 user turns on fork branch)
 	//   Nested fork from n: w->x (fork within the fork branch)
@@ -335,6 +344,7 @@ func TestForkDetection_NestedFork(t *testing.T) {
 }
 
 func TestForkDetection_MultipleRoots(t *testing.T) {
+	t.Parallel()
 	// Two entries with empty parentUuid = two roots.
 	// A well-formed DAG has exactly one root, so multiple roots
 	// should fall back to linear parsing, returning all messages.
@@ -356,6 +366,7 @@ func TestForkDetection_MultipleRoots(t *testing.T) {
 }
 
 func TestForkDetection_DisconnectedParent(t *testing.T) {
+	t.Parallel()
 	// Entry "c" has parentUuid "nonexistent" which doesn't match
 	// any entry's uuid. This means the DAG is disconnected, so
 	// we should fall back to linear parsing.
@@ -377,6 +388,7 @@ func TestForkDetection_DisconnectedParent(t *testing.T) {
 }
 
 func TestSessionBoundsIncludeNonMessageEvents(t *testing.T) {
+	t.Parallel()
 	// A trailing queue-operation event has a later timestamp
 	// than any user/assistant message. Session endedAt should
 	// still reflect that later timestamp.
@@ -396,6 +408,7 @@ func TestSessionBoundsIncludeNonMessageEvents(t *testing.T) {
 }
 
 func TestSessionBoundsStartedAtFromLeadingEvent(t *testing.T) {
+	t.Parallel()
 	// A leading non-message event has an earlier timestamp
 	// than the first user message. StartedAt should reflect it.
 	earlyLine := `{"type":"queue-operation","operation":"enqueue",` +
@@ -414,6 +427,7 @@ func TestSessionBoundsStartedAtFromLeadingEvent(t *testing.T) {
 }
 
 func TestForkDetection_NestedForkCountsFullSubtree(t *testing.T) {
+	t.Parallel()
 	// Regression test: when the first child at a fork point
 	// itself contains nested forks early in its chain, the
 	// old first-child-only user-turn count would see only 1
@@ -484,6 +498,7 @@ func TestForkDetection_NestedForkCountsFullSubtree(t *testing.T) {
 }
 
 func TestSessionBoundsDAGMainWidenedNotFork(t *testing.T) {
+	t.Parallel()
 	// DAG session with a trailing queue-operation after all
 	// messages. Main session's EndedAt should be widened;
 	// fork session should use only its own message bounds.

@@ -431,3 +431,28 @@ func TestExtractToolSequences_UnknownTail(t *testing.T) {
 	}, true)
 	assert.Equal(t, []ToolSequence{{Start: 0, End: 2, ToolChanged: true, Ending: ToolSequenceEndingUnknown}}, got.Sequences)
 }
+
+func TestExtractToolSequencesParallelRecovery(t *testing.T) {
+	failed := ToolCallRow{MessageOrdinal: 3, ToolName: "Read", EventStatus: "errored"}
+	success := ToolCallRow{MessageOrdinal: 5, ToolName: "Read", ResultContent: "region=west"}
+	t.Run("success first", func(t *testing.T) {
+		got := ExtractToolSequences([]ToolCallRow{
+			failed, success,
+			{MessageOrdinal: 5, CallIndex: 1, ToolName: "Bash", EventStatus: "errored"},
+		}, true)
+		assert.Equal(t, []ToolSequence{
+			{Start: 0, End: 2, Ending: ToolSequenceEndingRecovered},
+			{Start: 2, End: 3, Ending: ToolSequenceEndingAbandoned},
+		}, got.Sequences)
+	})
+	t.Run("success last", func(t *testing.T) {
+		retry := success
+		retry.CallIndex = 1
+		got := ExtractToolSequences([]ToolCallRow{
+			failed,
+			{MessageOrdinal: 5, ToolName: "Read", EventStatus: "errored"},
+			retry,
+		}, true)
+		assert.Equal(t, []ToolSequence{{Start: 0, End: 3, Ending: ToolSequenceEndingRecovered}}, got.Sequences)
+	})
+}

@@ -105,6 +105,7 @@ func TestCLIRecoveryRawSyncEnvironmentTarget(t *testing.T) {
 }
 
 func TestCLIRecoveryUpdateNetworkAdvice(t *testing.T) {
+	t.Parallel()
 	cmd, _, err := newRootCommand().Find([]string{"update"})
 	require.NoError(t, err)
 	cause := &url.Error{Op: "Get", URL: "https://example.invalid/private-path?token=fixture-secret", Err: errors.New("fixture unavailable")}

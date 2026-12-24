@@ -2,7 +2,6 @@ package signals
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -47,6 +46,10 @@ type ToolHealthSignals struct {
 }
 
 var (
+	codexShellExitRe = regexp.MustCompile(`\AExit code: (-?\d+)\nWall time: `)
+	codexExitRe      = regexp.MustCompile(
+		`\A(?:Chunk ID: [^\n]*\n)?(?:Wall time: [^\n]*\n)?Process exited with code (-?\d+)(?:\n|$)`,
+	)
 	goRoutineRe  = regexp.MustCompile(`goroutine \d+`)
 	exitStatusRe = regexp.MustCompile(
 		`exit (?:status|code) ([1-9]\d*)`,
@@ -76,21 +79,31 @@ func IsFailure(c ToolCallRow) bool {
 	if c.ContentFailureKnown || c.ContentFailure {
 		return c.ContentFailure
 	}
-	return isContentFailure(c.Category, c.ResultContent)
+	return isContentFailure(c.Category, c.ToolName, c.ResultContent)
 }
 
-func isContentFailure(category, content string) bool {
+func isContentFailure(category, toolName, content string) bool {
 	switch category {
 	case "Bash":
-		return isBashFailure(content)
+		return isBashFailure(toolName, content)
 	case "Edit", "Write":
-		return strings.Contains(content, "FAILED")
+		return strings.HasPrefix(content, "FAILED")
 	default:
 		return false
 	}
 }
 
-func isBashFailure(content string) bool {
+func isBashFailure(toolName, content string) bool {
+	switch toolName {
+	case "shell_command", "shell":
+		if match := codexShellExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	case "exec_command", "write_stdin":
+		if match := codexExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	}
 	if strings.Contains(content, "command not found") {
 		return true
 	}
@@ -216,10 +229,46 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // ProviderCalls drops Codex patch presentation rows, which sit between calls
 // without being model tool calls and must not break failure streaks, retry
 // runs, or tool sequences. Edit churn still reads every row.
+// Full and incremental parses attach results to the first and last paths,
+// respectively. Cloud can report a result on every numbered path.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
-		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
-	})
+	provider := make([]ToolCallRow, 0, len(calls))
+	var previousPatch string
+	for _, call := range calls {
+		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			continue
+		}
+		id := ""
+		switch call.ToolName {
+		case "patch":
+			id = call.ToolUseID
+		case "apply_patch":
+			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
+		}
+		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
+			mergePatchRow(&provider[len(provider)-1], call)
+			continue
+		}
+		provider = append(provider, call)
+		previousPatch = id
+	}
+	return provider
+}
+
+var patchPathSuffix = regexp.MustCompile(`#[0-9]+$`)
+
+// mergePatchRow folds another file's row into its patch call. The row with
+// the result wins; InputJSON joins each distinct input so retries compare
+// the whole patch.
+func mergePatchRow(kept *ToolCallRow, row ToolCallRow) {
+	input := kept.InputJSON
+	if !strings.Contains("\n"+input+"\n", "\n"+row.InputJSON+"\n") {
+		input += "\n" + row.InputJSON
+	}
+	if (kept.EventStatus == "" && kept.ResultContent == "") || IsFailure(row) {
+		*kept = row
+	}
+	kept.InputJSON = input
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained

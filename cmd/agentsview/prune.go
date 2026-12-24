@@ -62,7 +62,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	if len(candidates) == 0 {
 		fmt.Fprintln(p.Out,
-			"No sessions to delete: none match the filters, or every match has child sessions that don't.")
+			"No sessions to delete: none match the filters, or every match has child sessions that don't or is a subagent of a session being kept.")
 		return nil
 	}
 
@@ -74,6 +74,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	if err != nil {
 		return fmt.Errorf("checking source files: %w", err)
 	}
+	removable := pruneFilePaths(candidates, shared)
 	filesKept := writeSummary(p.Out, candidates, shared)
 	if len(cfg.Filter.IDs) > 0 {
 		fmt.Fprintln(p.Out, "\nSession IDs:")
@@ -82,14 +83,16 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		}
 	}
 
+	files := fmt.Sprintf("%d original transcript file%s from disk", len(removable), pluralSuffix(len(removable)))
 	if cfg.DryRun {
+		fmt.Fprintf(p.Out, "\nPruning would delete %s.\n", files)
 		fmt.Fprintln(p.Out, "\nDry run: no changes made.")
 		return nil
 	}
 
 	if !cfg.Yes {
 		msg := fmt.Sprintf(
-			"\nDelete %d sessions?", len(candidates),
+			"\nDelete %d session%s from the archive and %s?", len(candidates), pluralSuffix(len(candidates)), files,
 		)
 		if !confirm(p.In, p.Out, msg) {
 			fmt.Fprintln(p.Out, "Aborted.")
@@ -102,18 +105,12 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("deleting sessions: %w", err)
 	}
 
-	var removable []db.Session
-	for _, s := range candidates {
-		if s.FilePath == nil || !shared[*s.FilePath] {
-			removable = append(removable, s)
-		}
-	}
 	filesRemoved, bytesReclaimed := deleteFiles(removable)
 
 	fmt.Fprintf(p.Out,
-		"\nDeleted %d sessions, removed %d files"+
+		"\nDeleted %d session%s, removed %d file%s"+
 			" (%s reclaimed)",
-		deleted, filesRemoved, formatBytes(bytesReclaimed),
+		deleted, pluralSuffix(deleted), filesRemoved, pluralSuffix(filesRemoved), formatBytes(bytesReclaimed),
 	)
 	if filesKept > 0 {
 		writeKeptFiles(p.Out, "left", filesKept)
@@ -146,7 +143,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) in
 		if s.DeletedAt != nil {
 			trashed++
 		}
-		if s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
+		if keepSourceFile(s, shared) {
 			continue
 		}
 		if s.FileSize != nil {
@@ -157,8 +154,8 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) in
 	sort.Strings(projects)
 
 	fmt.Fprintf(w,
-		"Found %d sessions (%s on disk)",
-		len(sessions), formatBytes(totalSize),
+		"Found %d session%s (%s on disk)",
+		len(sessions), pluralSuffix(len(sessions)), formatBytes(totalSize),
 	)
 	if trashed > 0 {
 		fmt.Fprintf(w, ", %d in trash", trashed)
@@ -180,10 +177,14 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, pluralSuffix(count))
 }
 
+func keepSourceFile(s db.Session, shared map[string]bool) bool {
+	return s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
+}
+
 func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	kept := map[string]struct{}{}
 	for _, s := range sessions {
-		if s.FilePath == nil || (!shared[*s.FilePath] && !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
+		if !keepSourceFile(s, shared) {
 			continue
 		}
 		path := parser.ResolveSourceFilePath(*s.FilePath)
@@ -198,16 +199,38 @@ func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	return count
 }
 
-func deleteFiles(sessions []db.Session) (int, int64) {
-	removed := 0
-	var reclaimed int64
-
+func pruneFilePaths(sessions []db.Session, shared map[string]bool) []string {
+	var paths []string
+	seen := map[string]bool{}
 	for _, s := range sessions {
-		if s.FilePath == nil || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath == nil {
 			continue
 		}
 		path := *s.FilePath
+		if seen[path] || keepSourceFile(s, shared) {
+			continue
+		}
+		seen[path] = true
+		info, err := os.Stat(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				log.Printf("warning: inspecting %s: %v", path, err)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
 
+func deleteFiles(paths []string) (int, int64) {
+	removed := 0
+	var reclaimed int64
+
+	for _, path := range paths {
 		info, err := os.Stat(path)
 		size := int64(0)
 		if err == nil {

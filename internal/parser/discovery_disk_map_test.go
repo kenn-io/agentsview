@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiscoveryDiskMapGetDistinguishesAbsenceAndFailure(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -38,6 +39,7 @@ func TestDiscoveryDiskMapGetDistinguishesAbsenceAndFailure(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapCloseReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	injected := errors.New("remove discovery index failed")
@@ -55,6 +57,7 @@ func TestDiscoveryDiskMapCloseReportsCleanupFailure(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapAppendDoesNotRewriteAccumulatedValue(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, index.close()) })
@@ -168,6 +171,7 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapForEachIncludesAppendedValuesInKeyOrder(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, index.close()) })
@@ -185,6 +189,7 @@ func TestDiscoveryDiskMapForEachIncludesAppendedValuesInKeyOrder(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapForEachUsesStoredIndexOrder(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, index.close()) })

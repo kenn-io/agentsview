@@ -134,6 +134,7 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 }
 
 func TestQueueRestoredSessionIgnoresNonClaude(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	container := filepath.Join(root, "state.db")
 	require.NoError(t, os.WriteFile(container, []byte("synthetic"), 0o600))

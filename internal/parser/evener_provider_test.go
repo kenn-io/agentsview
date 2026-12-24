@@ -15,6 +15,7 @@ import (
 )
 
 func TestEvenerProviderLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "projects", "example", "sessions", "session-1.transcript.jsonl")
 	writeSourceFile(t, path, "{}\n")
@@ -47,6 +48,7 @@ func TestEvenerProviderLifecycle(t *testing.T) {
 }
 
 func TestEvenerProviderMissingRootAndNewDirectories(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "state")
 	provider, ok := NewProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -62,6 +64,7 @@ func TestEvenerProviderMissingRootAndNewDirectories(t *testing.T) {
 }
 
 func TestEvenerProviderLookupRejectsUnsafeAndMismatchedHints(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	writeSourceFile(t, path, "{}\n")
@@ -81,6 +84,7 @@ func TestEvenerProviderLookupRejectsUnsafeAndMismatchedHints(t *testing.T) {
 }
 
 func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	meta := filepath.Join(root, "sessions", "good.meta.json")
@@ -143,6 +147,7 @@ func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
 }
 
 func TestEvenerProviderChangedPathStaysLocal(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 250} {
 		root := t.TempDir()
 		for i := range count {
@@ -165,6 +170,7 @@ func TestEvenerProviderChangedPathStaysLocal(t *testing.T) {
 }
 
 func TestEvenerProviderRawCaptureNamesOnlyTranscriptAndMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "projects", "demo", "sessions", "good.transcript.jsonl")
 	meta := filepath.Join(filepath.Dir(path), "good.meta.json")
@@ -193,6 +199,7 @@ func TestEvenerProviderRawCaptureNamesOnlyTranscriptAndMetadata(t *testing.T) {
 }
 
 func TestEvenerProviderParseReplacementAndRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	header := `{"kind":"header","format_version":2,"session_id":"good","created_at":"2026-09-01T10:00:00Z","working_dir":"/workspace/example"}` + "\n"
@@ -280,6 +287,7 @@ func TestEvenerProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T)
 }
 
 func TestEvenerProviderRejectsSymlinkCompanions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	writeSourceFile(t, path, "{}\n")
@@ -298,6 +306,7 @@ func TestEvenerProviderRejectsSymlinkCompanions(t *testing.T) {
 }
 
 func TestEvenerProviderParentArrivalChangesFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -328,6 +337,7 @@ func TestEvenerProviderParentArrivalChangesFingerprint(t *testing.T) {
 }
 
 func TestEvenerProviderMetadataRemovalClearsSourceTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -419,6 +429,7 @@ func TestEvenerProviderUnavailableParentRetainsChild(t *testing.T) {
 }
 
 func TestEvenerProviderTruncatedTranscriptDefersReplacement(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o700))

@@ -3,12 +3,15 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -17,12 +20,13 @@ import (
 // added later ship as ADD COLUMN IF NOT EXISTS entries in the table specs,
 // so an older mirror upgrades in place; the version tells operators and
 // status output which shape a mirror has. Version 11 converts string columns
-// with few distinct values to LowCardinality (see convertToLowCardinality).
+// with few distinct values to LowCardinality (see upgradeColumns).
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
 // adds the fork source of a session. Version 15 records direct skill uses.
-const SchemaVersion = 15
+// Version 16 defaults large transcript columns to ZSTD(3).
+const SchemaVersion = 16
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -80,14 +84,19 @@ type columnSpec struct {
 	name string
 	typ  string
 	// def is an optional DEFAULT expression. Empty uses the type default.
-	def string
+	def   string
+	codec string
 }
 
 func (c columnSpec) ddl() string {
-	if c.def == "" {
-		return c.name + " " + c.typ
+	ddl := c.name + " " + c.typ
+	if c.def != "" {
+		ddl += " DEFAULT " + c.def
 	}
-	return c.name + " " + c.typ + " DEFAULT " + c.def
+	if c.codec != "" {
+		ddl += " " + c.codec
+	}
+	return ddl
 }
 
 // indexSpec is a data skipping index.
@@ -157,6 +166,10 @@ var sessionParentIDIndex = indexSpec{
 }
 
 func col(name, typ string) columnSpec { return columnSpec{name: name, typ: typ} }
+
+func zstdString(name string) columnSpec {
+	return columnSpec{name: name, typ: tString, codec: "CODEC(ZSTD(3))"}
+}
 
 func colDefault(name, typ, def string) columnSpec {
 	return columnSpec{name: name, typ: typ, def: def}
@@ -352,7 +365,7 @@ var mirrorTables = []tableSpec{
 			col("session_id", tString),
 			col("ordinal", tInt),
 			col("role", tLowString),
-			col("content", tString),
+			zstdString("content"),
 			col("thinking_text", tString),
 			col("dialogue_text", tNullString),
 			col("timestamp", tNullTime),
@@ -378,6 +391,10 @@ var mirrorTables = []tableSpec{
 			col("source_parent_uuid", tString),
 			col("is_sidechain", tBool),
 			col("is_compact_boundary", tBool),
+		},
+		indexes: []indexSpec{
+			textIndex("dialogue_pieces", "COALESCE(dialogue_text, content)"),
+			textIndex("thinking_pieces", "thinking_text"),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
@@ -611,7 +628,7 @@ var mirrorTables = []tableSpec{
 			col("category", tLowString),
 			col("call_index", tInt),
 			col("tool_use_id", tString),
-			col("input_json", tString),
+			zstdString("input_json"),
 			col("skill_name", tLowString),
 			col("result_content_length", tInt),
 			col("result_content", tString),
@@ -625,6 +642,7 @@ var mirrorTables = []tableSpec{
 			col("message_model", tLowString),
 			col("message_facts", tBool),
 		},
+		indexes: []indexSpec{textIndex("input_pieces", "input_json"), textIndex("result_pieces", "result_content")},
 		orderBy: []string{"session_id", "message_ordinal", "call_index"},
 	},
 	{
@@ -638,11 +656,12 @@ var mirrorTables = []tableSpec{
 			col("subagent_session_id", tString),
 			col("source", tLowString),
 			col("status", tLowString),
-			col("content", tString),
+			zstdString("content"),
 			col("content_length", tInt),
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
 		},
+		indexes: []indexSpec{textIndex("content_pieces", "content")},
 		orderBy: []string{"session_id", "tool_call_message_ordinal", "call_index", "event_index"},
 	},
 	// SHA leads the sparse primary index; the pair identifies one session link.
@@ -669,6 +688,7 @@ var mirrorTables = []tableSpec{
 			col("provider", tString), col("model", tString),
 			col("revision", tString), col("text", tString),
 		},
+		indexes: []indexSpec{textIndex("text_pieces", "text")},
 		orderBy: []string{"session_id", "source_kind", "message_ordinal", "call_index", "event_index", "image_index", "processor"},
 	},
 	{
@@ -839,7 +859,7 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
-			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			if err := execIndexDDL(ctx, conn, t.createSQL()); err != nil {
 				return fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
@@ -852,16 +872,11 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 				return fmt.Errorf("adding clickhouse column %s.%s: %w", t.name, c.name, err)
 			}
 		}
-		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
+		if err := upgradeColumns(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
-		for _, i := range t.indexes {
-			if _, has := existingIndexes[t.name][i.name]; has {
-				continue
-			}
-			if err := addSkipIndex(ctx, conn, t.name, i); err != nil {
-				return err
-			}
+		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
+			return err
 		}
 	}
 	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
@@ -945,7 +960,7 @@ func typePricingTimes(ctx context.Context, conn *sql.DB) error {
 	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
 		columns := existing[table]
 		var statements []string
-		if columns["updated_at"] == tString {
+		if columns["updated_at"].typ == tString {
 			statements = append(statements,
 				"ALTER TABLE "+table+" RENAME COLUMN updated_at TO updated_at_text")
 		} else if _, ok := columns["updated_at_text"]; !ok {
@@ -1018,21 +1033,44 @@ func readPartitionKeys(ctx context.Context, conn *sql.DB) (map[string]string, er
 	return keys, nil
 }
 
-// addSkipIndex adds a skipping index to an existing table and builds it for
-// the parts already written. New parts get the index on insert. The build
-// runs as a background mutation, so schema setup does not wait for it;
-// until it finishes, reads scan the parts that lack the index, which only
-// costs time.
-func addSkipIndex(ctx context.Context, conn *sql.DB, table string, i indexSpec) error {
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" ADD INDEX IF NOT EXISTS "+i.definition()); err != nil {
-		return fmt.Errorf("adding clickhouse index %s.%s: %w", table, i.name, err)
+// addSkipIndexes adds a table's missing skipping indexes and builds them for
+// the parts already written. New parts get the indexes on insert. One
+// background mutation builds them all, so a part has every index or none of
+// them. Schema setup does not wait for it; until it finishes, reads scan the
+// parts that lack the indexes, which only costs time.
+func addSkipIndexes(ctx context.Context, conn *sql.DB, t tableSpec, existing map[string]struct{}) error {
+	var add, build []string
+	for _, i := range t.indexes {
+		if _, has := existing[i.name]; !has {
+			add = append(add, "ADD INDEX IF NOT EXISTS "+i.definition())
+			build = append(build, "MATERIALIZE INDEX "+i.name)
+		}
 	}
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" MATERIALIZE INDEX "+i.name); err != nil {
-		return fmt.Errorf("building clickhouse index %s.%s: %w", table, i.name, err)
+	if len(add) == 0 {
+		return nil
 	}
+	if err := execIndexDDL(ctx, conn, "ALTER TABLE "+t.name+" "+strings.Join(append(add, build...), ", ")); err != nil {
+		return fmt.Errorf("adding clickhouse indexes to %s: %w", t.name, err)
+	}
+	log.Printf("clickhouse: building indexes on %s in the background; until they finish, searches can be slower and pushes that delete rows can wait", t.name)
 	return nil
+}
+
+// lacksTextIndexSQL tells whether the server is older than its text indexes.
+const lacksTextIndexSQL = `SELECT arrayMap(n -> toUInt32(n), arraySlice(splitByChar('.', version()), 1, 2)) < [26, 2]`
+
+// execIndexDDL runs a statement that can declare an index, and names the
+// server version that text indexes need when an older server rejects one.
+func execIndexDDL(ctx context.Context, conn *sql.DB, query string) error {
+	_, err := conn.ExecContext(ctx, query)
+	if _, rejected := errors.AsType[*chdriver.Exception](err); !rejected || !strings.Contains(query, " TYPE text(") {
+		return err
+	}
+	var old uint8
+	if versionErr := conn.QueryRowContext(ctx, lacksTextIndexSQL).Scan(&old); versionErr != nil || old == 0 {
+		return err
+	}
+	return fmt.Errorf("%w (content search needs ClickHouse 26.2 or later)", err)
 }
 
 // retiredSkipIndexes lists skipping indexes that an older release created
@@ -1079,51 +1117,54 @@ func readSkipIndexes(ctx context.Context, conn *sql.DB) (map[string]map[string]s
 	return out, rows.Err()
 }
 
-// readColumns maps table name to column name to column type in the current
-// database.
-func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]string, error) {
+// readColumns returns each column's type and explicit codec by table and name.
+func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]columnSpec, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT table, name, type FROM system.columns WHERE database = currentDatabase()`)
+		`SELECT table, name, type, compression_codec FROM system.columns WHERE database = currentDatabase()`)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse columns: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]map[string]string{}
+	out := map[string]map[string]columnSpec{}
 	for rows.Next() {
-		var table, name, typ string
-		if err := rows.Scan(&table, &name, &typ); err != nil {
+		var table string
+		var c columnSpec
+		if err := rows.Scan(&table, &c.name, &c.typ, &c.codec); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse columns: %w", err)
 		}
 		if out[table] == nil {
-			out[table] = map[string]string{}
+			out[table] = map[string]columnSpec{}
 		}
-		out[table][name] = typ
+		out[table][c.name] = c
 	}
 	return out, rows.Err()
 }
 
-// convertToLowCardinality changes columns that a mirror created as plain
-// strings to the LowCardinality type their spec now declares. Repeated
-// values such as roles, models, and agents then take less space and filter
-// and group faster. Only that change is made: wrapping a type in
-// LowCardinality keeps every value, while other type differences could lose
-// data and stay for an operator to resolve. The ALTER returns once the table
-// metadata changes; ClickHouse rewrites existing parts in a background
-// mutation. Older binaries keep pushing, because a LowCardinality column
-// accepts plain strings.
-func convertToLowCardinality(
+// upgradeColumns only wraps existing types in LowCardinality or sets a
+// missing codec. Other type changes could lose data. LowCardinality starts
+// a background mutation. A codec change only affects new writes and merges,
+// so old parts stay readable without a forced rewrite.
+func upgradeColumns(
 	ctx context.Context, conn *sql.DB, table string,
-	current map[string]string, columns []columnSpec,
+	current map[string]columnSpec, columns []columnSpec,
 ) error {
 	for _, c := range columns {
 		have, ok := current[c.name]
-		if !ok || c.typ != "LowCardinality("+have+")" {
+		if !ok {
+			continue
+		}
+		var change string
+		switch {
+		case c.typ == "LowCardinality("+have.typ+")":
+			change = c.ddl()
+		case c.codec != "" && have.codec == "" && have.typ == c.typ:
+			change = c.name + " " + c.codec
+		default:
 			continue
 		}
 		if _, err := conn.ExecContext(ctx,
-			"ALTER TABLE "+table+" MODIFY COLUMN "+c.ddl()); err != nil {
-			return fmt.Errorf("converting clickhouse column %s.%s to %s: %w",
-				table, c.name, c.typ, err)
+			"ALTER TABLE "+table+" MODIFY COLUMN "+change); err != nil {
+			return fmt.Errorf("upgrading clickhouse column %s.%s: %w", table, c.name, err)
 		}
 	}
 	return nil
@@ -1175,7 +1216,7 @@ func checkSchemaCompatOptions(ctx context.Context, conn *sql.DB, allowDeferredBa
 		}
 	}
 	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
-		if existing[table]["updated_at"] == tString {
+		if existing[table]["updated_at"].typ == tString {
 			return fmt.Errorf(
 				"clickhouse %s comes from an older agentsview version; "+
 					"run `agentsview replica clickhouse push` to upgrade it",

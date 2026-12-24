@@ -9,6 +9,7 @@ import type {
   DbSessionCommitList,
   DbSessionExternalParent,
   DbSessionLabels,
+  DbSessionSourceRevision,
   DbSessionTiming,
   DbSidebarSessionIndex,
   DeleteApiV1SessionsByIdPathParameters,
@@ -30,6 +31,7 @@ import type {
   GetApiV1SessionsByIdPathParameters,
   GetApiV1SessionsByIdSearchParams,
   GetApiV1SessionsByIdSearchPathParameters,
+  GetApiV1SessionsByIdSourceRevisionPathParameters,
   GetApiV1SessionsByIdTimingPathParameters,
   GetApiV1SessionsByIdToolCallsPathParameters,
   GetApiV1SessionsByIdToolSequencesPathParameters,
@@ -38,11 +40,14 @@ import type {
   GetApiV1SessionsByIdWatchPathParameters,
   GetApiV1SessionsParams,
   GetApiV1SessionsSidebarIndexParams,
+  MessageChangesInputBody,
   OpenRequest,
   OpenSessionResponse,
   OrdinalsResponse,
   PatchApiV1SessionsByIdLabelsPathParameters,
   PatchApiV1SessionsByIdRenamePathParameters,
+  PostApiV1SessionsByIdMessagesChangesParams,
+  PostApiV1SessionsByIdMessagesChangesPathParameters,
   PostApiV1SessionsByIdOpenPathParameters,
   PostApiV1SessionsByIdPublishParams,
   PostApiV1SessionsByIdPublishPathParameters,
@@ -533,6 +538,15 @@ export const getGetApiV1SessionsByIdMdUrl = (
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["hide"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : String(v));
+      });
+      return;
+    }
+
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? "null" : String(value));
     }
@@ -590,6 +604,64 @@ export const getApiV1SessionsByIdMessages = async (
     ...options,
     method: "GET",
   });
+};
+
+export const getPostApiV1SessionsByIdMessagesChangesUrl = (
+  { id }: PostApiV1SessionsByIdMessagesChangesPathParameters,
+  params?: PostApiV1SessionsByIdMessagesChangesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sessions/${encodeURIComponent(String(id))}/messages/changes?${stringifiedParams}`
+    : `/api/v1/sessions/${encodeURIComponent(String(id))}/messages/changes`;
+};
+
+/**
+ * @summary List changed session messages
+ */
+export const postApiV1SessionsByIdMessagesChanges = async (
+  { id }: PostApiV1SessionsByIdMessagesChangesPathParameters,
+  messageChangesInputBody: MessageChangesInputBody,
+  params?: PostApiV1SessionsByIdMessagesChangesParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ServiceMessageList> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ServiceMessageList>(
+    getPostApiV1SessionsByIdMessagesChangesUrl({ id }, params),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+      body: JSON.stringify(messageChangesInputBody),
+    },
+  );
 };
 
 export const getPostApiV1SessionsByIdOpenUrl = ({
@@ -855,6 +927,26 @@ export const getApiV1SessionsByIdSearch = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<OrdinalsResponse> => {
   return orvalFetch<OrdinalsResponse>(getGetApiV1SessionsByIdSearchUrl({ id }, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetApiV1SessionsByIdSourceRevisionUrl = ({
+  id,
+}: GetApiV1SessionsByIdSourceRevisionPathParameters) => {
+  return `/api/v1/sessions/${encodeURIComponent(String(id))}/source-revision`;
+};
+
+/**
+ * Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+ * @summary Read session source revision
+ */
+export const getApiV1SessionsByIdSourceRevision = async (
+  { id }: GetApiV1SessionsByIdSourceRevisionPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<DbSessionSourceRevision> => {
+  return orvalFetch<DbSessionSourceRevision>(getGetApiV1SessionsByIdSourceRevisionUrl({ id }), {
     ...options,
     method: "GET",
   });

@@ -65,6 +65,7 @@ func TestExportConversationsToolSummaries(t *testing.T) {
 }
 
 func TestExportConversationRepositoriesRequireSummaries(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"export", "conversations", "changes", "--repositories"},
 		{"export", "conversations", "session", "chat", "--repositories"},

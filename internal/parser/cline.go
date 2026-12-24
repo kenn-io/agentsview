@@ -100,6 +100,7 @@ type clineMetrics struct {
 }
 
 type clineRawBlock struct {
+	Path      string         `json:"path,omitempty"`
 	Type      string         `json:"type"` // "text", "thinking", "tool_use", "tool_result"
 	Text      string         `json:"text,omitempty"`
 	Thinking  string         `json:"thinking,omitempty"`
@@ -394,6 +395,9 @@ func parseClineSessionWithTeammates(
 			DedupKey: "session:" + sessionID,
 			Cost:     parsedCost,
 		}
+		if hasMessageUsage {
+			event.CostSource = copilotReportedCostSource
+		}
 		if !hasMessageUsage && usage != nil {
 			if usage.InputTokens > 0 {
 				event.InputTokens = usage.InputTokens
@@ -494,13 +498,17 @@ func parseClineRawMessages(
 			}
 		}
 
-		var textParts []string
+		var textParts, attachments []string
 		var thinkingParts []string
 		var toolCalls []ParsedToolCall
 		var toolResults []ParsedToolResult
 
 		for _, block := range rawMsg.Content {
 			switch block.Type {
+			case "image":
+				attachments = append(attachments, imageMarker)
+			case "file":
+				attachments = append(attachments, "[Attachment: "+piPersistedPathBase(block.Path)+"]")
 			case "text":
 				t := strings.TrimSpace(block.Text)
 				if t != "" {
@@ -571,6 +579,12 @@ func parseClineRawMessages(
 			textContent = cleanClinePrompt(textContent)
 		}
 
+		if rawMsg.Role == "user" && len(attachments) > 0 && (textContent != "" || len(toolResults) == 0) {
+			if textContent != "" {
+				textContent += "\n"
+			}
+			textContent += strings.Join(attachments, "\n")
+		}
 		// Skip empty messages with no content, thinking, or tool calls/results.
 		// An empty assistant message with metrics stays as a hidden usage row.
 		empty := textContent == "" && thinking == "" && len(toolCalls) == 0 && len(toolResults) == 0
@@ -699,6 +713,9 @@ func parseClineRawMessages(
 		ordinal++
 	}
 
+	for i := range parsedMessages {
+		parsedMessages[i].ToolCalls = expandPatchCalls(parsedMessages[i].ToolCalls, "input")
+	}
 	return parsedMessages, peakCtx, maxTS
 }
 

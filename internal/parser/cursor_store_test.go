@@ -261,6 +261,7 @@ func setupCursorStoreFixture(t *testing.T, keepWriterOpen bool) cursorStoreFixtu
 }
 
 func TestCursorStoreParsesRowsHeldOnlyInWAL(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	walInfo, err := os.Stat(fx.StorePath + "-wal")
 	require.NoError(t, err)
@@ -277,6 +278,7 @@ func TestCursorStoreParsesRowsHeldOnlyInWAL(t *testing.T) {
 }
 
 func TestCursorStoreTraversesOnlyLatestRootBlobId(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	outcome, err := fx.Provider.Parse(t.Context(), ParseRequest{Source: fx.Source})
 	require.NoError(t, err)
@@ -288,6 +290,7 @@ func TestCursorStoreTraversesOnlyLatestRootBlobId(t *testing.T) {
 }
 
 func TestCursorStoreEnrichesExistingTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	discovered, err := fx.Provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -315,6 +318,7 @@ func TestCursorStoreEnrichesExistingTranscript(t *testing.T) {
 }
 
 func TestCursorStoreUsesTurnIndexProjection(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	outcome, err := fx.Provider.Parse(t.Context(), ParseRequest{Source: fx.Source})
 	require.NoError(t, err)
@@ -330,6 +334,7 @@ func TestCursorStoreUsesTurnIndexProjection(t *testing.T) {
 }
 
 func TestCursorStoreSkipsUndecodableBlobWithoutDroppingSiblings(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	db, err := sql.Open("sqlite3", fx.StorePath)
 	require.NoError(t, err)
@@ -363,6 +368,7 @@ func TestCursorStoreSkipsUndecodableBlobWithoutDroppingSiblings(t *testing.T) {
 }
 
 func TestCursorStoreResolvesInline32ByteMessage(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	db, err := openCursorIDEDB(fx.StorePath)
 	require.NoError(t, err)
@@ -399,6 +405,7 @@ func assertCursorStoreTranscriptOnly(t *testing.T, outcome ParseOutcome) {
 }
 
 func TestCursorStoreMalformedMetaKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	db, err := sql.Open("sqlite3", fx.StorePath)
 	require.NoError(t, err)
@@ -438,6 +445,7 @@ func TestCursorStoreMissingTableKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreMissingMetadataKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	_, err := fx.Writer.ExecContext(t.Context(), `DELETE FROM meta WHERE key = '0'`)
 	require.NoError(t, err)
@@ -482,6 +490,7 @@ func TestCursorStoreMissingColumnKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreIncompleteMetadataKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	payload, err := json.Marshal(map[string]any{
 		"agentId": cursorStoreTestAgentID,
@@ -499,6 +508,7 @@ func TestCursorStoreIncompleteMetadataKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreMetadataAgentMismatchKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	payload, err := json.Marshal(map[string]any{
 		"agentId":          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -517,6 +527,7 @@ func TestCursorStoreMetadataAgentMismatchKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreMissingSelectedRootKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	missingRoot := strings.Repeat("f", 64)
 	payload, err := json.Marshal(map[string]any{
@@ -615,6 +626,7 @@ func TestCursorStoreIndexFailureKeepsTranscripts(t *testing.T) {
 }
 
 func TestCursorStoreUnreadableMatchingStoreReturnsError(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	require.NoError(t, os.WriteFile(fx.StorePath, []byte("not a sqlite database"), 0o644))
 	for _, suffix := range []string{"-wal", "-shm"} {
@@ -738,6 +750,7 @@ func TestCursorStoreUncachedEventAccessFailureRemainsRetryable(t *testing.T) {
 }
 
 func TestCursorStoreEnrichesSourceWithoutOpaque(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	source := fx.Source
 	source.Opaque = nil
@@ -750,6 +763,7 @@ func TestCursorStoreEnrichesSourceWithoutOpaque(t *testing.T) {
 }
 
 func TestCursorStoreEnrichesTargetedLookupWithoutDiscovery(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	provider, ok := NewProvider(AgentCursor, ProviderConfig{
 		Roots: []string{fx.ProjectsRoot},
@@ -776,6 +790,7 @@ func TestCursorStoreEnrichesTargetedLookupWithoutDiscovery(t *testing.T) {
 }
 
 func TestCursorStoreSkipsTurnWithoutUserToPreserveAlignment(t *testing.T) {
+	t.Parallel()
 	firstAssistant := time.UnixMilli(1_788_818_602_000).UTC()
 	secondUser := time.UnixMilli(1_788_818_603_000).UTC()
 	secondAssistant := time.UnixMilli(1_788_818_604_000).UTC()
@@ -814,6 +829,7 @@ func TestCursorStoreSkipsTurnWithoutUserToPreserveAlignment(t *testing.T) {
 }
 
 func TestCursorStoreSkipsTurnWithoutAssistantToPreserveAlignment(t *testing.T) {
+	t.Parallel()
 	firstUser := time.UnixMilli(1_788_818_601_000).UTC()
 	secondUser := time.UnixMilli(1_788_818_603_000).UTC()
 	secondAssistant := time.UnixMilli(1_788_818_604_000).UTC()
@@ -851,6 +867,7 @@ func TestCursorStoreSkipsTurnWithoutAssistantToPreserveAlignment(t *testing.T) {
 }
 
 func TestCursorStoreLeavesLaterTurnUnmappedAfterUndecodableTurn(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{
 		{Role: RoleUser, Content: "first question"},
 		{Role: RoleAssistant, Content: "first answer"},
@@ -878,6 +895,7 @@ func TestCursorStoreLeavesLaterTurnUnmappedAfterUndecodableTurn(t *testing.T) {
 }
 
 func TestCursorStoreMatchesFinalAssistantAfterIntermediateMessage(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{
 		{Role: RoleUser, Content: "first question"},
 		{Role: RoleAssistant, Content: "intermediate note"},
@@ -909,6 +927,7 @@ func TestCursorStoreMatchesFinalAssistantAfterIntermediateMessage(t *testing.T) 
 }
 
 func TestCursorStoreUsesProducerMillisecondTimes(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	old := time.Now().Add(-48 * time.Hour)
 	require.NoError(t, os.Chtimes(fx.Transcript, old, old))
@@ -924,6 +943,7 @@ func TestCursorStoreUsesProducerMillisecondTimes(t *testing.T) {
 }
 
 func TestCursorStorePartialTurnIndexRetainsTranscriptEndBound(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	secondTranscript := cursorStoreTranscriptJSONL(
 		"a later question", "a later answer",
@@ -948,6 +968,7 @@ func TestCursorStorePartialTurnIndexRetainsTranscriptEndBound(t *testing.T) {
 }
 
 func TestCursorStoreExtraAssistantRetainsTranscriptEndBound(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	transcript := cursorStoreTranscriptJSONL(
 		"is this composer? what model is this?",
@@ -968,6 +989,7 @@ func TestCursorStoreExtraAssistantRetainsTranscriptEndBound(t *testing.T) {
 }
 
 func TestCursorStoreIncompleteTurnTimesRetainTranscriptEndBound(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	assistantID := cursorStoreHashID(
 		"assistant", "I'm Auto, an agent router designed by Cursor.",
@@ -992,6 +1014,7 @@ func TestCursorStoreIncompleteTurnTimesRetainTranscriptEndBound(t *testing.T) {
 }
 
 func TestCursorStoreDoesNotTreatUntimedFieldThreeAsReasoning(t *testing.T) {
+	t.Parallel()
 	inner := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("ambiguous")}})
 	fields, err := agProtoParse(encodePB([]pbField{{
 		num: 3, wire: pbWireBytes, bytes: inner,
@@ -1003,6 +1026,7 @@ func TestCursorStoreDoesNotTreatUntimedFieldThreeAsReasoning(t *testing.T) {
 }
 
 func TestCursorStoreWatchPlanIgnoresSHM(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	plan, err := fx.Provider.WatchPlan(t.Context())
 	require.NoError(t, err)
@@ -1024,6 +1048,7 @@ func TestCursorStoreWatchPlanIgnoresSHM(t *testing.T) {
 }
 
 func TestCursorStoreChangedPathUsesTranscriptSource(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 
 	changed, err := fx.Provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -1051,6 +1076,7 @@ func TestCursorStoreChangedPathUsesTranscriptSource(t *testing.T) {
 }
 
 func TestCursorStoreChangedPathFindsTranscriptBeforeDiscovery(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	provider, ok := NewProvider(AgentCursor, ProviderConfig{
 		Roots: []string{fx.ProjectsRoot},
@@ -1069,6 +1095,7 @@ func TestCursorStoreChangedPathFindsTranscriptBeforeDiscovery(t *testing.T) {
 }
 
 func TestCursorStoreIndexKeepsSiblingStoresVisible(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	otherAgentID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	provider := fx.Provider.(*cursorProvider)
@@ -1109,6 +1136,7 @@ func TestCursorStoreIndexRetainsLastCompleteScanOnRefreshError(t *testing.T) {
 }
 
 func TestCursorStoreRemovalKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	require.NoError(t, os.Remove(fx.StorePath))
 	_ = os.Remove(fx.StorePath + "-wal")
@@ -1127,6 +1155,7 @@ func TestCursorStoreRemovalKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreOpensReadOnly(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	conn, err := openCursorIDEDB(fx.StorePath)
 	require.NoError(t, err)
@@ -1136,6 +1165,7 @@ func TestCursorStoreOpensReadOnly(t *testing.T) {
 }
 
 func TestCursorStoreDoesNotDiscoverStoreOnlySession(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	storeOnlyID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	storeOnly := filepath.Join(fx.ChatsRoot, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", storeOnlyID, "store.db")
@@ -1182,6 +1212,7 @@ func TestCursorStoreResolveMetadataDir(t *testing.T) {
 }
 
 func TestCursorStoreCustomRootKeepsTranscriptOnly(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	archive := filepath.Join(filepath.Dir(fx.ProjectsRoot), "archive")
 	require.NoError(t, os.Rename(fx.ProjectsRoot, archive))
@@ -1208,6 +1239,7 @@ func TestCursorStoreCustomRootKeepsTranscriptOnly(t *testing.T) {
 }
 
 func TestCursorStoreFingerprintTracksWAL(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	fp1, err := fx.Provider.Fingerprint(t.Context(), fx.Source)
 	require.NoError(t, err)
@@ -1250,6 +1282,7 @@ func TestCursorStoreFingerprintIgnoresStoreForOversizedTranscript(t *testing.T) 
 }
 
 func TestCursorStoreFingerprintSurvivesStoreRemoval(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, false)
 	_, err := fx.Provider.Fingerprint(t.Context(), fx.Source)
 	require.NoError(t, err)
@@ -1263,6 +1296,7 @@ func TestCursorStoreFingerprintSurvivesStoreRemoval(t *testing.T) {
 }
 
 func TestCursorStoreParseCarriesFingerprintMtime(t *testing.T) {
+	t.Parallel()
 	fx := setupCursorStoreFixture(t, true)
 	fingerprint, err := fx.Provider.Fingerprint(t.Context(), fx.Source)
 	require.NoError(t, err)

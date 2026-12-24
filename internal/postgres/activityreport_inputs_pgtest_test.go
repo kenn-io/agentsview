@@ -373,6 +373,7 @@ func TestPGActivityReportInputTranscriptAndCounts(t *testing.T) {
 		{SessionID: "a", Ordinal: 3, Role: "user", Content: "result", Timestamp: "2026-06-14T10:02:00Z", SourceSubtype: "tool_result"},
 		{SessionID: "a", Ordinal: 4, Role: "assistant", Content: "boundary", Timestamp: "2026-06-14T10:05:00Z"},
 		{SessionID: "a", Ordinal: 5, Role: "user", Content: "delivery", Timestamp: "2026-06-14T10:03:00Z", SourceSubtype: "harness_message"},
+		{SessionID: "a", Ordinal: 6, Role: "user", Timestamp: "2026-06-14T10:04:00Z", SourceType: "inherited"},
 	}
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{
 		ID: "a", Project: "project-a", Machine: "test-machine", Agent: "claude",

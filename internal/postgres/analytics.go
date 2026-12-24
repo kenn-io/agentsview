@@ -253,7 +253,23 @@ func (s *Store) getAnalyticsFilteredMessageStats(
 	if scope == nil {
 		return map[string]db.MessageStats{}, nil
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
+}
+
+func (s *Store) summaryMessageStats(
+	ctx context.Context,
+	sessionIDs []string,
+	f db.AnalyticsFilter,
+) (map[string]db.MessageStats, error) {
+	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	if err != nil {
+		return nil, err
+	}
+	output, err := s.analyticsUsageOutput(ctx, scope, f)
+	if err != nil {
+		return nil, err
+	}
+	return scope.StatsBySession(output), nil
 }
 
 // analyticsLocation loads the timezone from the filter.
@@ -408,7 +424,7 @@ func (s *Store) getModelScopedToolCallCounts(
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.session_id IN `+placeholders+`
+			WHERE `+db.NotWithdrawnSQL("m")+` AND tc.session_id IN `+placeholders+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -790,7 +806,7 @@ func (s *Store) GetAnalyticsSummary(
 		for _, r := range all {
 			sessionIDs = append(sessionIDs, r.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(
+		stats, err := s.summaryMessageStats(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
@@ -1039,6 +1055,8 @@ func (s *Store) GetAnalyticsActivity(
 	}, nil
 }
 
+const analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal`
+
 // mergeActivityToolCalls queries tool_calls for a chunk of
 // session IDs and adds counts to the matching activity
 // buckets.
@@ -1051,19 +1069,12 @@ func (s *Store) mergeActivityToolCalls(
 ) error {
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
-	preds := []string{"tc.session_id IN " + ph}
+	preds := []string{"tc.session_id IN " + ph, db.NotWithdrawnSQL("m")}
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
 	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc`
-	if model != "" {
-		q += `
-		JOIN messages m
-			ON m.session_id = tc.session_id
-			AND m.ordinal = tc.message_ordinal`
-	}
-	q += `
+		FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + strings.Join(preds, " AND ") + `
 		GROUP BY tc.session_id`
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -1184,7 +1195,11 @@ func (s *Store) GetAnalyticsHeatmap(
 		for _, row := range heatmapRows {
 			ids = append(ids, row.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		messageStats := s.getAnalyticsFilteredMessageStats
+		if metric == "output_tokens" {
+			messageStats = s.summaryMessageStats
+		}
+		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}
@@ -1757,10 +1772,7 @@ func pgAnalyticsCallsSQL(
 	if pred := pgAnalyticsMessageWindow(f, "m.timestamp", pb); pred != "" {
 		preds = append(preds, pred)
 	}
-	callWhere := ""
-	if len(preds) > 0 {
-		callWhere = "\n\t\tWHERE " + strings.Join(preds, " AND ")
-	}
+	callWhere := "\n\t\tWHERE " + strings.Join(append(preds, db.NotWithdrawnSQL("m")), " AND ")
 	return `WITH analytics_sessions AS MATERIALIZED (
 		SELECT id, ` + pgDateCol + ` AS session_at` + sessionCols + `
 		FROM sessions WHERE ` + where + `
@@ -1771,10 +1783,7 @@ func pgAnalyticsCallsSQL(
 			COALESCE(m.timestamp, s.session_at)
 				AT TIME ZONE ` + pb.add(pgAnalyticsZone(f)) + `::text AS local_at
 		FROM tool_calls tc
-		JOIN analytics_sessions s ON s.id = tc.session_id
-		LEFT JOIN messages m
-			ON m.session_id = tc.session_id
-			AND m.ordinal = tc.message_ordinal` + callWhere + `
+		JOIN analytics_sessions s ON s.id = tc.session_id` + analyticsToolMessageJoin + callWhere + `
 	)`
 }
 
@@ -1834,11 +1843,11 @@ func (s *Store) analyticsToolRows(
 	pb := &paramBuilder{}
 	predicates := db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project, quality_signal_version",
-		`, tc.category,
+		`, tc.category, tc.message_ordinal, tc.call_index, tc.tool_use_id,
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
 	tool_totals (session_id, category, tool_name, local_date, call_count, ordinal,
 		analyzed, known_outcome, empty_calls, repeated, recovered, abandoned, open, unknown) AS (
-		SELECT session_id, category, tool_name, local_at::date, COUNT(*), MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
+		SELECT session_id, category, tool_name, local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", "message_ordinal", "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
 		FROM analytics_calls
 		WHERE ` + pgAnalyticsCallLocalWhere(f, pb) + `
 		GROUP BY session_id, category, tool_name, local_at::date
@@ -1964,10 +1973,10 @@ func (s *Store) queryVelocityMsgs(
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
 	q := `SELECT session_id, ordinal, role,
-		timestamp,
-		content_length
+		timestamp, ` + db.VelocityCharsSQL + `
 		FROM messages
 		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -2024,7 +2033,7 @@ func (s *Store) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := s.readMessageScope(ctx, sessionIDs, f, false, db.VelocityCharsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -2203,10 +2212,10 @@ func (s *Store) loadAnalyticsVelocity(
 			func(chunk []string) error {
 				chunkPB := &paramBuilder{}
 				ph := pgInPlaceholders(chunk, chunkPB)
-				q := `SELECT session_id, COUNT(*)
-					FROM tool_calls
-					WHERE session_id IN ` + ph + `
-					GROUP BY session_id`
+				q := `SELECT tc.session_id, COUNT(*)
+					FROM tool_calls tc` + analyticsToolMessageJoin + `
+					WHERE ` + db.NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
+					GROUP BY tc.session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,
 				)
@@ -2273,9 +2282,14 @@ func (s *Store) loadAnalyticsVelocity(
 			a.sessions++
 		}
 
-		for i := 1; i < len(msgs); i++ {
-			prev := msgs[i-1]
-			cur := msgs[i]
+		// Attached output rows do not break a user-to-assistant turn.
+		var last velocityMsg
+		for _, cur := range msgs {
+			if cur.role == "tool" {
+				continue
+			}
+			prev := last
+			last = cur
 			if !prev.valid || !cur.valid {
 				continue
 			}
@@ -2424,8 +2438,9 @@ func (s *Store) GetAnalyticsTopSessions(
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhere(f, pgDateCol, pb, s.sessionDialect())
 
+	scoped := strings.TrimSpace(f.Model) != ""
 	var timeIDs map[string]bool
-	if f.HasTimeFilter() {
+	if f.HasTimeFilter() && !scoped {
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
@@ -2434,12 +2449,10 @@ func (s *Store) GetAnalyticsTopSessions(
 	}
 
 	needsGoSort := metric == "duration"
-	needsFilteredMessageSort := strings.TrimSpace(f.Model) != "" &&
-		(metric == "messages" || metric == "output_tokens")
 	orderExpr := "message_count DESC, id ASC"
 	switch metric {
 	case "output_tokens":
-		if strings.TrimSpace(f.Model) == "" {
+		if !scoped {
 			where += " AND has_total_output_tokens = TRUE"
 		}
 		orderExpr = "total_output_tokens DESC, id ASC"
@@ -2452,10 +2465,12 @@ func (s *Store) GetAnalyticsTopSessions(
 	}
 
 	limitClause := " LIMIT 1000"
-	if f.HasTimeFilter() || needsGoSort || needsFilteredMessageSort {
+	if f.HasTimeFilter() || needsGoSort || scoped {
 		limitClause = ""
 	}
-	activeDurationSelectExpr := fmt.Sprintf(`COALESCE(
+	activeDurationSelectExpr := "0.0"
+	if !scoped {
+		activeDurationSelectExpr = fmt.Sprintf(`COALESCE(
 		  (
 			SELECT COALESCE(SUM(
 				CASE
@@ -2475,6 +2490,7 @@ func (s *Store) GetAnalyticsTopSessions(
 					AND %[2]s
 			) inner2
 		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
+	}
 
 	query := `SELECT id, ` + pgDateCol + `, project,
 		first_message,
@@ -2556,42 +2572,23 @@ func (s *Store) GetAnalyticsTopSessions(
 			)
 	}
 
-	if needsFilteredMessageSort {
+	if scoped {
 		sessionIDs := make([]string, 0, len(sessions))
 		for _, session := range sessions {
 			sessionIDs = append(sessionIDs, session.ID)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(ctx, sessionIDs, f)
+		scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		filtered := sessions[:0]
-		for i := range sessions {
-			stat := stats[sessions[i].ID]
-			sessions[i].MessageCount = stat.Messages
-			sessions[i].OutputTokens = stat.OutputTokens
-			if metric == "output_tokens" && !stat.HasOutputTokens {
-				continue
-			}
-			filtered = append(filtered, sessions[i])
+		output, err := s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return db.TopSessionsResponse{}, err
 		}
-		sessions = filtered
-		sort.SliceStable(sessions, func(i, j int) bool {
-			if metric == "output_tokens" {
-				if sessions[i].OutputTokens != sessions[j].OutputTokens {
-					return sessions[i].OutputTokens >
-						sessions[j].OutputTokens
-				}
-			} else if sessions[i].MessageCount != sessions[j].MessageCount {
-				return sessions[i].MessageCount >
-					sessions[j].MessageCount
-			}
-			return sessions[i].ID < sessions[j].ID
-		})
+		sessions = scope.RankTopSessions(sessions, metric, output)
+	} else {
+		sessions = rankTopSessions(sessions, needsGoSort)
 	}
-
-	sessions = rankTopSessions(sessions, needsGoSort)
-
 	return db.TopSessionsResponse{
 		Metric:   metric,
 		Sessions: sessions,
@@ -2665,7 +2662,7 @@ func (s *Store) GetAnalyticsSignalSessions(
 		return db.SignalSessionsResponse{}, err
 	}
 	candidates := db.SignalCandidates(rows, signal, limit)
-	messages, err := s.signalMessages(ctx, candidates, f)
+	messages, err := db.LoadSignalMessages(ctx, candidates, f, signal, s.signalMessages, s.GetAllMessages)
 	if err != nil {
 		return db.SignalSessionsResponse{}, err
 	}

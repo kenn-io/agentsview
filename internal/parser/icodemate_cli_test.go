@@ -14,6 +14,7 @@ import (
 )
 
 func TestIcodemateCLITitlePriority(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{"type": "user", "uuid": "u1", "message": map[string]any{"content": "CLI question"}}),
@@ -40,6 +41,7 @@ func TestIcodemateCLITitlePriority(t *testing.T) {
 // discovers it, parses it onto the icodemate agent with the icodemate: ID
 // prefix, and resolves it back through FindSource.
 func TestIcodemateCLIDiscoverParseAndFindSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "my-project")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -117,6 +119,7 @@ func TestIcodemateCLIDiscoverParseAndFindSource(t *testing.T) {
 }
 
 func TestParseIcodemateCLIStreamingSnapshots(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "streaming.jsonl")
 	content := strings.Join([]string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"}}`,
@@ -139,6 +142,7 @@ func TestParseIcodemateCLIStreamingSnapshots(t *testing.T) {
 }
 
 func TestParseIcodemateCLISplitsDivergentBranches(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fork-session.jsonl")
 	content := strings.Join([]string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"root","message":{"content":"start"}}`,
@@ -172,6 +176,7 @@ func TestParseIcodemateCLISplitsDivergentBranches(t *testing.T) {
 }
 
 func TestParseIcodemateCLIResolvesPersistedToolResult(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "project", "parent-session")
 	resultPath := filepath.Join(sessionDir, "tool-results", "output.txt")
@@ -214,6 +219,7 @@ func TestParseIcodemateCLIResolvesPersistedToolResult(t *testing.T) {
 // session must be discovered and parsed through its own layout without
 // cross-contamination, both relabeled onto the icodemate agent.
 func TestIcodemateProviderMergesOpenCodeAndCLIRoots(t *testing.T) {
+	t.Parallel()
 	opencodeRoot := t.TempDir()
 	sessionPath := filepath.Join(
 		opencodeRoot, "storage", "session_diff", "global", "ses_vscode.json",
@@ -361,6 +367,7 @@ func TestIcodemateCLIProviderDiscoversS3Sessions(t *testing.T) {
 // The CLI source set must accept it so a materialized transcript parses onto
 // the icodemate agent and fingerprints through the same path.
 func TestIcodemateCLIProviderParsesMaterializedSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "my-project")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -407,6 +414,7 @@ func TestIcodemateCLIProviderParsesMaterializedSource(t *testing.T) {
 // back through FindSource, fingerprint it, and map a watched path change back
 // to exactly the owning source — while ignoring files outside the root.
 func TestIcodemateCLISourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "-Users-dev-code-demo"
 	sessionID := "cli-main"
@@ -513,6 +521,7 @@ func TestIcodemateCLIProviderHonorsContextDuringWork(t *testing.T) {
 }
 
 func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	sessionPath := filepath.Join(projectDir, "sidecar-session.jsonl")
@@ -570,6 +579,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 }
 
 func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
+	t.Parallel()
 	transcript := claudeProviderFixture("same transcript")
 	fingerprints := make([]SourceFingerprint, 0, 2)
 	for range 2 {
@@ -602,6 +612,7 @@ func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
 }
 
 func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	parentPath := filepath.Join(projectDir, "parent.jsonl")
@@ -628,6 +639,7 @@ func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testi
 }
 
 func TestIcodemateParseSourceSize(t *testing.T) {
+	t.Parallel()
 	cliRoot := t.TempDir()
 	projectDir := filepath.Join(cliRoot, "project")
 	sessionPath := filepath.Join(projectDir, "session-cli.jsonl")

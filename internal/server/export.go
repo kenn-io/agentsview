@@ -661,6 +661,9 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
+		if m.Role == "tool" {
+			roleClass, role = "tool", "Tool output"
+		}
 		var contentHTML string
 		content := exportMessageContent(m)
 		if label != "" {
@@ -720,7 +723,7 @@ func exportHookLabel(msg db.Message) string {
 func filterExportHTMLMessages(msgs []db.Message) []db.Message {
 	filtered := make([]db.Message, 0, len(msgs))
 	for _, m := range msgs {
-		if db.IsGoalContextPrefixed(m.Content, m.Role) {
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn || db.IsGoalContextPrefixed(m.Content, m.Role) {
 			continue
 		}
 		filtered = append(filtered, m)
@@ -879,7 +882,8 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if m.IsSystem || db.IsGoalContextPrefixed(m.Content, m.Role) ||
+		if m.IsSystem || m.Role == "tool" ||
+			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
 		}
@@ -912,7 +916,7 @@ func isExportToolOnly(m db.Message) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m) {
+	for _, segment := range parseMarkdownSegments(m, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue
@@ -945,7 +949,7 @@ func formatTimestamp(ts string) string {
 	if !ok {
 		return ts
 	}
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
 func formatDateShort(ts *string) string {
