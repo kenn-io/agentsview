@@ -1164,7 +1164,7 @@ func PrepareFTSQuery(raw string) string {
 	return prepared.Match
 }
 
-var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"\*?|[^\s"]+`)
+var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"|[^\s"]+`)
 
 func prepareQuotedFTS(raw string) string {
 	if ftsReadable(raw) {
@@ -1206,7 +1206,7 @@ func ftsReadable(raw string) bool {
 		return true
 	}
 	var n int
-	err := conn.QueryRow("SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
+	err := conn.QueryRowContext(context.Background(), "SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
 	return err == nil || err == sql.ErrNoRows
 }
 

@@ -1404,6 +1404,8 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
 		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
+		{name: "readable prefix", raw: `"host"*`, want: `"host"*`},
+		{name: "literal star before port", raw: `"host"* localhost:5432`, want: `"host" "*" "localhost:5432"`},
 		{name: "spaced filter", raw: `"a" content :x`, want: `"a" content :x`},
 		{name: "excluded column", raw: `"a" -content:x`, want: `"a" -content:x`},
 		{name: "parentheses", raw: `"a" (b)`, want: `"a" "(b)"`},
