@@ -454,7 +454,6 @@
 
   <main
     class="content"
-    class:querying
     aria-busy={querying}
     {@attach overlayScrollbars({ axis: "y" })}
   >
@@ -673,11 +672,6 @@
     flex-direction: column;
     gap: var(--space-6);
     position: relative;
-    transition: opacity 0.12s;
-  }
-
-  .content.querying {
-    opacity: 0.88;
   }
 
   .query-progress {
