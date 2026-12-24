@@ -1621,6 +1621,24 @@ func TestSyncEngineForLocalCarriesUsageOnlyStoragePolicy(t *testing.T) {
 	}
 }
 
+func TestChangedPathFailureInSyncStatus(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+	path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+	err := engine.SyncPathsContext(t.Context(), []string{path})
+	require.ErrorContains(t, err, path)
+	require.ErrorContains(t, err, "invalid Gemini session")
+	require.ErrorContains(t, err, "1 source or archive failure (first failed file: ")
+	out, err := f.srv.humaSyncStatus(t.Context(), &emptyInput{})
+	require.NoError(t, err)
+	require.NotNil(t, out.Body.Stats)
+	require.Contains(t, out.Body.Stats.Warnings, "first failed file: "+engine.LastSyncStats().FileFailure)
+	assert.Empty(t, engine.LastSyncStats().Warnings)
+}
+
 func TestHumaSyncStatusUsesExistingOnDemandEngine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1734,6 +1752,20 @@ func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "true", w.Header().Get(apiclient.ArchiveStaleHeader))
 	assert.Contains(t, w.Body.String(), "new-session")
+}
+
+func TestSessionSyncUnreadableFile(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() <= 0 {
+		t.Skip("requires an unprivileged Unix reader")
+	}
+	f := newSyncRouteFixture(t)
+	path := f.writeClaudeSession(t, "demo/example.jsonl", "hello")
+	require.NoError(t, os.Chmod(path, 0))
+	w := postSessionSync(t, f.handler, path)
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "open "+path+": permission denied")
+	require.Equal(t, 1, strings.Count(w.Body.String(), path))
 }
 
 func TestScopedUpgradeSessionSyncRejectsWriterHandoff(t *testing.T) {
@@ -3375,6 +3407,12 @@ func TestHumaSyncSessionUnknownPath(t *testing.T) {
 	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "configured agent folder")
+}
+
+func TestRemoteSyncTopLevelErrorNamesUnreadableFile(t *testing.T) {
+	stats := syncpkg.SyncStats{Failed: 1, FileFailure: "session.jsonl: permission denied"}
+	err := errors.Join(stats.ProcessingError(), errors.New("private cleanup error"))
+	assert.Equal(t, "local sync processing incomplete (first failed file: session.jsonl: permission denied)", remoteSyncTopLevelError(err))
 }
 
 func TestResyncRouteReportsRefusalAndFallbackFailure(t *testing.T) {

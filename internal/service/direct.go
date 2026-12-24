@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -756,6 +758,13 @@ func (b *directBackend) Sync(
 		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
 		if err != nil {
 			return nil, err
+		}
+		file, err := os.Open(sourcePath)
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
+		if err == nil {
+			_ = file.Close()
 		}
 	}
 	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})

@@ -521,12 +521,36 @@ func (s SyncStats) RebuildError() error {
 	return nil
 }
 
+// FileReadError identifies a failed sync with a known unreadable source.
+type FileReadError struct{ message string }
+
+func (e *FileReadError) Error() string { return e.message }
+
+func (s *SyncStats) sourceFailureError(message string) error {
+	message = withFileFailure(s.FileFailure, message+": "+countNoun(s.Failed, "source or archive failure", "source or archive failures"))
+	if s.FileFailure != "" && s.OnlyFileFailures() {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
+}
+
+func withFileFailure(detail, message string) string {
+	if detail != "" {
+		return message + " (first failed file: " + detail + ")"
+	}
+	return message
+}
+
 // ProcessingError describes a pass whose processing check failed.
 func (s *SyncStats) ProcessingError() error {
 	if err := s.RebuildFileError(); err != nil {
 		return err
 	}
-	return errors.New("local sync processing incomplete")
+	message := withFileFailure(s.FileFailure, "local sync processing incomplete")
+	if s.FileFailure != "" {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
 }
 
 // RebuildFileError reports unreadable files in an installed rebuild, even when queued for retry.
@@ -721,7 +745,7 @@ func (s *SyncStats) AbortCause() string {
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
 	if s.Failed > 0 {
-		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
+		parts = append(parts, withFileFailure(s.FileFailure, countNoun(s.Failed, "session file", "session files")+" could not be read"))
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")

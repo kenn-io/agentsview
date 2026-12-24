@@ -780,6 +780,9 @@ directory, but it must contain a path separator: `./session.jsonl` is a path,
 while `session.jsonl` is treated as a session ID. Any argument that isn't a path
 to an existing file is also treated as a session ID.
 
+`session sync <path>` reports `permission denied` if it can't open the file,
+even when the archive already has that session.
+
 `session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
 refresh that session, run `agentsview source sync --host <host>`.
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -2005,6 +2006,33 @@ func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(t.Context(), detail.ID))
 	_, err = svc.Sync(t.Context(), input)
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
+}
+
+func TestDirectBackendSyncUnreadablePath(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix file permissions and an unprivileged reader")
+	}
+	for _, saved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saved=%t", saved), func(t *testing.T) {
+			t.Parallel()
+			d := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
+			t.Cleanup(engine.Close)
+			svc := service.NewDirectBackend(d, engine)
+			dir := filepath.Join(root, "data", "sessions", "example")
+			path := filepath.Join(dir, "example.json")
+			dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
+			dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
+			if saved {
+				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			}
+			require.NoError(t, os.Chmod(path, 0))
+			_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
+			require.ErrorContains(t, err, path)
+			require.ErrorContains(t, err, "permission denied")
+		})
+	}
 }
 
 func TestDirectBackendSyncPathFailures(t *testing.T) {

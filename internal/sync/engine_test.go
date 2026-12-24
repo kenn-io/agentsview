@@ -13040,3 +13040,16 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileWatchRootsNamesUnreadableFile(t *testing.T) {
+	t.Parallel()
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+	outcome.Results[0].DataVersion = parser.DataVersionCurrent
+	fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+	path := fixture.sources[7].Key
+	fixture.provider.faults = map[string]*streamingFault{path: {action: "fail"}}
+	err := fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false)
+	require.ErrorContains(t, err, path)
+	assert.ErrorContains(t, err, "could not read session files")
+}

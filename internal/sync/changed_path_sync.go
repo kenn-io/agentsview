@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"time"
 
@@ -259,10 +258,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	if !processingComplete {
 		result.IncompleteOnly = processErr == nil
-		return result, errors.Join(processErr, fmt.Errorf(
-			"changed-path plan sync incomplete: %d source or archive failures",
-			stats.Failed,
-		))
+		return result, errors.Join(processErr, stats.sourceFailureError("changed-path plan sync incomplete"))
 	}
 	return result, processErr
 }
