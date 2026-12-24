@@ -4872,7 +4872,7 @@ func TestCodexInterruptedTurn(t *testing.T) {
 	assert.Equal(t, before.ID, session.ID)
 	assert.Equal(t, 1, session.UserMessageCount)
 	mark := msgs[2]
-	assert.Equal(t, RoleUser, mark.Role)
+	assert.Equal(t, RoleSystem, mark.Role)
 	assert.True(t, mark.IsSystem)
 	assert.Equal(t, "system", mark.SourceType)
 	assert.Equal(t, "interrupted", mark.SourceSubtype)
@@ -4883,6 +4883,7 @@ func TestCodexInterruptedTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, added, 1)
 	assert.Equal(t, mark.Ordinal, added[0].Ordinal)
+	assert.Equal(t, RoleSystem, added[0].Role)
 	assert.Equal(t, mark.SourceSubtype, added[0].SourceSubtype)
 	assert.True(t, added[0].IsSystem)
 	other := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"replaced"`, 1)

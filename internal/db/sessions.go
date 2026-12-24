@@ -3885,11 +3885,11 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	var linearParse sql.NullBool
 	var storedDataVersion int
 	err = db.getReader().QueryRow(ctx,
-		// Orphan tool results and interruption markers do not start a new turn.
+		// Orphan tool results are flushed after the parser assigns usage, so they are not turn boundaries.
 		`WITH turn_boundary AS MATERIALIZED (
 			SELECT MAX(u.ordinal) AS ordinal FROM messages u
 			WHERE u.session_id = (SELECT id FROM sessions WHERE file_path = ? AND agent = ? AND deleted_at IS NULL AND source_missing_at IS NULL)
-			  AND u.role = 'user' AND u.source_subtype NOT IN ('tool_result', '`+parser.SourceSubtypeInterrupted+`')
+			  AND u.role = 'user' AND u.source_subtype <> 'tool_result'
 		)
 		SELECT s.id, s.project, COALESCE(snap.project, ''),
 			COALESCE(snap.recorded_git_remote, ''),

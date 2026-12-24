@@ -36,7 +36,7 @@ func (s *codexSeedSink) AppendMessage(m ParsedMessage) int {
 	ordinal := s.nextOrdinal
 	s.nextOrdinal++
 	switch {
-	case m.Role == RoleUser && m.SourceSubtype != SourceSubtypeInterrupted:
+	case m.Role == RoleUser:
 		s.turnAssistants = s.turnAssistants[:0]
 	case m.Role == RoleAssistant && !m.IsSystem && m.SourceSubtype != SourceSubtypeCodexPatchEvent:
 		s.turnAssistants = append(s.turnAssistants, codexSeedAssistant{

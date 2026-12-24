@@ -969,7 +969,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 			const content = "[Request interrupted by user]"
 			b.sink.AppendMessage(ParsedMessage{
 				CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
-				Role:          RoleUser,
+				Role:          RoleSystem,
 				Content:       content,
 				ContentLength: len(content),
 				Timestamp:     b.sourceTimestamp,
