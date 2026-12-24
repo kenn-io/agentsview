@@ -48,8 +48,8 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
           resync: true,
           projects_total: 1,
           projects_done: 0,
-          sessions_total: 3001,
-          sessions_done: 99,
+          sessions_total: 16000,
+          sessions_done: 4200,
           messages_indexed: 0,
         },
         sync_pending: false,
@@ -62,11 +62,12 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
   );
   const section = page.locator(".kit-status-bar__section--right");
   const warning = page.locator(".archive-warn");
-  // How far the warning sticks out past each end of its section.
-  const clipped = () =>
-    warning.evaluate((el) => {
+  const count = page.getByText("26% (4200/16000)");
+  // How far an item sticks out past each end of the section.
+  const clipped = (item = warning) =>
+    item.evaluate((el) => {
       const box = el.getBoundingClientRect();
-      const bounds = el.parentElement!.getBoundingClientRect();
+      const bounds = el.closest(".kit-status-bar__section")!.getBoundingClientRect();
       return {
         start: Math.max(0, Math.round(bounds.left - box.left)),
         end: Math.max(0, Math.round(box.right - bounds.right)),
@@ -76,11 +77,20 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await expect(warning).toBeVisible();
-  await expect.poll(clipped).toEqual({ start: 0, end: 0 });
+  await expect.poll(() => clipped()).toEqual({ start: 0, end: 0 });
+
+  // Narrower windows shorten the description and keep the rebuild count.
+  for (const width of [960, 720]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => clipped()).toEqual({ start: 0, end: 0 });
+    await expect.poll(() => clipped(count)).toEqual({ start: 0, end: 0 });
+  }
 
   // A phone cannot fit the sentence: it starts in view and the rest scrolls.
   await page.setViewportSize({ width: 390, height: 900 });
   await expect.poll(async () => (await clipped()).start).toBe(0);
-  await section.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+  // Wheel input moves only a box the user can scroll; scrollTo moves any.
+  await section.hover();
+  await page.mouse.wheel(2000, 0);
   await expect.poll(async () => (await clipped()).end).toBe(0);
 });

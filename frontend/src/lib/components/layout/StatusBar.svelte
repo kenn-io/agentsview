@@ -33,10 +33,7 @@
     const p = sync.progress;
     if (p.detail) {
       if (p.sessions_total > 0) {
-        const pct = Math.round(
-          (p.sessions_done / p.sessions_total) * 100,
-        );
-        return `${p.detail}: ${pct}% (${p.sessions_done}/${p.sessions_total})`;
+        return `${p.detail}:`;
       }
       return p.detail;
     }
@@ -56,6 +53,15 @@
       });
     }
     return m.status_bar_syncing();
+  });
+
+  // Separate from the description, so a narrow bar can shorten the words
+  // and keep the count.
+  let progressCount = $derived.by(() => {
+    const p = sync.progress;
+    if (!sync.syncing || !p?.detail || p.sessions_total <= 0) return null;
+    const pct = Math.round((p.sessions_done / p.sessions_total) * 100);
+    return `${pct}% (${p.sessions_done}/${p.sessions_total})`;
   });
 
   let progressTitle = $derived.by(() => {
@@ -347,7 +353,12 @@
     {#if progressText}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
-        {progressText}
+        {#if progressCount}
+          <span class="sync-progress-description">{progressText}</span>
+          <span>{progressCount}</span>
+        {:else}
+          {progressText}
+        {/if}
       </span>
     {:else if lastSyncText}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
@@ -475,7 +486,14 @@
   /* Plain accent green is about 3:1 on the light status bar; mixing toward
      primary ink keeps the hue and clears 4.5:1 in both themes. */
   .sync-progress {
+    display: contents;
     color: color-mix(in srgb, var(--accent-green) 65%, var(--text-primary));
+  }
+
+  .sync-progress-description {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .codex-cloud-status {
