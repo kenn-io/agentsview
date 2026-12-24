@@ -191,18 +191,28 @@ func foldFilePath(path string) string {
 	}, path)
 }
 
-func filePathSearchClause(search string, b *QueryBuilder) string {
+func filePathPredicate(column, search string, b *QueryBuilder) string {
 	if b.dialect.name == "sqlite" && strings.ContainsFunc(search, needsUnicodePathFold) {
 		// Keep ASCII paths in SQLite to avoid a Go callback per tool call.
-		return `AND instr(CASE
-      WHEN length(tc.file_path) = octet_length(tc.file_path) THEN upper(tc.file_path)
-      ELSE agentsview_fold_path(tc.file_path)
-    END, ` + b.Add(foldFilePath(search)) + ") > 0"
+		return fmt.Sprintf(`instr(CASE
+      WHEN length(%[1]s) = octet_length(%[1]s) THEN upper(%[1]s)
+      ELSE agentsview_fold_path(%[1]s)
+    END, %[2]s) > 0`, column, b.Add(foldFilePath(search)))
 	}
-	if search != "" {
-		return "AND " + strings.TrimSpace(b.ContainsPredicate("tc.file_path", search))
+	return strings.TrimSpace(b.ContainsPredicate(column, search))
+}
+
+func activityPathCandidates(search string, b *QueryBuilder) string {
+	var longest string
+	for _, part := range strings.FieldsFunc(search, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if len(part) > len(longest) {
+			longest = part
+		}
 	}
-	return ""
+	if longest == "" {
+		return ""
+	}
+	return " AND (" + filePathPredicate("tc.file_path", longest, b) + " OR " + filePathPredicate("COALESCE(s.cwd, '')", longest, b) + ")"
 }
 
 func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
@@ -229,7 +239,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	b := NewQueryBuilder(dialect, 0)
 	rows, err := query(ctx, `SELECT DISTINCT COALESCE(s.cwd, ''), tc.file_path
 	  FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
-	  `+fileActivityFilters(p, b), b.Args()...)
+	  `+fileActivityFilters(p, b)+activityPathCandidates(p.Search, b), b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -238,7 +248,6 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	var pairs []pair
 	matched := make(map[string]bool)
 	search := foldFilePath(p.Search)
-	slash := strings.ReplaceAll(search, `\`, "/")
 	for rows.Next() {
 		var cwd, recorded string
 		if err := rows.Scan(&cwd, &recorded); err != nil {
@@ -253,7 +262,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		}
 		pairs = append(pairs, pair{cwd, recorded, key, display})
 		folded := foldFilePath(display)
-		if strings.Contains(folded, search) || strings.Contains(folded, slash) {
+		if strings.Contains(folded, search) || strings.Contains(foldFilePath(recorded), search) {
 			matched[key] = true
 		}
 	}

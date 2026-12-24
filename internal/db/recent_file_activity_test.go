@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -420,11 +422,40 @@ func TestRecentFileActivityLiteralBackslash(t *testing.T) {
 	require.NoError(t, err)
 	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `a\b.go`})
 	require.NoError(t, err)
-	require.Len(t, page.Files, 2)
-	assert.Equal(t, "/repo/a/b.go", page.Files[0].FilePath)
-	assert.Equal(t, `/repo/a\b.go`, page.Files[1].FilePath)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, `/repo/a\b.go`, page.Files[0].FilePath)
 	page, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `src\app.py`})
 	require.NoError(t, err)
 	require.Len(t, page.Files, 1)
 	assert.Equal(t, `src\app.py`, page.Files[0].FilePath)
+}
+
+func TestRecentFileActivitySearchCandidates(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedEdit(t, d, "proj", "one", 1, 0, "a.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "two", 1, 0, "/folder/a.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "three", 1, 0, "/other/a.go", "2026-06-24T12:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET cwd = '/Folder' WHERE id = 'one'")
+	require.NoError(t, err)
+	query := func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+		var n int
+		require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM ("+q+")", args...).Scan(&n))
+		assert.Equal(t, 2, n)
+		return d.getReader().QueryContext(ctx, q, args...)
+	}
+	var ids []string
+	err = ResolveActivityPaths(t.Context(), RecentFileActivityParams{Search: "folder/a.go"}, SQLiteQueryDialect(), query, func(_, recorded, _, _ string) error {
+		ids = append(ids, recorded)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"a.go", "/folder/a.go"}, ids)
+}
+
+func TestResolveRecordedPathHome(t *testing.T) {
+	t.Parallel()
+	for _, cwd := range []string{"/repo", `C:\repo`} {
+		assert.Equal(t, "~/.config/app", ResolveRecordedPath("~/.config/app", cwd))
+	}
 }

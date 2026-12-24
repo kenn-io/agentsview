@@ -59,7 +59,7 @@ func resolvedPath(recorded, cwd string) (string, bool) {
 	if win {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
 		cwd = strings.ReplaceAll(cwd, `\`, "/")
-		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "/") {
+		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "/") && !strings.HasPrefix(recorded, "~/") {
 			recorded = cwd + "/" + recorded
 		}
 		if len(recorded) >= 3 && recorded[1] == ':' && recorded[2] == '/' {
@@ -70,7 +70,7 @@ func resolvedPath(recorded, cwd string) (string, bool) {
 		}
 		return path.Clean(recorded), true
 	}
-	if !strings.HasPrefix(recorded, "/") && strings.HasPrefix(cwd, "/") {
+	if !strings.HasPrefix(recorded, "/") && !strings.HasPrefix(recorded, "~/") && strings.HasPrefix(cwd, "/") {
 		recorded = path.Join(cwd, recorded)
 	}
 	return path.Clean(recorded), false
@@ -106,7 +106,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	query := fileHistoryQuery
-	query += filePathSearchClause(name, b)
+	query += "AND " + filePathPredicate("tc.file_path", name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return result, fmt.Errorf("querying file history: %w", err)
