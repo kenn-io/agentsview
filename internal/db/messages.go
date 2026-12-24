@@ -605,6 +605,7 @@ type Message struct {
 	ClaudeRequestID   string         `json:"claude_request_id,omitempty"`
 	ToolCalls         []ToolCall     `json:"tool_calls,omitempty"`
 	ToolResults       []ToolResult   `json:"-"`         // transient, for pairing
+	ChatGPTFilesOnly  bool           `json:"-"`         // Earlier imports stored this user turn as empty.
 	PriorContent      string         `json:"-"`         // transient: parser.ParsedMessage.PriorContent
 	IsSystem          bool           `json:"is_system"` // persisted, filters search/analytics
 	SourceType        string         `json:"source_type,omitempty"`

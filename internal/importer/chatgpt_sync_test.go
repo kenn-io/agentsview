@@ -41,6 +41,40 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 	return strings.Replace(body, `"update_time":1706745710.0`, fmt.Sprintf(`"update_time":%g`, updated), 1)
 }
 
+func TestChatGPTRecoverAttachments(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", ""},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "text", "Compare"},
+	)
+	detail := strings.ReplaceAll(old, `"metadata":{}`, `"metadata":{"attachments":[
+ {"name":"contract.pdf","mime_type":"application/pdf"},
+ {"name":"scan.png","mime_type":"image/png"},
+ {"name":"  "},{"name":"prices.xlsx"}]}`)
+	const files = "[Attachment: contract.pdf]\n[Attachment: prices.xlsx]"
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, old)
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(t.Context(), parser.AgentChatGPT, id, browserFreshness("1706745710000:voice", session)))
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{files, "Reply", "Compare\n" + files}, messageContents(rows))
+		})
+	}
+}
+
 func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
 	const id = "chatgpt:" + chatGPTSyncID
 	blank := chatGPTChainConvID(chatGPTSyncID,

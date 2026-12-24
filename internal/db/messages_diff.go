@@ -622,7 +622,8 @@ func CompletesText(stored, incoming string) bool {
 // component markup or normalized punctuation inside code fences.
 func CompletesStoredText(stored string, incoming Message) bool {
 	n := parser.NormalizeUnicode(incoming.Content)
-	return CompletesText(stored, incoming.Content) ||
+	return stored == "" && incoming.ChatGPTFilesOnly && incoming.Content != "" ||
+		CompletesText(stored, incoming.Content) ||
 		stored != "" && stored != incoming.Content &&
 			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
 				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))

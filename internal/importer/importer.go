@@ -689,6 +689,7 @@ func identityMessages(
 			HasToolUse:       m.HasToolUse,
 			ContentLength:    m.ContentLength,
 			PriorContent:     m.PriorContent,
+			ChatGPTFilesOnly: m.ChatGPTFilesOnly,
 			IsSystem:         m.IsSystem,
 			Model:            m.Model,
 			ToolCalls:        convertToolCalls(sessionID, m.ToolCalls),

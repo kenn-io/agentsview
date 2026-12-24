@@ -40,7 +40,7 @@ func storedFields(v reflect.Value, root string) any {
 			field := v.Type().Field(i)
 			// ContentText is on the carrier that pairs a result with its call and is never stored.
 			// PriorContent only lets a re-import recognize an earlier parse and is never stored.
-			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" || field.Name == "PriorContent" {
+			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" || field.Name == "PriorContent" || field.Name == "ChatGPTFilesOnly" {
 				continue
 			}
 			// Images holds bytes until publication; Content contains the stored references.

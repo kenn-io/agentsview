@@ -1941,17 +1941,18 @@ type ParsedMessage struct {
 	// the message, set only when it differs from Content. A re-import may
 	// then update an archived row in place instead of refusing it as changed
 	// history. It is never stored.
-	PriorContent  string `json:"-"`
-	DialogueText  *string
-	ThinkingText  string // concatenated text of all thinking blocks; "" if none
-	Timestamp     time.Time
-	HasThinking   bool
-	HasToolUse    bool
-	IsSystem      bool
-	ContentLength int
-	DirectSkills  []SkillInvocation
-	ToolCalls     []ParsedToolCall
-	ToolResults   []ParsedToolResult
+	PriorContent     string `json:"-"`
+	ChatGPTFilesOnly bool   `json:"-"` // Earlier imports stored this user turn as empty.
+	DialogueText     *string
+	ThinkingText     string // concatenated text of all thinking blocks; "" if none
+	Timestamp        time.Time
+	HasThinking      bool
+	HasToolUse       bool
+	IsSystem         bool
+	ContentLength    int
+	DirectSkills     []SkillInvocation
+	ToolCalls        []ParsedToolCall
+	ToolResults      []ParsedToolResult
 
 	Model           string
 	ReasoningEffort string

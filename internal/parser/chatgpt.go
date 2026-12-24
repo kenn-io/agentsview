@@ -68,9 +68,34 @@ type chatGPTThought struct {
 }
 
 type chatGPTMeta struct {
+	Attachments []struct {
+		Name     string `json:"name"`
+		MIMEType string `json:"mime_type"`
+	} `json:"attachments"`
 	Hidden            bool             `json:"is_visually_hidden_from_conversation"`
 	ModelSlug         string           `json:"model_slug"`
 	ContentReferences []jsontext.Value `json:"content_references"`
+}
+
+func (m chatGPTMeta) withAttachments(content string) string {
+	var out strings.Builder
+	for _, file := range m.Attachments {
+		name := strings.TrimSpace(file.Name)
+		if name == "" || strings.HasPrefix(strings.ToLower(file.MIMEType), "image/") {
+			continue
+		}
+		if out.Len() == 0 {
+			out.WriteString(content)
+		}
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		fmt.Fprintf(&out, "[Attachment: %s]", name)
+	}
+	if out.Len() == 0 {
+		return content
+	}
+	return out.String()
 }
 
 // ChatGPTExportParser is implemented by the ChatGPT import-only provider to
@@ -319,15 +344,18 @@ func buildChatGPTMessages(
 
 		switch role {
 		case "user":
+			blank := content == ""
+			content = msg.Metadata.withAttachments(content)
 			pm := ParsedMessage{
-				Ordinal:       ordinal,
-				Role:          RoleUser,
-				Content:       content,
-				PriorContent:  prior,
-				Timestamp:     unixFloatToTime(msg.CreateTime),
-				ContentLength: len(content),
-				SourceUUID:    msg.ID,
-				IsSystem:      msg.Metadata.Hidden && content == "",
+				ChatGPTFilesOnly: blank && content != "",
+				Ordinal:          ordinal,
+				Role:             RoleUser,
+				Content:          content,
+				PriorContent:     prior,
+				Timestamp:        unixFloatToTime(msg.CreateTime),
+				ContentLength:    len(content),
+				SourceUUID:       msg.ID,
+				IsSystem:         msg.Metadata.Hidden && content == "",
 			}
 			if node.Parent != nil {
 				pm.SourceParentUUID = *node.Parent
