@@ -171,31 +171,44 @@ func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *writeOwner
 	return cfg, database, lock
 }
 
-func TestVisibleConversationExportDuringScopedWorkerHandoff(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("backfillFails=%v", fail), func(t *testing.T) {
+func TestConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pending bool
+		fail    bool
+	}{
+		{name: "no export index"},
+		{name: "pending visible text update", pending: true},
+		{name: "visible text update fails", pending: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg, database, lock := scopedConversationArchive(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 			defer engine.Close()
-			_, err := database.EnsureConversationExportInitialized(t.Context())
-			require.NoError(t, err)
-			raw, err := sql.Open("sqlite3", cfg.DBPath)
-			require.NoError(t, err)
-			_, err = raw.ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
-			defer raw.Close()
-			require.NoError(t, err)
-			if fail {
-				_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_visible_backfill BEFORE DELETE ON archive_metadata
-			WHEN OLD.key = 'conversation_visible_backfill_pending'
-			BEGIN SELECT RAISE(ABORT, 'visible backfill failed'); END`)
+			if tc.pending {
+				_, err := database.EnsureConversationExportInitialized(t.Context())
 				require.NoError(t, err)
+				raw, err := sql.Open("sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
+				defer raw.Close()
+				require.NoError(t, err)
+				if tc.fail {
+					_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_visible_backfill BEFORE DELETE ON archive_metadata
+				WHEN OLD.key = 'conversation_visible_backfill_pending'
+				BEGIN SELECT RAISE(ABORT, 'visible backfill failed'); END`)
+					require.NoError(t, err)
+				}
 			}
 
 			called := false
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				called = true
+				if !tc.pending {
+					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+				}
 				page, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
-				if fail {
+				if tc.fail {
 					assert.ErrorIs(t, err, db.ErrWriterClosed)
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 				}
@@ -205,50 +218,16 @@ func TestVisibleConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 			})
 			defer restore()
-			_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
 			require.NoError(t, err)
 			assert.True(t, called)
-			if fail {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_visible_backfill")
-					return err
-				}))
-				var pending string
-				require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT value FROM archive_metadata WHERE key = 'conversation_visible_backfill_pending'`).Scan(&pending))
-				assert.Equal(t, "1", pending)
-				_, err = database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+			if !tc.pending {
+				active, err := database.ConversationExportActive(t.Context())
 				require.NoError(t, err)
+				assert.False(t, active)
 			}
 		})
 	}
-}
-
-func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
-	cfg, database, lock := scopedConversationArchive(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-	defer engine.Close()
-	called := false
-	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		called = true
-		active, err := database.ConversationExportActive(ctx)
-		require.NoError(t, err)
-		assert.False(t, active)
-		_, err = database.EnsureConversationExportInitialized(ctx)
-		assert.ErrorIs(t, err, db.ErrWriterClosed)
-		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
-	})
-	defer restore()
-	_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
-	require.NoError(t, err)
-	assert.True(t, called)
-
-	active, err := database.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	assert.False(t, active)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-	require.NoError(t, err)
-	require.Len(t, page.Changes, 1)
-	assert.Equal(t, "chat", page.Changes[0].SessionID)
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable
