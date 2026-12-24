@@ -1,7 +1,7 @@
 {
   "version": 262,
   "bump": true,
-  "digest": "d21b68cfe4acb940be3a51e1aeefb76d861285dbf2d5ed6586d1734e055aee07",
+  "digest": "89d9a1058ce5ae9a4bb682dd491d948847610970d1fbb602cd0dfb55b617dbb1",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -352,7 +352,6 @@
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
-      "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },

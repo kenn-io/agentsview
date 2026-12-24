@@ -160,6 +160,20 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
 	assert.Equal(t, "a.go", res.Files[0].FilePath)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha,beta"})
+	require.NoError(t, err)
+	assert.Len(t, res.Files, 2)
+
+	seedEdit(t, d, ",", "sComma", 1, 0, "comma.go", "2026-06-24T10:00:00Z")
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: ","})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, ",", res.Files[0].Project)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: " "})
+	require.NoError(t, err)
+	assert.Len(t, res.Files, 3)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {

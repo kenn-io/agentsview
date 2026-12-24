@@ -176,7 +176,8 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
+	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
+	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
 )
 
 func generateExportMarkdown(
@@ -832,23 +833,34 @@ func extractLegacyToolMatches(
 			search = start + 1
 			continue
 		}
-		loc := mdToolStartRe.FindStringSubmatchIndex(text[start:])
-		if loc == nil || loc[0] != 0 {
+		match := mdToolStartRe.FindStringSubmatch(text[start:])
+		headerOnly := match == nil && (start == 0 || text[start-1] == '\n')
+		if headerOnly {
+			match = mdHeaderOnlyRe.FindStringSubmatch(text[start:])
+		}
+		if match == nil {
 			search = start + 1
 			continue
 		}
-		name := text[start+loc[2] : start+loc[3]]
-		args := strings.TrimSpace(text[start+loc[4] : start+loc[5]])
-		contentStart := start + loc[1]
+		name := match[1]
+		args := strings.TrimSpace(match[2])
+		contentStart := start + len(match[0])
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
-		end := findLegacyBlockEnd(text, contentStart, filtering)
+		end := contentStart
+		if !headerOnly {
+			end = findLegacyBlockEnd(text, contentStart, filtering)
+		}
 		if overlapsMarkdownMatch(start, end, matches) {
 			search = start + 1
 			continue
 		}
 		normalized := normalizeMarkdownToolName(name)
+		content := strings.TrimSpace(text[contentStart:end])
+		if headerOnly {
+			content = strings.TrimPrefix(match[2], ": ")
+		}
 		label := normalized
 		if args != "" {
 			label += " " + args
@@ -860,7 +872,7 @@ func extractLegacyToolMatches(
 				Type:     markdownSegmentTool,
 				Label:    label,
 				ToolName: normalized,
-				Content:  strings.TrimSpace(text[contentStart:end]),
+				Content:  content,
 			},
 		})
 		search = end

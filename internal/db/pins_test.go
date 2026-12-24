@@ -88,6 +88,10 @@ func TestListPinnedMessages_ProjectFilter(t *testing.T) {
 	pinFirstMessage(t, d, "s2")
 	pinFirstMessage(t, d, "s3")
 
+	pins, err := d.ListPinnedMessages(ctx, "", "alpha,beta")
+	require.NoError(t, err)
+	assert.Len(t, pins, 3)
+
 	tests := []struct {
 		project   string
 		wantCount int

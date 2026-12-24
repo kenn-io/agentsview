@@ -2370,6 +2370,29 @@ func messageContents(msgs []db.Message) []string {
 	return out
 }
 
+func TestImportChatGPTParentAfterSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "sub")
+	require.NoError(t, os.Mkdir(target, 0o755))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(target), "export"), 0o755))
+	export := filepath.Join(root, "export")
+	require.NoError(t, os.Mkdir(export, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(export, "conversations-000.json"), []byte(chatGPTTextConv("clean", "Hello")), 0o644))
+
+	// Preserve the parent component so discovery and reads must agree on the export.
+	dir := link + filepath.FromSlash("/../export")
+	d := testDB(t)
+	_, err := ImportChatGPTWithOptions(t.Context(), d, dir, t.TempDir(), nil, ImportOptions{})
+	require.NoError(t, err)
+	msgs, err := d.GetAllMessages(t.Context(), "chatgpt:clean")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Hello"}, messageContents(msgs))
+}
+
 func TestImportChatGPTReplaceFencedAnswerPin(t *testing.T) {
 	const id = "chatgpt:cg-1"
 	const code = "```\n“text”\n```"
