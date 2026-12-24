@@ -5575,7 +5575,10 @@ schemas keep their existing ordering behavior.
   take a model from other replies (`TestImportChatGPTUnknownModels`,
   2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
-  display and the importer does not claim billing completeness.
+  display and the importer does not claim billing completeness. Imports are
+  untrusted input, so a parent chain that revisits a node stops at the repeat
+  and keeps the nodes reached before it
+  (`TestParseChatGPTConversation_ParentCycle`).
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
   `internal/importer/browser_requests/chatgpt.txt` and
   `frontend/chrome-extension/chatgpt_fetch.js`. The contributor reports live
