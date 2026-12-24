@@ -2062,3 +2062,24 @@ func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
 	require.ErrorContains(t, err, path)
 	assert.Contains(t, err.Error(), "invalid")
 }
+
+func TestDirectBackendSyncDamagedImportedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-imported.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"imported","projectHash":"project","startTime":"2026-01-01T00:00:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	input := service.SyncInput{Path: path}
+	detail, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	engine.SyncPaths([]string{path})
+	_, err = svc.Sync(t.Context(), input)
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}

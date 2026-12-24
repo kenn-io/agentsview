@@ -766,16 +766,11 @@ func (b *directBackend) Sync(
 		if err == nil {
 			_ = file.Close()
 		}
-	}
-	syncErr := b.engine.SyncPathsContext(ctx, []string{sourcePath})
-
-	id := in.ID
-	if id == "" {
+		if err := b.engine.ReparsePathsContext(ctx, []string{sourcePath}); err != nil {
+			return nil, err
+		}
 		resolved, err := b.resolveSessionIDByPath(ctx, path)
 		if err != nil {
-			if syncErr != nil {
-				return nil, syncErr
-			}
 			return nil, err
 		}
 		detail, err := b.Get(ctx, resolved)
@@ -785,6 +780,8 @@ func (b *directBackend) Sync(
 		return detail, err
 	}
 
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
+	id := in.ID
 	detail, err := b.Get(ctx, id)
 	if err != nil || detail != nil {
 		return detail, err
