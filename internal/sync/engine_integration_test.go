@@ -3732,6 +3732,34 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
+func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	root := t.TempDir()
+	cwd := filepath.Join(root, "scratch-notes")
+	billing := filepath.Join(root, "billing-service")
+	gitDir := filepath.Join(root, "alpha", ".git", "worktrees", "feat")
+	linked := filepath.Join(root, "alpha-feat")
+	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
+	require.NoError(t, os.MkdirAll(gitDir, 0o755))
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	dbtest.WriteTestFile(t, filepath.Join(linked, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "take notes", cwd).
+		AddClaudeAssistant(tsEarlyS5, "ok").
+		String()
+	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+
+	require.NoError(t, os.RemoveAll(billing))
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+}
+
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, remote string }{

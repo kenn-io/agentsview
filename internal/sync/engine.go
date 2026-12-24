@@ -12502,15 +12502,19 @@ func (e *Engine) preserveUnavailableSourceProjects(
 	for id, snapshot := range snapshots {
 		hasRemote := snapshot.RemoteResolution == export.ProjectResolutionResolved && snapshot.GitRemote != ""
 		hasCheckout := snapshot.WorktreeRelationship == export.WorktreeMain || snapshot.WorktreeRelationship == export.WorktreeLinked
-		if snapshot.Project == "" || (!hasRemote && !hasCheckout) {
+		if snapshot.Project == "" {
 			continue
 		}
 		for _, i := range indexes[id] {
 			sess := &batch[i].sess
+			cwd := sourceProjectPreservationCwd(batch[i])
 			if !e.sameLocalMachineAttribution(snapshot.Machine, sess.Machine) ||
-				!e.snapshotRootContainsCwd(
-					snapshot.RootPath, sourceProjectPreservationCwd(batch[i]),
-				) {
+				!e.snapshotRootContainsCwd(snapshot.RootPath, cwd) {
+				continue
+			}
+			if !hasRemote && !hasCheckout && snapshot.Project != parser.ExtractProjectFromCwdWithBranchContext(
+				parser.WithoutFilesystemProjectDiscovery(ctx), cwd, sess.GitBranch,
+			) {
 				continue
 			}
 			sess.Project = snapshot.Project
