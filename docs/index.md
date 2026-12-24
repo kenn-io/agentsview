@@ -75,7 +75,7 @@ release includes.
 ### Project
 
 - **[Changelog](/docs/changelog/)** — Release history, new features, and upgrade notes.
-- **[Contributing](/docs/contributing/)** — Engineering standards, validation commands, and pull-request workflow for human contributors.
+- **[Contributing](/docs/contributing/)** — Engineering standards, validation commands, and pull-request workflow for collaborators.
 
 ## How the archive fits together
 
