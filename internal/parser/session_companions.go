@@ -49,10 +49,11 @@ func SessionCompanionFiles(agent AgentType, storedPath string) ([]string, error)
 
 func jsonFilesIn(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
+		// Windows reports a plain file in place of dir as a missing path.
+		if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var paths []string

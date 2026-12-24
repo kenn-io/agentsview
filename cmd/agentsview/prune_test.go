@@ -267,7 +267,7 @@ func TestPrunerKeepsSessionWhenItsFilesCannotBeListed(t *testing.T) {
 	index := filepath.Join(t.TempDir(), "history", "ws", "s1", "index.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(index), 0o700))
 	require.NoError(t, os.WriteFile(index, []byte("{}"), 0o600))
-	// A plain file in place of the directory makes the listing fail everywhere.
+	// A plain file in place of the directory makes the listing fail.
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(index), "messages"), nil, 0o600))
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "s1", "test", func(s *db.Session) {
