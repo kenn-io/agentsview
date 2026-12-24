@@ -3671,10 +3671,9 @@ func (e *Engine) syncThenRunLocked(
 			return stats, resyncErr
 		}
 		if stats.Aborted && ctx.Err() == nil {
-			stats = e.syncAllLocked(
-				ctx, onProgress, time.Time{}, nil,
-				writeMode, true, false,
-			)
+			reason := passAbortCause(ctx, stats)
+			stats = e.syncAllLocked(ctx, onProgress, time.Time{}, nil, writeMode, true, false)
+			stats.RebuildRefused = reason
 		}
 	} else {
 		stats = e.syncAllLocked(

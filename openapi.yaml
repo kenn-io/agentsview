@@ -7644,6 +7644,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -7756,6 +7760,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -9669,6 +9677,8 @@ components:
           items:
             $ref: "#/components/schemas/SyncRebuildPhaseStats"
           type: array
+        rebuild_refused:
+          type: string
         skipped:
           format: int64
           type: integer

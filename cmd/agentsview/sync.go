@@ -207,9 +207,12 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 						cfg.Full,
 					)
 					if err != nil {
-						fatal("%v", err)
+						fatal("%v", errors.Join(stats.RebuildError(), err))
 					}
 					printArtifactSyncSummary(os.Stdout, result)
+				}
+				if err := stats.RebuildError(); err != nil {
+					fatal("%v", err)
 				}
 				return false
 			}
@@ -246,13 +249,12 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 				fatal("local sync: %v", err)
 			}
 		} else {
-			result, err := runLocalAndArtifactFolderSync(
+			_, err := runLocalAndArtifactFolderSync(
 				ctx, appCfg, database, cfg,
 			)
 			if err != nil {
 				fatal("%v", err)
 			}
-			printArtifactSyncSummary(os.Stdout, result)
 		}
 		return false
 	}
@@ -886,13 +888,13 @@ func primaryCoordinatorError(err error) error {
 func runLocalSync(
 	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
 ) (didResync bool, err error) {
-	didResync, _, err = runLocalSyncResult(ctx, appCfg, database, full)
+	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
 	if _, pending := errors.AsType[archivesource.DrainError](err); pending {
 		log.Printf("attachment ingestion warning: %v", err)
 		fmt.Fprintf(os.Stderr, "warning: attachment ingestion unfinished: %v\n", err)
-		return didResync, nil
+		err = nil
 	}
-	return didResync, err
+	return didResync, errors.Join(err, stats.RebuildError())
 }
 
 // runLocalSyncAuthoritative requires complete local ingestion before a direct

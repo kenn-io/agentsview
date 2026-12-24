@@ -1597,9 +1597,9 @@ func newForegroundResyncRunner(
 					// too. Otherwise previously failed sources stay skipped
 					// and a parser upgrade cannot reach them.
 					engine.ResetFailureCache(ctx)
-					return syncAllReleasingStartupMaintenance(
-						ctx, engine, progress,
-					), nil
+					stats := syncAllReleasingStartupMaintenance(ctx, engine, progress)
+					stats.RebuildRefused = result.Error
+					return stats, nil
 				}
 				return statsFromWorkerResult(result), err
 			}
@@ -2599,7 +2599,9 @@ func printSyncSummary(stats sync.SyncStats, t time.Time) {
 		"Sync complete: %d sessions synced",
 		stats.Synced,
 	)
-	if stats.ChangesOnly {
+	if stats.RebuildRefused != "" {
+		summary = fmt.Sprintf("Full rebuild refused; ran an incremental sync instead: %d sessions synced", stats.Synced)
+	} else if stats.ChangesOnly {
 		summary = "Sync complete: applied the changes the daemon's file watchers collected"
 	}
 	if isTerminalWriter(os.Stdout) {

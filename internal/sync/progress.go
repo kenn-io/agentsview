@@ -75,7 +75,8 @@ type SyncStats struct {
 	Synced            int    `json:"synced"`
 	Skipped           int    `json:"skipped"`
 	Failed            int    `json:"failed"`
-	FileFailure       string `json:"-"` // First local file error, carried separately by the rebuild worker.
+	RebuildRefused    string `json:"rebuild_refused,omitempty"` // Reason for falling back to an ordinary sync.
+	FileFailure       string `json:"-"`                         // First local file error, carried separately by the rebuild worker.
 	fileFailures      int
 	fileRetryPaths    []string
 	fileRetryOverflow bool
@@ -510,6 +511,14 @@ func (s *SyncStats) RecordLinksUpdated(n int) {
 // RecordFailed increments the hard-failure counter.
 func (s *SyncStats) RecordFailed() {
 	s.Failed++
+}
+
+// RebuildError reports a refused rebuild even when its fallback succeeded.
+func (s SyncStats) RebuildError() error {
+	if s.RebuildRefused != "" {
+		return errors.New("full rebuild refused: " + s.RebuildRefused)
+	}
+	return nil
 }
 
 // ProcessingError describes a pass whose processing check failed.

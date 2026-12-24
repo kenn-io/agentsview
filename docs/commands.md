@@ -1002,6 +1002,11 @@ exchange; see [Artifact Folder Sync](/docs/artifact-sync/) for the trust model,
 first-use requirements, and exclusions. You cannot combine `--target` with
 `--host`.
 
+If AgentsView refuses a `--full` rebuild, for example because the session files
+are gone, it keeps the existing archive, runs an incremental sync, prints the
+reason, and exits non-zero. With `--target`, it exchanges artifacts with the folder
+only if the incremental sync succeeds.
+
 When you pass `--host`, AgentsView syncs only the matching `[[remote_hosts]]`
 entry from your config and fails fast on error. That works in offline mode with
 `AGENTSVIEW_NO_DAEMON=1` too, where the local command contacts the configured
