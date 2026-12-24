@@ -5500,10 +5500,7 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 	insertMessages(t, d, Message{
 		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
 		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
-	}, m, Message{
-		SessionID: "direct", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", Timestamp: "2026-03-02T00:00:02Z",
-		DirectSkills: SkillInvocations{{SkillName: "rewound"}},
-	})
+	}, m)
 	for _, tc := range []struct {
 		date, name string
 		count      int

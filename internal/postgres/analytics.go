@@ -400,6 +400,8 @@ func (s *Store) filteredSessionIDsModel(
 	return ids, nil
 }
 
+var pgToolCallCount = fmt.Sprintf(db.ToolCallCountSQL, "tc", "tc.message_ordinal", "regexp_replace(tc.tool_use_id, '#[0-9]+$', '')", "tc.call_index")
+
 func (s *Store) getModelScopedToolCallCounts(
 	ctx context.Context,
 	sessionIDs []string,
@@ -419,7 +421,7 @@ func (s *Store) getModelScopedToolCallCounts(
 			SELECT tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
-				COUNT(*)
+				`+pgToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
 				ON m.session_id = tc.session_id
@@ -1073,7 +1075,7 @@ func (s *Store) mergeActivityToolCalls(
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
-	q := `SELECT tc.session_id, COUNT(*)
+	q := `SELECT tc.session_id, ` + pgToolCallCount + `
 		FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + strings.Join(preds, " AND ") + `
 		GROUP BY tc.session_id`
@@ -2212,7 +2214,7 @@ func (s *Store) loadAnalyticsVelocity(
 			func(chunk []string) error {
 				chunkPB := &paramBuilder{}
 				ph := pgInPlaceholders(chunk, chunkPB)
-				q := `SELECT tc.session_id, COUNT(*)
+				q := `SELECT tc.session_id, ` + pgToolCallCount + `
 					FROM tool_calls tc` + analyticsToolMessageJoin + `
 					WHERE ` + db.NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
 					GROUP BY tc.session_id`

@@ -1235,16 +1235,13 @@ func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
 	seedToolCallsByCategory(t, d, "tm1",
 		[]string{"Bash", "Bash", "Edit", "Read"})
 
-	// Session tm2: Grep and Bash count, but the rewound Edit does not.
+	// Session tm2: 2 tool_calls (Grep, Bash).
 	insertSessionFixture(t, d, sessionFixture{
 		id: "tm2", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(3),
 	})
 	seedToolCallsByCategory(t, d, "tm2",
 		[]string{"Grep", "Bash"})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
-		{SessionID: "tm2", Ordinal: 3, Role: "assistant", HasToolUse: true, SourceSubtype: "withdrawn", ToolCalls: []ToolCall{{ToolName: "Edit", Category: "Edit"}}},
-	}))
 
 	// Session mm1: 2 claude-opus-4-7 assistant messages (1000 + 2000).
 	insertSessionFixture(t, d, sessionFixture{

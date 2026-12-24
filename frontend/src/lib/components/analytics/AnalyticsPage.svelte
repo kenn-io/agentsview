@@ -52,6 +52,7 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
+  import { AnalyticsService } from "../../api/generated/index.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
@@ -319,16 +320,34 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, analytics.model, analytics.modelAliases),
   );
-  function handleExportCSV() {
-    exportAnalyticsCSV({
-      from: analytics.from,
-      to: analytics.to,
+  let exporting = $state(false);
+
+  async function handleExportCSV() {
+    const day = analytics.selectedDate;
+    const data = {
+      from: day ?? analytics.from,
+      to: day ?? analytics.to,
       summary: analytics.summary,
       activity: analytics.activity,
       projects: analytics.projects,
       tools: analytics.tools,
       velocity: analytics.velocity,
-    });
+      activityFailed: false,
+    };
+    // The timeline keeps the full range while a day is selected, so the
+    // day's Activity table needs its own read.
+    if (day) {
+      exporting = true;
+      data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
+        ...analytics.filterParams(),
+        granularity: "day",
+      }).catch(() => {
+        data.activityFailed = true;
+        return null;
+      });
+      exporting = false;
+    }
+    exportAnalyticsCSV(data);
   }
 
   let unsubEvents: (() => void) | undefined;
@@ -440,6 +459,7 @@
       sessions.filters.includeOneShot;
     const headerIncludeAutomated =
       sessions.filters.includeAutomated;
+    const headerDay = sessions.listDay;
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
@@ -461,8 +481,14 @@
     const curAutomatedScope = untrack(
       () => analytics.automatedScope,
     );
+    const curSelectedDate = untrack(() => analytics.selectedDate);
 
     let changed = false;
+    // A heatmap day lasts only while the session list still shows it.
+    if (curSelectedDate !== null && headerDay !== curSelectedDate) {
+      analytics.selectedDate = null;
+      changed = true;
+    }
     if (curProject !== headerProject) {
       analytics.project = headerProject;
       changed = true;
@@ -535,7 +561,7 @@
         }
         lastAnalyticsDateUrlSignature = "root-landing";
         analyticsDateUrlInitRan = false;
-        analyticsDateUrlInitComplete = false;
+        analyticsDateUrlInitComplete = true;
         sessionDateIntentEstablished = false;
         return;
       }
@@ -699,7 +725,7 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
-    <button class="export-btn" onclick={handleExportCSV}>
+    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying || exporting}>
       {m.analytics_export_csv()}
     </button>
   </div>
@@ -855,7 +881,6 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    cursor: pointer;
     transition: background 0.1s, color 0.1s;
     margin-left: auto;
   }

@@ -89,6 +89,30 @@ func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
 	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
 }
 
+func TestConversationExportToolSummaryCountsPatchOnce(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	var calls []ToolCall
+	for i := range 2 {
+		call := timedCall("Edit", "patch#"+strconv.Itoa(i), "2026-03-01T10:01:00Z", "2026-03-01T10:01:10Z")
+		call.ToolName = "apply_patch"
+		calls = append(calls, call)
+	}
+	calls = append(calls, ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "edit"})
+	toolSession(t, d, "chat", calls...)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+		{MessageOrdinal: 1, CallIndex: 0, Outcome: "content", Repeat: "none"},
+		{MessageOrdinal: 1, CallIndex: 1, Outcome: "errored", Repeat: "none"},
+		{MessageOrdinal: 1, CallIndex: 2, Outcome: "content", Repeat: "none"},
+	}}))
+
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	require.NotNil(t, summaries["chat"].ToolSummary)
+	assert.Equal(t, []ConversationToolCategory{
+		{Category: "Edit", Calls: 2, Observed: 2, Errored: 1, Timed: 1, DurationMs: 10000},
+	}, summaries["chat"].ToolSummary.Categories)
+}
+
 func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

@@ -175,12 +175,6 @@ describe("AnalyticsStore.selectDate", () => {
     expect(analytics.selectedDate).toBe("2024-01-15");
   });
 
-  it("should deselect when clicking the same date", () => {
-    analytics.selectDate("2024-01-15");
-    analytics.selectDate("2024-01-15");
-    expect(analytics.selectedDate).toBeNull();
-  });
-
   it("should switch to a different date", () => {
     analytics.selectDate("2024-01-15");
     analytics.selectDate("2024-01-20");
@@ -242,13 +236,50 @@ describe("AnalyticsStore.selectDate", () => {
   });
 });
 
-describe("AnalyticsStore.setDateRange", () => {
-  it("should clear selectedDate", () => {
+describe("AnalyticsStore heatmap date in the session list", () => {
+  // A new range and the Quality page leave the load to whatever changes the
+  // list's dates or reopens it.
+  it.each([
+    ["clicking the day again", () => analytics.selectDate("2024-01-15"), 1],
+    ["the date chip", () => analytics.clearDate(), 1],
+    ["Clear all", () => analytics.clearAllFilters(), 1],
+    ["the Quality page", () => void analytics.fetchSignalsForQuality(), 0],
+    ["a new page range", () => analytics.setDateRange("2024-02-01", "2024-02-28"), 0],
+    ["a new rolling window", () => analytics.applyRollingWindow(7), 0],
+  ])("ends the day after %s", (_name, clear, loads) => {
+    const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
+    const dates = [sessions.filters.dateFrom, sessions.filters.dateTo];
+
     analytics.selectDate("2024-01-15");
-    analytics.setDateRange("2024-02-01", "2024-02-28");
+
+    expect(sessions.listDay).toBe("2024-01-15");
+    expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
+    expect(loadSessions).toHaveBeenCalledOnce();
+    loadSessions.mockClear();
+
+    clear();
+
     expect(analytics.selectedDate).toBeNull();
+    expect(sessions.listDay).toBeNull();
+    expect(loadSessions).toHaveBeenCalledTimes(loads);
   });
 
+  it.each([
+    ["page range", () => analytics.applyDateRange(analytics.from, analytics.to)],
+    ["rolling window", () => analytics.applyRollingWindow(30)],
+  ])("keeps the day when the same %s is applied again", (_name, apply) => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    analytics.applyRollingWindow(30);
+    analytics.selectDate("2024-01-15");
+
+    apply();
+
+    expect(analytics.selectedDate).toBe("2024-01-15");
+    expect(sessions.listDay).toBe("2024-01-15");
+  });
+});
+
+describe("AnalyticsStore.setDateRange", () => {
   it("should fetch all panels with new range params", () => {
     analytics.setDateRange("2024-02-01", "2024-02-28");
 
@@ -664,7 +695,7 @@ describe("AnalyticsStore activity range selection", () => {
     );
   });
 
-  it("replaces a brushed range with a heatmap date and restores parent context", () => {
+  it("replaces a brushed range with a heatmap date in Sessions", () => {
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
     analytics.setActivitySelection("2024-01-10", "2024-01-12");
     vi.clearAllMocks();
@@ -676,6 +707,7 @@ describe("AnalyticsStore activity range selection", () => {
     expect(analytics.selectedDate).toBe("2024-01-15");
     expect(sessions.filters.dateFrom).toBe("2024-01-01");
     expect(sessions.filters.dateTo).toBe("2024-01-31");
+    expect(sessions.listDay).toBe("2024-01-15");
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek.mock.lastCall?.[0]).toEqual(

@@ -141,7 +141,7 @@ func (s analyticsSQL) ActivityBucketsSQL(f db.AnalyticsFilter, granularity strin
 			GROUP BY bucket
 		),
 		tool_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
+			SELECT ` + bucketExpr + ` AS bucket, toInt64(` + chActivityToolCallCount + `) AS tool_calls
 			FROM filtered_sessions fs
 			JOIN tool_calls tc ON tc.session_id = fs.id
 			` + chAnalyticsToolMessageJoin("tc", f.Model) + `
@@ -174,6 +174,15 @@ func (s analyticsSQL) ActivityBucketsSQL(f db.AnalyticsFilter, granularity strin
 		GROUP BY bucket
 		ORDER BY bucket`,
 		queryArgs
+}
+
+var chToolCallCount = chCountCalls("toString(tc.message_ordinal)")
+
+// Activity groups several sessions in one bucket. Encode the session and ordinal together.
+var chActivityToolCallCount = chCountCalls("toString(tuple(tc.session_id, tc.message_ordinal))")
+
+func chCountCalls(messageKey string) string {
+	return fmt.Sprintf(db.ToolCallCountSQL, "tc", messageKey, "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)")
 }
 
 const chUnknownToolSessions = "session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)"
@@ -221,10 +230,10 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			GROUP BY bucket
 		),
 		tool_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
+			SELECT ` + bucketExpr + ` AS bucket, toInt64(` + chActivityToolCallCount + `) AS tool_calls
 			FROM filtered_sessions fs
 			JOIN (
-				SELECT session_id
+				SELECT session_id, message_ordinal, call_index, tool_name, tool_use_id
 				FROM tool_calls tc
 				WHERE ` + chUnknownToolSessions + chExcludeWithdrawnCalls(chUnknownToolSessions) + `
 			) tc ON tc.session_id = fs.id
@@ -348,7 +357,7 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 	// partial_merge used 15-21% less CPU and 11% less memory than the
 	// default hash join over a year of sessions.
 	query := `SELECT tc.session_id, tc.category,
-			trim(tc.tool_name), toInt64(` + fmt.Sprintf(db.ToolCallCountSQL, "tc", "toString(tc.message_ordinal)", "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)") + `),
+			trim(tc.tool_name), toInt64(` + chToolCallCount + `),
 			MAX(` + timestamp + `), minOrNullIf(tc.message_ordinal, tc.message_facts OR m.session_id != '')` + db.ToolEffectivenessSQL("tc", "s.quality_signal_version") + `
 			FROM tool_calls tc
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts

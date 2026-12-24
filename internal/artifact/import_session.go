@@ -337,7 +337,7 @@ func rewriteManifestForImport(
 		}
 	}
 	signals := signalsFromImportedSession(session)
-	signals.ToolObservations = ingest.ComputeToolObservations(session, ingest.ExtractToolCallRows(messages))
+	signals.ToolObservations = ingest.ComputeToolObservations(session, db.AllToolCallRows(messages))
 	return db.SessionBatchWrite{
 		Session:           session,
 		Messages:          messages,

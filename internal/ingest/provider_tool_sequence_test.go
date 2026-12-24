@@ -97,12 +97,14 @@ func TestStagedVerdictAfterRewind(t *testing.T) {
 		{SourceSubtype: parser.SourceSubtypeWithdrawn, ToolCalls: calls},
 		{Ordinal: 1, ToolCalls: calls},
 	}
-	rows := db.ExtractToolCallRows(messages)
+	rows := db.AllToolCallRows(messages)
 	ingest.PatchToolCallRowsWithContentFailures(rows, messages, map[string]db.StagedToolVerdict{
 		db.StagedToolCallKey("shared", 0): {Failure: true},
 		db.StagedToolCallKey("shared", 1): {Failure: false},
 	})
-	require.Len(t, rows, 1)
-	assert.True(t, rows[0].ContentFailureKnown)
-	assert.False(t, rows[0].ContentFailure)
+	update := ingest.ComputeSignalsFromToolRows(db.Session{}, messages, rows)
+	assert.Zero(t, update.ToolFailureSignalCount)
+	require.Len(t, update.ToolObservations, 2)
+	assert.Equal(t, "errored", update.ToolObservations[1].Outcome)
+	assert.Nil(t, update.ToolObservations[1].SequenceEnding)
 }

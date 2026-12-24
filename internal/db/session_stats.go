@@ -333,10 +333,10 @@ func accumulateToolMix(
 	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT tc.session_id, tc.category, COUNT(*)
-		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
-		WHERE tc.session_id IN ` + ph + ` AND ` + NotWithdrawnSQL("m") + `
-		GROUP BY tc.session_id, tc.category`
+	q := `SELECT session_id, category, ` + sqliteToolCallCount + `
+		FROM tool_calls tc
+		WHERE session_id IN ` + ph + `
+		GROUP BY session_id, category`
 	rows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying tool_calls mix: %w", err)

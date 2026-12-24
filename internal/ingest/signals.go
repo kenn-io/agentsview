@@ -93,7 +93,7 @@ func ComputeSignalsFromMessages(
 	session db.Session, messages []db.Message,
 ) db.SessionSignalUpdate {
 	return ComputeSignalsFromToolRows(
-		session, messages, ExtractToolCallRows(messages),
+		session, messages, db.AllToolCallRows(messages),
 	)
 }
 
@@ -102,7 +102,7 @@ func ComputeSignalsFromMessages(
 func ComputeSignalsFromMessagesWithContentFailures(
 	session db.Session, messages []db.Message, failures map[string]db.StagedToolVerdict,
 ) db.SessionSignalUpdate {
-	rows := ExtractToolCallRows(messages)
+	rows := db.AllToolCallRows(messages)
 	PatchToolCallRowsWithContentFailures(rows, messages, failures)
 	return ComputeSignalsFromToolRows(session, messages, rows)
 }
@@ -125,10 +125,6 @@ func PatchToolCallRowsWithContentFailures(
 			}
 			occurrence := occurrences[call.ToolUseID]
 			occurrences[call.ToolUseID] = occurrence + 1
-			// Staged keys count withdrawn calls, but signal rows omit them.
-			if message.SourceSubtype == parser.SourceSubtypeWithdrawn {
-				continue
-			}
 			if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
 				rows[index].ContentFailure = verdict.Failure
 				rows[index].ContentFailureKnown = true
@@ -144,6 +140,8 @@ func ComputeSignalsFromToolRows(
 	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
 ) db.SessionSignalUpdate {
 	CacheContentFailures(rows)
+	allRows := rows
+	rows = db.KeptToolCallRows(rows)
 	heuristics := signals.AnalyzeHeuristics(signals.HeuristicInput{
 		Messages: ExtractHeuristicMessages(messages), ToolRows: signals.ProviderCalls(rows),
 	})
@@ -193,7 +191,7 @@ func ComputeSignalsFromToolRows(
 			RunawayToolLoopCount:        heuristics.RunawayToolLoopCount,
 		},
 	}
-	update.ToolObservations = ComputeToolObservations(session, rows)
+	update.ToolObservations = computeToolObservations(session, rows, allRows)
 	return RefreshSignalRecencyAt(session, messages, update, time.Now())
 }
 
@@ -211,6 +209,10 @@ func CacheContentFailures(rows []signals.ToolCallRow) {
 
 // ComputeToolObservations derives only call outcomes and sequence endings.
 func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []db.ToolObservation {
+	return computeToolObservations(session, db.KeptToolCallRows(rows), rows)
+}
+
+func computeToolObservations(session db.Session, rows, allRows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
 	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
 	observations := make([]db.ToolObservation, len(extracted.Calls))
@@ -220,6 +222,16 @@ func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []d
 	for _, sequence := range extracted.Sequences {
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
+	}
+	if len(allRows) != len(rows) {
+		for _, row := range allRows {
+			if row.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				observations = append(observations, db.ToolObservation{
+					MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+					Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
+				})
+			}
+		}
 	}
 	return observations
 }
