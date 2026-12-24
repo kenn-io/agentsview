@@ -77,7 +77,7 @@ func inferCodexSkillName(ctx context.Context, toolName, inputJSON string) string
 	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, "")
 }
 
-// inferCodexSkillNameWithBase infers a Codex skill name, resolving
+// inferCodexSkillNameWithBase infers a Codex skill read, resolving
 // relative SKILL.md paths against the tool call's own workdir/cwd
 // hint when present, otherwise against fallbackBaseDir (typically
 // the session working directory from session_meta).

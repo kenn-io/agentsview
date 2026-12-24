@@ -1382,10 +1382,13 @@ ______________________________________________________________________
 
 To download the current session as a standalone HTML file, press `e`, or open
 the **More actions** menu in the header and choose **Download HTML export**. The
-exported file includes styled message rendering and works offline. It also
-includes a **Normal / Focused** radio toggle in the document header so the
-recipient can switch to [focused mode](#focused-transcript-mode) (only user
-prompts and final assistant responses) without re-running the export.
+exported file includes styled message rendering and works offline. Each tool
+call is a collapsed block that opens to show its input, such as a diff or
+command, and its output; Focused mode hides these blocks. The file includes each
+command's output and written file contents, with only detected secrets masked.
+The file also includes a **Normal / Focused** radio toggle in the document
+header so the recipient can switch to [focused mode](#focused-transcript-mode)
+(only user prompts and final assistant responses) without re-running the export.
 
 The same menu also includes **Copy markdown export link**, which copies a URL
 for the session's markdown export endpoint. You can use that link in scripts,
@@ -1448,8 +1451,10 @@ ______________________________________________________________________
 ## Publish to Gist
 
 To share a session on GitHub Gist, press `p` or open the **More actions** menu
-in the header. The menu offers **Publish public Gist** and **Publish secret
-Gist**; pressing `p` publishes publicly.
+in the header. The menu offers **Publish public Gist** and
+**Publish secret Gist**; pressing `p` publishes publicly. A dialog first asks
+you to confirm, because the Gist includes each command's output and written file
+contents, with only detected secrets masked.
 
 ![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
 

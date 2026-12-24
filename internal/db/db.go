@@ -851,10 +851,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 // (264: retain Pi provider errors ahead of partial replies.)
 // (265: link OpenCode task calls and include delegated sessions in usage.)
-// (266: retain Copilot terminal results and decode CLI workspace titles.)
+// (266: record directly invoked Codex skills.)
+// (267: retain Copilot terminal results and decode CLI workspace titles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 266
+	dataVersion                         = 267
 )
 
 const archiveOnlyVersionBase = 1 << 20

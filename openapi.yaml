@@ -1608,7 +1608,7 @@ components:
         machine:
           type: string
         matched_words:
-          description: Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+          description: Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches.
           format: int64
           type: integer
         ordinal:
