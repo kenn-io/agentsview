@@ -581,8 +581,8 @@ As of 0.27.0, the sidebar shares its filter store with the analytics dashboard
 and the Usage page. Agent, machine, branch, project, minimum user-message
 threshold, hide-single-turn, and include-automated selections carry across to
 the dashboard panels and the Usage page header, which mounts the same filter
-widget. The **Status** filter applies only to the sidebar and dashboard; the
-Usage page does not currently filter by termination status. AgentsView persists
+widget. The **Status** filter applies to all three, and the Usage page shows a
+removable `Status: <name>` chip for each selected status. AgentsView persists
 filter state in localStorage and serializes it into the URL.
 
 ### Direct session links
