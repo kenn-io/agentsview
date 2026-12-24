@@ -176,7 +176,7 @@ var (
 		"glob":          "Glob",
 		"find":          "Read",
 	}
-	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)\](?m:$)`)
+	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
 )
 
@@ -1038,6 +1038,11 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
+	case markdownSegmentTool:
+		if seg.Content != "" {
+			return pos, false
+		}
+		src = "[" + seg.Label + "]"
 	case markdownSegmentCode:
 		if src, ok = codeSegmentSource(seg, rest); !ok {
 			return pos, false
