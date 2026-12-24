@@ -1038,6 +1038,12 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
+	case markdownSegmentTool:
+		m := mdHeaderOnlyRe.FindStringSubmatch(rest)
+		if m == nil || m[1] != seg.ToolName || strings.TrimPrefix(m[2], ": ") != seg.Content {
+			return pos, false
+		}
+		src = m[0]
 	case markdownSegmentCode:
 		if src, ok = codeSegmentSource(seg, rest); !ok {
 			return pos, false
