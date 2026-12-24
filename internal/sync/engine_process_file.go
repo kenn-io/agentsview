@@ -1530,7 +1530,7 @@ func (e *Engine) processProviderFile(
 		emptyPlaceholderSessionIDs := append([]string(nil), outcome.EmptyPlaceholderSessionIDs...)
 		var missingMembers []sourceMissingMember
 		if ((file.Agent == parser.AgentKiro && parser.KiroSQLiteSourcePresent(source)) ||
-			(file.Agent == parser.AgentShelley && outcome.ForceReplace && len(preservedSessionIDs) > 0)) &&
+			(file.Agent == parser.AgentShelley && outcome.ForceReplace)) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 			// Only a present SQLite container owns a complete membership set.
 			// Current and legacy JSONL sources can legitimately parse to no
@@ -1565,21 +1565,21 @@ func (e *Engine) processProviderFile(
 			omnigentContainerExists :=
 				parser.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
-			// A complete Shelley parse establishes membership even if the DB
-			// is replaced or becomes unreadable before reconciliation.
-			sharedContainerExists := file.Agent == parser.AgentShelley ||
-				(file.Agent == parser.AgentTrae || file.Agent == parser.AgentCursorIDE) &&
-					parser.IsRegularFile(providerDiscoveredPath(source))
+			sharedContainerExists := (file.Agent == parser.AgentTrae ||
+				file.Agent == parser.AgentCursorIDE) &&
+				parser.IsRegularFile(providerDiscoveredPath(source))
 			sourceFileMissing := false
-			if statPath := validatedProviderSourceStatPath(file.Path); !sharedContainerExists && statPath != "" {
+			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
 				_, statErr := e.lstatSource(statPath)
 				sourceFileMissing = os.IsNotExist(statErr)
 			}
-			if e.pathRewriter != nil || sharedContainerExists || omnigentContainerExists ||
-				providerVirtualSourceContainerExists(file.Path) || sourceFileMissing {
+			if e.pathRewriter != nil ||
+				(providerVirtualSourceContainerExists(file.Path) ||
+					omnigentContainerExists || sharedContainerExists ||
+					sourceFileMissing) {
 				// The provider re-resolved this exact virtual member against a
 				// still-present shared container, or authoritatively parsed an
-				// empty shared container, or the backing
+				// empty Omnigent, Trae, or Cursor IDE container, or the backing
 				// source itself is gone. Carry the stored ownership to the
 				// recoverable source-missing seam instead of treating absence
 				// as a parser exclusion.
