@@ -308,6 +308,11 @@ jobs:
         with:
           dist: ${{ runner.temp }}/app-pages
 
+      - name: Install shells for installer tests
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends zsh fish
+
       - name: Run shell script tests
         run: |
           bash scripts/install_test.sh

@@ -40,10 +40,11 @@ done
 kill -0 "$old"
 [[ $("$work/bin/agentsview") == installed ]]
 
+mkdir "$work/empty"
 for shell in bash zsh fish; do
-    command -v "$shell" >/dev/null || continue
-    SHELL=$(command -v "$shell") bash < "$scripts/install.sh"
-    [[ $("$shell" -ic 'agentsview') == installed ]]
+    shell_path=$(command -v "$shell") || { echo "Required shell missing: $shell" >&2; exit 1; }
+    SHELL="$shell_path" bash < "$scripts/install.sh"
+    [[ $(PATH="$work/empty" "$shell_path" -ic 'agentsview') == installed ]]
 done
 
 for redirect in https://github.com/kenn-io/agentsview/releases{,/latest} ''; do
