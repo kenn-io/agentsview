@@ -485,7 +485,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 		totalNanoAiu.Num >= 0
 
 	occurredAt := timeString(ts, b.startedAt)
-	var events []ParsedUsageEvent
+	events := []ParsedUsageEvent{}
 	data.Get("modelMetrics").ForEach(
 		func(modelKey, metrics gjson.Result) bool {
 			event, ok := copilotTokenUsage(metrics.Get("usage"))
