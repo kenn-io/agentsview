@@ -430,19 +430,19 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
-		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		content := message.Content
+		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, parser.ImageUnavailable)
+		if comparison == stored.Content {
+			continue
+		}
+		content := chatGPTImageLink.ReplaceAllString(message.Content, parser.ImageUnavailable)
 		if comparison != content && !db.IsTextExtension(comparison, content) {
-			if comparison == stored.Content {
-				continue
-			}
 			content = parser.NormalizeUnicode(content)
 			if comparison != content && !db.IsTextExtension(comparison, content) {
 				continue
 			}
+			message.Content = parser.NormalizeUnicode(message.Content)
 		}
-		message.Content = stored.Content + content[len(comparison):]
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
 	}
 }
 
@@ -482,16 +482,20 @@ func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
 			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
 			continue
 		}
-		next := 0
-		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
-			next++
-			if image != "[image unavailable]" {
-				return image
-			}
-			return kept[next-1]
-		})
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, kept)
 	}
+}
+
+func fillChatGPTImages(message *parser.ParsedMessage, kept []string) {
+	next := 0
+	message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
+		next++
+		if image != parser.ImageUnavailable || next > len(kept) {
+			return image
+		}
+		return kept[next-1]
+	})
+	message.ContentLength = len(message.Content)
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
