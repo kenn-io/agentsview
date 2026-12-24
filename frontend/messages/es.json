@@ -324,6 +324,7 @@
   "message_content_pin_message": "Fijar mensaje",
   "message_content_unpinned": "Desfijado",
   "message_content_pinned": "Fijado",
+  "message_content_prompt_mode": "Formato del prompt",
   "message_content_running_duration": "en ejecución {duration}+",
   "message_content_turn_summary": [
     {

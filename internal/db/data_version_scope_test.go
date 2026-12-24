@@ -209,6 +209,21 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	)
 }
 
+func TestScopedUpgradeFromOldestVersion(t *testing.T) {
+	t.Parallel()
+	oldest := dataVersion - 1
+	for oldest > 0 && ScopedDataVersionProviders(oldest-1, dataVersion) != nil {
+		oldest--
+	}
+	d := testDB(t)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if err := writeUserVersion(t.Context(), tx, oldest); err != nil {
+			return err
+		}
+		return advanceDataVersion(t.Context(), tx, dataVersion)
+	}), "upgrading from version %d", oldest)
+}
+
 func TestCommitLinkUpgradeScope(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

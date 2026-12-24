@@ -177,7 +177,10 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	264: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent},
 	265: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
 	266: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	267: {parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	267: {parser.AgentAider, parser.AgentCopilot, parser.AgentGemini},
+	268: {parser.AgentVSCodeCopilot, parser.AgentPositron},
+	269: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	270: {parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -196,6 +199,7 @@ var dataVersionSessionScopes = map[int]string{
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
 	263: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
+	269: transcriptContains("<user_shell_command>"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

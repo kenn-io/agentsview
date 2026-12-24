@@ -6,6 +6,7 @@ import { bashCommandText } from "./tool-params.js";
 import {
   isHookSuccessMessage,
   isSkillInvocationMessage,
+  isTypedPrompt,
   splitUserImageLines,
   systemBoundarySubtype,
 } from "./messages.js";
@@ -120,16 +121,18 @@ function envelopeRun(
 }
 
 /** Parses the text between folded envelopes on its own, so no marker spans a fold. */
-function segmentsAroundFolds(text: string, folds: Match[], hasToolUse: boolean): ContentSegment[] {
-  const between = (gap: string) =>
-    gap.trim() ? parseContent(gap.replace(/^\s*\n/, ""), hasToolUse) : [];
-  const segments: ContentSegment[] = [];
+function segmentsAroundFolds<S>(
+  text: string,
+  folds: Match[],
+  parseGap: (gap: string) => S[],
+): (S | ContentSegment)[] {
+  const segments: (S | ContentSegment)[] = [];
   let pos = 0;
   for (const fold of folds) {
-    segments.push(...between(text.slice(pos, fold.start)), fold.segment);
+    segments.push(...parseGap(text.slice(pos, fold.start)), fold.segment);
     pos = fold.end;
   }
-  segments.push(...between(text.slice(pos)));
+  segments.push(...parseGap(text.slice(pos)));
   return segments;
 }
 
@@ -141,6 +144,17 @@ export interface ContentSegment {
   /** Structured tool call data from the API, when available */
   toolCall?: ToolCall;
 }
+
+/** A run of picture lines in a typed prompt; `content` holds the lines themselves. */
+export interface ImagesSegment {
+  type: "images";
+  content: string;
+  label?: undefined;
+  toolCall?: undefined;
+  groups: (string[] | null)[];
+}
+
+export type PromptSegment = ContentSegment | ImagesSegment;
 
 /**
  * Marked thinking blocks use explicit [/Thinking] delimiters.
@@ -267,10 +281,10 @@ function scanInlineCodeSpans(text: string): Array<[number, number]> {
   return spans;
 }
 
-interface Match {
+interface Match<S = ContentSegment> {
   start: number;
   end: number;
-  segment: ContentSegment;
+  segment: S;
 }
 
 const toolOnlyCache = new LRUCache<string, boolean>(500);
@@ -336,7 +350,7 @@ function closingFence(
 
     const tickCount = countBackticks(text, tickStart);
     const rest = text.slice(tickStart + tickCount, lineEnd);
-    if (tickCount >= fenceLen && atFenceLineStart(text, tickStart) && /^[ \t]*$/.test(rest)) {
+    if (tickCount >= fenceLen && atFenceLineStart(text, tickStart) && /^[ \t]*\r?$/.test(rest)) {
       return { contentEnd: lineStart, end: lineEnd };
     }
 
@@ -487,9 +501,9 @@ function extractMatches(text: string, parseTools = true): Match[] {
   return matches;
 }
 
-function resolveOverlaps(matches: Match[]): Match[] {
+function resolveOverlaps<S>(matches: Match<S>[]): Match<S>[] {
   matches.sort((a, b) => a.start - b.start);
-  const deduped: Match[] = [];
+  const deduped: Match<S>[] = [];
   let lastEnd = 0;
   for (const m of matches) {
     if (m.start < lastEnd) continue;
@@ -569,7 +583,9 @@ export function parseContent(
 
   const folds = foldHarness ? foldedXmlMatches(text) : [];
   if (folds.length > 0) {
-    const segments = segmentsAroundFolds(text, folds, hasToolUse);
+    const segments = segmentsAroundFolds(text, folds, (gap) =>
+      gap.trim() ? parseContent(gap.replace(/^\s*\n/, ""), hasToolUse) : [],
+    );
     if (cacheKey) segmentCache.set(cacheKey, segments);
     return segments;
   }
@@ -587,6 +603,68 @@ export function parseContent(
 
   if (cacheKey) segmentCache.set(cacheKey, segments);
   return segments;
+}
+
+function imageRunMatches(text: string): Match<ImagesSegment>[] {
+  const matches: Match<ImagesSegment>[] = [];
+  let start = -1;
+  let end = 0;
+  const close = () => {
+    if (start < 0) return;
+    const content = text.slice(start, end);
+    const { groups } = splitUserImageLines(content);
+    matches.push({ start, end, segment: { type: "images", content, groups } });
+    start = -1;
+  };
+  let pos = 0;
+  for (const line of text.split("\n")) {
+    if (splitUserImageLines(line).groups.length > 0) {
+      if (start < 0) start = pos;
+      end = pos + line.length;
+    } else {
+      close();
+    }
+    pos += line.length + 1;
+  }
+  close();
+  return matches;
+}
+
+/** Splits typed text at closed code fences and picture lines, keeping the rest literal. */
+function typedSegments(text: string, afterBlock: boolean): PromptSegment[] {
+  const blocks = resolveOverlaps<PromptSegment>([
+    ...codeBlockMatches(text),
+    ...imageRunMatches(text),
+  ]);
+  const segments: PromptSegment[] = [];
+  let pos = 0;
+  const addText = (end: number, next?: PromptSegment) => {
+    let content = text.slice(pos, end);
+    // The newline that ends a block's last line is part of the block.
+    if (afterBlock || pos > 0) content = content.replace(/^\n/, "");
+    // So is the indent of a fence.
+    if (next?.type === "code") content = content.replace(/[ \t]+$/, "");
+    if (content) segments.push({ type: "text", content });
+  };
+  for (const block of blocks) {
+    addText(block.start, block.segment);
+    segments.push(block.segment);
+    pos = block.end;
+  }
+  addText(text.length);
+  return segments;
+}
+
+/**
+ * Parses a prompt someone typed, which shows as written: only closed code
+ * fences, folded harness envelopes, and picture lines are blocks.
+ */
+export function parseTypedPrompt(text: string): PromptSegment[] {
+  const folds = foldedXmlMatches(text);
+  if (folds.length === 0) return typedSegments(text, false);
+  // Folds start the message, so any other text follows one, and whitespace
+  // alone between them is the harness's.
+  return segmentsAroundFolds(text, folds, (gap) => (gap.trim() ? typedSegments(gap, true) : []));
 }
 
 /** Parses a stored message, separating attachments and folding harness envelopes in user turns. */
@@ -732,13 +810,16 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   // Attached output is one tool block, whatever markup the file holds.
   if (msg.role === "tool") return isVisible("tool");
   const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
-  const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
+  const segs: PromptSegment[] = isTypedPrompt(msg)
+    ? parseTypedPrompt(splitUserImageLines(msg.content).text)
+    : enrichSegments(parseMessageContent(msg), msg.tool_calls);
   // Empty messages (e.g. initial assistant streaming state) should
   // remain visible when their role is not filtered out.
   if (segs.length === 0) return isVisible(role);
   return segs.some((s) => {
     if (s.type === "text") return isVisible(role);
     if (s.type === "skill") return isVisible(role);
+    if (s.type === "images") return isVisible(role);
     // Harness text belongs to its user turn, so it needs both filters on.
     if (s.type === "xml-fold") return isVisible("system") && isVisible(role);
     return isVisible(s.type);

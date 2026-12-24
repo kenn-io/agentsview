@@ -1,11 +1,11 @@
 {
-  "version": 267,
+  "version": 270,
   "bump": true,
-  "digest": "058f7fed65206a6dc9125282f81625d7a3de66956b10f479f16a1b732dc1817c",
+  "digest": "17fd3f3d478d0fb417484c9314ed8269526a17e4ee390da54580a98da7a5cfd0",
   "providers": {
     "aider": {
-      "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
-      "prompts/.aider.chat.history.md": "35a8cd7374c348a2f61011319d938f9025842d51079542f73ef6eadf9c16d007"
+      "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
+      "prompts/.aider.chat.history.md": "852e7c1b8c406d071d6ca76e64ade0aa66c4f8072b289a0f42212fe6d34cc742"
     },
     "amp": {
       "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "492cf3f0b17e0c77be48f45903d445512a6eb1f2f278ab29cb58676122e056f1"
@@ -88,7 +88,7 @@
       "2026/09/01/rollout-2026-09-01T10-00-00-66666666-6666-4666-8666-666666666666.jsonl": "75a4377a88d377d623aa9fa7665d45be499336d0c831d79b27e1704469ee501b",
       "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888888.jsonl": "2bc90cb960c95af420d8d03fd3264f9aab7786e3a5212907de294c6088d9ccbf",
       "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888889.jsonl": "27567ef4fec36a20b187106a87f5f331b9f0bc1ca76b0a3daef9f466f4aaea42",
-      "2026/09/02/rollout-2026-09-02T10-02-00-12345678-1234-4234-8234-12345678beef.jsonl": "7ba40a2d5e8c1992047c6170f4a652db8d79ed3799ca99654a2b6d242ab86ad1",
+      "2026/09/02/rollout-2026-09-02T10-02-00-12345678-1234-4234-8234-12345678beef.jsonl": "e8d93612e8ccc0ae765865ad294bd666b1ec2de86b2d6b775ef1339e52873d0f",
       "2026/09/02/rollout-2026-09-02T10-03-00-12345678-1234-4234-8234-12345678abcd.jsonl": "81fbcec9dcb2a81399aa903730c97394f227b51f1b3180bfa67253e0069de628",
       "2026/11/16/rollout-2026-11-16T09-00-00-99999999-9999-4999-8999-999999999999.jsonl": "9dd2a3e8119ca06337011629b977672654fa21bdc6ef8a469971e77243c1f0b9",
       "2026/12/01/rollout-2026-12-01T10-00-00-0198c0de-0000-7000-8000-00000000c0de.jsonl": "b8b7b0b28586c0a2c6979335b40c6bdf35c2144637da49de0748fed181797439",
@@ -108,6 +108,7 @@
     },
     "copilot": {
       "session-state/compact.jsonl": "2807892e42a90634b986f5d2f908b1f7256b300675f76c63628523ebf7403ae0",
+      "session-state/cwd.jsonl": "b6396f3d6c9f04044e17370d33f8688303b023fbc95ddf3a307063cf3e4d3aca",
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
       "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
@@ -164,6 +165,7 @@
       "v2/parent-v2/log.jsonl": "7e1f9a153d851c5c603a8fac147529fdaedc4f55deb91784d3610b4ef810f37d"
     },
     "gemini": {
+      "tmp/mapped/chats/session-2026-06-19T12-00-mapped.json": "63b3cbe857257c2c3df241524d1b1d77c7b1d5964bd26bb3953c8bf5e9e31fd8",
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
       "tmp/project/chats/session-2026-06-19T12-01-typed.json": "b52fcffcd7aff6a7be7235d94f7a9a6a89fae87c668f24044ebd787b57891550",
       "tmp/project/chats/session-2026-06-20T12-00-errors.json": "12c8a084dea48be2bf34e773ffc989ea5980113a6117131bc0a00c48d86627d4",
@@ -360,6 +362,7 @@
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
+      "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
       "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"

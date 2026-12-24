@@ -110,7 +110,7 @@ func assertEqual[T comparable](t *testing.T, want, got T, name string) {
 func TestCopilotInterleavedSubagents(t *testing.T) {
 	t.Parallel()
 	path := writeCopilotJSONL(t,
-		`{"type":"session.start","data":{"sessionId":"parent"}}`,
+		`{"type":"session.start","data":{"sessionId":"parent","context":{"cwd":"/projects/shop"}}}`,
 		`{"type":"assistant.message","data":{"toolRequests":[{"name":"task","toolCallId":"one"},{"name":"task","toolCallId":"two"}]}}`,
 		`{"type":"subagent.started","agentId":"a","data":{"toolCallId":"one","model":"gpt-5.4"}}`,
 		`{"type":"subagent.started","agentId":"b","data":{"toolCallId":"two","model":"gpt-5.5"}}`,
@@ -123,6 +123,8 @@ func TestCopilotInterleavedSubagents(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 3)
 	parent, a, b := results[0], results[1], results[2]
+	assert.Equal(t, "/projects/shop", parent.Session.Cwd)
+	assert.Equal(t, "/projects/shop", a.Session.Cwd)
 	require.Len(t, parent.Messages, 2)
 	require.Len(t, parent.Messages[0].ToolCalls, 2)
 	assert.Equal(t, "copilot:parent:subagent:a", parent.Messages[0].ToolCalls[0].SubagentSessionID)

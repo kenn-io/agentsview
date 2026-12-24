@@ -667,6 +667,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			msg.Content = content
 			msg.ContentLength = len(msg.Content)
 			msg.DialogueText = new(msg.Content)
+			msg.SourceSubtype = SourceSubtypeLocalCommand
 		}
 		if !msg.IsSystem {
 			if b.observeUserPrompt(msg.Content) {

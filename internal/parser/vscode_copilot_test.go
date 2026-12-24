@@ -730,7 +730,7 @@ func TestReconstructJSONL(t *testing.T) {
 			},
 		},
 		{
-			name: "push with splice index replaces existing items",
+			name: "indexed push discards the old tail",
 			lines: []string{
 				`{"kind":0,"v":{"items":["a","old","c"]}}`,
 				`{"kind":2,"k":["items"],"v":["b"],"i":1}`,
@@ -740,13 +740,11 @@ func TestReconstructJSONL(t *testing.T) {
 
 				var m map[string]any
 				require.NoError(t, json.Unmarshal(data, &m))
-				items := m["items"].([]any)
-				require.Len(t, items, 3, "len")
-				assert.Equal(t, []any{"a", "b", "c"}, items, "items")
+				assert.Equal(t, []any{"a", "b"}, m["items"])
 			},
 		},
 		{
-			name: "push with negative splice index replaces from front",
+			name: "push with negative splice index rewinds to the front",
 			lines: []string{
 				`{"kind":0,"v":{"items":["a","b"]}}`,
 				`{"kind":2,"k":["items"],"v":["z"],"i":-1}`,
@@ -756,10 +754,7 @@ func TestReconstructJSONL(t *testing.T) {
 
 				var m map[string]any
 				require.NoError(t, json.Unmarshal(data, &m))
-				items := m["items"].([]any)
-				require.Len(t, items, 2, "len")
-				// Negative index clamped to 0: replaced at front.
-				assert.Equal(t, "z", items[0], "items[0]")
+				assert.Equal(t, []any{"z"}, m["items"])
 			},
 		},
 		{

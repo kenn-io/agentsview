@@ -825,7 +825,7 @@ const vscodeCopilotHardRecordLimit = 128 << 20
 // Format:
 //   - kind=0 (Initial): first line, contains full snapshot
 //   - kind=1 (Set): update property at path k
-//   - kind=2 (Push): append/splice items into array at path k
+//   - kind=2 (Push): optionally truncate the array at path k, then append
 //   - kind=3 (Delete): remove property at path k
 func reconstructJSONL(path string) ([]byte, error) {
 	return reconstructJSONLWithLimit(path, vscodeCopilotHardRecordLimit)
@@ -903,7 +903,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			var items []any
-			if err := json.Unmarshal(op.V, &items); err != nil {
+			if len(op.V) != 0 && json.Unmarshal(op.V, &items) != nil {
 				continue
 			}
 			if classifyVSCodeCopilotDestination(keys) == vscodeCopilotDestinationExactResultDetails {
@@ -1092,67 +1092,19 @@ func jsonlPush(
 	state any, keys []string,
 	items []any, spliceIdx *int,
 ) {
-	// Navigate to the array
-	var target any
-	if len(keys) == 0 {
+	parent, key := jsonlNavigate(state, keys)
+	arr, ok := jsonlChild(parent, key).([]any)
+	if !ok {
 		return
 	}
-	if len(keys) == 1 {
-		target = state
-	} else {
-		target = state
-		for _, k := range keys[:len(keys)-1] {
-			target = jsonlChild(target, k)
-			if target == nil {
-				return
-			}
-		}
+	// VS Code sets the array length before appending any new items.
+	// A checkpoint restore only hides later turns, so they can be redone. VS Code
+	// removes them when it saves the next prompt, so a rewind never saves an empty chat.
+	if spliceIdx != nil {
+		idx := max(0, min(*spliceIdx, len(arr)))
+		arr = slices.Delete(arr, idx, len(arr))
 	}
-
-	lastKey := keys[len(keys)-1]
-
-	switch p := target.(type) {
-	case map[string]any:
-		arr, ok := p[lastKey].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			idx := max(0, min(*spliceIdx, len(arr)))
-			end := min(idx+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-idx)+len(items),
-			)
-			newArr = append(newArr, arr[:idx]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[lastKey] = newArr
-		} else {
-			p[lastKey] = append(arr, items...)
-		}
-	case []any:
-		idx, err := strconv.Atoi(lastKey)
-		if err != nil || idx < 0 || idx >= len(p) {
-			return
-		}
-		arr, ok := p[idx].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			si := max(0, min(*spliceIdx, len(arr)))
-			end := min(si+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-si)+len(items),
-			)
-			newArr = append(newArr, arr[:si]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[idx] = newArr
-		} else {
-			p[idx] = append(arr, items...)
-		}
-	}
+	jsonlSet(parent, []string{key}, append(arr, items...))
 }
 
 func jsonlDelete(state any, keys []string) {
