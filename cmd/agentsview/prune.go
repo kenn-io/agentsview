@@ -167,10 +167,13 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 		if !changed {
 			continue
 		}
-		fmt.Fprintf(p.Out, "Skipping %s: changed since the last sync or could not be checked (%s). To update the archive, restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`.\n", s.ID, detail)
+		fmt.Fprintf(p.Out, "Skipping %s: changed since the last sync or could not be checked (%s).\n", s.ID, detail)
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if len(filter.KeepIDs) > before {
+		if before == 0 {
+			fmt.Fprintln(p.Out, "To prune skipped sessions, restore any in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`.")
+		}
 		// Reapply the same ancestor and subagent protections as the original selection.
 		var err error
 		candidates, err = p.DB.FindPruneCandidates(ctx, *filter)
