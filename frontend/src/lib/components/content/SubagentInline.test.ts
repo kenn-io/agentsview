@@ -116,6 +116,13 @@ function reply(content: string, id: number) {
   };
 }
 
+const hook = msg({
+  is_system: true,
+  source_type: "attachment",
+  source_subtype: "hook_additional_context",
+  content: "Content:\nchild hook context",
+});
+
 async function mountExpanded() {
   const component = mount(SubagentInline, {
     target: document.body,
@@ -132,14 +139,7 @@ describe("SubagentInline", () => {
   it("routes child hooks to cards only when Hooks is visible", async () => {
     const original = new Set(ui.visibleBlocks);
     getMessages.mockResolvedValue({
-      messages: [
-        msg({
-          is_system: true,
-          source_type: "attachment",
-          source_subtype: "hook_additional_context",
-          content: "Content:\nchild hook context",
-        }),
-      ],
+      messages: [hook],
       count: 1,
     });
     getSession.mockResolvedValue(makeSession());
@@ -191,29 +191,25 @@ describe("SubagentInline", () => {
     },
   );
 
-  it("shows the cut-off line when the inline limit leaves messages out", async () => {
+  it.each([
+    { total: 1200, status: "First 1,000 of 1,200 messages" },
+    { total: 1000, status: undefined },
+  ])("sets the cut-off notice for 1,000 of $total messages", async ({ total, status }) => {
     const original = new Set(ui.visibleBlocks);
     ui.setBlockVisible("hook", false);
     try {
-      const hooks = Array.from({ length: 999 }, (_, i) =>
-        msg({
-          id: 1000 + i,
-          ordinal: i + 1,
-          is_system: true,
-          source_type: "attachment",
-          source_subtype: "hook_additional_context",
-          content: "Content:\nchild hook context",
-        }),
-      );
+      const hooks = Array.from({ length: 999 }, (_, i) => ({
+        ...hook,
+        id: 1000 + i,
+        ordinal: i + 1,
+      }));
       getMessages.mockResolvedValue({
         messages: [...reply("first step", 603).messages, ...hooks],
         count: 1000,
       });
-      getSession.mockResolvedValue(makeSession({ message_count: 1200 }));
+      getSession.mockResolvedValue(makeSession({ message_count: total }));
       const { component } = await mountExpanded();
-      expect(document.querySelector(".subagent-status")?.textContent?.trim()).toBe(
-        "First 1,000 of 1,200 messages",
-      );
+      expect(document.querySelector(".subagent-status")?.textContent?.trim()).toBe(status);
       await unmount(component);
     } finally {
       ui.visibleBlocks = original;
