@@ -1131,6 +1131,22 @@ describe("AttributionPanel unpriced rows", () => {
     },
   );
 
+  it("draws no treemap tile for a row without an amount", async () => {
+    const summary = summaryWithAgents(["priced", "missing"]);
+    summary.agentTotals[1] = { ...summary.agentTotals[1]!, cost: testMoney(0), unpriced: true };
+    usage.summary = summary;
+    usage.toggles.attribution.groupBy = "agent";
+    usage.toggles.attribution.view = "treemap";
+    const component = mountPanel();
+    await tick();
+
+    expect(
+      [...document.querySelectorAll("g.tile title")].map((title) => title.textContent),
+    ).toEqual([expect.stringContaining("priced")]);
+    expect(amounts(".rail-row", ".rail-cost")).toEqual([formatMoney(testMoney(8)), "Unpriced"]);
+    await unmount(component);
+  });
+
   it("reads Unpriced for a zero-cost unpriced session in an opened project", async () => {
     usage.summary = summaryWithDuplicateProjectLabels();
     const session = {

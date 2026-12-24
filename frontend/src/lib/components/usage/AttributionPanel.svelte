@@ -293,7 +293,9 @@
 
   const treemapItems = $derived.by(() => {
     const total = rows.reduce((sum, item) => sum + item.value, 0);
-    const tiles = groupBy === "branch" && !zoomedProject ? foldTreemapRows(rows) : rows;
+    // A row without an amount has no area, and its tile would announce zero.
+    const drawn = rows.filter((row) => !row.placeholder);
+    const tiles = groupBy === "branch" && !zoomedProject ? foldTreemapRows(drawn) : drawn;
     return tiles.map((r) => ({
       id: r.id,
       label: r.label,
