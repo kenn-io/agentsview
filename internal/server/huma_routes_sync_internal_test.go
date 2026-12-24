@@ -3186,7 +3186,13 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 			requests := []struct {
 				method, path string
 				body         any
-			}{{http.MethodGet, "/api/v1/sessions", nil}}
+			}{
+				{http.MethodGet, "/api/v1/sessions", nil},
+				{http.MethodGet, "/api/v1/usage/summary", nil},
+				{http.MethodGet, "/api/v1/usage/summary/stream", nil},
+				{http.MethodGet, "/api/v1/activity/report", nil},
+				{http.MethodGet, "/api/v1/activity/report/example/sessions", nil},
+			}
 			if off {
 				requests = append(requests,
 					struct {
