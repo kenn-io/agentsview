@@ -570,6 +570,13 @@ func TestClaudeRewind(t *testing.T) {
 		name, content   string
 		hidden, visible []string
 	}{
+		{"first with unlinked message", opening + `{"type":"assistant","uuid":"orphan","message":{"content":"kept"}}
+{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
+` + marker, []string{"start"}, []string{"kept", "replacement"}},
+		{"resume", opening + old + `{"type":"system","uuid":"resume","parentUuid":"file","subtype":"turn_duration"}
+{"type":"attachment","uuid":"hook","parentUuid":"resume","attachment":{"type":"hook_success","stdout":"hook"}}
+{"type":"user","uuid":"new","parentUuid":"hook","message":{"content":"replacement"}}
+` + marker, []string{"discard", "old reply"}, []string{"start", "Output:\nhook", "replacement"}},
 		{"ordinary", opening + old + timedReplacement + marker, []string{"discard", "old reply"}, []string{"start", "replacement"}},
 		{"first", opening + old + `{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
 ` + marker, []string{"start", "discard", "old reply"}, []string{"replacement"}},

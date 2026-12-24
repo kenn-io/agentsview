@@ -15,6 +15,7 @@ func isClaudeRewind(line []byte) bool {
 type claudeRecord struct {
 	id, parent      string
 	prompt, command bool
+	metadata        bool
 }
 
 type claudeRewinds struct {
@@ -33,15 +34,26 @@ func (r *claudeRewinds) observe(line []byte, kind string) {
 	if id == "" {
 		return
 	}
-	parent := gjson.GetBytes(line, "parentUuid").Str
-	if parent == "" {
-		parent = gjson.GetBytes(line, "logicalParentUuid").Str
-	}
-	row := claudeRecord{id: id, parent: parent}
+	row := claudeRecord{id: id, parent: claudeRewindParent(line, id)}
+	row.metadata = kind == "system" || kind == "attachment" && gjson.GetBytes(line, "attachment.type").Str != "queued_command"
 	if kind == "user" {
 		row.prompt, row.command = claudeRewindUser(line)
 	}
 	r.records = append(r.records, row)
+}
+
+func claudeRewindParent(line []byte, id string) string {
+	parent := gjson.GetBytes(line, "parentUuid")
+	if parent.Str != "" {
+		return parent.Str
+	}
+	if logical := gjson.GetBytes(line, "logicalParentUuid"); logical.Exists() {
+		return logical.Str
+	}
+	if !parent.Exists() {
+		return id // Unlinked records don't share the explicit null root.
+	}
+	return ""
 }
 
 func claudeRewindUser(line []byte) (prompt, command bool) {
@@ -68,28 +80,32 @@ func (r *claudeRewinds) replacement(marker int) int {
 	return i
 }
 
+// Resume can insert metadata between the fork and the replacement.
+// Keep those ancestors visible while following both branches through them.
+func (r *claudeRewinds) fork(replacement int) (string, map[string]bool) {
+	parent := r.records[replacement].parent
+	kept := make(map[string]bool)
+	for i := replacement - 1; i >= 0; i-- {
+		row := r.records[i]
+		if row.id != parent {
+			continue
+		}
+		if !row.metadata || row.id == row.parent {
+			break
+		}
+		kept[row.id] = true
+		parent = row.parent
+	}
+	return parent, kept
+}
+
 func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachments []claudeAttachment) (bool, error) {
 	if len(r.markers) == 0 {
 		return false, nil
 	}
-	withdrawn := make(map[string]bool)
-	for _, marker := range r.markers {
-		replacement := r.replacement(marker)
-		if replacement < 0 {
-			continue
-		}
-		parent := r.records[replacement].parent
-		// Keep rows whose links don't lead back to this fork point.
-		descendants := make(map[string]bool)
-		for i, row := range r.records[:replacement] {
-			if err := contextErrEvery(ctx, i); err != nil {
-				return false, err
-			}
-			if row.parent == parent || descendants[row.parent] {
-				descendants[row.id] = true
-				withdrawn[row.id] = true
-			}
-		}
+	withdrawn, err := r.withdrawn(ctx)
+	if err != nil {
+		return false, err
 	}
 	for i, e := range entries {
 		entries[i].rewound = withdrawn[e.uuid]
@@ -98,4 +114,28 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 		attachments[i].rewound = withdrawn[a.sourceUUID]
 	}
 	return len(withdrawn) > 0, nil
+}
+
+func (r *claudeRewinds) withdrawn(ctx context.Context) (map[string]bool, error) {
+	withdrawn := make(map[string]bool)
+	for _, marker := range r.markers {
+		replacement := r.replacement(marker)
+		if replacement < 0 {
+			continue
+		}
+		parent, kept := r.fork(replacement)
+		descendants := make(map[string]bool)
+		for i, row := range r.records[:replacement] {
+			if err := contextErrEvery(ctx, i); err != nil {
+				return nil, err
+			}
+			if row.id != row.parent && (row.parent == parent || descendants[row.parent]) {
+				descendants[row.id] = true
+				if !kept[row.id] {
+					withdrawn[row.id] = true
+				}
+			}
+		}
+	}
+	return withdrawn, nil
 }
