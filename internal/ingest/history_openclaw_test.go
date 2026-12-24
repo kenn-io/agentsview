@@ -239,6 +239,62 @@ func TestReconcileProviderHistoryOpenClawSQLitePreservesIncompleteArchive(t *tes
 	}
 }
 
+func TestReconcileProviderHistoryOpenClawSQLiteCoversUnblockedWithheldResult(t *testing.T) {
+	t.Parallel()
+	tCall := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))
+	// The raw result mixes a native image block with captions.
+	raw := `[{"type":"text","text":"Screenshot: "},{"type":"image","mimeType":"image/png","data":"aGVsbG8="},{"type":"text","text":"workspace"}]`
+	// The current parser normalizes the image.
+	cur := `[{"text":"Screenshot: ","type":"text"},{"image_url":"data:image/png;base64,aGVsbG8=","type":"input_image"},{"text":"workspace","type":"text"}]`
+	// An older build with the category blocked withheld the body and stored
+	// the caption length it measured then.
+	const withheldLength = len("Screenshot: workspace")
+
+	prior := &ingest.PriorSession{
+		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+		Messages: []db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "read", Category: "Read",
+				ResultContent: "", ResultContentLength: withheldLength,
+			}},
+		}},
+	}
+	candidate := ingest.Candidate{
+		Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
+		Messages: []db.Message{{
+			Ordinal: 0, Role: "assistant", Timestamp: tCall, HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call_1", ToolName: "read", Category: "Read",
+				ResultContent: cur, ResultContentLength: len(cur),
+			}},
+		}},
+		Parsed: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID: "openclaw:main:s1", Agent: parser.AgentOpenClaw,
+				File:                          parser.FileInfo{Path: "/synthetic/main/agent/openclaw-agent.sqlite#main:s1"},
+				HasOpenClawStrippedNavigation: true,
+			},
+			Messages: []parser.ParsedMessage{{
+				ToolResults: []parser.ParsedToolResult{{
+					ToolUseID:  "call_1",
+					ContentRaw: raw,
+				}},
+			}},
+		},
+	}
+
+	got, err := ingest.ReconcileProviderHistory(
+		t.Context(), candidate, prior, ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, got.Action)
+	assert.False(t, got.PriorContributed)
+	require.Len(t, got.Candidate.Messages, 1)
+	require.Len(t, got.Candidate.Messages[0].ToolCalls, 1)
+	assert.Equal(t, cur, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
+}
+
 func TestReconcileProviderHistoryOpenClawSQLiteCoversLegacyImageJSON(t *testing.T) {
 	t.Parallel()
 	tCall := timeutil.Format(time.Date(2026, 9, 22, 10, 0, 2, 0, time.UTC))

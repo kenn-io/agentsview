@@ -276,7 +276,12 @@ func openClawToolCallCoversStored(
 	if stored.ResultContentLength <= 0 || cur.ResultContentLength == stored.ResultContentLength {
 		return true
 	}
-	if cur.ResultContent != "" || rawResult == "" {
+	// A withheld stored body can carry the caption length an older blocked
+	// build measured, so compare the legacy lengths whether the parsed result
+	// is populated or still withheld; OpenClawLegacyImageResultLengths demands
+	// a qualifying raw image and the match is exact, which keeps unrelated
+	// results from covering the stored row.
+	if rawResult == "" {
 		return false
 	}
 	transcriptLength, blockedLength := parser.OpenClawLegacyImageResultLengths(rawResult)
