@@ -41,8 +41,8 @@
     })),
   );
 
-  // Label and pull request filters narrow only the session list, so this
-  // bar (shown on the usage page) neither lists nor counts them.
+  // Label, pull request, and message count filters narrow only the session
+  // list, so this bar (shown on the usage page) neither lists nor counts them.
   const hasFilters = $derived(
     !!sessions.filters.project ||
       sessions.hasSharedFilters ||

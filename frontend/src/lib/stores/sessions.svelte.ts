@@ -1249,6 +1249,13 @@ class SessionsStore {
     void this.load();
   }
 
+  clearMessageCountFilter() {
+    this.filters.minMessages = 0;
+    this.filters.maxMessages = 0;
+    this.setActiveSession(null);
+    void this.load();
+  }
+
   setHideUnknownProjectFilter(hide: boolean) {
     this.filters.hideUnknownProject = hide;
     if (hide && this.filters.project === "unknown") {
@@ -1343,11 +1350,16 @@ class SessionsStore {
     void this.load();
   }
 
-  /** Named exclusions, labels, and pull requests narrow only the session list; the
-   *  usage and analytics pages do not apply them. */
+  /** Named exclusions, labels, pull requests, and message counts narrow only the
+   *  session list; the usage and analytics pages do not apply them. */
   get hasSessionListOnlyFilters(): boolean {
+    const f = this.filters;
     return (
-      this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr
+      f.excludeProjects.length > 0 ||
+      f.labels.length > 0 ||
+      !!f.pr ||
+      f.minMessages > 0 ||
+      f.maxMessages > 0
     );
   }
 
@@ -1387,6 +1399,8 @@ class SessionsStore {
       filters.excludeProjects = this.filters.excludeProjects;
       filters.labels = this.filters.labels;
       filters.pr = this.filters.pr;
+      filters.minMessages = this.filters.minMessages;
+      filters.maxMessages = this.filters.maxMessages;
     }
     this.resetMachineResolution();
     this.filters = filters;

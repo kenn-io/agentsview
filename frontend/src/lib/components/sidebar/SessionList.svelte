@@ -17,7 +17,7 @@
     UserRoundIcon,
     UsersRoundIcon,
   } from "../../icons.js";
-  import { TrashIcon, CheckIcon } from "../../icons.js";
+  import { TrashIcon, CheckIcon, XIcon } from "../../icons.js";
   import { formatCount } from "../../utils/format.js";
   import { agentColor } from "../../utils/agents.js";
   import { registerSessionList } from "../../utils/arrow-target.js";
@@ -505,6 +505,16 @@
     }
   });
 
+  // Set by the dashboard's Session length bars or a link; the top bar and a
+  // hand-written link can carry only one bound.
+  const messageCountLabel = $derived.by(() => {
+    const { minMessages: min, maxMessages: max } = sessions.filters;
+    if (min > 0 && max > 0) return m.sidebar_message_count_range({ min, max });
+    if (min > 0) return m.sidebar_message_count_min({ min });
+    if (max > 0) return m.sidebar_message_count_max({ max });
+    return "";
+  });
+
   function groupToggleLabel(expanded: boolean, name: string): string {
     return expanded
       ? m.sidebar_collapse_group({ name })
@@ -576,6 +586,21 @@
     {/snippet}
   </div>
 </div>
+
+{#if messageCountLabel}
+  <div class="list-filters">
+    <button
+      class="message-range-chip"
+      onclick={() => sessions.clearMessageCountFilter()}
+      title={m.sidebar_clear_message_count_filter()}
+    >
+      {messageCountLabel}
+      <span class="chip-x">
+        <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
+      </span>
+    </button>
+  </div>
+{/if}
 
 {#if sessions.sidebarLoadError}
   <LoadError
@@ -757,6 +782,39 @@
     letter-spacing: 0.02em;
     text-transform: uppercase;
     position: relative;
+  }
+
+  .list-filters {
+    display: flex;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-muted);
+    flex-shrink: 0;
+  }
+
+  /* Matches the removable chips in the pages' active filter bars. */
+  .message-range-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+
+  .message-range-chip:hover {
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  }
+
+  .chip-x {
+    display: inline-flex;
+    align-items: center;
+    opacity: 0.65;
   }
 
   /* The filter popover spans the sidebar at any width, inset 8px from
