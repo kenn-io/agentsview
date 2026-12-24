@@ -218,8 +218,16 @@ func TestPrunerRemovesConversationFilesBesideTheStoredPath(t *testing.T) {
 			},
 			kept: []string{"cwd/s2/updates.jsonl"},
 		},
+		{
+			// Grok CLI 2.x
+			agent: "grok", stored: "sessions/s1/meta.json",
+			conversation: []string{
+				"sessions/s1/session.sqlite", "sessions/s1/session.sqlite-wal", "sessions/s1/session.sqlite-shm",
+			},
+			kept: []string{"sessions/s2/session.sqlite"},
+		},
 	} {
-		t.Run(tt.agent, func(t *testing.T) {
+		t.Run(tt.agent+" "+filepath.Base(tt.stored), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			local := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
@@ -254,6 +262,28 @@ func TestPrunerRemovesConversationFilesBesideTheStoredPath(t *testing.T) {
 	}
 }
 
+func TestPrunerKeepsSessionWhenItsFilesCannotBeListed(t *testing.T) {
+	t.Parallel()
+	index := filepath.Join(t.TempDir(), "history", "ws", "s1", "index.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(index), 0o700))
+	require.NoError(t, os.WriteFile(index, []byte("{}"), 0o600))
+	// A plain file in place of the directory makes the listing fail everywhere.
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(index), "messages"), nil, 0o600))
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "s1", "test", func(s *db.Session) {
+		s.Agent, s.FilePath = "codebuddy", new(index)
+	})
+
+	pruner, _ := newTestPruner(t, d, "")
+	require.ErrorContains(t, pruner.Prune(t.Context(), PruneConfig{
+		Filter: db.PruneFilter{IDs: []string{"s1"}}, Yes: true,
+	}), "listing transcript files")
+	assert.FileExists(t, index)
+	session, err := d.GetSession(t.Context(), "s1")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
+}
+
 func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "profile#one", "state.db")
@@ -266,7 +296,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 		{Agent: "hermes", FilePath: new(filepath.Join(t.TempDir(), "state.db") + "#three")},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
+	removed, reclaimed := deleteFiles(prunablePaths(t, sessions))
 	assert.Equal(t, 0, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
@@ -281,7 +311,7 @@ func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
 		{Agent: "hermes", FilePath: new(filepath.Join(prefix+"#one", "state.db"))},
 	}
 	kept := keptSourceFiles(sessions, nil)
-	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
+	removed, reclaimed := deleteFiles(prunablePaths(t, sessions))
 	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Zero(t, kept)
@@ -836,7 +866,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 		{ID: "s1", FilePath: new(f)},
 	}
 
-	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
+	removed, reclaimed := deleteFiles(prunablePaths(t, sessions))
 	assert.Equal(t, 1, removed)
 	assert.Equal(t, int64(9), reclaimed)
 
@@ -855,7 +885,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 		{ID: "s1", FilePath: new("/nonexistent/path/file.jsonl")},
 	}
 
-	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
+	removed, reclaimed := deleteFiles(prunablePaths(t, sessions))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
@@ -866,9 +896,16 @@ func TestDeleteFilesNilPath(t *testing.T) {
 		{ID: "s1", FilePath: nil},
 	}
 
-	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
+	removed, reclaimed := deleteFiles(prunablePaths(t, sessions))
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
+}
+
+func prunablePaths(t *testing.T, sessions []db.Session) []string {
+	t.Helper()
+	paths, err := pruneFilePaths(sessions, nil)
+	require.NoError(t, err)
+	return paths
 }
 
 func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer) {
@@ -899,7 +936,7 @@ func TestPruneSkipsInaccessibleDatabaseEntries(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsPermission(err) {
 		t.Skip("directory permissions don't prevent stat")
 	}
-	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "opencode", FilePath: new(path + "#one")}, {Agent: "opencode", FilePath: new(path + "#two")}}, nil))
+	assert.Empty(t, prunablePaths(t, []db.Session{{Agent: "opencode", FilePath: new(path + "#one")}, {Agent: "opencode", FilePath: new(path + "#two")}}))
 }
 
 func TestPruneWarnsOnInaccessibleTranscript(t *testing.T) {
@@ -915,7 +952,7 @@ func TestPruneWarnsOnInaccessibleTranscript(t *testing.T) {
 	var warnings bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&warnings)
-	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "claude", FilePath: &path}}, nil))
+	assert.Empty(t, prunablePaths(t, []db.Session{{Agent: "claude", FilePath: &path}}))
 	assert.Contains(t, warnings.String(), "warning: inspecting "+path)
 }
 
