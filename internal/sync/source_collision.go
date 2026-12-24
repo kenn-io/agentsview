@@ -79,26 +79,34 @@ func (e *Engine) sourceCollisionID(
 // must resolve inside a complete mirror; absence from a partial import is not
 // evidence that the remote file is gone.
 func (e *Engine) storedSourceGone(ctx context.Context, provider parser.Provider, stored string) bool {
-	if isS3SourcePath(stored) {
+	// FindSource may decline a path outside the configured roots. Check the
+	// file itself so an unscanned or unreadable source keeps its identity.
+	local, gone := e.storedFileGone(stored)
+	if !gone {
 		return false
+	}
+	_, live := e.providerSourcePath(ctx, provider, local)
+	return !live
+}
+
+// storedFileGone reports whether the file at a stored path is known to be
+// absent, and its path on this machine.
+func (e *Engine) storedFileGone(stored string) (local string, gone bool) {
+	if isS3SourcePath(stored) {
+		return stored, false
 	}
 	if e.pathRewriter != nil {
 		if !e.completeSourceMirror || e.storedPathResolver == nil {
-			return false
+			return stored, false
 		}
 		resolved, ok := e.storedPathResolver(stored)
 		if !ok {
-			return false
+			return stored, false
 		}
 		stored = resolved
 	}
-	// FindSource may decline a path outside the configured roots. Check the
-	// file itself so an unscanned or unreadable source keeps its identity.
-	if _, err := os.Stat(stored); !os.IsNotExist(err) {
-		return false
-	}
-	_, live := e.providerSourcePath(ctx, provider, stored)
-	return !live
+	_, err := os.Stat(stored)
+	return stored, os.IsNotExist(err)
 }
 
 // collisionPolicyApplies reports whether the provider declares that two of

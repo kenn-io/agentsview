@@ -1744,8 +1744,8 @@ func preferCodexSource(candidate, current SourceRef) bool {
 
 // preferCodexRolloutPath orders two files of one session within a layout:
 // the plain rollout before the compressed one, because Codex appends to the
-// plain file and unpacks a resumed thread back to it, then the lexically
-// smaller path.
+// plain file and unpacks a resumed thread back to it, then the larger of two
+// copies in different folders, then the lexically smaller path.
 // This is representation precedence. A suffix alone does not establish which
 // of two independently imported copies has newer content; Codex compression
 // does not create divergent copies across configured roots.
@@ -1755,7 +1755,25 @@ func preferCodexRolloutPath(candidate, current string) bool {
 	if candCompressed != currCompressed {
 		return !candCompressed
 	}
+	if larger, compared := LargerRolloutCopy(candidate, current); compared {
+		return larger
+	}
 	return candidate < current
+}
+
+// LargerRolloutCopy reports whether candidate is the larger of two files with
+// one name. Codex only appends to a rollout, so the larger copy is further
+// along. compared is false when sizes do not decide.
+func LargerRolloutCopy(candidate, current string) (larger, compared bool) {
+	if filepath.Base(candidate) != filepath.Base(current) {
+		return false, false
+	}
+	candInfo, candErr := os.Stat(candidate)
+	currInfo, currErr := os.Stat(current)
+	if candErr != nil || currErr != nil || candInfo.Size() == currInfo.Size() {
+		return false, false
+	}
+	return candInfo.Size() > currInfo.Size(), true
 }
 
 func codexProviderUserMessageCount(messages []ParsedMessage) int {

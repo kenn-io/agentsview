@@ -2891,6 +2891,12 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
+	// Every file on disk is an older copy of a session whose longer copy the
+	// orphan copy restores.
+	longerCopiesOnly := stats.Synced == 0 &&
+		stats.Failed == 0 &&
+		stats.longerCopiesKept > 0 &&
+		stats.filesOK == stats.longerCopiesKept+stats.cwdFilteredFiles+stats.parserExcludedFiles
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2908,6 +2914,7 @@ func resyncSwapAbortReason(
 		!deferredOnly &&
 		!excludedOnly &&
 		!cwdFilteredOnly &&
+		!longerCopiesOnly &&
 		!pushReservedOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
@@ -6816,6 +6823,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	)
 	dst.cwdFilteredSessions += src.cwdFilteredSessions
 	dst.cwdFilteredFiles += src.cwdFilteredFiles
+	dst.longerCopiesKept += src.longerCopiesKept
 	dst.CwdUpdated += src.CwdUpdated
 	dst.TitlesUpdated += src.TitlesUpdated
 	dst.LinksUpdated += src.LinksUpdated
@@ -8726,6 +8734,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 				stats.RecordFailed()
 			}
 			stats.cwdFilteredSessions += outcome.cwdFiltered
+			stats.longerCopiesKept += outcome.longerCopiesKept
 		} else {
 			for _, pw := range pending {
 				if ctx.Err() != nil {
@@ -9342,6 +9351,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			)
 			e.recordUnresolvedCodexForksAfterWrite(pending, outcome.written)
 			stats.cwdFilteredSessions += outcome.cwdFiltered
+			stats.longerCopiesKept += outcome.longerCopiesKept
 			progress.MessagesIndexed += outcome.writtenMessages
 			stats.messagesIndexed = progress.MessagesIndexed
 		}()
@@ -12289,7 +12299,10 @@ type writeBatchOutcome struct {
 	writtenMessages int
 	failedSessions  int
 	cwdFiltered     int
-	written         []bool
+	// longerCopiesKept counts rebuild writes left out for a longer copy in the
+	// original archive.
+	longerCopiesKept int
+	written          []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	resolved []bool
@@ -12717,6 +12730,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.writtenMessages += written.writtenMessages
 			outcome.failedSessions += written.failedSessions
 			outcome.cwdFiltered += written.cwdFiltered
+			outcome.longerCopiesKept += written.longerCopiesKept
 			outcome.written[i] = written.written[0]
 			outcome.resolved[i] = written.resolved[0]
 			if written.err != nil {
@@ -12737,6 +12751,8 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			case sessionWriteOK, sessionWritePreserved:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWriteLongerCopyKept:
+				outcome.longerCopiesKept++
 			case sessionWritePreservedNeedsFullReparse:
 				if err := e.markPreservedTruncatedClaudeForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -12975,6 +12991,7 @@ const (
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
+	sessionWriteLongerCopyKept
 )
 
 func (e *Engine) prepareSessionWrite(
@@ -13052,15 +13069,20 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
 	if e.archiveStore != nil {
-		// A rebuild writes to an empty database, so ask the original archive.
-		// Its copy is carried over when no file writes the session.
+		// A rebuild writes to an empty database, so ask the original archive
+		// about a copy whose file is gone. It is carried over when no file
+		// writes the session. A file that still exists is read by this rebuild
+		// and compared when it is written, except that Codex discovery reads
+		// only one of several copies.
 		stored, err := e.archiveStore.GetSessionFull(ctx, s.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 		if stored != nil && stored.FilePath != nil &&
 			s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
-			return preparedSessionWrite{}, sessionWritePreserved, nil
+			if _, gone := e.storedFileGone(*stored.FilePath); gone || isCodexFormatAgent(pw.sess.Agent) {
+				return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
+			}
 		}
 	}
 	if e.archiveSessionPolicy != nil {
@@ -14063,6 +14085,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWriteLongerCopyKept:
+					outcome.longerCopiesKept++
 				case sessionWritePreservedNeedsFullReparse:
 					if err := e.markPreservedTruncatedClaudeForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),

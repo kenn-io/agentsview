@@ -93,6 +93,9 @@ func preferDiscoveredFile(
 		if candCompressed != currCompressed {
 			return !candCompressed
 		}
+		if larger, compared := parser.LargerRolloutCopy(candidate.Path, current.Path); compared {
+			return larger
+		}
 		return candidate.Path < current.Path
 	}
 	return false

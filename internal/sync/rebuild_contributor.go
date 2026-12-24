@@ -172,6 +172,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	)
 	dst.cwdFilteredSessions += src.cwdFilteredSessions
 	dst.cwdFilteredFiles += src.cwdFilteredFiles
+	dst.longerCopiesKept += src.longerCopiesKept
 	if !dst.deferredRetryOverflow {
 		if src.deferredRetryOverflow {
 			dst.deferredRetryOverflow = true
