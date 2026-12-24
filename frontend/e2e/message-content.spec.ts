@@ -535,6 +535,28 @@ test("opens only the linked system message in the transcript", async ({ page }) 
   await expect(transcript.locator(".virtual-row.selected")).toContainText("linked system message");
 });
 
+test("scrolls a table wider than the reply to its last column", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = MIXED_CONTENT_SESSION_ID;
+  const content = [
+    "| File | Function | Test | Result |",
+    "|---|---|---|---|",
+    "| internal/server/huma_routes_sessions.go | humaResumeSession | TestResumeSessionCommandOnly | FAILS |",
+  ].join("\n");
+  await serveTranscript(page, id, [
+    transcriptMessage(id, 0, { content, content_length: content.length }),
+  ]);
+  await page.goto(`/sessions/${id}`);
+  const table = page.locator(".message-list-scroll .markdown table");
+  const lastCell = table.getByRole("cell", { name: "FAILS" });
+  await expect(lastCell).not.toBeInViewport();
+
+  await table.hover();
+  await page.mouse.wheel(2000, 0);
+
+  await expect(lastCell).toBeInViewport({ ratio: 1 });
+});
+
 for (const width of [320, 390]) {
   test(`the message header stays on screen at ${width}px`, async ({ page }) => {
     // Token counts beside a timed tool turn are more than one phone-width
