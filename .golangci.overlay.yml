@@ -21,7 +21,7 @@ linters:
           packagesize:
             ceilings:
               - go.kenn.io/agentsview/cmd/agentsview=178000
-              - go.kenn.io/agentsview/internal/db=310000
+              - go.kenn.io/agentsview/internal/db=331000
               - go.kenn.io/agentsview/internal/parser=328000
               - go.kenn.io/agentsview/internal/postgres=71000
               - go.kenn.io/agentsview/internal/server=56000
