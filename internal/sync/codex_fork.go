@@ -65,10 +65,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		return c, nil, nil, nil
 	}
 	store := e.historyStore()
-	reader := e.db
-	if old, ok := e.archiveStore.(*db.DB); ok {
-		reader = old
-	}
+	reader := e.historyDB()
 	priorID := c.Session.ID
 	previous, err := reader.GetCodexForkState(ctx, priorID)
 	if err != nil {

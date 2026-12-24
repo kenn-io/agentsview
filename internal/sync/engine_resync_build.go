@@ -115,6 +115,7 @@ func (e *Engine) resyncBuildLocked(
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
+			{Agent: string(parser.AgentZed)},
 			{
 				Agent: string(parser.AgentIcodemate),
 				KeepJSONLRows: !slices.Contains(
