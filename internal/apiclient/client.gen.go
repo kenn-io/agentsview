@@ -27768,6 +27768,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDigests Include a digest for each message
+	IncludeDigests *bool `json:"include_digests,omitempty"`
+
 	// IncludeDialogue Include classified dialogue text keyed by message ordinal
 	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
 
@@ -32856,7 +32859,7 @@ type DBContentMatch struct {
 	Location string `json:"location" validate:"required"`
 	Machine  string `json:"machine" validate:"required"`
 
-	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches.
 	MatchedWords    int64    `json:"matched_words"`
 	Ordinal         int64    `json:"ordinal"`
 	OrdinalRange    []int64  `json:"ordinal_range" validate:"required"`

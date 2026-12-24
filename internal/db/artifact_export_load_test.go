@@ -401,6 +401,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 }
 
 func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) {
+	t.Parallel()
 	database := artifactExportLoadTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), Session{
 		ID: "foreign", Project: "project", Machine: "local", Agent: "claude",

@@ -78,6 +78,7 @@ func TestDiscoverCodexS3KeepsSessionIndexMetadataSeparate(t *testing.T) {
 }
 
 func TestCodexS3SessionIndexURIPrefersRawCodexLayout(t *testing.T) {
+	t.Parallel()
 	got, ok := CodexS3SessionIndexURI(
 		"s3://bucket/backups/sessions/laptop/raw/codex/2026/06/24/" +
 			"rollout-2026-06-24T00-00-00-11111111-1111-4111-8111-111111111111.jsonl",

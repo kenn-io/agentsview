@@ -333,7 +333,7 @@ func refreshSessionSignalsPG(
 			     FROM messages m
 			     WHERE m.session_id = s.id
 			       AND m.is_system = false
-			       AND m.source_subtype <> 'tool_result'
+			       AND m.source_subtype NOT IN ('tool_result', 'local_command')
 			     ORDER BY m.ordinal DESC
 			     LIMIT 1
 			 ) last_msg ON true

@@ -91,6 +91,7 @@ func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
 // A late result the parser read as text is stored as that text and still
 // counts as result content for the secret scan.
 func TestIncrementalResultLinkReadAsText(t *testing.T) {
+	t.Parallel()
 	const output = `["saved","output"]`
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{DisableSignalRecomputation: true})

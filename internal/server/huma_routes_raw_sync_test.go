@@ -1299,6 +1299,7 @@ func TestRawSyncRejectsOtherTenantBeforeCustody(t *testing.T) {
 }
 
 func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "127.0.0.1", Port: 8080, RequireAuth: true, AuthToken: "shared-token"}
 	auth := &rawSyncAuthStub{authenticateCredential: func(context.Context, string, string) (rawsync.AuthIdentity, error) {
 		return rawsync.AuthIdentity{TenantID: "tenant", DeviceID: "device"}, nil

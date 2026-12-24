@@ -178,6 +178,7 @@ func powerShellSingleQuoteForTest(s string) string {
 }
 
 func TestResumeRemoteCommandOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "devbox1~claude:abc-123", "remote-project", 1, func(s *db.Session) {
 		s.Agent = "claude"
@@ -199,6 +200,7 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 }
 
 func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "devbox1~pi:session-1", "remote-project", 1, func(s *db.Session) {
 		s.Agent = "pi"
@@ -1997,6 +1999,7 @@ func TestResumeSessionDirectoryValidation(t *testing.T) {
 }
 
 func TestListOpeners(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/openers")

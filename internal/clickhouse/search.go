@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
 				FROM tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL(f.Scope) + `
+				` + db.LexicalEventAnchorJoinSQL() + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
@@ -166,7 +167,6 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	firstTerm := terms[0]
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
 	project := ""
-	nameProject := ""
 	args := []any{firstTerm, plainTerm, firstTerm, plainTerm, firstTerm, plainTerm}
 
 	termClauses := make([]string, len(terms))
@@ -180,36 +180,18 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, termArgs...)
 	msgTermPredicate := strings.Join(termClauses, "\n\t\t\t\tAND ")
 	imageTermPredicate := strings.Join(imageClauses, " AND ")
-	if f.Project != "" {
-		project = "AND s.project = ?"
-		args = append(args, f.Project)
-		nameProject = "AND s.project = ?"
+	builder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		project += " AND " + strings.Join(predicates, " AND ")
 	}
-	dateBuilder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	var nameProjectDates strings.Builder
-	var projectDates strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(
-		f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col },
-	) {
-		projectDates.WriteString(" AND " + pred)
-		nameProjectDates.WriteString(" AND " + pred)
-	}
-	nameProject += nameProjectDates.String()
-	project += projectDates.String()
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.
 	args = append(args, termArgs...)
 	args = append(args, firstTerm)
 	args = append(args, termArgs...)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
 	if f.Sort == "recency" {
@@ -284,7 +266,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE ?
 				OR s.first_message ILIKE ?)
 				AND s.deleted_at IS NULL
-				`+nameProject+`
+				`+project+`
 		),
 		name_matches AS (
 			SELECT s.id AS session_id, s.project AS project, s.agent AS agent, s.machine AS machine,
@@ -457,7 +439,12 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	return page, nil
 }
 
-func contentScope(f db.ContentSearchFilter) (string, []any) {
+// contentScope filters sessions to those f selects. Candidates found by lookup
+// have passed that filter, and repeating it in every branch slows the search.
+func contentScope(f db.ContentSearchFilter, lookup string) (string, []any) {
+	if lookup != "" {
+		return "id IN " + candidateSessions, nil
+	}
 	scopeWhere, scopeArgs := db.BuildContentScopeSQL(f, db.ClickHouseQueryDialect())
 	return db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
 }
@@ -490,27 +477,43 @@ func (s *Store) collectContentSubstringMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
 	f, words, ranked := db.RouteContentWords(f)
-	if ranked {
-		rows, err := s.collectContentSubstringPass(ctx, f, words, true, true)
-		if err != nil || len(rows) > f.Limit {
-			return rows, err
-		}
-	}
-	return s.collectContentSubstringPass(ctx, f, words, ranked, false)
+	scopeWhere, scopeArgs := contentScope(f, "")
+	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLookup(f), words,
+		func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]db.ContentMatch, error) {
+			if ranked && lookup == "" {
+				rows, err := s.collectContentSubstringPass(ctx, f, words, true, "", "true")
+				if err != nil || len(rows) > f.Limit {
+					return rows, err
+				}
+			}
+			return s.collectContentSubstringPass(ctx, f, words, false, lookup, matched)
+		})
 }
 
-func (s *Store) collectContentSubstringPass(
-	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked, all bool,
-) ([]db.ContentMatch, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+// contentLookup returns the textLookup for contentSearchPredicate.
+func contentLookup(f db.ContentSearchFilter) string {
+	literals := []string{f.Pattern}
+	if f.Mode == "fts" {
+		literals = db.FTSTerms(db.PrepareFTSQuery(f.Pattern))
+	}
+	return textLookup(literals, len(literals))
+}
 
-	scopeWhere, scopeArgs := contentScope(f)
+// collectContentSubstringPass lists the rows holding the exact text or, when
+// matched is set, the ranked rows that pass it; see db.WordRankedSQL.
+func (s *Store) collectContentSubstringPass(
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, all bool, lookup, matched string,
+) ([]db.ContentMatch, error) {
+	ranked := matched != ""
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+
+	scopeWhere, scopeArgs := contentScope(f, lookup)
 	callSQL, callArgs := chToolCallFilter(f)
 	eventSQL, eventArgs := chToolEventFilter(f)
 	var branches []string
 	var args []any
 	addSearchArgs := func(column string) string {
-		predicate := contentSearchPredicate(column, f, &args)
+		predicate := couldHold(lookup, column) + " AND " + contentSearchPredicate(column, f, &args)
 		args = append(args, scopeArgs...)
 		return predicate
 	}
@@ -524,7 +527,7 @@ func (s *Store) collectContentSubstringPass(
 			var contentPred string
 			if ranked {
 				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-				contentPred = db.WordFilterSQL(b, "COALESCE(m.dialogue_text, m.content)", f, words, all)
+				contentPred = couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + db.WordFilterSQL(b, "COALESCE(m.dialogue_text, m.content)", f, words, all)
 				args = append(append(args, b.Args()...), scopeArgs...)
 			} else {
 				contentPred = addSearchArgs("COALESCE(m.dialogue_text, m.content)")
@@ -541,7 +544,9 @@ func (s *Store) collectContentSubstringPass(
 				WHERE `+contentPred+`
 					AND `+sysPred+`
 					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
-			if f.Mode == "" || f.Mode == "substring" {
+			// Image text here holds the exact text, so a ranked list read after
+			// the exact one has none.
+			if (f.Mode == "" || f.Mode == "substring") && (!ranked || lookup == "") {
 				args = append(args, scopeArgs...)
 				pred := " AND " + contentSearchPredicate("it.text", f, &args)
 				branches = append(branches, promptImageBranch(f, scopeWhere, pred, ""))
@@ -551,7 +556,7 @@ func (s *Store) collectContentSubstringPass(
 			if f.ExcludeSystem {
 				sysPred = embeddableMessagePredicate("m")
 			}
-			contentPred := contentSearchPredicate("m.thinking_text", f, &args)
+			contentPred := couldHold(lookup, "m.thinking_text") + " AND " + contentSearchPredicate("m.thinking_text", f, &args)
 			if slices.Contains(f.Sources, "messages") {
 				legacyPred := contentSearchPredicate("m.content", f, &args)
 				contentPred += " AND (m.dialogue_text IS NOT NULL OR NOT (" + legacyPred + "))"
@@ -638,14 +643,14 @@ func (s *Store) collectContentSubstringPass(
 	}
 	query := `
 		SELECT session_id, project, agent, location, role, tool_name,
-			ordinal, ts, body, 0 AS n
+			ordinal, ts, body, ` + strconv.Itoa(len(words.Terms)) + ` AS n
 		FROM (` + strings.Join(branches, " UNION ALL ") + `) AS matches
 		ORDER BY sort_ts DESC, session_id ASC, ordinal ASC,
 			src ASC, row_id ASC, call_index ASC, event_index ASC, body ASC
 		LIMIT ? OFFSET ?`
 	if ranked {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		query = db.WordRankedSQL(b, branches, f, words, all)
+		query = db.WordRankedSQL(b, branches, f, words, all, matched)
 		args = append(args, b.Args()...)
 	}
 	args = append(args, f.Limit+1, f.Cursor)
@@ -663,7 +668,7 @@ func (s *Store) collectContentSubstringPass(
 		return nil, fmt.Errorf("clickhouse content search: %w", err)
 	}
 	return scanContentRows(rows, func(body string) string {
-		if ranked {
+		if len(words.Terms) > 0 {
 			start, end := db.WordSnippetRange(body, f.Pattern, words)
 			return f.BuildSnippet(body, start, end)
 		}
@@ -695,10 +700,28 @@ func (s *Store) collectContentRegexMatches(
 func (s *Store) collectContentMatches(
 	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match db.ContentMatcher,
 ) ([]db.ContentMatch, error) {
-	scopeWhere, scopeArgs := contentScope(f)
+	var required []string
+	atLeast := len(literals)
+	for _, literal := range literals {
+		required = append(required, literal.Text)
+		if literal.Decoded { // Escaped text can hold it, and then stands for every literal.
+			required = append(required, db.LiteralEscapedText...)
+		}
+	}
+	scopeWhere, scopeArgs := contentScope(f, "")
+	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, textLookup(required, atLeast), db.ContentWords{},
+		func(ctx context.Context, f db.ContentSearchFilter, lookup, _ string) ([]db.ContentMatch, error) {
+			return s.collectContentMatchesPass(ctx, f, literals, match, lookup)
+		})
+}
+
+func (s *Store) collectContentMatchesPass(
+	ctx context.Context, f db.ContentSearchFilter, literals []db.RegexText, match db.ContentMatcher, lookup string,
+) ([]db.ContentMatch, error) {
+	scopeWhere, scopeArgs := contentScope(f, lookup)
 	var all []contentCandidate
 	for _, source := range f.Sources {
-		candidates, err := s.collectContentSource(ctx, source, scopeWhere, scopeArgs, literals, f)
+		candidates, err := s.collectContentSource(ctx, source, scopeWhere, scopeArgs, literals, lookup, f)
 		if err != nil {
 			return nil, err
 		}
@@ -723,15 +746,8 @@ func (s *Store) collectContentMatches(
 		filtered = append(filtered, m)
 	}
 	all = filtered
-	if f.Cursor > 0 {
-		if f.Cursor >= len(all) {
-			return nil, nil
-		}
-		all = all[f.Cursor:]
-	}
-	if len(all) > f.Limit+1 {
-		all = all[:f.Limit+1]
-	}
+	all = all[min(f.Cursor, len(all)):]
+	all = all[:min(f.Limit+1, len(all))]
 	out := make([]db.ContentMatch, len(all))
 	for i, candidate := range all {
 		out[i] = candidate.match
@@ -749,16 +765,16 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 }
 
 func (s *Store) collectContentSource(
-	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
+	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, lookup string, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the
 	// placeholders already in args.
 	prefixFilter := func(col string) string {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		filter := b.RegexLiteralFilter(col, literals)
+		filter := " AND " + couldHold(lookup, col) + b.RegexLiteralFilter(col, literals)
 		args = append(args, b.Args()...)
 		return filter
 	}

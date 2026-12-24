@@ -11,6 +11,7 @@ import (
 )
 
 func TestGrokSourceRootRecoversFilesystemRoot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	s := Session{ID: "grok:root", Project: "root", Machine: "local", Agent: "grok", Cwd: "/work/project"}

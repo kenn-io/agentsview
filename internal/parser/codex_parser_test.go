@@ -114,6 +114,7 @@ func assertToolResultEvents(
 }
 
 func TestParseCodexSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/standard_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
@@ -125,6 +126,7 @@ func TestParseCodexSession_Basic(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
+	t.Parallel()
 	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit","commit_hash":"1188b85c","repository_url":"git@github.com:alice/my-api.git"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
 `
@@ -135,6 +137,7 @@ func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
+	t.Parallel()
 	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
 {"payload":{"cwd":"/Users/alice/scratch","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
@@ -169,6 +172,7 @@ func TestParseCodexSession_RecordedRepository(t *testing.T) {
 }
 
 func TestParseCodexSession_GuardianReviewIssue1644(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/guardian_review_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "guardian_review_session.jsonl", content, false)
 
@@ -182,6 +186,7 @@ func TestParseCodexSession_GuardianReviewIssue1644(t *testing.T) {
 }
 
 func TestParseCodexSession_TracksMalformedMiddleRecord(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/standard_session.jsonl")
 	lineEnd := strings.IndexByte(content, '\n')
 	require.Positive(t, lineEnd)
@@ -305,6 +310,7 @@ func TestParseCodexSession_SubagentLineage(t *testing.T) {
 }
 
 func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
+	t.Parallel()
 	const childID = "01900000-0000-7000-8000-000000000002"
 	activity := testjsonl.CodexSubagentActivityJSON(
 		"started", "call_spawn", childID,
@@ -341,6 +347,7 @@ func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
 }
 
 func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
+	t.Parallel()
 	const (
 		initialTask = "Inspect the parser and report the root cause."
 		followUp    = "Also identify the safest regression test."
@@ -385,6 +392,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 }
 
 func TestParseCodexSession_EncryptedAgentMessageUsesTaskName(t *testing.T) {
+	t.Parallel()
 	const encrypted = "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
@@ -443,6 +451,7 @@ func TestParseCodexSession_ExplicitBlankSubagentTitleSuppressesFallback(
 }
 
 func TestParseCodexSession_FernetPrefixPlaintextRemainsVisible(t *testing.T) {
+	t.Parallel()
 	const prompt = "gAAAAA is only a prefix here, not an encrypted token."
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
@@ -465,6 +474,7 @@ func TestParseCodexSession_FernetPrefixPlaintextRemainsVisible(t *testing.T) {
 }
 
 func TestParseCodexSession_UsesThreadNameFromSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -488,6 +498,7 @@ func TestParseCodexSession_UsesThreadNameFromSessionIndex(t *testing.T) {
 }
 
 func TestParseCodexSession_LeavesSessionNameEmptyWithoutThreadName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -510,6 +521,7 @@ func TestParseCodexSession_LeavesSessionNameEmptyWithoutThreadName(t *testing.T)
 }
 
 func TestParseCodexSessionIndexTitlesPreservesExplicitBlankTitle(t *testing.T) {
+	t.Parallel()
 	titles, err := ParseCodexSessionIndexTitles(strings.NewReader(
 		`{"id":"clear-me","thread_name":"   "}` + "\n" +
 			`{"id":"missing-field"}` + "\n",
@@ -524,6 +536,7 @@ func TestParseCodexSessionIndexTitlesPreservesExplicitBlankTitle(t *testing.T) {
 }
 
 func TestParseCodexSession_UsesThreadNameFromArchivedSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -543,6 +556,7 @@ func TestParseCodexSession_UsesThreadNameFromArchivedSessions(t *testing.T) {
 }
 
 func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "sessions", "2026", "06", "11")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -572,6 +586,7 @@ func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
 }
 
 func TestEvictCodexSessionIndexCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "session_index.jsonl")
 	index := `{"id":"abc-123","thread_name":"Cached title","updated_at":"2026-06-11T17:34:20Z"}` + "\n"
@@ -603,6 +618,7 @@ func TestEvictCodexSessionIndexCache(t *testing.T) {
 }
 
 func TestParseCodexSession_PreservesAssistantBlockquotes(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "codex/blockquotes_session.jsonl")
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
@@ -655,6 +671,7 @@ func TestParseCodexSession_ExecOriginator(t *testing.T) {
 }
 
 func TestParseCodexSession_RoborevThreadSource(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		fmt.Sprintf(
 			`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":"/tmp","originator":"codex_exec","source":"exec","thread_source":"roborev"}}`,
@@ -723,6 +740,7 @@ func TestCodexBuilderCanUseLexicalProjectDiscovery(t *testing.T) {
 }
 
 func TestCodexInsertMessage_PreservesChronologyOnSameOrdinal(t *testing.T) {
+	t.Parallel()
 	s := NewCodexCollectingSink(0)
 	s.messages = []ParsedMessage{{
 		Ordinal:   2,
@@ -2567,6 +2585,38 @@ func TestParseCodexSessionFrom_SubagentReplaySpansOffset(t *testing.T) {
 	assert.Equal(t, 500, newMsgs[1].OutputTokens)
 }
 
+func TestCodexDirectSkill(t *testing.T) {
+	read := func(id string) string {
+		return testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "cd /r && cat skills/deploy-it/SKILL.md"}, tsEarlyS5)
+	}
+	prompt := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "$deploy-it please", tsEarlyS1),
+	)
+	expansion := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<skill>\n<name>deploy-it</name>\n<path>/r/skills/deploy-it/SKILL.md</path>\nInstructions</skill>", tsEarlyS1))
+	content := prompt + expansion + testjsonl.JoinJSONL(
+		read("first"),
+		testjsonl.CodexMsgJSON("user", "Check again", tsEarlyS5),
+		read("second"),
+	)
+	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "$deploy-it please", msgs[0].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "deploy-it", msgs[3].ToolCalls[0].SkillName)
+
+	path := createTestFile(t, "tail.jsonl", content)
+	for _, prefix := range []string{prompt, prompt + expansion} {
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	}
+}
+
 func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
@@ -3019,6 +3069,7 @@ func TestParseCodexSession_TerminationStatus(t *testing.T) {
 }
 
 func TestCodexCursorWarmColdParity(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"cursor-parity", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -3083,6 +3134,7 @@ func TestCodexCursorWarmColdParity(t *testing.T) {
 }
 
 func TestCodexPromptReplayDigestParity(t *testing.T) {
+	t.Parallel()
 	const prompt = "Implement the bounded continuation cursor"
 	initialEnvelope := "<recommended_plugins>\nplugin list\n</recommended_plugins>\n" +
 		"<environment_context>\n<cwd>/workspace/project-a</cwd>\n</environment_context>\n" +
@@ -4065,6 +4117,7 @@ func TestSeedCodexIncrementalState_Model(t *testing.T) {
 }
 
 func TestSeedCodexIncrementalStatePropagatesReaderError(t *testing.T) {
+	t.Parallel()
 	wantErr := errors.New("prefix read failed")
 
 	_, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex,
@@ -4110,6 +4163,7 @@ func TestParseCodexSession_OrphanToolResultsAreNotPrompts(t *testing.T) {
 // was killed during shutdown gets UserMessageCount=2 and falls
 // through the IsAutomatedSession single-turn gate.
 func TestParseCodexSession_TurnAbortedNotCountedAsUser(t *testing.T) {
+	t.Parallel()
 	turnAborted := "<turn_aborted>\nThe user interrupted the previous turn on purpose. " +
 		"Any running unified exec processes may still be running in the background. " +
 		"If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"
@@ -4130,6 +4184,7 @@ func TestParseCodexSession_TurnAbortedNotCountedAsUser(t *testing.T) {
 }
 
 func TestCodexDuplicateCallIDsAttachOutputsToLatestCall(t *testing.T) {
+	t.Parallel()
 	const callID = "reused-call"
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -4161,6 +4216,7 @@ func TestCodexDuplicateCallIDsAttachOutputsToLatestCall(t *testing.T) {
 }
 
 func TestParseCodexSession_ArrayOutputKeepsRawJSON(t *testing.T) {
+	t.Parallel()
 	const output = `[{"type":"text","text":"Result"},{"type":"output_text","text":" text"}]`
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("array-output", "/workspace/project", "codex-tui", tsEarly),
@@ -4239,6 +4295,7 @@ func TestCodexServiceTierMessages(t *testing.T) {
 // so the seed must emit that row at the same ordinal as the full parse, or a
 // tool result in the tail targets the wrong message.
 func TestCodexUsageOnlyRowKeepsResumeOrdinals(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"usage-only-seed", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -4311,6 +4368,7 @@ func TestCodexUsageOnlyRowKeepsResumeOrdinals(t *testing.T) {
 // reasoning row and becomes a hidden row, so the pending call sits at ordinal
 // 4. Attaching that call to the reasoning row would put it at ordinal 3.
 func TestCodexUsageOnlyRowAfterReasoningKeepsResumeOrdinals(t *testing.T) {
+	t.Parallel()
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"usage-only-reasoning-seed", "/workspace/project-a", "codex_cli_rs", tsEarly,
@@ -4570,6 +4628,7 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 }
 
 func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("patch-usage", "/workspace", "codex-tui", tsEarly),
 		testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1),
@@ -4652,4 +4711,147 @@ func TestCodexLocalShellSkillRead(t *testing.T) {
 
 func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
 	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
+}
+
+func TestCodexDirectSkillDeduplication(t *testing.T) {
+	meta := testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly)
+	prompt := testjsonl.CodexMsgJSON("user", "$review", tsEarlyS1)
+	expansion := testjsonl.CodexMsgJSON("user", "<skill>\n<name>review</name>\n<path>/skills/review/SKILL.md</path>\nInstructions</skill>", tsEarlyS1)
+	read := testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/review/SKILL.md"}, tsEarlyS5)
+
+	t.Run("plugin name", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta,
+			testjsonl.CodexMsgJSON("user", "$pr:pr", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "<skill><name>pr:pr</name><path>/skills/pr/SKILL.md</path></skill>", tsEarlyS1),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "read", map[string]any{"cmd": "cat /skills/pr/SKILL.md"}, tsEarlyS5))
+		_, msgs := runCodexParserTest(t, "plugin.jsonl", content, false)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, []SkillInvocation{{SkillName: "pr"}}, msgs[0].DirectSkills)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Empty(t, msgs[1].ToolCalls[0].SkillName)
+	})
+
+	t.Run("same name from two plugins", func(t *testing.T) {
+		typed := func(plugin string) string {
+			return testjsonl.CodexMsgJSON("user", "<skill><name>"+plugin+":review</name><path>/plugins/"+plugin+"/skills/review/SKILL.md</path></skill>", tsEarlyS1)
+		}
+		both := testjsonl.JoinJSONL(meta,
+			testjsonl.CodexMsgJSON("user", "$alpha:review $beta:review", tsEarlyS1),
+			typed("alpha"), typed("beta"), typed("alpha"))
+		_, msgs := runCodexParserTest(t, "both.jsonl", both, false)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+	})
+
+	t.Run("interrupted replay", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(meta, prompt, expansion,
+			testjsonl.CodexMsgJSON("user", "<turn_aborted>\ninterrupted", tsEarlyS5), prompt, expansion)
+		_, msgs := runCodexParserTest(t, "replay.jsonl", content, false)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, []SkillInvocation{{SkillName: "review"}}, msgs[0].DirectSkills)
+	})
+
+	t.Run("another prompt in the same turn", func(t *testing.T) {
+		prefix := testjsonl.JoinJSONL(meta, `{"type":"turn_context","payload":{"turn_id":"first"}}`, prompt, expansion)
+		content := prefix + testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "Focus on tests", tsEarlyS5), read,
+			`{"type":"turn_context","payload":{"turn_id":"second"}}`, read)
+		_, msgs := runCodexParserTest(t, "turn.jsonl", content, false)
+		require.Len(t, msgs, 4)
+		require.Len(t, msgs[2].ToolCalls, 1)
+		require.Len(t, msgs[3].ToolCalls, 1)
+		assert.Empty(t, msgs[2].ToolCalls[0].SkillName)
+		assert.Equal(t, "review", msgs[3].ToolCalls[0].SkillName)
+
+		path := createTestFile(t, "tail.jsonl", content)
+		_, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(prefix)), 1, false)
+		require.True(t, IsIncrementalFullParseFallback(err))
+		assert.Equal(t, "skill after stored prompt", FullParseReason(err))
+	})
+}
+
+func TestCodexTypedSkillName(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "review-folder", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+	require.NoError(t, os.WriteFile(file, []byte("---\nname: from-file\n---\n"), 0o600))
+	for _, tc := range []struct{ name, path, recorded, want string }{
+		{"file name field", file, "recorded", "from-file"},
+		{"recorded name", "SKILL.md", "recorded", "recorded"},
+		{"folder name", "/missing/folder/SKILL.md", "$bad", "folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			got := b.typedSkill(t.Context(), "<skill><name>"+tc.recorded+"</name><path>"+tc.path+"</path></skill>")
+			assert.Equal(t, tc.want, got.SkillName)
+		})
+	}
+}
+
+func TestCodexTypedSkillNeedsCompleteBlock(t *testing.T) {
+	for name, text := range map[string]string{
+		"unclosed":      "<skill><name>review</name><path>/skills/review/SKILL.md</path>",
+		"trailing text": "<skill><name>review</name><path>/skills/review/SKILL.md</path></skill> why?",
+		"not SKILL.md":  "<skill><name>review</name><path>/skills/review/notes.md</path></skill>",
+		"SKILL.md tail": "<skill><name>review</name><path>/skills/review/MYSKILL.md</path></skill>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+			assert.Empty(t, b.typedSkill(t.Context(), text).SkillName)
+		})
+	}
+}
+
+func TestCodexRewindTurns(t *testing.T) {
+	const ts = "2026-12-13T11:00:00Z"
+	const event = `{"type":"event_msg","payload":{"type":"user_message"}}`
+	const completed = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage"}}}`
+	const rollback = `{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`
+	assert.True(t, codexIncrementalNeedsFullParse(rollback))
+	for _, raw := range []string{"true", "1.5"} {
+		bad := strings.Replace(rollback, ":1", ":"+raw, 1)
+		sess, _ := runCodexParserTest(t, "", testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "keep", ts), event, bad), true)
+		assert.Equal(t, 1, sess.UserMessageCount, raw)
+	}
+	user := func(text string) string { return testjsonl.CodexMsgJSON("user", text, ts) }
+	reply := testjsonl.CodexMsgJSON("assistant", "reply", ts)
+	for name, item := range codexRewindItems(user, event, completed) {
+		t.Run(name, func(t *testing.T) {
+			content := testjsonl.JoinJSONL(user("first"), event, item, reply, user(`<hook_prompt hook_run_id="stop:abc">hint</hook_prompt>`), rollback, user("replacement"))
+			sess, msgs := runCodexParserTest(t, "", content, true)
+			require.GreaterOrEqual(t, len(msgs), 3)
+			assert.False(t, msgs[0].IsSystem)
+			assert.Equal(t, "first", sess.FirstMessage)
+			assert.Equal(t, 2, sess.UserMessageCount)
+			for _, m := range msgs[1 : len(msgs)-1] {
+				assert.Equal(t, SourceSubtypeWithdrawn, m.SourceSubtype)
+			}
+		})
+	}
+	const image = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_image","detail":"auto","image_url":"data:image/png;base64,AAEC"}]}}`
+	notice := user(`<subagent_notification>{"agent_id":"child","status":{"completed":"done"}}</subagent_notification>`)
+	content := testjsonl.JoinJSONL(image, event, user("kept"), event, user("discard"), event, notice, rollback)
+	sess, msgs := runCodexParserTest(t, "", content, true)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "kept", sess.FirstMessage)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[2].SourceSubtype)
+	assert.True(t, msgs[3].IsSystem)
+	content += "\n" + testjsonl.JoinJSONL(strings.Replace(rollback, ":1", ":9", 1), user("replacement"))
+	sess, msgs = runCodexParserTest(t, "", content, true)
+	assert.Equal(t, "replacement", sess.FirstMessage)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.True(t, msgs[1].IsSystem)
+}
+
+func codexRewindItems(user func(string) string, event, completed string) map[string]string {
+	return map[string]string{
+		"missing":   user("second"),
+		"warning":   testjsonl.JoinJSONL(user("second"), user("Warning: The maximum number of unified exec processes you can keep open is 60")),
+		"internal":  testjsonl.JoinJSONL(user("second"), user(`<codex_internal_context source="hook">hint</codex_internal_context>`)),
+		"ide":       testjsonl.JoinJSONL(user("second"), user("<external_ide>hint</external_ide>")),
+		"malformed": testjsonl.JoinJSONL(user("second"), "{"),
+		"filtered":  testjsonl.JoinJSONL(user("# AGENTS.md is stale"), event),
+		"paginated": testjsonl.JoinJSONL(user("second"), completed),
+		"import":    testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`, event, user("second")),
+		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
+	}
 }

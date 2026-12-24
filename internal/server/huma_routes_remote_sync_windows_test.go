@@ -15,6 +15,7 @@ import (
 )
 
 func TestRemoteSyncArchiveHTTP_SkipsUnreadableFileOnWindows(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	healthy := filepath.Join(claudeRoot, "-proj-a", "session.jsonl")
 	unreadable := filepath.Join(claudeRoot, "-proj-b", "memory", "dysync-troubleshooting.md")

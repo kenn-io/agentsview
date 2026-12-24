@@ -100,6 +100,7 @@ func TestParserProcessHarness(t *testing.T) {
 }
 
 func TestParserProcessKillsAndReaps(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode string
 		want error
@@ -120,6 +121,7 @@ func TestParserProcessKillsAndReaps(t *testing.T) {
 		{"above_cap", ErrSizeLimit},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
 			input := []byte("{}")
 			if tc.mode == "blocked_stdin" {
 				input = bytes.Repeat([]byte("x"), 1<<20)

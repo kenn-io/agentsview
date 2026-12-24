@@ -23,6 +23,7 @@ func pinFirstMessage(t *testing.T, d *DB, sessionID string) int64 {
 }
 
 func TestListPinnedSessionIDsForScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -57,6 +58,7 @@ func TestListPinnedSessionIDsForScope(t *testing.T) {
 }
 
 func TestListPinnedMessages_NoFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -86,6 +88,10 @@ func TestListPinnedMessages_ProjectFilter(t *testing.T) {
 	pinFirstMessage(t, d, "s2")
 	pinFirstMessage(t, d, "s3")
 
+	pins, err := d.ListPinnedMessages(ctx, "", "alpha,beta")
+	require.NoError(t, err)
+	assert.Len(t, pins, 3)
+
 	tests := []struct {
 		project   string
 		wantCount int
@@ -112,6 +118,7 @@ func TestListPinnedMessages_ProjectFilter(t *testing.T) {
 }
 
 func TestListPinnedMessages_ProjectFilterExcludesTrashed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -137,6 +144,7 @@ func TestListPinnedMessages_ProjectFilterExcludesTrashed(t *testing.T) {
 }
 
 func TestListPinnedMessages_SessionFilterIgnoresProject(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -154,6 +162,7 @@ func TestListPinnedMessages_SessionFilterIgnoresProject(t *testing.T) {
 // with only session_name set (no user rename / display_name) returns
 // the session_name value in SessionDisplayName rather than NULL.
 func TestListPinnedMessages_SessionNameFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

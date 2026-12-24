@@ -44,7 +44,7 @@ func newSessionSearchCommand() *cobra.Command {
 		Short: "Search message and tool content across sessions",
 		Long: "Search archived message and tool content with redacted snippets. " +
 			"The default is substring search across available sources. " +
-			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; " +
+			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; searches containing Chinese, Japanese, or Korean text require every word on SQLite and match exact text only on PostgreSQL and ClickHouse; " +
 			"a fully quoted search matches its text only. " +
 			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
 			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +
@@ -77,6 +77,9 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := validateSessionDates(date, dateFrom, dateTo, activeSince); err != nil {
+				return err
+			}
 			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
@@ -104,6 +107,7 @@ func newSessionSearchCommand() *cobra.Command {
 				GitBranch:         gitBranch,
 				Agent:             agent,
 				Date:              date,
+				Timezone:          localTimezone(),
 				DateFrom:          dateFrom,
 				DateTo:            dateTo,
 				ActiveSince:       activeSince,
@@ -172,12 +176,12 @@ func newSessionSearchCommand() *cobra.Command {
 	flags.StringVar(&machine, "machine", "", machineFilterHelp)
 	flags.StringVar(&branch, "branch", "", "Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "", "Filter by agent")
-	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD")
-	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD")
-	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD")
+	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD (local time)")
+	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD (local time)")
+	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "", "Active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.StringVar(&scope, "scope", "",
 		"Semantic/hybrid result scope: top, all, or subordinate (default all)")
 	flags.BoolVar(&includeChildren, "include-children", false, "Include subagent sessions")

@@ -243,6 +243,7 @@ func TestExtractTextContent(t *testing.T) {
 }
 
 func TestExtractTextContent_AmpSkillNameExtraction(t *testing.T) {
+	t.Parallel()
 	result := gjson.Parse(
 		`[{"type":"tool_use","id":"toolu_amp_skill","name":"skill","input":{"name":"walkthrough"}}]`,
 	)
@@ -385,6 +386,7 @@ func TestDecodeContent_ToolResultImages(t *testing.T) {
 }
 
 func TestExtractTextContent_AnthropicToolResultImage(t *testing.T) {
+	t.Parallel()
 	content := `[{
 		"type":"tool_result",
 		"tool_use_id":"toolu_img_1",
@@ -400,6 +402,7 @@ func TestExtractTextContent_AnthropicToolResultImage(t *testing.T) {
 }
 
 func TestExtractTextContent_IflowToolResult(t *testing.T) {
+	t.Parallel()
 	// iFlow tool results use an object with nested output.
 	content := `[{
 		"type":"tool_result",
@@ -1138,6 +1141,7 @@ func TestPreprocessClaudeUserText(t *testing.T) {
 }
 
 func TestCodexUserMessageCount(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"umc-test", "/Users/alice/code/app", "user", tsEarly,
@@ -1193,6 +1197,7 @@ func TestCodexSessionTimestampSemantics(t *testing.T) {
 }
 
 func TestParseCodexSessionOversizedLineSkipped(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("allocates large buffer")
 	}
@@ -1256,6 +1261,7 @@ func TestExtractCwdFromSession(t *testing.T) {
 }
 
 func TestParseCodexSession_WorktreeBranchFallback(t *testing.T) {
+	t.Parallel()
 	content := `{"type":"session_meta","timestamp":"2024-01-01T00:00:00Z","payload":{"id":"test-uuid","cwd":"/Users/wesm/code/agentsview-worktree-tool-call-arguments","originator":"user","git":{"branch":"worktree-tool-call-arguments"}}}` + "\n" +
 		`{"type":"response_item","timestamp":"2024-01-01T00:00:01Z","payload":{"role":"user","content":[{"type":"input_text","text":"hello"}]}}` + "\n"
 	path := createTestFile(t, "codex-worktree.jsonl", content)
@@ -1391,6 +1397,7 @@ func TestFormatGeminiToolCall(t *testing.T) {
 }
 
 func TestGeminiUserMessageCount(t *testing.T) {
+	t.Parallel()
 	hash := "abc123def456"
 	content := testjsonl.GeminiSessionJSON(
 		"umc-gemini", hash, tsEarly, tsLateS5,
@@ -1417,6 +1424,7 @@ func TestGeminiUserMessageCount(t *testing.T) {
 }
 
 func TestGeminiSessionID(t *testing.T) {
+	t.Parallel()
 	data := []byte(`{"sessionId":"abc-123","messages":[]}`)
 	got := GeminiSessionID(data)
 	assert.Equal(t, "abc-123", got, "GeminiSessionID")
@@ -1494,6 +1502,7 @@ func TestClaudeUserMessageCount(t *testing.T) {
 }
 
 func TestParseClaudeToolResults(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"assistant","timestamp":"2024-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"toolu_abc","name":"Read","input":{"file_path":"main.go"}}]}}`,
 		`{"type":"user","timestamp":"2024-01-01T00:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_abc","content":"package main\nfunc main() {}"}]}}`,

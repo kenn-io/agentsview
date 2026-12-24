@@ -9,6 +9,7 @@ import (
 )
 
 func TestCJKFTSRenderedTranscript(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -78,6 +79,29 @@ func TestCJKFTSJapaneseAndKoreanSearch(t *testing.T) {
 			assert.Equal(t, "match", content.Matches[0].SessionID)
 		})
 	}
+}
+
+func TestSearchUnspacedWords(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct{ id, body, word string }{
+		{"thai", "แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ", "เข้าสู่ระบบ"},
+		{"lao", "ຂ້ອຍຮັກພາສາລາວ", "ພາສາ"},
+		{"khmer", "ខ្ញុំស្រឡាញ់ភាសាខ្មែរ", "ភាសា"},
+		{"burmese", "မြန်မာဘာသာစကား", "ဘာသာ"},
+	} {
+		seedSearchSession(t, d, tc.id, "proj", [][2]string{{"assistant", tc.body}})
+		page, err := d.Search(t.Context(), SearchFilter{Query: tc.word})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1, tc.id)
+		assert.Equal(t, tc.id, page.Results[0].SessionID)
+		assert.Contains(t, page.Results[0].Snippet, "<mark>"+tc.word+"</mark>")
+	}
+	seedSearchSession(t, d, "partial", "proj", [][2]string{{"assistant", "สวัสดี"}})
+	content, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "สวัสดี ขอบคุณ"})
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Equal(t, "partial", content.Matches[0].SessionID)
 }
 
 func TestCJKSearchWithoutExtension(t *testing.T) {
@@ -170,7 +194,7 @@ func TestCJKLiteralSnippets(t *testing.T) {
 }
 
 func TestUncasedCJKLongVowel(t *testing.T) {
-	assert.True(t, uncasedCJKTerm("サーバー"))
+	assert.True(t, uncasedUnspacedTerm("サーバー"))
 }
 
 func TestCJKLiteralKeepsWordMatches(t *testing.T) {
@@ -224,4 +248,113 @@ func TestCJKSearchLongQuery(t *testing.T) {
 	page, err := d.Search(ctx, SearchFilter{Query: strings.Join(terms, " ")})
 	require.NoError(t, err)
 	assert.Len(t, page.Results, 1)
+}
+
+func TestSearchContentCJKWords(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "partial", "proj", [][2]string{{"user", "崩溃 C 검색"}, {"user", "修复 기능"}})
+	seedSearchSession(t, d, "both", "proj", [][2]string{{"user", "修复崩溃，기능을검색합니다。使用C++"}})
+	for _, pattern := range []string{"崩溃 修复", "검색 기능", "崩溃 C++"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Sources: []string{"messages"}, Limit: 10,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{{"both", "message", 2}}, wordHits(page), pattern)
+	}
+}
+
+func TestSearchContentCJKQuotedTerms(t *testing.T) {
+	t.Parallel()
+	const exact = `修复 "login page"`
+	for _, tc := range []struct {
+		patterns []string
+		records  [][2]string
+		want     []wordHit
+	}{
+		{
+			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`},
+			records:  [][2]string{{"both", "修复崩溃时出现 login page 错误"}, {"split", "修复崩溃时出现 login on page 错误"}},
+			want:     []wordHit{{"both", "message", 4}},
+		},
+		{
+			patterns: []string{exact},
+			records:  [][2]string{{"exact", exact}, {"fallback", "login page 已修复"}},
+			want:     []wordHit{{"exact", "message", 3}, {"fallback", "message", 3}},
+		},
+		{
+			patterns: []string{`修复 "login ""try again"" page"`},
+			records:  [][2]string{{"phrase", `修复 login "try again" page`}, {"split", "修复 login page please try again"}},
+			want:     []wordHit{{"phrase", "message", 5}},
+		},
+	} {
+		d := testDB(t)
+		for _, record := range tc.records {
+			seedSearchSession(t, d, record[0], "proj", [][2]string{{"user", record[1]}})
+		}
+		for _, pattern := range tc.patterns {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Sources: []string{"messages"}, Limit: 10})
+			require.NoError(t, err, pattern)
+			assert.Equal(t, tc.want, wordHits(page), pattern)
+		}
+	}
+}
+
+func TestSearchContentCJKExactFirst(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "proj",
+		[3]string{"new", "修复崩溃", "修复崩溃"},
+		[3]string{"old", "崩溃 修复", "崩溃 修复"},
+	)
+	d.messageFTSRepairPending.Store(true)
+	f := ContentSearchFilter{Pattern: "崩溃 修复", Sources: []string{"messages"}, Limit: 1}
+	page, err := d.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, []wordHit{{"old", "message", 2}}, wordHits(page))
+	require.Equal(t, 1, page.NextCursor)
+	f.Cursor = page.NextCursor
+	page, err = d.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, []wordHit{{"new", "message", 2}}, wordHits(page))
+	assert.Zero(t, page.NextCursor)
+
+	for _, tc := range []struct{ source, pattern string }{
+		{"messages", `"崩溃 修复"`},
+		{"tool_result", "崩溃 修复"},
+	} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: tc.pattern, Sources: []string{tc.source}, Limit: 10,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, "old", page.Matches[0].SessionID)
+	}
+}
+
+func TestSearchContentCJKStopsAfterPage(t *testing.T) {
+	old := substringWalkFirstBatch
+	substringWalkFirstBatch = 1
+	t.Cleanup(func() { substringWalkFirstBatch = old })
+	d := testDB(t)
+	for _, id := range []string{"a", "b"} {
+		seedSearchSession(t, d, id, "proj", [][2]string{{"user", "修复登录页面"}})
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET ended_at = '2026-01-01' WHERE project = 'proj'")
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Pattern: "页面 修复", Sources: []string{"messages"}}
+	filter := lexicalMessageFilter(f)
+	// Fail if the search evaluates a message in the second batch.
+	filter.where += " AND CASE WHEN m.session_id = 'b' THEN json('invalid') ELSE 1 END"
+	sessions, err := newContentSessions(t.Context(), snapshot.tx, f)
+	require.NoError(t, err)
+	rows, err := d.literalWordRows(t.Context(), snapshot.tx, f, contentWords{literal: true, terms: []string{"页面", "修复"}}, filter, sessions, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "a", rows[0].SessionID)
 }

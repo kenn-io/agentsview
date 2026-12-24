@@ -9,6 +9,7 @@ import (
 )
 
 func TestNormalizeSessionLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ input, want int }{
 		{-1, DefaultSessionLimit},
 		{0, DefaultSessionLimit},
@@ -21,6 +22,7 @@ func TestNormalizeSessionLimit(t *testing.T) {
 }
 
 func TestBuildSessionPage(t *testing.T) {
+	t.Parallel()
 	f := SessionFilter{Limit: 1, OrderBy: "messages"}
 	sessions := []Session{
 		{ID: "first", MessageCount: 5},
@@ -46,6 +48,7 @@ func TestBuildSessionPage(t *testing.T) {
 }
 
 func TestBuildHeatmapResponse(t *testing.T) {
+	t.Parallel()
 	const from, to = "2026-01-01", "2026-01-02"
 	uncovered := BuildHeatmapResponse(from, to, "output_tokens", nil)
 	assert.Nil(t, uncovered.Entries)
@@ -103,6 +106,7 @@ func TestTrendAccumulator(t *testing.T) {
 }
 
 func TestMessageScopeProjections(t *testing.T) {
+	t.Parallel()
 	rows := []ScopedMessage{
 		{SessionID: "session", Role: "user", Timestamp: "2026-01-01T00:00:00Z"},
 		{

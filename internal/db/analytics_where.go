@@ -1,19 +1,27 @@
 package db
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // BuildAnalyticsWhere shares filter decisions; callers append their date and time predicates in query order.
 func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID string, datePreds []string) string {
-	q := func(col string) string { return prefix + col }
 	if sessionID == "" {
-		sessionID = q("id")
+		sessionID = prefix + "id"
+	}
+	q := func(col string) string {
+		if col == "id" {
+			return sessionID
+		}
+		return prefix + col
 	}
 	preds := append([]string{q("message_count") + " > 0", RelationshipExclusionSQL(f.IncludeSubagents, f.IncludeForks, prefix), q("deleted_at") + " IS NULL"}, datePreds...)
 	if values := CSVFilterValues(f.Machine); len(values) > 0 {
 		preds = append(preds, b.MachinePredicate(sessionID, q("machine"), values))
 	}
-	if f.Project != "" {
-		preds = append(preds, q("project")+" = "+b.Add(f.Project))
+	if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
+		preds = append(preds, pred)
 	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(q("project"), q("git_branch"), f.GitBranch, func(v string) string { return b.Add(v) }))
@@ -48,12 +56,20 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, q("is_automated")+" = "+b.dialect.trueLiteral)
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.activityExpr(prefix)+" >= "+b.dialect.activityParam(b.Add(f.ActiveSince)))
+		preds = append(preds, b.activitySincePredicate(prefix, f.ActiveSince))
 	}
 	if pred := b.reportTerminationPredicate(f.Termination, prefix); pred != "" {
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND ")
+}
+
+func (b *QueryBuilder) activitySincePredicate(prefix, cutoff string) string {
+	if t, err := time.Parse(time.RFC3339Nano, cutoff); err == nil {
+		cutoff = t.UTC().Format(time.RFC3339Nano)
+	}
+	param := b.dialect.activityParam(b.Add(cutoff))
+	return b.dialect.instant(b.activityExpr(prefix)) + " >= " + b.dialect.instant(param)
 }
 
 func (b *QueryBuilder) activityExpr(prefix string) string {
@@ -65,5 +81,7 @@ func (b *QueryBuilder) reportTerminationPredicate(status, prefix string) string 
 	if b.dialect.terminationKind == timestampUnixSeconds {
 		activity = "CAST(strftime('%s', " + activity + ") AS INTEGER)"
 	}
-	return renderTerminationPredicate(status, activity, prefix+"termination_status", b.terminationParam)
+	return renderTerminationPredicate(status, prefix+"termination_status", func(cutoff time.Time) string {
+		return activity + " > " + b.terminationParam(cutoff)
+	})
 }

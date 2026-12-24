@@ -1,0 +1,2 @@
+{"type":"session.start","data":{"sessionId":"cwd","context":{"cwd":"/projects/shop"}},"timestamp":"2025-01-15T10:00:00Z"}
+{"type":"user.message","data":{"content":"Check inventory"},"timestamp":"2025-01-15T10:00:01Z"}

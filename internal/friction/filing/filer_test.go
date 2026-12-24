@@ -3,6 +3,7 @@ package filing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,8 +42,13 @@ var (
 // seedDigest stores one digest holding sigs, with a recurrence row for each.
 func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
 	t.Helper()
+	seedDigestRevision(t, d, digestDate, 1, sigs...)
+}
+
+func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs ...friction.Signal) {
+	t.Helper()
 	snap := review.Snapshot{
-		Date: digestDate, Signals: sigs, SessionsScanned: 1,
+		Date: date, Signals: sigs, SessionsScanned: 1,
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
@@ -51,14 +57,14 @@ func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
 	for _, sig := range sigs {
 		patterns = append(patterns, db.FrictionPatternUpdate{
 			Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
-			Date: digestDate, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
+			Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
 		})
 	}
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
-		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
-		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: revision, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
-		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha", RunID: "run",
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha", RunID: fmt.Sprintf("%s-%d", date, revision),
 	}, nil, patterns))
 }
 
@@ -246,6 +252,20 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 		keyCut string
 	}{
 		{
+			name: "short_workaround_evidence", kept: "Workaround:切换打印机。",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+				Text: strings.Repeat("a", 200), Evidence: "Workaround:切换打印机。",
+			},
+		},
+		{
+			name: "workaround_evidence_escaped_key", secret: pemBody[:20], kept: "Use CSV for now",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: strings.Repeat("a", 200),
+				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200),
+			},
+		},
+		{
 			// The workaround detector keeps 200 runes: the password, not
 			// the host that marks it as a credential.
 			name: "workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
@@ -274,15 +294,20 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 				sig = keyErrorCutAfter(t, tt.keyCut)
 			}
 			sig.SubjectID, sig.SubjectKind, sig.Ordinal = "claude:s1", friction.SubjectSession, new(4)
-			require.Contains(t, sig.Text, tt.secret, "the stored text holds the secret")
+
 			s := katatest.New(t)
 			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
 
 			req, err := f.Preview(t.Context(), sig.Fingerprint())
 			require.NoError(t, err)
+			assert.Contains(t, req.Body, tt.kept)
+			if tt.secret == "" {
+				assert.NotContains(t, req.Body, "[truncated]")
+				return
+			}
+			require.Contains(t, sig.Text+sig.Evidence, tt.secret, "the stored text holds the secret")
 			assert.NotContains(t, req.Title, tt.secret)
 			assert.NotContains(t, req.Body, tt.secret)
-			assert.Contains(t, req.Body, tt.kept, "text before the cut is still filed")
 			assert.Contains(t, req.Body, "[truncated]")
 		})
 	}
@@ -491,4 +516,17 @@ func TestLinkWritesRunInsideTheExclusiveSection(t *testing.T) {
 	rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: []friction.Kind{friction.KindError}, Since: digestDate})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Retry: 1}, rep)
+}
+
+func TestWorkaroundSentenceBoundary(t *testing.T) {
+	const sentence = "Workaround:切换打印机。"
+	sig := friction.Signal{
+		Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+		SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Ordinal: new(4),
+		Text: sentence + strings.Repeat("字", 200),
+	}
+	f, _ := newFiler(t, katatest.New(t), katatest.DefaultProjectName, sig)
+	req, err := f.Preview(t.Context(), sig.Fingerprint())
+	require.NoError(t, err)
+	assert.Contains(t, req.Body, sentence+friction.TruncatedMarker)
 }

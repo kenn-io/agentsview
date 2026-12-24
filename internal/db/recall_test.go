@@ -127,6 +127,7 @@ func TestClampRecallVectorCandidates(t *testing.T) {
 }
 
 func TestInsertRecallEntryDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -148,6 +149,7 @@ func TestInsertRecallEntryDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 }
 
 func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -171,6 +173,7 @@ func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 }
 
 func TestInsertRecallEntryRejectsEvidenceFromDifferentSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "source-session", "agentsview")
 	insertSession(t, d, "evidence-session", "agentsview")
@@ -208,6 +211,7 @@ func TestInsertRecallEntryRejectsEvidenceFromDifferentSession(t *testing.T) {
 }
 
 func TestInsertRecallEntryRejectsEvidenceForDifferentEntry(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "source-a", "agentsview")
 	insertSession(t, d, "source-b", "agentsview")
@@ -272,6 +276,7 @@ func TestInsertRecallEntryRejectsEvidenceForDifferentEntry(t *testing.T) {
 }
 
 func TestInsertRecallEntryAcceptsEvidenceWithMatchingEntryID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "source-a", "agentsview")
 
@@ -300,6 +305,7 @@ func TestInsertRecallEntryAcceptsEvidenceWithMatchingEntryID(t *testing.T) {
 }
 
 func TestOpenRepairsMissingRecallEntrySourceEpisodeIndex(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err, "initial open")
@@ -331,6 +337,7 @@ func TestOpenRepairsMissingRecallEntrySourceEpisodeIndex(t *testing.T) {
 }
 
 func TestOpenCreatesSearchableRecallFTS(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -432,6 +439,7 @@ func requireRecallFTS5(t *testing.T, d *DB) {
 }
 
 func TestRecallEntriesInsertGetAndQuery(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -524,6 +532,7 @@ func TestRecallEntriesInsertGetAndQuery(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -747,6 +756,7 @@ func TestRecallQueriesTrustedOnlyRejectArchivedStatus(t *testing.T) {
 }
 
 func TestListRecallEntriesClampsOversizedLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "limit-session", "agentsview")
@@ -773,6 +783,7 @@ func TestListRecallEntriesClampsOversizedLimit(t *testing.T) {
 }
 
 func TestInsertRecallEntryRejectsUnknownReviewState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -795,6 +806,7 @@ func TestInsertRecallEntryRejectsUnknownReviewState(t *testing.T) {
 }
 
 func TestSupersedeRecallEntryRejectsUnknownReviewState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -831,6 +843,7 @@ func TestSupersedeRecallEntryRejectsUnknownReviewState(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersByExtractorMethod(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -881,6 +894,7 @@ func TestQueryRecallEntriesFiltersByExtractorMethod(t *testing.T) {
 }
 
 func TestQueryRecallEntriesTrimsExactMatchFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -926,6 +940,7 @@ func TestQueryRecallEntriesTrimsExactMatchFilters(t *testing.T) {
 }
 
 func TestQueryRecallEntriesTieBreaksByStableSourceEpisode(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -974,6 +989,7 @@ func TestQueryRecallEntriesTieBreaksByStableSourceEpisode(t *testing.T) {
 }
 
 func TestQueryRecallEntriesCandidatePreselectionTieBreaksByStableSourceEpisode(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -1012,6 +1028,7 @@ func TestQueryRecallEntriesCandidatePreselectionTieBreaksByStableSourceEpisode(t
 }
 
 func TestQueryRecallEntriesWithoutTextUsesUpdatedListOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -1063,6 +1080,7 @@ func TestQueryRecallEntriesWithoutTextUsesUpdatedListOrder(t *testing.T) {
 }
 
 func TestQueryRecallEntriesPromptInjectionOnlyReturnsNoResults(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1141,6 +1159,7 @@ func TestQueryRecallEntriesAcceptsLegitimateCommandQueries(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersBySourceRunID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -1191,6 +1210,7 @@ func TestQueryRecallEntriesFiltersBySourceRunID(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -1239,6 +1259,7 @@ func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 }
 
 func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -1286,6 +1307,7 @@ func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 }
 
 func TestSupersedeRecallEntryArchivesOldAndLinksReplacement(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -1368,6 +1390,7 @@ func TestSupersedeRecallEntryArchivesOldAndLinksReplacement(t *testing.T) {
 }
 
 func TestSupersedeRecallEntryRejectsAlreadySupersededTarget(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"s1", "s2", "s3"} {
@@ -1419,6 +1442,7 @@ func TestSupersedeRecallEntryRejectsAlreadySupersededTarget(t *testing.T) {
 }
 
 func TestSupersedeRecallEntryRejectsNonAcceptedReplacement(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1455,6 +1479,7 @@ func TestSupersedeRecallEntryRejectsNonAcceptedReplacement(t *testing.T) {
 }
 
 func TestQueryRecallEntriesRanksBeyondRequestedResultLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -1500,6 +1525,7 @@ func TestQueryRecallEntriesRanksBeyondRequestedResultLimit(t *testing.T) {
 }
 
 func TestQueryRecallEntriesIncludesMetadataOnlyWinnerWithTextCandidate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "project-a")
@@ -1551,6 +1577,7 @@ func TestQueryRecallEntriesIncludesMetadataOnlyWinnerWithTextCandidate(t *testin
 }
 
 func TestQueryRecallEntriesIncludesTemporalOnlyCandidateWithTextCandidate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "project-a")
@@ -1601,6 +1628,7 @@ func TestQueryRecallEntriesIncludesTemporalOnlyCandidateWithTextCandidate(t *tes
 }
 
 func TestQueryRecallEntriesFindsTextMatchBeyondRecentCandidateCap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -1773,6 +1801,7 @@ func TestQueryRecallEntriesFindsEvidenceMatchBeyondRecentEvidenceCandidateCap(
 }
 
 func TestQueryRecallEntriesVectorUsesSemanticRankingAndFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1812,6 +1841,7 @@ func TestQueryRecallEntriesVectorUsesSemanticRankingAndFilters(t *testing.T) {
 }
 
 func TestQueryRecallEntriesVectorRejectsCorpusMutationAfterSearch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1904,6 +1934,7 @@ func TestQueryRecallEntriesHybridSeesEntriesChangedBetweenRankings(t *testing.T)
 }
 
 func TestQueryRecallEntriesVectorExpandsPastFilteredCandidates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1940,6 +1971,7 @@ func TestQueryRecallEntriesVectorExpandsPastFilteredCandidates(t *testing.T) {
 }
 
 func TestQueryRecallEntriesVectorStopsAtExhaustionBelowCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1968,6 +2000,7 @@ func TestQueryRecallEntriesVectorStopsAtExhaustionBelowCandidateCeiling(t *testi
 }
 
 func TestQueryRecallEntriesVectorStopsAtSearcherCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -2011,6 +2044,7 @@ func TestQueryRecallEntriesVectorStopsAtSearcherCandidateCeiling(t *testing.T) {
 }
 
 func TestQueryRecallEntriesHybridReturnsPartialPageAtCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -2054,6 +2088,7 @@ func TestQueryRecallEntriesHybridReturnsPartialPageAtCandidateCeiling(t *testing
 }
 
 func TestQueryRecallEntriesVectorPreservesSearcherErrorAtCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -2083,6 +2118,7 @@ func TestQueryRecallEntriesVectorPreservesSearcherErrorAtCandidateCeiling(t *tes
 }
 
 func TestQueryRecallEntriesVectorPreservesSnapshotErrorAtCandidateCeiling(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -2112,6 +2148,7 @@ func TestQueryRecallEntriesVectorPreservesSnapshotErrorAtCandidateCeiling(t *tes
 }
 
 func TestQueryRecallEntriesHybridUsesReciprocalRankFusion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -2159,6 +2196,7 @@ func TestQueryRecallEntriesHybridUsesReciprocalRankFusion(t *testing.T) {
 }
 
 func TestQueryRecallEntriesVectorRequiresSemanticIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	_, err := d.QueryRecallEntries(t.Context(), RecallQuery{
@@ -2170,6 +2208,7 @@ func TestQueryRecallEntriesVectorRequiresSemanticIndex(t *testing.T) {
 }
 
 func TestValidateRecallQueryRejectsUnknownMode(t *testing.T) {
+	t.Parallel()
 	err := ValidateRecallQuery(RecallQuery{Text: "database", Mode: "fuzzy"})
 
 	require.ErrorIs(t, err, ErrInvalidRecallQuery)
@@ -2195,6 +2234,7 @@ func TestValidateRecallQueryRejectsNonServedStatusForSemanticModes(t *testing.T)
 }
 
 func TestQueryRecallEntriesDiversifiesSourceEpisodesBeforeRepeatingChunks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "test-agent", func(s *Session) {
@@ -2256,6 +2296,7 @@ func TestQueryRecallEntriesDiversifiesSourceEpisodesBeforeRepeatingChunks(t *tes
 }
 
 func TestListRecallEntryTextCandidatesOrdersByLexicalRank(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireRecallFTS(t, d)
 	requireRecallFTS5(t, d)
@@ -2310,6 +2351,7 @@ func TestListRecallEntryTextCandidatesOrdersByLexicalRank(t *testing.T) {
 }
 
 func TestRecallQueryTermsRetainsShortCriticalUITerms(t *testing.T) {
+	t.Parallel()
 	got := recallQueryTerms(
 		`I am working with our internal ops portal. On the Incidents list page, ` +
 			`when I open the "Filters" dropdown, which filter option labels ` +
@@ -2327,6 +2369,7 @@ func TestRecallQueryTermsRetainsShortCriticalUITerms(t *testing.T) {
 }
 
 func TestRecallQueryTermsDropsQuestionBoilerplate(t *testing.T) {
+	t.Parallel()
 	got := recallQueryTerms(
 		`My teammate asked me to rebalance workload between several services by ` +
 			`reassigning jobs with a specific tag. Which two modules does our ` +
@@ -2347,6 +2390,7 @@ func TestRecallQueryTermsDropsQuestionBoilerplate(t *testing.T) {
 }
 
 func TestQueryRecallEntriesPreselectsTermsScoredByRanker(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "test-agent")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -2387,6 +2431,7 @@ func TestQueryRecallEntriesPreselectsTermsScoredByRanker(t *testing.T) {
 }
 
 func TestListRecallEntryTextCandidatesRetainsShortCriticalUITermMatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireRecallFTS(t, d)
 	ctx := t.Context()
@@ -2421,6 +2466,7 @@ func TestListRecallEntryTextCandidatesRetainsShortCriticalUITermMatch(t *testing
 }
 
 func TestGetRecallEntryMissingReturnsNil(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	got, err := d.GetRecallEntry(t.Context(), "missing")
@@ -2430,6 +2476,7 @@ func TestGetRecallEntryMissingReturnsNil(t *testing.T) {
 }
 
 func TestToCoreRecallEntriesPreservesHostMetadata(t *testing.T) {
+	t.Parallel()
 	got := toCoreRecallEntries([]RecallEntry{
 		{
 			ID:          "m1",
@@ -2461,6 +2508,7 @@ func testID(n int) string {
 }
 
 func TestCopyRecallEntriesFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB: session s1 (will survive in dest) and s2 (will not).
@@ -2675,6 +2723,7 @@ func TestCopyRecallEntriesFromPreservesPendingArchivedEmbeddingChange(
 }
 
 func TestCopyRecallEntriesFromReconcilesShiftedEvidence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-evidence.db")
 	srcDB, err := Open(t.Context(), srcPath)
@@ -2704,6 +2753,7 @@ func TestCopyRecallEntriesFromReconcilesShiftedEvidence(t *testing.T) {
 }
 
 func TestCopyRecallEntriesFromRevokesIDEEnvelopeSplitEvidence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-ide-evidence.db")
 	srcDB, err := Open(t.Context(), srcPath)
@@ -2751,6 +2801,7 @@ func TestCopyRecallEntriesFromRevokesIDEEnvelopeSplitEvidence(t *testing.T) {
 }
 
 func TestCopyRecallEntriesFromRevokesChangedEvidence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-changed-evidence.db")
 	srcDB, err := Open(t.Context(), srcPath)
@@ -2847,6 +2898,7 @@ func TestCopyRecallEntriesFromRevokesDroppedEvidenceSession(t *testing.T) {
 }
 
 func TestCopyRecallEntriesFromRevokesEvidenceWithoutFingerprint(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-unfingerprinted-evidence.db")
 	srcDB, err := Open(t.Context(), srcPath)
@@ -2898,6 +2950,7 @@ func TestCopyRecallEntriesFromRevokesEvidenceWithoutFingerprint(t *testing.T) {
 // keeps working with no FTS rebuild; if a SQLite bump ever renumbers them, the
 // post-vacuum assertion below fails and Vacuum must rebuild recall_entries_fts.
 func TestNormalizeRecallQueryTrimsExactFilters(t *testing.T) {
+	t.Parallel()
 	q := NormalizeRecallQuery(RecallQuery{
 		Project:           "  agentsview  ",
 		Status:            "  archived  ",
@@ -2911,6 +2964,7 @@ func TestNormalizeRecallQueryTrimsExactFilters(t *testing.T) {
 }
 
 func TestQueryRecallEntriesHonorsStatusFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -2950,6 +3004,7 @@ func TestQueryRecallEntriesHonorsStatusFilter(t *testing.T) {
 }
 
 func TestListRecallEvidenceHydratesMoreThanSQLiteBindLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
@@ -2987,6 +3042,7 @@ func TestListRecallEvidenceHydratesMoreThanSQLiteBindLimit(t *testing.T) {
 }
 
 func TestVacuumPreservesRecallEntriesFTSSearchable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -3112,6 +3168,7 @@ func TestRecallListTimeBounds(t *testing.T) {
 }
 
 func TestRecallTimeBoundedPagesOldestFirst(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "walk-session", "project")
 	for _, row := range []struct{ id, updated string }{

@@ -152,6 +152,7 @@ func TestDoctorMemoryFindsDuplicateStandaloneSkillWithoutPaths(t *testing.T) {
 
 // A package from before the full-profile default still serves memory.
 func TestDoctorMemoryPluginMCPAcceptsEitherProfile(t *testing.T) {
+	t.Parallel()
 	for _, args := range []string{`["mcp"]`, `["mcp","--profile","memory"]`} {
 		root := writeDoctorMemoryPlugin(t)
 		for _, relative := range []string{".mcp.json", ".claude-plugin/plugin.json"} {
@@ -163,6 +164,7 @@ func TestDoctorMemoryPluginMCPAcceptsEitherProfile(t *testing.T) {
 }
 
 func TestDoctorMemoryPluginMCPRequiresServerInClaudeManifest(t *testing.T) {
+	t.Parallel()
 	root := writeDoctorMemoryPlugin(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, ".claude-plugin", "plugin.json"),

@@ -10,6 +10,7 @@ import (
 )
 
 func TestIflowProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "test-project")
 	rawID := "5de701fc-7454-4858-a249-95cac4fd3b51"
@@ -56,6 +57,7 @@ func TestIflowProviderSourceMethods(t *testing.T) {
 }
 
 func TestIflowProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	realProjectDir := filepath.Join(t.TempDir(), "real-project")
 	linkProjectDir := filepath.Join(root, "linked-project")
@@ -94,6 +96,7 @@ func TestIflowProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestIflowProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := "test-project"
 	rawID := "5de701fc-7454-4858-a249-95cac4fd3b51"

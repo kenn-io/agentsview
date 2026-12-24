@@ -12,6 +12,7 @@ import (
 )
 
 func TestReportingRecordedRootIdentityExportsRemainStable(t *testing.T) {
+	t.Parallel()
 	version := export.ReportingJointSchemaVersion
 	d := testDB(t)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
@@ -64,6 +65,7 @@ func TestReportingRecordedRootIdentityExportsRemainStable(t *testing.T) {
 }
 
 func TestReportingJointProjectIdentityFollowsReadSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"session-a", "session-b"} {
 		insertSession(t, d, id, "api", func(s *Session) {
@@ -121,6 +123,7 @@ func TestReportingJointProjectIdentityFollowsReadSnapshot(t *testing.T) {
 }
 
 func TestReportingProjectEvidenceIsIndependentOfMapOrder(t *testing.T) {
+	t.Parallel()
 	// Two checkouts of one machine-local repository resolve to the same
 	// project key but carry different root keys and display labels.
 	identity := func(rootKey string) *export.ProjectIdentity {

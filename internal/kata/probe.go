@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/oklog/ulid/v2"
@@ -84,7 +83,7 @@ func Probe(ctx context.Context, cfg Config) (Status, *Client) {
 
 func (cfg Config) currentToken() string {
 	if name := strings.TrimSpace(cfg.TokenEnv); name != "" {
-		return os.Getenv(name)
+		return cfg.Env.Get(name)
 	}
 	return cfg.Token
 }

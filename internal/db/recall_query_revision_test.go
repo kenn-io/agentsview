@@ -9,6 +9,7 @@ import (
 )
 
 func TestRecallQueryRevisionTracksEntryAndEvidenceMutations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "query-revision-session", "project-a")

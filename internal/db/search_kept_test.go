@@ -16,6 +16,7 @@ import (
 )
 
 func TestSearchKeptSelections(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -89,6 +90,7 @@ func TestSearchKeptCJKAvailability(t *testing.T) {
 }
 
 func TestCJKRepairPublishesSearchTokenWithIndex(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS runtime is not installed")
 	}
@@ -129,6 +131,7 @@ func TestCJKRepairPublishesSearchTokenWithIndex(t *testing.T) {
 }
 
 func TestSearchKeptFirstMessageEdit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := Session{ID: "session", Project: "project", Machine: defaultMachine, Agent: defaultAgent, MessageCount: 1, FirstMessage: new("needle")}

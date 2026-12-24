@@ -16,6 +16,7 @@ import (
 )
 
 func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	t.Cleanup(env.engine.Close)
 	ctx := t.Context()
@@ -66,4 +67,20 @@ func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
 	require.Equal(t, 2, stats.OrphanedCopied)
 	assertSessionProject(t, env.db, "with-snapshot", "recorded")
 	assertSessionProject(t, env.db, "without-snapshot", "app")
+}
+
+func TestResyncNewSubagentInheritsMovedProject(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	t.Cleanup(env.engine.Close)
+	ctx := t.Context()
+	parent := env.writeClaudeSession(t, "shop", "parent.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "delegate").String())
+	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{parent}))
+	_, err := env.engine.AssignSessionProject(ctx, "parent", "billing")
+	require.NoError(t, err)
+	env.writeClaudeSession(t, filepath.Join("shop", "parent", "subagents"), "agent-worker.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "review").String())
+	stats := env.engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "agent-worker", "billing")
 }

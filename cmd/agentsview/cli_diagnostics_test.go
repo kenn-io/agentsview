@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,44 @@ func TestCLIRecoveryUsage(t *testing.T) {
 			assert.Contains(t, stderr.String(), "fatal:")
 			assert.Contains(t, stderr.String(), "\nhint:")
 			assert.Contains(t, stderr.String(), tc.hint)
+		})
+	}
+}
+
+func TestCLIArgumentDiagnostics(t *testing.T) {
+	isolateDirectCLISources(t)
+	newAgentDataDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	for _, tc := range []struct {
+		args    string
+		code    int
+		message string
+	}{
+		{"session search x --date 13/45", 65, "--date"},
+		{"session search x --date-from 13/45", 65, "--date-from"},
+		{"session search x --date-to 13/45", 65, "--date-to"},
+		{"session search x --active-since 13/45", 65, "--active-since"},
+		{"secrets list --date-from 13/45", 65, "--date-from"},
+		{"session compactions --active-since 13/45", 65, "--active-since"},
+		{"why --json", 64, "exactly one"},
+		{"why a.go --commit abc1234 --json", 64, "exactly one"},
+		{"export sessions --limit -1 --json", 65, "--limit"},
+		{"export hour 2026-13-01T00", 65, "invalid reporting hour"},
+		{"export conversations session example --json", 64, "unknown flag"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(strings.Fields(tc.args), &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.message)
+			if strings.HasSuffix(tc.args, "--json") {
+				var diagnostic map[string]string
+				require.NoError(t, json.Unmarshal(stderr.Bytes(), &diagnostic))
+				assert.Equal(t, map[int]string{64: "usage", 65: "validation"}[tc.code], diagnostic["error"])
+				assert.NotEmpty(t, diagnostic["hint"])
+			}
 		})
 	}
 }
@@ -214,6 +253,33 @@ func TestCLIInvalidSessionFilters(t *testing.T) {
 			assert.Equal(t, 65, reportCLIError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), args[2])
+		})
+	}
+}
+
+func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dataDir := testDataDir(t)
+
+	for _, tc := range []struct {
+		args  []string
+		fatal string
+	}{
+		{[]string{"session", "prune", "--before", "30d", "--yes"}, `fatal: invalid --before "30d"`},
+		{[]string{"prune", "--before", "30d", "--yes"}, `fatal: invalid --before "30d"`},
+		{[]string{"session", "prune", "--before", "6/1/2025", "--dry-run"}, `fatal: invalid --before "6/1/2025"`},
+		{[]string{"session", "prune", "--before", "2026-02-29"}, `fatal: invalid --before "2026-02-29"`},
+		{[]string{"session", "prune", "--before", "", "--project", "scratch", "--yes"}, `fatal: invalid --before ""`},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
+			require.Error(t, err)
+			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.fatal)
+			assert.Contains(t, stderr.String(), "hint: use a valid calendar date as YYYY-MM-DD")
+			assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 		})
 	}
 }

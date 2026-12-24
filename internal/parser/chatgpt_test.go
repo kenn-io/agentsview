@@ -25,6 +25,7 @@ func writeChatGPTFixture(
 
 // Basic 3-message conversation: user, assistant, user.
 func TestParseChatGPTExport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[
   {
@@ -156,6 +157,7 @@ func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
 // Tool nodes (code_interpreter + execution_output) should
 // be attached to the preceding assistant message.
 func TestParseChatGPTExport_ToolCalls(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[
   {
@@ -267,6 +269,7 @@ func TestParseChatGPTExport_ToolCalls(t *testing.T) {
 
 // Thoughts content type should produce [Thinking] blocks.
 func TestParseChatGPTExport_Thinking(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[
   {
@@ -344,6 +347,7 @@ func TestParseChatGPTExport_Thinking(t *testing.T) {
 // System nodes should have IsSystem = true and count in
 // MessageCount.
 func TestParseChatGPTExport_SystemMessage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[
   {
@@ -434,6 +438,7 @@ func TestParseChatGPTExport_SystemMessage(t *testing.T) {
 
 // Empty directory should produce no results and no error.
 func TestParseChatGPTExport_EmptyDir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	err := parseChatGPTExport(dir, nil, func(r ParseResult) error {
@@ -443,9 +448,26 @@ func TestParseChatGPTExport_EmptyDir(t *testing.T) {
 	assert.Contains(t, err.Error(), "no conversation files")
 }
 
+func TestParseChatGPTExport_SearchOnlyDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeChatGPTFixture(t, dir, "conversations.json", "[]")
+	require.NoError(t, os.Chmod(dir, 0o100))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions are bypassed")
+	}
+
+	require.NoError(t, parseChatGPTExport(dir, nil, func(ParseResult) error {
+		return nil
+	}))
+}
+
 // Multiple conversation files should all be processed.
 func TestParseChatGPTExport_MultipleShards(t *testing.T) {
-	dir := t.TempDir()
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "ChatGPT [December]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 
 	shard := func(id, title string) string {
 		return `[{
@@ -501,6 +523,7 @@ func TestParseChatGPTExport_MultipleShards(t *testing.T) {
 // Verify DAG linearization walks from current_node to root and
 // reverses.
 func TestLinearizeDAG(t *testing.T) {
+	t.Parallel()
 	parent := "root"
 	mapping := map[string]chatGPTNode{
 		"root": {
@@ -527,11 +550,13 @@ func TestLinearizeDAG(t *testing.T) {
 }
 
 func TestLinearizeDAG_EmptyCurrentNode(t *testing.T) {
+	t.Parallel()
 	nodes := linearizeDAG(map[string]chatGPTNode{}, "")
 	assert.Nil(t, nodes)
 }
 
 func TestLinearizeDAG_MissingNode(t *testing.T) {
+	t.Parallel()
 	nodes := linearizeDAG(map[string]chatGPTNode{}, "missing")
 	assert.Empty(t, nodes)
 }
@@ -622,6 +647,7 @@ func TestAssembleContent(t *testing.T) {
 }
 
 func TestAssembleContent_Voice(t *testing.T) {
+	t.Parallel()
 	c := chatGPTContent{
 		ContentType: "multimodal_text",
 		Parts: []jsontext.Value{
@@ -636,6 +662,7 @@ func TestAssembleContent_Voice(t *testing.T) {
 
 // Verify image asset resolution with a mock resolver.
 func TestAssembleContent_ImageAsset(t *testing.T) {
+	t.Parallel()
 	c := chatGPTContent{
 		ContentType: "multimodal_text",
 		Parts: []jsontext.Value{
@@ -661,6 +688,7 @@ func TestAssembleContent_ImageAsset(t *testing.T) {
 
 // Nil resolver should produce [image unavailable].
 func TestAssembleContent_ImageAsset_NilResolver(t *testing.T) {
+	t.Parallel()
 	c := chatGPTContent{
 		ContentType: "multimodal_text",
 		Parts: []jsontext.Value{
@@ -695,6 +723,7 @@ func TestUnixFloatToTime(t *testing.T) {
 
 // Conversation with web_search tool nodes.
 func TestParseChatGPTExport_WebSearch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[
   {
@@ -815,6 +844,7 @@ func (m *mockAssetResolver) Copy(string, bool) (string, error) {
 // reasoning_recap node before each answer. Neither becomes a row, while an
 // empty assistant node that a tool attaches to is kept.
 func TestParseChatGPTConversation_DropsEmptyReplies(t *testing.T) {
+	t.Parallel()
 	node := func(id, parent, child, role, content string) string {
 		children := "[]"
 		if child != "" {
