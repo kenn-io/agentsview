@@ -471,7 +471,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 	}
 	if raw, ok := fields["origin"]; ok {
 		header.Origin, err = deepSeekHarnessString(raw)
-		if err != nil || header.Origin != "subagent" {
+		if err != nil || (header.Origin != "subagent" && header.Origin != "side" && header.Origin != "rewind") {
 			return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid origin")
 		}
 	}
