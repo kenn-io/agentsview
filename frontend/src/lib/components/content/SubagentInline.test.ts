@@ -13,11 +13,15 @@ import { setLocale } from "../../i18n/index.js";
 // @ts-ignore
 import SubagentInline from "./SubagentInline.svelte";
 
-const { getMessages, getSession, childSessions } = vi.hoisted(() => ({
-  getMessages: vi.fn(),
-  getSession: vi.fn(),
-  childSessions: new Map<string, Session>(),
-}));
+const { getMessages, getSession, childSessions } = await vi.hoisted(async () => {
+  // Reactive like the real store, so a changed child reaches the component.
+  const { SvelteMap } = await import("svelte/reactivity");
+  return {
+    getMessages: vi.fn(),
+    getSession: vi.fn(),
+    childSessions: new SvelteMap<string, Session>(),
+  };
+});
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -288,4 +292,45 @@ describe("SubagentInline", () => {
 
     unmount(component);
   });
+
+  it.each(["expanding again", "the child session changes"])(
+    "refreshes on %s, keeping the old rows until the new ones arrive",
+    async (trigger) => {
+      // Parsed content is cached by message id, so each reply needs its own.
+      const reply = (content: string, id: number) => ({
+        messages: [msg({ id, session_id: "subagent-session-id", role: "assistant", content })],
+        count: 1,
+      });
+      childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
+      getMessages.mockResolvedValueOnce(reply("first step", 101));
+      getSession.mockResolvedValue(makeSession());
+      const component = mount(SubagentInline, {
+        target: document.body,
+        props: { sessionId: "subagent-session-id" },
+      });
+      await tick();
+      const toggle = document.querySelector<HTMLButtonElement>(".subagent-toggle")!;
+      toggle.click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("first step"));
+
+      let arrive!: (value: ReturnType<typeof reply>) => void;
+      getMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+      getSession.mockResolvedValue(makeSession({ message_count: 2 }));
+      if (trigger === "expanding again") {
+        toggle.click();
+        await tick();
+        toggle.click();
+      } else {
+        childSessions.set("subagent-session-id", makeSession({ transcript_revision: "2" }));
+      }
+      await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
+      await tick();
+      expect(document.body.textContent).toContain("first step");
+
+      arrive(reply("final answer", 102));
+      await vi.waitFor(() => expect(document.body.textContent).toContain("final answer"));
+      expect(document.querySelector(".subagent-toggle")?.textContent).toContain("2 messages");
+      unmount(component);
+    },
+  );
 });

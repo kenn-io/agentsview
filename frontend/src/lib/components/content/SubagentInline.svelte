@@ -25,7 +25,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
 
   interface Props {
     sessionId: string;
@@ -54,40 +54,52 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let subagentSession = $derived(sessions.childSessions.get(sessionId) ?? null);
   let tokenSourceSession = $derived(sessionMeta ?? subagentSession);
 
-  async function toggleExpand() {
+  // A string, so reloading the child list refetches only if this child changed.
+  let childRevision = $derived(subagentSession?.transcript_revision);
+  $effect(() => {
+    void childRevision;
+    untrack(() => {
+      if (expanded) void load();
+    });
+  });
+
+  function toggleExpand() {
     expanded = !expanded;
     if (!expanded) {
       nestedRead.cancel();
       loading = false;
       return;
     }
-    if (expanded && !messages) {
-      const signal = nestedRead.begin();
-      loading = true;
-      error = null;
-      try {
-        const [resp, meta] = await Promise.all([
-          SessionsService.getApiV1SessionsByIdMessages(
-                { id: sessionId },
-                { limit: 1000 },
-                { signal },
-              ),
-          (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
-            if (isAbortError(e)) throw e;
-            return null;
-          }),
-        ]);
-        if (!nestedRead.isCurrent(signal)) return;
-        messages = resp.messages;
-        sessionMeta = meta;
-      } catch (e) {
-        if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
-        error = e instanceof Error
-          ? e.message
-          : m.subagent_inline_failed_to_load();
-      } finally {
-        if (nestedRead.finish(signal)) loading = false;
-      }
+    void load();
+  }
+
+  async function load() {
+    const signal = nestedRead.begin();
+    // Rows already on screen stay until the new ones arrive.
+    loading = !messages;
+    error = null;
+    try {
+      const [resp, meta] = await Promise.all([
+        SessionsService.getApiV1SessionsByIdMessages(
+              { id: sessionId },
+              { limit: 1000 },
+              { signal },
+            ),
+        (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
+          if (isAbortError(e)) throw e;
+          return null;
+        }),
+      ]);
+      if (!nestedRead.isCurrent(signal)) return;
+      messages = resp.messages;
+      sessionMeta = meta;
+    } catch (e) {
+      if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
+      error = e instanceof Error
+        ? e.message
+        : m.subagent_inline_failed_to_load();
+    } finally {
+      if (nestedRead.finish(signal)) loading = false;
     }
   }
 
