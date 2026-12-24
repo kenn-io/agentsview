@@ -420,8 +420,7 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 
 func TestUnpricedReasoningOnlyGroup(t *testing.T) {
 	t.Parallel()
-	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1}
-	row.BillableOutput = 42
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1, BillableOutput: 42}
 	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
 	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
 	require.NoError(t, err)

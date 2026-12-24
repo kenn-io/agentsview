@@ -76,6 +76,7 @@ func TestDailyUsagePairwiseReportedCost(t *testing.T) {
 
 // testDBPricing prices models so their ranked sides stay exact.
 func testDBPricing(t *testing.T, models ...string) *DB {
+	t.Helper()
 	d := testDB(t)
 	rates := map[string]config.CustomModelRate{}
 	for _, model := range models {
@@ -140,8 +141,10 @@ func TestPairwiseUnpricedModelWithSessionTotal(t *testing.T) {
 	reported := money.MustParseDollars("3")
 	for _, id := range []string{"copilot", "recorded"} {
 		insertSession(t, d, id, "project", func(s *Session) { s.Agent = id; s.StartedAt = Ptr("2026-08-10T08:00:00Z") })
-		event := UsageEvent{Source: "shutdown", Model: "unknown-gateway", InputTokens: 30, Cost: &reported,
-			CostStatus: "exact", OccurredAt: "2026-08-10T09:00:00Z", DedupKey: id}
+		event := UsageEvent{
+			Source: "shutdown", Model: "unknown-gateway", InputTokens: 30, Cost: &reported,
+			CostStatus: "exact", OccurredAt: "2026-08-10T09:00:00Z", DedupKey: id,
+		}
 		if id == "copilot" {
 			event.CostSource = CopilotReportedCostSource
 		}
