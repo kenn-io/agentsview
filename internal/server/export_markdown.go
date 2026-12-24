@@ -1032,17 +1032,17 @@ func consumedBashPrefix(rendered, content string) int {
 // structured command in rendered, and where the consumed part now ends. A text
 // segment that finishes the command and goes on keeps only what follows it.
 func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, bool) {
-	var src string
-	var ok bool
+	src, ok := "", false
 	rest := strings.TrimLeft(rendered[max(pos, 0):], " \t\r\n")
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
 	case markdownSegmentTool:
-		if seg.Content != "" {
+		m := mdHeaderOnlyRe.FindStringSubmatch(rest)
+		if m == nil || m[1] != seg.ToolName || strings.TrimPrefix(m[2], ": ") != seg.Content {
 			return pos, false
 		}
-		src = "[" + seg.Label + "]"
+		src = m[0]
 	case markdownSegmentCode:
 		if src, ok = codeSegmentSource(seg, rest); !ok {
 			return pos, false

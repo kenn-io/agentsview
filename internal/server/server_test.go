@@ -3841,7 +3841,7 @@ func TestExportToolHeadersInHeredoc(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 1)
-	const command = "cat > config.ini <<'EOF'\n[List]\n[Find]\n[Web]\n[Undo]\nEOF"
+	const command = "cat > config.ini <<'EOF'\n[List]\n[Find]\n[Web]\n[Web: https://example.org]\n[Undo]\nEOF"
 	input, err := json.Marshal(map[string]string{"command": command})
 	require.NoError(t, err)
 	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
