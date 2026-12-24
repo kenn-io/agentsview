@@ -49,19 +49,8 @@ func ImportGeminiApps(
 			result.Session.Machine = resolvedImportMachine(
 				result.Session.Machine, machine,
 			)
-			// Deleting a same-second activity can shift another prompt into its ID.
 			id := result.Session.ID
-			archived, err := store.GetAllMessages(ctx, id)
-			if err != nil {
-				err = fmt.Errorf("loading Gemini activity: %w", err)
-			} else if len(archived) > 0 && archived[0].Role == "user" && len(result.Messages) > 0 {
-				// Compare unprojected text, since usage-only storage keeps no prompt.
-				incoming := claudeAIMessages(id, result.Messages)
-				db.ValidateAndSanitize(nil, incoming, nil)
-				if !sameGeminiPrompt(archived[0].Content, incoming[0].Content) {
-					err = refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
-				}
-			}
+			err := checkGeminiActivity(ctx, store, result)
 			var status importStatus
 			if err == nil {
 				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
@@ -77,9 +66,54 @@ func ImportGeminiApps(
 	return
 }
 
-// sameGeminiPrompt ignores whitespace and the zero-width space the table
+// Deleting a same-second activity can shift another activity into its ID.
+func checkGeminiActivity(ctx context.Context, store db.Store, result parser.ParseResult) error {
+	id := result.Session.ID
+	archived, err := store.GetAllMessages(ctx, id)
+	if err != nil {
+		return fmt.Errorf("loading Gemini activity: %w", err)
+	}
+	if len(archived) == 0 || archived[0].Role != "user" {
+		return nil
+	}
+	// Compare unprojected text, since usage-only storage keeps no prompt.
+	incoming := claudeAIMessages(id, result.Messages)
+	db.ValidateAndSanitize(nil, incoming, nil)
+	if !sameGeminiText(archived[0].Content, incoming[0].Content) {
+		return refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
+	}
+	if len(archived) < 2 || len(incoming) < 2 || sameGeminiText(archived[1].Content, incoming[1].Content) {
+		return nil
+	}
+
+	// A changed answer is safe only if the prompt identifies one activity.
+	for occurrence := 0; ; occurrence++ {
+		otherID := parser.GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
+		if otherID == id {
+			continue
+		}
+		other, err := store.GetSessionFull(ctx, otherID)
+		if err != nil {
+			return fmt.Errorf("loading same-second Gemini activity: %w", err)
+		}
+		if other == nil {
+			excluded, ok := store.(interface {
+				IsSessionExcluded(context.Context, string) bool
+			})
+			if !ok || !excluded.IsSessionExcluded(ctx, otherID) {
+				return nil
+			}
+			// Permanent deletion removed the prompt we need to rule out a match.
+		} else if other.FirstMessage == nil || !sameGeminiText(*other.FirstMessage, incoming[0].Content) {
+			continue
+		}
+		return refuse(RefusalDiverged, errors.New("answer changed for an ambiguous Gemini activity"))
+	}
+}
+
+// sameGeminiText ignores whitespace and the zero-width space the table
 // renderer puts in blank leading cells.
-func sameGeminiPrompt(a, b string) bool {
+func sameGeminiText(a, b string) bool {
 	isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' }
 	return slices.Equal(strings.FieldsFunc(a, isSpace), strings.FieldsFunc(b, isSpace))
 }
