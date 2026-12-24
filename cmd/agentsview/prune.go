@@ -268,7 +268,7 @@ func transcriptChanged(s *db.Session, info os.FileInfo) bool {
 		return true
 	}
 	wal, err := os.Stat(*s.FilePath + "-wal")
-	return err == nil && wal.ModTime().UnixNano() > *s.FileMtime
+	return err == nil && parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime
 }
 
 func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session {

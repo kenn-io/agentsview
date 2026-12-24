@@ -186,7 +186,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 	}
 	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Zero(t, removed)
+	assert.Equal(t, 0, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
 	assert.FileExists(t, path)
@@ -666,7 +666,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Zero(t, removed)
+	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -677,7 +677,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Zero(t, removed)
+	assert.Equal(t, 0, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -805,7 +805,7 @@ func TestPrunerIDsRejectChangedSession(t *testing.T) {
 			}
 			change := func() {
 				wal := filepath.Join(dir, "changed-wal")
-				dbtest.WriteTestFile(t, wal, []byte("new"))
+				dbtest.WriteTestFile(t, wal, make([]byte, 32+24+4096))
 				later := time.Now().Add(time.Minute)
 				require.NoError(t, os.Chtimes(wal, later, later))
 			}
@@ -856,6 +856,12 @@ func TestPrunerUnchangedSyncedTranscripts(t *testing.T) {
 			engine := avsync.NewEngine(t.Context(), d, avsync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}})
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			if agent == parser.AgentClaude {
+				wal := path + "-wal"
+				dbtest.WriteTestFile(t, wal, nil)
+				later := time.Now().Add(time.Minute)
+				require.NoError(t, os.Chtimes(wal, later, later))
+			}
 			if agent == parser.AgentCodex {
 				index := filepath.Join(filepath.Dir(root), "session_index.jsonl")
 				dbtest.WriteTestFile(t, index, []byte(`{"id":"`+id+`","thread_name":"New title"}`+"\n"))
