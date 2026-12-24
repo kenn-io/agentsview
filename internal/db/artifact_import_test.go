@@ -180,7 +180,7 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	for i := 1; i <= 129; i++ {
+	for i := 1; i <= 3; i++ {
 		work := artifactImportTestWork(fmt.Sprintf("peer-%04d", i), 1)
 		work.SHA256 = fmt.Sprintf("%064x", i)
 		require.NoError(t, database.EnqueueArtifactImport(ctx, work))
@@ -188,9 +188,9 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
-	first, err := database.PendingArtifactImports(ctx, attempt, 128)
+	first, err := database.PendingArtifactImports(ctx, attempt, 2)
 	require.NoError(t, err)
-	require.Len(t, first, 128)
+	require.Len(t, first, 2)
 	for _, claim := range first {
 		marked, markErr := database.MarkArtifactImportAttempted(
 			ctx, claim, attempt,
@@ -199,7 +199,7 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 		require.True(t, marked)
 	}
 
-	second, err := database.PendingArtifactImports(ctx, attempt, 128)
+	second, err := database.PendingArtifactImports(ctx, attempt, 2)
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	assert.NotEqual(t, first[0].Origin, second[0].Origin)

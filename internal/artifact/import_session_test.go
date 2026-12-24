@@ -201,8 +201,10 @@ func TestLoadImportedSessionDefersOversizedFutureSegment(t *testing.T) {
 
 	database := testExportDB(t)
 	store := newTestArtifactStore(t)
+	limits := productionArtifactLimits()
+	limits.segmentMessages = 1
 	var segment strings.Builder
-	for range productionArtifactLimits().segmentMessages + 1 {
+	for range limits.segmentMessages + 1 {
 		_, _ = fmt.Fprintf(&segment,
 			"{\"content\":\"future\",\"ordinal\":0,\"role\":\"user\",\"v\":%d}\n",
 			messageSegmentFormatVersion+1,
@@ -220,7 +222,7 @@ func TestLoadImportedSessionDefersOversizedFutureSegment(t *testing.T) {
 	_, outcome, err := loadImportedSession(
 		t.Context(), database, store, contractOrigin,
 		contractOrigin+"~session", manifestHash,
-		productionArtifactLimits(),
+		limits,
 	)
 	assert.Equal(t, importClosureDeferred, outcome.state)
 	require.ErrorIs(t, err, errFutureArtifactVersion)

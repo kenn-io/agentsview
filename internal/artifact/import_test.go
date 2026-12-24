@@ -444,7 +444,8 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 ) {
 	t.Parallel()
 
-	const futureSessionCount = artifactImportDrainLimit*2 + 1
+	const drainLimit = 2
+	const futureSessionCount = drainLimit*2 + 1
 	store := newTestArtifactStore(t)
 	futureSessions := make(map[string]string, futureSessionCount)
 	for i := range futureSessionCount {
@@ -470,6 +471,7 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	require.NoError(t, coordinator.RecordChanged(t.Context(), futureEntry))
 	require.NoError(t, coordinator.RecordChanged(t.Context(), supportedEntry))
 
@@ -480,7 +482,9 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	assert.Empty(t, result.Omitted[0].SessionID)
 	assert.Contains(t, result.Omitted[0].Reason, contractOrigin+"/"+futureRef.Name)
 	assert.Contains(t, result.Omitted[0].Reason, "upgrade AgentsView")
-	retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
+	coordinator = NewStoreImportCoordinator(destination, store, importLocalOrigin)
+	coordinator.drainLimit = drainLimit
+	retry, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, result.Omitted, retry.Omitted)
 	landing, _, found, err := destination.GetArtifactCheckpointLanding(
@@ -513,7 +517,8 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 			fmt.Appendf(nil, `{"origin":"contract-a1b2c3","v":%d}`, manifestFormatVersion+1),
 		),
 	}
-	const supportedSessions = artifactImportDrainLimit + 1
+	const drainLimit = 2
+	const supportedSessions = drainLimit + 1
 	for i := range supportedSessions {
 		nativeID := fmt.Sprintf("supported-%03d", i)
 		m := importTestManifest(nativeID)
@@ -530,6 +535,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	require.NoError(t, coordinator.RecordChanged(
 		t.Context(), checkpointEntry,
 	))
@@ -543,6 +549,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	coordinator = NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	imported := first.Sessions + second.Sessions
 	deferred := first.Deferred + second.Deferred
 	for rounds := 0; ; rounds++ {
@@ -558,7 +565,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	assert.Equal(t, supportedSessions, imported)
 	assert.Positive(t, deferred)
 	session, err := destination.GetSessionFull(
-		t.Context(), contractOrigin+"~supported-128",
+		t.Context(), contractOrigin+"~supported-002",
 	)
 	require.NoError(t, err)
 	require.NotNil(t, session)
