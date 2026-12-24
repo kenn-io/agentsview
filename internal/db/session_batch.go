@@ -1038,10 +1038,11 @@ func completeStoredMessagesTx(
 		}
 		if _, err := tx.Exec(
 			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?,
+			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END
 			 WHERE id = ?`,
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse, subtype, id,
+			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw, id,
 		); err != nil {
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
