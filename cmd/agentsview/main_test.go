@@ -3396,7 +3396,7 @@ func busyExportDaemon(t *testing.T) testDaemonEndpoint {
 }
 
 func TestConversationExportStaleArchiveAdvice(t *testing.T) {
-	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`."
+	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`"
 	for _, tc := range []struct {
 		name   string
 		daemon func(*testing.T) testDaemonEndpoint
@@ -3418,9 +3418,8 @@ func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 				require.NoError(t, os.Chmod(dataDir, 0o750))
 			}
 			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.want)
 			assert.Empty(t, stdout)
-			assert.ErrorContains(t, err, tc.want)
 			if tc.daemon == nil && runtime.GOOS != "windows" {
 				info, err := os.Stat(dataDir)
 				require.NoError(t, err)
