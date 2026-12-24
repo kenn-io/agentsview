@@ -92,7 +92,10 @@ func (w *Writer) MarkStaleFailedMemberWrite(ctx context.Context, pw PendingWrite
 // markPreservedForFullReparse marks a preserved session
 // stale so the next sync performs a full replacing parse instead of
 // incrementally appending from the old file_size offset after an in-place
-// rewrite grows past the original file length.
+// rewrite grows past the original file length. The stale version is one below
+// the current parser version, so it stays at or above
+// ClaudeSplitResponseDataVersion and the preserved total keeps counting a
+// split response once.
 func (w *Writer) markPreservedForFullReparse(
 	ctx context.Context, sessionID string,
 ) error {
@@ -255,54 +258,239 @@ func (w *Writer) WriteBatchContext(
 		// emitted compact-boundary messages can shift the
 		// ordinal stream — both demand a full rewrite
 		// rather than the append-only writeMessages path.
-		stale := false
-		if existing := w.DB.GetSessionDataVersion(ctx, s.ID); existing > 0 &&
-			existing < db.CurrentDataVersion() {
-			stale = true
-		}
+		existingVersion := w.DB.GetSessionDataVersion(ctx, s.ID)
+		stale := existingVersion > 0 && existingVersion < db.CurrentDataVersion()
 		if ctx.Err() != nil {
 			return outcome
 		}
 
-		// The session row must exist before messages can be inserted (FK
-		// constraint), but a row stays source-missing until every
-		// dependent write succeeds below. For incremental updates
-		// (WriteIncremental), messages are written first since the session
-		// already exists.
-		revivingSourceMissing, err := w.upsertSessionPendingContentForWrite(ctx, pw, s)
-		if err != nil {
+		storedForTrashCopy, readStoredErr := w.DB.GetArtifactExportSession(ctx, s.ID)
+		if readStoredErr != nil {
 			if ctx.Err() != nil {
 				return outcome
 			}
-			if IsIntentionalSessionSkip(err) {
-				outcome.Resolved[i] = true
-				if pw.Sess.File.Path != "" {
-					w.CacheSkip(
-						pw.Sess.File.Path,
-						pw.Sess.File.Mtime,
-						pw.Sess.File.Hash,
-					)
-				}
-				continue
-			}
-			log.Printf("upsert session %s: %v", s.ID, err)
-			w.MarkStaleFailedMemberWrite(ctx, pw)
-			outcome.FailedSessions++
-			continue
+			log.Printf("read stored session %s: %v", s.ID, readStoredErr)
+			storedForTrashCopy = nil
 		}
+
+		// A full replacement writes the session row, its messages and totals in
+		// one transaction, so it must not commit this parse's message counts,
+		// opening text, and peak context first: a failed write would leave the
+		// new summary beside the old messages, and a retry that removes a pin
+		// would archive that mismatch in the Trash copy. The append path still
+		// needs the pending upsert below, because the session row must exist
+		// before messages can be inserted (FK constraint), and a row stays
+		// source-missing until every dependent write succeeds.
+		revivingSourceMissing := storedForTrashCopy != nil && storedForTrashCopy.SourceMissingAt != nil
 		replaceMessages := shouldReplaceFullParseMessages(
 			pw, forceReplace, stale, revivingSourceMissing,
 		)
+		if !replaceMessages {
+			var err error
+			revivingSourceMissing, err = w.upsertSessionPendingContentForWrite(ctx, pw, s)
+			if err != nil {
+				if ctx.Err() != nil {
+					return outcome
+				}
+				if IsIntentionalSessionSkip(err) {
+					outcome.Resolved[i] = true
+					if pw.Sess.File.Path != "" {
+						w.CacheSkip(
+							pw.Sess.File.Path,
+							pw.Sess.File.Mtime,
+							pw.Sess.File.Hash,
+						)
+					}
+					continue
+				}
+				log.Printf("upsert session %s: %v", s.ID, err)
+				w.MarkStaleFailedMemberWrite(ctx, pw)
+				outcome.FailedSessions++
+				continue
+			}
+			replaceMessages = shouldReplaceFullParseMessages(
+				pw, forceReplace, stale, revivingSourceMissing,
+			)
+		}
+		if replaceMessages {
+			// Hold the session below the current version until the replacement
+			// commits with its messages and summary, so a failed write leaves
+			// the stored summary beside the stored messages and the next sync
+			// still reparses the source. Never raise a lower stored version.
+			if retryVersion := max(db.CurrentDataVersion()-1, 0); existingVersion > retryVersion {
+				if err := w.DB.SetSessionDataVersion(ctx, s.ID, retryVersion); err != nil {
+					if ctx.Err() != nil {
+						return outcome
+					}
+					log.Printf("mark session %s for retry: %v", s.ID, err)
+					w.MarkStaleFailedMemberWrite(ctx, pw)
+					outcome.FailedSessions++
+					continue
+				}
+			}
+		}
 
 		update := prepared.Signals
 		findings := prepared.Findings
-		var werr error
+		if replaceMessages && pw.Staged == nil {
+			if msgs == nil {
+				msgs = []db.Message{}
+			}
+			var checkpoint *db.ParserCheckpoint
+			var checkpointBlobs *db.ParserCheckpointBlobs
+			if !w.DisableSignalRecompute {
+				var signalErr error
+				update, signalErr = w.attachFullSignalState(s, msgs, update, nil)
+				if signalErr != nil {
+					log.Printf("compute full signals %s: %v", s.ID, signalErr)
+					outcome.FailedSessions++
+					continue
+				}
+				if ctx.Err() != nil {
+					return outcome
+				}
+				if IsCodexFormatAgent(pw.Sess.Agent) {
+					var cpErr error
+					checkpoint, checkpointBlobs, cpErr = w.buildCodexFullParseCheckpoint(
+						pw.Sess.File.Path, pw,
+					)
+					if cpErr != nil {
+						log.Printf(
+							"checkpoint build %s: %v",
+							pw.Sess.File.Path, cpErr,
+						)
+						checkpoint, checkpointBlobs = nil, nil
+					}
+				}
+			} else {
+				findings = nil
+			}
+			identityObservation, hasIdentityObservation := w.projectIdentityObservationForFullParse(ctx, pw, s)
+			snapshotProject := w.snapshotProjectForWrite(ctx, pw, s)
+			write := db.SessionBatchWrite{
+				Session:                      s,
+				Messages:                     msgs,
+				UsageEvents:                  prepared.UsageEvents,
+				PlanUsage:                    prepared.PlanUsage,
+				SessionTotal:                 prepared.SessionTotal,
+				ReplaceSessionTotal:          true,
+				ToolResultImages:             &prepared.imagePolicy,
+				Signals:                      update,
+				Findings:                     findings,
+				SkipSignalUpdates:            w.DisableSignalRecompute,
+				IdentityObservation:          identityObservationOrZero(identityObservation, hasIdentityObservation),
+				IdentitySnapshotProject:      &snapshotProject,
+				DataVersion:                  dataVersionForWrite(pw),
+				ReplaceMessages:              true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
+				KeepTrashedCopyOnlyOnPinLoss: true,
+				TrashedCopySource:            storedForTrashCopy,
+				Checkpoint:                   checkpoint,
+				CheckpointBlobs:              checkpointBlobs,
+			}
+			if _, err := w.DB.WriteSessionBatchAtomic(
+				ctx, []db.SessionBatchWrite{write},
+			); err != nil {
+				if ctx.Err() != nil {
+					return outcome
+				}
+				if IsIntentionalSessionSkip(err) {
+					outcome.Resolved[i] = true
+					if pw.Sess.File.Path != "" {
+						w.CacheSkip(
+							pw.Sess.File.Path,
+							pw.Sess.File.Mtime,
+							pw.Sess.File.Hash,
+						)
+					}
+					continue
+				}
+				log.Printf("write full session %s: %v", s.ID, err)
+				w.MarkStaleFailedMemberWrite(ctx, pw)
+				outcome.FailedSessions++
+				continue
+			}
+			if err := w.DB.ClearSessionSourceMissing(ctx, s.ID); err != nil {
+				if ctx.Err() != nil {
+					return outcome
+				}
+				log.Printf("clear source-missing state for session %s: %v", s.ID, err)
+				outcome.FailedSessions++
+				continue
+			}
+			outcome.WrittenSessions++
+			outcome.WrittenMessages += len(msgs)
+			outcome.Written[i] = true
+			outcome.Resolved[i] = true
+			continue
+		}
 		if replaceMessages && pw.Staged != nil {
 			// The staged sink owns this parse's tool-result rows, and only the
 			// staged write publishes them, so it runs even when signal
-			// recomputation is disabled.
-			werr = w.writeStagedFullParse(ctx, s, msgs, pw, nil)
-		} else if replaceMessages && !w.DisableSignalRecompute {
+			// recomputation is disabled. The staged publish commits the
+			// transcript together with the session metadata, usage events,
+			// plan usage, total and data version, so a failed save keeps the
+			// stored messages and total.
+			if msgs == nil {
+				msgs = []db.Message{}
+			}
+			identityObservation, hasIdentityObservation := w.projectIdentityObservationForFullParse(ctx, pw, s)
+			snapshotProject := w.snapshotProjectForWrite(ctx, pw, s)
+			write := db.SessionBatchWrite{
+				CodexForkState:               prepared.codexForkState,
+				StagedToolKeys:               prepared.stagedToolKeys,
+				Session:                      s,
+				Messages:                     msgs,
+				UsageEvents:                  prepared.UsageEvents,
+				PlanUsage:                    prepared.PlanUsage,
+				SessionTotal:                 prepared.SessionTotal,
+				ReplaceSessionTotal:          true,
+				ToolResultImages:             &w.ToolResultImages,
+				SkipSignalUpdates:            w.DisableSignalRecompute,
+				IdentityObservation:          identityObservationOrZero(identityObservation, hasIdentityObservation),
+				IdentitySnapshotProject:      &snapshotProject,
+				DataVersion:                  dataVersionForWrite(pw),
+				ReplaceMessages:              true,
+				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
+				KeepTrashedCopyOnlyOnPinLoss: true,
+				TrashedCopySource:            storedForTrashCopy,
+			}
+			if err := w.writeStagedFullParse(ctx, s, msgs, pw, &write); err != nil {
+				if ctx.Err() != nil {
+					return outcome
+				}
+				if IsIntentionalSessionSkip(err) {
+					outcome.Resolved[i] = true
+					if pw.Sess.File.Path != "" {
+						w.CacheSkip(
+							pw.Sess.File.Path,
+							pw.Sess.File.Mtime,
+							pw.Sess.File.Hash,
+						)
+					}
+					continue
+				}
+				log.Printf("write staged full session %s: %v", s.ID, err)
+				w.MarkStaleFailedMemberWrite(ctx, pw)
+				outcome.FailedSessions++
+				continue
+			}
+			if err := w.DB.ClearSessionSourceMissing(ctx, s.ID); err != nil {
+				if ctx.Err() != nil {
+					return outcome
+				}
+				log.Printf("clear source-missing state for session %s: %v", s.ID, err)
+				outcome.FailedSessions++
+				continue
+			}
+			outcome.WrittenSessions++
+			outcome.WrittenMessages += len(msgs)
+			outcome.Written[i] = true
+			outcome.Resolved[i] = true
+			continue
+		}
+		var werr error
+		if replaceMessages && !w.DisableSignalRecompute {
 			update, werr = w.attachFullSignalState(s, msgs, update, nil)
 			if werr != nil {
 				log.Printf("compute full signals %s: %v", s.ID, werr)
@@ -389,36 +577,22 @@ func (w *Writer) WriteBatchContext(
 			outcome.FailedSessions++
 			continue
 		}
-		if err := w.DB.ReplaceSessionUsageTotal(ctx,
-			s.ID, prepared.SessionTotal,
-		); err != nil {
-			if ctx.Err() != nil {
-				return outcome
-			}
-			log.Printf(
-				"write session total for %s: %v",
-				s.ID, err,
-			)
-			w.MarkStaleFailedMemberWrite(ctx, pw)
-			outcome.FailedSessions++
-			continue
-		}
-		if ctx.Err() != nil {
-			return outcome
-		}
-
 		// Advance data_version only after the message and usage writes
 		// succeeded. The pending upsert deliberately does not touch this
 		// column, and source-missing state is cleared only after this
 		// succeeds, so an old current version cannot hide a failed rewrite.
-		if err := w.DB.SetSessionDataVersion(ctx,
-			s.ID, dataVersionForWrite(pw),
+		// Commit the total and version together: a corrected total under a
+		// pre-fix version would subtract duplicate snapshots again.
+		if err := w.DB.FinalizeSessionUsageAndDataVersion(ctx,
+			s.ID, s.TotalOutputTokens, s.HasTotalOutputTokens,
+			prepared.SessionTotal, dataVersionForWrite(pw),
 		); err != nil {
 			if ctx.Err() != nil {
 				return outcome
 			}
 			log.Printf(
-				"set data_version for %s: %v", s.ID, err,
+				"write session total and data version for %s: %v",
+				s.ID, err,
 			)
 			w.MarkStaleFailedMemberWrite(ctx, pw)
 			outcome.FailedSessions++
@@ -565,14 +739,12 @@ func shouldReplaceFullParseMessages(
 // sentinel for intentional skips, or another error for real
 // failures.
 func (w *Writer) writeSessionFull(pw PendingWrite) error {
-	resolveWorktreeProject := w.LoadWorktreeProjectResolver()
-	return w.WriteSessionFullWithResolver(context.Background(), pw, resolveWorktreeProject)
+	return w.WriteSessionFullWithResolver(context.Background(), pw)
 }
 
 // WriteSessionFullWithResolver writes one completely parsed session.
 func (w *Writer) WriteSessionFullWithResolver(
 	ctx context.Context, pw PendingWrite,
-	resolveWorktreeProject WorktreeProjectResolver,
 ) error {
 	normalized, err := w.normalizePendingWriteMachines(
 		ctx, []PendingWrite{pw},
@@ -587,151 +759,20 @@ func (w *Writer) WriteSessionFullWithResolver(
 		return err
 	}
 	pw = preserved[0]
-	claudeSources, err := w.claudeSubagentWriteSources(ctx, pw)
-	if err != nil {
-		return err
+	// Full single-session replacements commit through the batch writer so the
+	// new messages, usage events, totals and data version succeed or fail
+	// together. A failed finalize must not leave new messages beside the old
+	// output total until a retry succeeds.
+	outcome := w.WriteBatchBulkWithOutcomeContext(ctx, []PendingWrite{pw}, true)
+	if outcome.Err != nil {
+		return outcome.Err
 	}
-	if pw.requiresAtomicWrite(claudeSources) {
-		outcome := w.WriteBatchBulkWithOutcomeContext(ctx, []PendingWrite{pw}, true)
-		if outcome.Err != nil {
-			return outcome.Err
-		}
-		if outcome.FailedSessions > 0 {
-			return fmt.Errorf("write session %s", pw.Sess.ID)
-		}
-		if !outcome.Written[0] {
-			return ErrSessionPreserved
-		}
-		w.RecordUnresolvedCodexForksAfterWrite([]PendingWrite{pw}, outcome.Written)
-		return nil
+	if outcome.FailedSessions > 0 {
+		return fmt.Errorf("write session %s", pw.Sess.ID)
 	}
-	prepared, verdict, err := w.PrepareSessionNormalizedContext(
-		ctx, pw, resolveWorktreeProject, true,
-	)
-	if err != nil {
-		return err
-	}
-	if verdict != OK {
-		if verdict == sessionWritePreservedNeedsFullReparse {
-			if err := w.markPreservedForFullReparse(
-				ctx, ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID),
-			); err != nil {
-				return err
-			}
-		}
+	if !outcome.Written[0] {
 		return ErrSessionPreserved
 	}
-	s, msgs := prepared.Session, prepared.Messages
-	_, err = w.upsertSessionPendingContentForWrite(ctx, pw, s)
-	if err != nil {
-		if IsIntentionalSessionSkip(err) {
-			if pw.Sess.File.Path != "" {
-				w.CacheSkip(
-					pw.Sess.File.Path,
-					pw.Sess.File.Mtime,
-					pw.Sess.File.Hash,
-				)
-			}
-			return err
-		}
-		log.Printf("upsert session %s: %v", s.ID, err)
-		return err
-	}
-	if pw.Staged != nil {
-		// The staged sink owns this parse's tool-result rows, and only the
-		// staged write publishes them.
-		if err := w.writeStagedFullParse(ctx, s, msgs, pw, nil); err != nil {
-			log.Printf(
-				"write staged session %s: %v",
-				s.ID, err,
-			)
-			return err
-		}
-	} else if w.DisableSignalRecompute {
-		if msgs == nil {
-			msgs = []db.Message{}
-		}
-		if err := w.DB.ReplaceSessionMessagesWithToolResultImages(ctx,
-			s.ID, msgs, prepared.imagePolicy,
-		); err != nil {
-			log.Printf(
-				"replace messages for %s: %v",
-				s.ID, err,
-			)
-			return err
-		}
-	} else {
-		update, signalErr := w.attachFullSignalState(
-			s, msgs, prepared.Signals, nil,
-		)
-		if signalErr != nil {
-			return signalErr
-		}
-		var checkpoint *db.ParserCheckpoint
-		var checkpointBlobs *db.ParserCheckpointBlobs
-		if IsCodexFormatAgent(pw.Sess.Agent) {
-			var checkpointErr error
-			checkpoint, checkpointBlobs, checkpointErr = w.buildCodexFullParseCheckpoint(pw.Sess.File.Path, pw)
-			if checkpointErr != nil {
-				log.Printf(
-					"checkpoint build %s: %v",
-					pw.Sess.File.Path, checkpointErr,
-				)
-				checkpoint, checkpointBlobs = nil, nil
-			}
-		}
-		if err := w.DB.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
-			s.ID, msgs, update, prepared.Findings, checkpoint, checkpointBlobs,
-			prepared.imagePolicy,
-		); err != nil {
-			log.Printf(
-				"replace messages for %s: %v",
-				s.ID, err,
-			)
-			return err
-		}
-	}
-	if err := w.DB.ReplaceSessionUsageEvents(ctx,
-		s.ID, prepared.UsageEvents,
-	); err != nil {
-		log.Printf(
-			"replace usage events for %s: %v",
-			s.ID, err,
-		)
-		return err
-	}
-	if err := w.DB.ReplaceSessionPlanUsage(ctx,
-		s.ID, prepared.PlanUsage,
-	); err != nil {
-		log.Printf(
-			"replace plan usage for %s: %v",
-			s.ID, err,
-		)
-		return err
-	}
-	if err := w.DB.ReplaceSessionUsageTotal(ctx,
-		s.ID, prepared.SessionTotal,
-	); err != nil {
-		log.Printf(
-			"replace session total for %s: %v",
-			s.ID, err,
-		)
-		return err
-	}
-
-	// See WriteBatch for why data_version is bumped here
-	// rather than inside UpsertSession.
-	if err := w.DB.SetSessionDataVersion(ctx,
-		s.ID, dataVersionForWrite(pw),
-	); err != nil {
-		log.Printf(
-			"set data_version for %s: %v", s.ID, err,
-		)
-		return err
-	}
-	if err := w.DB.ClearSessionSourceMissing(ctx, s.ID); err != nil {
-		log.Printf("clear source-missing state for session %s: %v", s.ID, err)
-		return err
-	}
+	w.RecordUnresolvedCodexForksAfterWrite([]PendingWrite{pw}, outcome.Written)
 	return nil
 }

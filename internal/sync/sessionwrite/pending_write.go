@@ -221,5 +221,13 @@ func dataVersionForWrite(pw PendingWrite) int {
 func (pw PendingWrite) requiresAtomicWrite(claudeSources []string) bool {
 	return claudeSources != nil || pw.Sess.CodexFork != nil || pw.OrdinalDrift ||
 		pw.Sess.Agent == parser.AgentClaude ||
+		// These parsers rewrite Claude-format transcripts, where a full
+		// replacement can keep every message and change a stored total or the
+		// data version alone. Commit the messages, usage, totals and version
+		// together so a failed finalize cannot leave new messages beside the
+		// old totals.
+		pw.Sess.Agent == parser.AgentCowork ||
+		pw.Sess.Agent == parser.AgentQoder ||
+		pw.Sess.Agent == parser.AgentIcodemate ||
 		(pw.Sess.Agent == parser.AgentQwen && len(pw.UsageEvents) > 0)
 }

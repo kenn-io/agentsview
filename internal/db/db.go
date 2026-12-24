@@ -55,7 +55,15 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Increment DataVersion for parser changes; declare safe scopes in data_version_scope.go.
 const (
 	codexUsageClassificationDataVersion = 204
-	DataVersion                         = 289
+	// ClaudeSplitResponseDataVersion is the parser version that counts a
+	// Claude response split by a tool result once in session output totals.
+	// Stored totals below it may still include the repeated snapshots.
+	ClaudeSplitResponseDataVersion = 290
+	// DataVersion stays one above ClaudeSplitResponseDataVersion: a session
+	// marked for a full reparse keeps DataVersion-1, and that marker must not
+	// fall back below ClaudeSplitResponseDataVersion, or readers would strip
+	// the repeated snapshots from totals that already count each response once.
+	DataVersion = ClaudeSplitResponseDataVersion + 1
 )
 
 const ArchiveOnlyVersionBase = 1 << 20
@@ -4890,6 +4898,8 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+ToolCallFilesReady+`
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_snapshot')
 		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,

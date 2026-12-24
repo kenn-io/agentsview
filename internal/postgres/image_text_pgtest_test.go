@@ -265,7 +265,8 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 	require.NoError(t, store.SoftDeleteSession(ctx, "pending"))
 	_, err := store.RestoreSession(ctx, "pending")
 	require.NoError(t, err)
-	require.Equal(t, max(db.CurrentDataVersion()-1, db.ImageTextDataVersion), version())
+	require.Equal(t, db.ImageTextDataVersion, version(),
+		"restoring keeps the stored image-text version instead of raising it")
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "plain", Project: "proj", Machine: "workstation", Agent: "test"}))
 	push()
 	require.NoError(t, store.SoftDeleteSession(ctx, "plain"))
@@ -273,7 +274,8 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 	require.NoError(t, err)
 	var plainVersion int
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='plain'`).Scan(&plainVersion))
-	require.Equal(t, db.CurrentDataVersion()-1, plainVersion)
+	require.Zero(t, plainVersion,
+		"restoring caps the stale marker without raising an unparsed version")
 	require.NoError(t, local.ClearImageText(ctx))
 	push()
 	require.Equal(t, 169, version())

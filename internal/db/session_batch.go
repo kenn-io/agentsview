@@ -58,6 +58,11 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss keeps the previous session in Trash only if a replacement loses a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
+	// TrashedCopySource supplies the session row a pin-loss Trash copy preserves.
+	// Set it when the caller already committed the replacement's session metadata
+	// (the sync engine's pending-content upsert) so the copy keeps the counts,
+	// preview, and context of the messages stored beside them.
+	TrashedCopySource *Session
 	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
@@ -383,6 +388,19 @@ func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil)
 		return n, "", err
 	}
+	// Read the stored row before the write below replaces its summary, so a
+	// pin-loss Trash copy keeps the metadata that matches the transcript it
+	// preserves. A caller that already committed a new summary passes the row it
+	// kept as TrashedCopySource and that one wins.
+	src := write.TrashedCopySource
+	if src == nil {
+		stored, err := ScanSessionFullRow(tx.QueryRowContext(ctx,
+			"SELECT "+ArtifactExportSessionCols()+" FROM sessions WHERE id = ?", write.Session.ID), write.Session.ID)
+		if err != nil {
+			return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
+		}
+		src = stored
+	}
 	var prior sessionCopyData
 	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior)
 	if err != nil || len(prior.pins) == 0 {
@@ -395,10 +413,6 @@ func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	if restored >= len(prior.pins) {
 		return n, "", nil
-	}
-	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
-	if err != nil {
-		return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
 	}
 	if src == nil {
 		return 0, "", fmt.Errorf("session %s missing during pin preservation", write.Session.ID)
@@ -435,6 +449,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	var writtenUsageIDs []string
+	ctxTx := ContextTransaction{Ctx: ctx, Tx: tx}
 
 	// First for all sessions, because a write also saves images to disk, which a
 	// rollback does not remove.
@@ -451,7 +466,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &pendingRecallRevocations)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -1233,6 +1248,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 	upsertResult, err := UpsertSessionExec(ctx, tx,
 		write.Session,
 		true,
+		false,
 	)
 	if err != nil {
 		return SessionUpsertResult{}, err

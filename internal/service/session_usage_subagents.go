@@ -154,12 +154,14 @@ func sessionUsageWithDescendants(
 		return withDescendantCoverage(ctx, store, combined, descendants)
 	}
 	rootStoredOutputTokens := root.TotalOutputTokens
+	rootDataVersion := 0
 	storedRoot, err := store.GetSession(ctx, rootID)
 	if err != nil {
 		return nil, err
 	}
 	if storedRoot != nil {
 		rootStoredOutputTokens = storedRoot.TotalOutputTokens
+		rootDataVersion = storedRoot.DataVersion
 	}
 	tokenExpectations := make(map[string]sessionTokenExpectation, len(descendants)+1)
 	tokenExpectations[rootID] = sessionTokenExpectationFromUsage(root)
@@ -177,8 +179,8 @@ func sessionUsageWithDescendants(
 		}
 	}
 	combined, err := combineSubagentUsageFromRows(
-		ctx, rootID, root, rootStoredOutputTokens, descendants, rowSet.Rows,
-		rowSet.RawOutputTokensBySession,
+		ctx, rootID, root, rootStoredOutputTokens, rootDataVersion, descendants, rowSet.Rows,
+		rowSet.CountedOutputTokensBySession, rowSet.RawOutputTokensBySession,
 		rowSet.DiscardedContributingSessions,
 		rowSet.CanonicalTokenCoverageBySession, tokenExpectations,
 		includeBreakdown, requireComplete)
@@ -323,8 +325,10 @@ func combineSubagentUsageFromRows(
 	rootID string,
 	root *usagedb.SessionUsage,
 	rootStoredOutputTokens int,
+	rootDataVersion int,
 	descendants []listingdb.UsageDescendant,
 	rows []activity.UsageRow,
+	countedOutputTokensBySession map[string]int,
 	rawOutputTokensBySession map[string]int,
 	discardedContributingSessions map[string]struct{},
 	canonicalTokenCoverageBySession map[string]activity.SessionTokenCoverage,
@@ -349,7 +353,8 @@ func combineSubagentUsageFromRows(
 	}
 	var outputCostCovered bool
 	out.TotalOutputTokens, outputCostCovered, err = combinedOutputTokens(
-		ctx, rootID, rootStoredOutputTokens, descendants, combined.outputBySession,
+		ctx, rootID, rootStoredOutputTokens, rootDataVersion, descendants,
+		combined.outputBySession, countedOutputTokensBySession,
 		rawOutputTokensBySession)
 	if err != nil {
 		return nil, err
@@ -551,15 +556,18 @@ func accumulateCombinedUsageRows(
 //
 // A session's stored total_output_tokens includes output-bearing messages
 // even when they lack the raw usage payload required for cost rows. Preserve
-// that rowless residual while counting usage-row output only from the globally
-// deduplicated survivors. Survivors remain a fallback for legacy sessions
-// whose stored total is incomplete.
+// that rowless residual as what the stored total holds beyond the output the
+// session's own usage rows already account for, counting usage-row output
+// only from the globally deduplicated survivors. Survivors remain a fallback
+// for legacy sessions whose stored total is incomplete.
 func combinedOutputTokens(
 	ctx context.Context,
 	rootID string,
 	rootStoredOutputTokens int,
+	rootDataVersion int,
 	descendants []listingdb.UsageDescendant,
 	outputBySession map[string]int,
+	countedOutputTokensBySession map[string]int,
 	rawOutputTokensBySession map[string]int,
 ) (total int, costCovered bool, err error) {
 	costCovered = true
@@ -569,19 +577,23 @@ func combinedOutputTokens(
 		}
 		total += output
 	}
-	addSession := func(id string, stored int) {
-		residual := stored - rawOutputTokensBySession[id]
+	addSession := func(id string, stored, dataVersion int) {
+		accounted := countedOutputTokensBySession[id]
+		if dataVersion < db.ClaudeSplitResponseDataVersion {
+			accounted = rawOutputTokensBySession[id]
+		}
+		residual := stored - accounted
 		if residual > 0 {
 			total += residual
 			costCovered = false
 		}
 	}
-	addSession(rootID, rootStoredOutputTokens)
+	addSession(rootID, rootStoredOutputTokens, rootDataVersion)
 	for _, descendant := range descendants {
 		if err := ctx.Err(); err != nil {
 			return 0, false, err
 		}
-		addSession(descendant.ID, descendant.TotalOutputTokens)
+		addSession(descendant.ID, descendant.TotalOutputTokens, descendant.DataVersion)
 	}
 	return total, costCovered, nil
 }

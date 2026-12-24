@@ -95,5 +95,31 @@ func SelectSessionUsageRows(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	result.CountedOutputTokensBySession = CountedSessionOutputTokens(rows)
 	return result, nil
+}
+
+// CountedSessionOutputTokens returns, per session, the output tokens the
+// session's own usage rows account for, counting a Claude response once
+// within the session. That is the output the parser rolls into the stored
+// session total; callers contrast it with the stored total to find
+// output-bearing messages that have no usage row.
+func CountedSessionOutputTokens(rows []UsageRow) map[string]int {
+	type responseKey struct{ sessionID, messageID, requestID string }
+	counted := make(map[string]int)
+	maxByResponse := make(map[responseKey]int)
+	for _, row := range rows {
+		if row.ClaudeMessageID == "" {
+			counted[row.SessionID] += row.OutputTokens
+			continue
+		}
+		key := responseKey{row.SessionID, row.ClaudeMessageID, row.ClaudeRequestID}
+		if out, ok := maxByResponse[key]; !ok || row.OutputTokens > out {
+			maxByResponse[key] = row.OutputTokens
+		}
+	}
+	for key, out := range maxByResponse {
+		counted[key.sessionID] += out
+	}
+	return counted
 }
