@@ -858,9 +858,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (270: record interrupted Codex turns as system messages.)
 // (271: interpret Aider history headers as local time.)
 // (272: record Gemini and Qwen skill names.)
+// (273: recover Claude fast billing from archived usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 272
+	dataVersion                         = 273
 )
 
 const archiveOnlyVersionBase = 1 << 20
