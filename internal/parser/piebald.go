@@ -462,7 +462,8 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 			roots = append(roots, row)
 		}
 	}
-	if len(roots) != 1 {
+	// With one root, only a repeated ID can lead the walk back to itself.
+	if len(roots) != 1 || len(rowByID) != len(rows) {
 		return []piebaldBranch{{rows: rows}}
 	}
 

@@ -217,7 +217,7 @@ func usageWebSearchRequests(usage string) int {
 // byte.
 func setUsageWebSearchRequests(usage string, count int) (string, bool) {
 	trimmed := strings.TrimSpace(usage)
-	if !gjson.Valid(trimmed) || !strings.HasPrefix(trimmed, "{") {
+	if !validJSONText(trimmed) || !strings.HasPrefix(trimmed, "{") {
 		return usage, false
 	}
 	value := strconv.Itoa(count)

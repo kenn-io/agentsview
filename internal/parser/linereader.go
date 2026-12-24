@@ -145,7 +145,7 @@ func (lr *lineReader) Err() error {
 }
 
 // SkippedLines returns how many records the reader dropped without
-// returning them, because they exceeded maxLen. Blank lines are not
+// returning them, because they exceeded maxLen or nest too deep. Blank lines are not
 // counted. Session parsers add this to ParsedSession.MalformedLines so
 // a session that lost records does not look complete; parsers that
 // require complete input reject the source when it is nonzero.
@@ -232,8 +232,53 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 		}
 	}
 
+	if nestsTooDeep(lr.buf) {
+		lr.skippedLines++
+		return nil, nil
+	}
 	lr.terminated = lr.bytesRead-start > int64(len(lr.buf))
 	return lr.buf, nil
+}
+
+// The JSON validator calls itself for each nested array or object, and a line
+// with millions of them ends the process with a stack overflow. Shorter lines
+// cannot nest deep enough.
+const (
+	nestingCheckBytes = 1 << 20
+	maxJSONNesting    = 100_000
+)
+
+// validJSONText is gjson.Valid for JSON that a string in a line holds. Its brackets
+// do not count for the line.
+func validJSONText(s string) bool {
+	return !nestsTooDeep(s) && gjson.Valid(s)
+}
+
+func nestsTooDeep[T string | []byte](line T) bool {
+	if len(line) <= nestingCheckBytes {
+		return false
+	}
+	depth := 0
+	inString := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '"':
+			inString = !inString
+		case '[', '{':
+			if !inString {
+				if depth++; depth > maxJSONNesting {
+					return true
+				}
+			}
+		case ']', '}':
+			if !inString {
+				depth--
+			}
+		}
+	}
+	return false
 }
 
 // readJSONLFrom opens a JSONL file, seeks to offset, and
