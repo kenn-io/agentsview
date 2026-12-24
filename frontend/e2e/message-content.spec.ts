@@ -538,12 +538,17 @@ test("opens only the linked system message in the transcript", async ({ page }) 
 for (const width of [320, 390]) {
   test(`the message header stays on screen at ${width}px`, async ({ page }) => {
     // Token counts beside a timed tool turn are more than one phone-width
-    // line can hold.
+    // line can hold, and a gateway's model ID can be wider than the card.
     await page.route("**/api/v1/sessions/*/messages*", async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as { messages?: DbMessage[] };
-      for (const message of body.messages ?? []) {
-        if (message.role !== "assistant") continue;
+      const assistants = (body.messages ?? []).filter((m) => m.role === "assistant");
+      const offMain = assistants.find((m) => m.has_tool_use);
+      for (const message of assistants) {
+        message.model =
+          message === offMain
+            ? "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+            : "claude-sonnet-4-5";
         message.context_tokens = 182_300;
         message.output_tokens = 12_400;
         message.has_context_tokens = true;
@@ -555,9 +560,10 @@ for (const width of [320, 390]) {
     await page.goto("/sessions/test-session-duration-showcase");
     const header = page
       .locator(".message-header")
-      .filter({ has: page.locator(".turn-summary") })
+      .filter({ has: page.locator(".message-model") })
       .first();
     await expect(header.locator(".message-tokens")).toBeVisible();
+    await expect(header.locator(".turn-summary")).toBeVisible();
 
     const offscreen = await header.evaluate((element) => {
       const card = element.closest(".message")!.getBoundingClientRect();
@@ -569,6 +575,9 @@ for (const width of [320, 390]) {
         .map((item) => item.textContent?.trim() || item.className);
     });
     expect(offscreen).toEqual([]);
+    const icon = await header.locator(".role-icon").boundingBox();
+    const meta = await header.locator(".header-meta").boundingBox();
+    expect(meta!.x).toBeCloseTo(icon!.x, 0);
     await page.unrouteAll({ behavior: "wait" });
   });
 }

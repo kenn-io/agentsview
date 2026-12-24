@@ -448,7 +448,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .message-tokens { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
   .message-model {
     font-size: 10px; color: var(--text-muted); padding: 1px 4px; border-radius: 3px;
-    background: var(--bg-tertiary); white-space: nowrap; flex-shrink: 0; opacity: 0.8;
+    background: var(--bg-tertiary); min-width: 0; overflow-wrap: anywhere; opacity: 0.8;
   }
   .turn-summary {
     font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
@@ -476,6 +476,12 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .pin-btn.pinned { color: var(--accent-blue); }
   .pin-btn:active { transform: var(--press-transform); }
   .message-header :global(.prompt-mode) { opacity: 0; transition: opacity 0.15s; }
+  /* On a phone the metadata takes its own lines under the actions, sharing
+     their left edge. A user header has only the date, which stays right. */
+  @media (max-width: 640px) {
+    .message-header { margin-bottom: 10px; }
+    .message:not(.is-user) .header-meta { flex-basis: 100%; margin-left: 0; justify-content: flex-start; }
+  }
   /* A phone's first row is full, and there the two choices would read as more
      actions, so they take a row of their own. The empty ::after forces the break. */
   @media (max-width: 640px) {
