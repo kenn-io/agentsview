@@ -199,7 +199,7 @@ func (b *codexSessionBuilder) toolCallPosition(id string) (*parser.ParsedToolCal
 			CallIndex:      pending.CallIndex,
 		}, true
 	}
-	return b.CodexCursorState.ToolCallPosition(id)
+	return b.ToolCallPosition(id)
 }
 
 func (b *codexSessionBuilder) rememberToolCall(
@@ -211,7 +211,7 @@ func (b *codexSessionBuilder) rememberToolCall(
 		return false
 	}
 	b.forgetToolCall(id)
-	if b.CodexCursorState.RememberToolCall(id, name, position) {
+	if b.RememberToolCall(id, name, position) {
 		return true
 	}
 	if b.overflowPendingCalls == nil {
@@ -228,7 +228,7 @@ func (b *codexSessionBuilder) rememberToolCall(
 }
 
 func (b *codexSessionBuilder) forgetToolCall(id string) {
-	b.CodexCursorState.ForgetToolCall(id)
+	b.ForgetToolCall(id)
 	delete(b.overflowPendingCalls, id)
 	for key, pending := range b.overflowPendingCalls {
 		if int(b.PendingCallCount) == len(b.PendingCalls) {
@@ -943,7 +943,7 @@ func (b *codexSessionBuilder) observeTokenCountPayload(
 }
 
 func (b *codexSessionBuilder) markFirstUserReplayPossible() {
-	b.CodexCursorState.MarkFirstUserReplayPossible()
+	b.MarkFirstUserReplayPossible()
 }
 
 func (b *codexSessionBuilder) handleTokenCountEvent(

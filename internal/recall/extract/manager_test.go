@@ -174,7 +174,7 @@ func eligibleExtractableSession() *db.Session {
 
 // TestExtractableSession_BackfilledEndedAtNoLongerRejectsLiveHermesSession
 // is proof row 10, a named intended consequence of the hermes state.db
-// EndedAt back-fill (internal/parser/hermes.go): explicit Recall extraction
+// EndedAt back-fill (internal/parser/hermes/hermes.go): explicit Recall extraction
 // no longer rejects a live hermes session with "has not ended" once its
 // EndedAt is back-filled from the newest message, matching what every other
 // provider's live sessions already pass. Every other predicate in the

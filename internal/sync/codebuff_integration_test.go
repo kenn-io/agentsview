@@ -454,7 +454,7 @@ func codebuffMetaOnlySessionFiles(
 }
 
 // TestSyncCodebuffMetaOnlySessionKeepsCounts pins the regression
-// the roborev review identified at internal/parser/codebuff.go:131:
+// the roborev review identified at internal/parser/codebuff/codebuff.go:131:
 // when a codebuff session's chat-messages.json is empty but
 // chat-meta.json reports a non-zero messageCount, the sync engine
 // must preserve the meta-derived counts on the row. Without
@@ -518,7 +518,7 @@ func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
 }
 
 // TestSyncCodebuffMetaOnlyDriftReparsesSession pins the roborev LOW
-// carryover at internal/parser/codebuff_provider.go:194 and the matching
+// carryover at internal/parser/codebuff/codebuff_provider.go:194 and the matching
 // freshness gate in processProviderFile (internal/sync/engine_process_file.go): a
 // future regression that drops chat-meta.json from the composite stat would
 // silently orphan rows whose only on-disk change is a meta touch. The
@@ -569,7 +569,7 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 }
 
 // TestSyncCodebuffRunStateOnlyDriftReparsesSession pins the run-state.json
-// leg of the freshness composite trio at internal/parser/codebuff_provider.go:196
+// leg of the freshness composite trio at internal/parser/codebuff/codebuff_provider.go:196
 // and processProviderFile in engine_process_file.go: a future regression that drops
 // run-state.json from the composite stat would silently orphan rows whose
 // only on-disk change is a run-state touch (e.g. when the upstream agent

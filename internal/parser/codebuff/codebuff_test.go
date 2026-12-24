@@ -1614,7 +1614,7 @@ func TestAgentByPrefix_FreebuffAlias(t *testing.T) {
 }
 
 // TestParseCodebuffMixedFormatMidnightRollover pins the regression
-// flagged by roborev review at internal/parser/codebuff.go:496: a
+// flagged by roborev review at internal/parser/codebuff/codebuff.go:496: a
 // non-time-only (RFC3339) timestamp must anchor currentDate to
 // its local calendar date so subsequent time-only messages don't
 // get assigned to the previous session directory date across

@@ -76,7 +76,7 @@ const (
 
 	// maxPlausibleTokens bounds token counts to a sane maximum. It
 	// mirrors the parser-side constant of the same name in
-	// internal/parser/antigravity.go and the db-layer aggregation clamp;
+	// internal/parser/antigravity/antigravity.go and the db-layer aggregation clamp;
 	// all three are intentionally equal.
 	maxPlausibleTokens = MaxPlausibleTokens
 

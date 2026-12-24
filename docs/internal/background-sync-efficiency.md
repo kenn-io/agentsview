@@ -3,7 +3,7 @@
 This document records the runtime and cost-model contracts that keep active
 session writers from turning into unbounded background work. The implementation
 lives primarily in `internal/sync/watcher.go`,
-`internal/parser/codex_cursor.go`, and the provider incremental path in
+`internal/parser/codex_cursor_state.go`, and the provider incremental path in
 `internal/sync/engine_incremental.go`.
 
 ## Startup memory
@@ -188,8 +188,8 @@ stat-trust gate so the provider's full-source fingerprint verifies content and
 repairs same-stat in-place rewrites that append-trust would otherwise keep
 stale.
 
-- `BenchmarkCodexIncrementalCursor` in `internal/parser` compares cold prefix
-  reconstruction with the exact warm cursor. It is diagnostic because
+- `BenchmarkCodexIncrementalCursor` in `internal/parser/codex` compares cold
+  prefix reconstruction with the exact warm cursor. It is diagnostic because
   `internal/parser` is not in `BENCH_GATE_PACKAGES`.
 - `BenchmarkCodexCheckpointAppendResume` in `internal/sync` measures the
   checkpoint-resumed append's source pipeline (checkpoint gate, seeded tail
@@ -283,15 +283,15 @@ for the user-facing contract.
 ## Gemini zero-session fast path
 
 Both slice-based (`geminiSourceSet.discoverRoot`) and streaming Gemini discovery
-in `internal/parser/gemini_provider.go` enumerate session file paths under a
-root before resolving project metadata, and return immediately when no session
-file is found. An existing Gemini root, project metadata, or project directory
-without a matching session file therefore costs no `projects.json` hash, no
-missing-Git-root resolution, and no sibling-worktree scan. When sessions do
-exist, the project map is still built once per root (or lazy discovery map) and
-reused for every source in that pass; no persistent cross-sync cache is added,
-since correct invalidation would span project metadata, repository layout, and
-worktree changes.
+in `internal/parser/gemini/gemini_provider.go` enumerate session file paths
+under a root before resolving project metadata, and return immediately when no
+session file is found. An existing Gemini root, project metadata, or project
+directory without a matching session file therefore costs no `projects.json`
+hash, no missing-Git-root resolution, and no sibling-worktree scan. When
+sessions do exist, the project map is still built once per root (or lazy
+discovery map) and reused for every source in that pass; no persistent
+cross-sync cache is added, since correct invalidation would span project
+metadata, repository layout, and worktree changes.
 
 ## Adding a cardinality-scaling regression
 

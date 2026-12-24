@@ -301,7 +301,7 @@ func musePersonalProviderCapabilities() parser.Capabilities {
 }
 
 func (s musePersonalSourceSet) sourceRef(root string, match sourceset.SingleFileMatch) parser.SourceRef {
-	ref := s.SingleFileSourceSet.SourceRef(root, match)
+	ref := s.SourceRef(root, match)
 	ref.Key = "muse-personal:" + strings.TrimSuffix(filepath.Base(match.Path), ".jsonl")
 	return ref
 }

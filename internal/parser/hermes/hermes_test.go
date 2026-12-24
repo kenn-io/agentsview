@@ -406,7 +406,7 @@ func TestParseHermesArchiveReconcilesTranscriptAndStateEndedAt(t *testing.T) {
 // inserted newest-first (rowid order would otherwise put "newest" last, the
 // same order as chronological order, and silently pass even without the
 // ORDER BY): readHermesStateMessagesForSession's own
-// ORDER BY timestamp ASC, id ASC (internal/parser/hermes.go:774) is what
+// ORDER BY timestamp ASC, id ASC (internal/parser/hermes/hermes.go:774) is what
 // must put "newest" last, not insertion order, so the member path's
 // last-element read is genuinely gated the same way row 1 gates the
 // container path's readHermesStateMessages ordering.
@@ -1003,7 +1003,7 @@ func TestBuildHermesStateResultKeepsUsageOnlySessions(t *testing.T) {
 }
 
 // TestBuildHermesStateResultReturnsFalseWhenNoMessagesAndNoUsage is proof
-// row 3's P5 half: internal/parser/hermes.go:946-948 returns ok == false
+// row 3's P5 half: internal/parser/hermes/hermes.go:946-948 returns ok == false
 // only when there are no converted messages AND no usage events. This
 // session has no model (hermesSummaryUsageEvents' own model == "" guard returns
 // nil) and no state messages, so both halves of the early return's
@@ -1248,7 +1248,7 @@ func TestHermesSummaryUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing
 // back-filled to the message time. hermesSummaryUsageEvents
 // runs and consumes ss before that branch runs, and the branch only ever
 // writes sess.EndedAt, never ss, so the usage event's own OccurredAt
-// (internal/parser/hermes.go:1121, TimeString(ss.endedAt, ss.startedAt))
+// (internal/parser/hermes/hermes.go:1121, TimeString(ss.endedAt, ss.startedAt))
 // must stay pinned to startedAt rather than follow the back-filled
 // Session.EndedAt. inputTokens is set (the prior version of this test had
 // none) so hermesSummaryUsageEvents actually returns an event to assert on;
