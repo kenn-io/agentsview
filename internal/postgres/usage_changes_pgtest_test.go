@@ -456,6 +456,38 @@ func TestUsageChangeJournalDropClearsHistory(t *testing.T) {
 	require.Positive(t, accountRevision)
 }
 
+// This test stays serial: it changes the columns the journal installer reads.
+func TestUsageChangeJournalVelocityCallUpgrade(t *testing.T) {
+	_, syncer, _ := newUsageJournalFixture(t)
+	ctx := t.Context()
+	inputs := db.DashboardVelocityCallInputs
+	t.Cleanup(func() { db.DashboardVelocityCallInputs = inputs })
+
+	// Install the version 4 triggers, which watched only the session.
+	_, err := syncer.pg.ExecContext(ctx, dropUsageChangeJournalSQL)
+	require.NoError(t, err)
+	db.DashboardVelocityCallInputs = []string{"session_id"}
+	require.True(t, ensureUsageChangeJournalPG(ctx, syncer.pg))
+	db.DashboardVelocityCallInputs = inputs
+	_, err = syncer.pg.ExecContext(ctx, `UPDATE sync_metadata SET value='4' WHERE key='usage_change_journal_version';
+ INSERT INTO sessions(id, machine, project, agent) VALUES('patch', 'test-machine', 'project-a', 'codex');
+ INSERT INTO tool_calls(session_id, message_ordinal, call_index, tool_name, category, tool_use_id) VALUES('patch', 0, 0, 'apply_patch', 'Edit', 'call#1')`)
+	require.NoError(t, err)
+
+	require.True(t, ensureUsageChangeJournalPG(ctx, syncer.pg))
+
+	velocity := func() (token string) {
+		require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT value FROM sync_metadata WHERE key='dashboard_velocity'`).Scan(&token))
+		return token
+	}
+	for _, change := range []string{`tool_use_id='other#1'`, `tool_name='Edit'`} {
+		before := velocity()
+		_, err = syncer.pg.ExecContext(ctx, `UPDATE tool_calls SET `+change+` WHERE session_id='patch'`)
+		require.NoError(t, err)
+		assert.NotEqual(t, before, velocity(), change)
+	}
+}
+
 func TestUsageChangeJournalNewerVersion(t *testing.T) {
 	t.Parallel()
 	// An empty database: this test drops the change journal and tests that
