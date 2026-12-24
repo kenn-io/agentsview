@@ -18,6 +18,7 @@ func TestSessionYieldsToLongerCopyOfSameFile(t *testing.T) {
 		{"remote Windows folders", `host:C:\backup\a.jsonl`, "/live/a.jsonl", 8, dataVersion, true},
 		{"same file", "/live/a.jsonl", "/live/a.jsonl", 8, dataVersion, false},
 		{"other name", "/live/a.jsonl.zst", "/live/a.jsonl", 8, dataVersion, false},
+		{"database member", "/backup/crush.db#s1", "/live/crush.db#s1", 8, dataVersion, false},
 		{"not longer", "/backup/a.jsonl", "/live/a.jsonl", 4, dataVersion, false},
 		{"other parser version", "/backup/a.jsonl", "/live/a.jsonl", 8, dataVersion - 1, false},
 	} {

@@ -1121,7 +1121,7 @@ func TestShouldAbortResyncSwap(t *testing.T) {
 			want:            true,
 		},
 		{
-			name: "two longer copies kept for one database proceeds",
+			name: "two longer copies kept for one file proceeds",
 			stats: SyncStats{
 				TotalSessions: 2, filesOK: 1, longerCopiesKept: 2, nonContainerDiscovered: 1,
 			},
