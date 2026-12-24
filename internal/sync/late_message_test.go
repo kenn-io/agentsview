@@ -30,6 +30,9 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 		{parser.AgentKimi, "abc123/uuid-1/wire.jsonl", "abc123:uuid-1", "kimi/wire_session.jsonl", `"ToolResult"`, "main.go"},
 		{parser.AgentIflow, "project/" + flow, "5de701fc-7454-4858-a249-95cac4fd3b51", "iflow/" + flow, `"tool_result"`, "Tauri"},
 		{parser.AgentAmp, thread + ".json", thread, "amp/thread_tools.json", `"tool_result"`, "package main"},
+		{parser.AgentQClaw, "main/sessions/abc-123.jsonl", "main:real-tc", "data-version-corpus/qclaw/main/sessions/abc-123.jsonl", `"role":"toolResult"`, "file2"},
+		{parser.AgentHermes, "session.jsonl", "session", "data-version-corpus/hermes/session.jsonl", `{"role":"tool"`, "package main"},
+		{parser.AgentDeepSeekTUI, "session_123.json", "session_tools", "data-version-corpus/deepseek-tui/session_123.json", "{\"role\": \"user\", \"content\": [\n      {\"type\": \"tool_result\"", "package main"},
 		{parser.AgentGemini, "tmp/abcdef1234567890/chats/session-001.jsonl", "late", "", "", "updated answer"},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
@@ -47,7 +50,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				prefix, _, found := strings.Cut(complete, tc.marker)
 				require.True(t, found)
 				initial = prefix[:strings.LastIndexByte(prefix, '\n')+1]
-				if tc.agent == parser.AgentAmp {
+				if filepath.Ext(tc.path) == ".json" {
 					initial = strings.TrimSuffix(strings.TrimSpace(initial), ",") + "]}"
 				}
 			}
@@ -95,6 +98,63 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 					require.Contains(t, result, tc.want)
 				}
 			}
+		})
+	}
+}
+
+// Posit Assistant and OpenHands keep one session in several files.
+func TestSyncLateToolResultInMultiFileSession(t *testing.T) {
+	t.Parallel()
+	const openHandsID = "086c7ecf6cb746b69fbcb900358d1247"
+	for _, tc := range []struct {
+		agent    parser.AgentType
+		id, late string
+		want     string
+		length   int
+		initial  func(complete string) string // "" means the file does not exist yet
+	}{
+		{
+			parser.AgentPositAssistant, "posit-assistant:11111111", "a1b2c3d4/11111111/lm-messages.jsonl",
+			"", len("region,amount\nwest,100\n"), // the text of a file read is not stored
+			func(complete string) string {
+				prefix, _, _ := strings.Cut(complete, `{"id":2,`)
+				return prefix
+			},
+		},
+		{
+			parser.AgentOpenHands, "openhands:086c7ecf-6cb7-46b6-9fbc-b900358d1247", openHandsID + "/events/event-00002-observation.json",
+			"panic: boom", len("panic: boom"),
+			func(string) string { return "" },
+		},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("../parser/testdata/data-version-corpus", string(tc.agent)))))
+			late := filepath.Join(root, filepath.FromSlash(tc.late))
+			complete, err := os.ReadFile(late)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(late))
+			if initial := tc.initial(string(complete)); initial != "" {
+				require.NoError(t, os.WriteFile(late, []byte(initial), 0o600))
+			}
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			t.Cleanup(engine.Close)
+
+			result := func() db.ToolCall {
+				engine.SyncAll(t.Context(), nil)
+				msgs, err := database.GetAllMessages(t.Context(), tc.id)
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, len(msgs), 2)
+				require.NotEmpty(t, msgs[1].ToolCalls)
+				return msgs[1].ToolCalls[0]
+			}
+			require.Zero(t, result().ResultContentLength)
+			require.NoError(t, os.WriteFile(late, complete, 0o600))
+			got := result()
+			require.Equal(t, tc.want, got.ResultContent)
+			require.Equal(t, tc.length, got.ResultContentLength)
 		})
 	}
 }
