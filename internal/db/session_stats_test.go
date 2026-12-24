@@ -3536,3 +3536,26 @@ func TestOutcomeStatsRetriesLinkedCheckoutAfterLogFailure(t *testing.T) {
 	assert.Equal(t, 1, out.ReposActive)
 	assert.Equal(t, 1, out.Commits)
 }
+
+func TestGetSessionStatsExcludesWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSessionFixture(t, d, sessionFixture{
+		id: "rewind", agent: "codex", userMsgs: 2, messageCount: 4,
+		startedAt: hoursAgo(5), durationMin: 10,
+	})
+	kept := asstMsg("rewind", 1, "edited two files")
+	kept.ToolCalls = []ToolCall{
+		{ToolName: "apply_patch", ToolUseID: "edit#0", Category: "Edit"},
+		{ToolName: "apply_patch", ToolUseID: "edit#1", Category: "Edit"},
+	}
+	undone := asstMsg("rewind", 3, "read file")
+	undone.IsSystem, undone.SourceSubtype = true, "withdrawn"
+	undone.ToolCalls = []ToolCall{{ToolName: "Read", Category: "Read"}}
+	insertMessages(t, d, kept, undone)
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.ToolMix.TotalCalls)
+	assert.Equal(t, map[string]int{"Edit": 1}, stats.ToolMix.ByCategory)
+	assert.InDelta(t, 1, stats.Distributions.ToolsPerTurn.ScopeAll.Mean, 1e-9)
+}

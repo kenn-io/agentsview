@@ -336,7 +336,7 @@ func computeToolAndModelMix(stats *SessionStats, sessionIDs []string, facts sess
 }
 
 // accumulateToolMix fills each session's tool facts for one chunk of IDs.
-// Each row in tool_calls increments that session's matching
+// Each retained call increments that session's matching
 // category bucket and the total counter; empty-string categories are
 // silently grouped under "" so the total stays consistent with
 // GetAnalyticsTools.
@@ -344,10 +344,10 @@ func accumulateToolMix(
 	ctx context.Context, reader messageRowsQuerier, facts sessionStatsFactsByID, sessionIDs []string,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	q := `SELECT session_id, category, ` + sqliteToolCallCount + `
-		FROM tool_calls tc
-		WHERE session_id IN ` + ph + `
-		GROUP BY session_id, category`
+	q := `SELECT tc.session_id, tc.category, ` + sqliteToolCallCount + `
+		FROM tool_calls tc` + analyticsToolMessageJoin + `
+		WHERE tc.session_id IN ` + ph + ` AND ` + NotWithdrawnSQL("m") + `
+		GROUP BY tc.session_id, tc.category`
 	rows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying tool_calls mix: %w", err)
