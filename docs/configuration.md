@@ -2613,10 +2613,11 @@ You can also attach the output of `agentsview archive restore` or a
 Docbank-restored vault that still has its `application/sessions.db`. A vault
 with only blobs is not enough because the application database records accepted
 sources and their machine identities. Stop the source archive's AgentsView or
-Docbank process before attaching it. The directory must be writable for Docbank's catalog, locks, and maintenance, and
-AgentsView holds it exclusively during each import pass (opening it may apply
-Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
-and writes parsed results to the receiving installation.
+Docbank process before attaching it. The directory must be writable for
+Docbank's catalog, locks, and maintenance, and AgentsView holds it exclusively
+during each import pass (opening it may apply Docbank catalog upgrades).
+AgentsView opens the source `sessions.db` read-only and writes parsed results to
+the receiving installation.
 
 After editing `config.toml`, restart any running daemon and run
 `agentsview source sync`. The first sync reads the supported sources and reports
