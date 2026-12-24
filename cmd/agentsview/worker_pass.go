@@ -301,9 +301,6 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
-	if err := prepareScopedConversationExport(ctx, database); err != nil {
-		log.Printf("prepare conversation export: %v", err)
-	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}

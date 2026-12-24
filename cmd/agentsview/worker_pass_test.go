@@ -158,39 +158,39 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 }
 
 func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("initializationFails=%v", fail), func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			cfg.DataDir = testDataDir(t)
-			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-			require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
-			require.NoError(t, seed.Close())
-			promoteScopedUpgradeForTest(t, cfg.DBPath)
-			database, lock := openTestWriteDB(t, cfg)
-			if fail {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
-					return err
-				}))
-			}
-			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-			defer engine.Close()
-			called := false
-			restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-				called = true
-				active, err := database.ConversationExportActive(ctx)
-				require.NoError(t, err)
-				assert.Equal(t, !fail, active)
-				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
-			})
-			defer restore()
-			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
-			require.NoError(t, err)
-			assert.True(t, called)
-		})
-	}
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.DataDir = testDataDir(t)
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, seed.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	database, lock := openTestWriteDB(t, cfg)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+	called := false
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		called = true
+		active, err := database.ConversationExportActive(ctx)
+		require.NoError(t, err)
+		assert.False(t, active)
+		_, err = database.EnsureConversationExportInitialized(ctx)
+		assert.ErrorIs(t, err, db.ErrWriterClosed)
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+	assert.True(t, called)
+
+	active, err := database.ConversationExportActive(t.Context())
+	require.NoError(t, err)
+	assert.False(t, active)
+	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "chat", page.Changes[0].SessionID)
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable

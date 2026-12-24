@@ -231,5 +231,9 @@ func sendChangeStreamError(stream *SSEStream, err error) {
 		return
 	}
 	log.Printf("change stream: %v", err)
-	stream.SendJSON("error", map[string]string{"error": "failed to read archive changes"})
+	message := "failed to read archive changes"
+	if errors.Is(err, db.ErrWriterClosed) {
+		message = writerClosedMessage
+	}
+	stream.SendJSON("error", map[string]string{"error": message})
 }

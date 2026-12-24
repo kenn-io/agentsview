@@ -512,6 +512,7 @@ func handleHumaContextError(err error) error {
 // barrier window ranges from seconds (sync/audit) to minutes (resync build), so
 // this is a modest floor: a well-behaved client backs off at least this long.
 const writerClosedRetryAfterSeconds = "5"
+const writerClosedMessage = "archive is read-only for a maintenance pass; retry after it finishes"
 
 // handleHumaReadOnly maps a non-writable-archive error to the right HTTP status:
 // a remote-mode read-only store is a permanent 501, while a writer closed for a
@@ -553,7 +554,7 @@ func writerClosedError(stale bool) error {
 
 func writerClosedResponse(appendHeader func(string, string), stale bool) *apiResponseError {
 	appendHeader("Retry-After", writerClosedRetryAfterSeconds)
-	message := "archive is read-only for a maintenance pass; retry after it finishes"
+	message := writerClosedMessage
 	if stale {
 		message = "archive is read-only while it rebuilds"
 	}

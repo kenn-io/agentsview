@@ -211,23 +211,6 @@ func runSyncWorkerContext(
 	return nil
 }
 
-// prepareScopedConversationExport initializes the index before a scoped reparse.
-func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
-	if database.NeedsResync() {
-		return nil
-	}
-	pending, err := database.ScopedUpgradePending(ctx)
-	if err != nil {
-		return fmt.Errorf("checking scoped upgrade: %w", err)
-	}
-	if pending {
-		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
-			return fmt.Errorf("initializing conversation export: %w", err)
-		}
-	}
-	return nil
-}
-
 type workerSessionEmitter func()
 
 func (emit workerSessionEmitter) Emit(scope string) {
