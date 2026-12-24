@@ -413,7 +413,9 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
 
 Filtered pushes keep their own local push watermark for each target and filter
