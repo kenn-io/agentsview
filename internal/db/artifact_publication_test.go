@@ -2243,3 +2243,24 @@ func clearArtifactExportQueue(t *testing.T, database *DB) {
 	_, err := database.getWriter().Exec(t.Context(), `UPDATE artifact_export_queue SET pending = 0`)
 	require.NoError(t, err)
 }
+
+func TestSaveLaunchedRunsQueuesMissingParent(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	seedArtifactOrigin(t, database)
+	ctx := t.Context()
+	require.NoError(t, database.UpsertSession(ctx, Session{
+		ID: "worker", Project: "project", Machine: "local", Agent: "codex",
+	}))
+	clearArtifactExportQueue(t, database)
+
+	moved, err := database.SaveLaunchedRuns(ctx, "missing-manager", []string{"worker"}, nil)
+	require.NoError(t, err)
+	assert.False(t, moved)
+	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
+
+	clearArtifactExportQueue(t, database)
+	_, err = database.SaveLaunchedRuns(ctx, "other-manager", []string{"worker"}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, artifactExportQueueIDs(t, database))
+}

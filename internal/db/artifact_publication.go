@@ -821,14 +821,7 @@ func validateArtifactQueueLimit(limit int) error {
 	return nil
 }
 
-// enqueueArtifactExportTx advances one locally-owned session exactly once for
-// a production transaction whose child-row mutation does not also change an
-// export-relevant sessions column. The write is gated on the presence of an
-// artifact origin (pg_sync_state key artifact_origin_id) so that archives
-// which have never created or adopted an artifact origin never populate the
-// export queue.
-func enqueueArtifactExportTx(tx transactionQueries, sessionID string) error {
-	_, err := tx.Exec(`
+const enqueueArtifactExportSQL = `
 		INSERT INTO artifact_export_queue(session_id)
 		SELECT id FROM sessions WHERE id = ? AND (
 			machine = 'local' OR machine IN (
@@ -845,7 +838,16 @@ func enqueueArtifactExportTx(tx transactionQueries, sessionID string) error {
 			pending = 1,
 			rejected_generation = NULL,
 			last_error = '',
-			rejected_at = NULL`, sessionID)
+			rejected_at = NULL`
+
+// enqueueArtifactExportTx advances one locally-owned session exactly once for
+// a production transaction whose child-row mutation does not also change an
+// export-relevant sessions column. The write is gated on the presence of an
+// artifact origin (pg_sync_state key artifact_origin_id) so that archives
+// which have never created or adopted an artifact origin never populate the
+// export queue.
+func enqueueArtifactExportTx(tx transactionQueries, sessionID string) error {
+	_, err := tx.Exec(enqueueArtifactExportSQL, sessionID)
 	if err != nil {
 		return fmt.Errorf("enqueueing artifact export for %s: %w", sessionID, err)
 	}
