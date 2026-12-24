@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Session Format Source Inventory
@@ -5054,6 +5054,17 @@ schemas keep their existing ordering behavior.
     declares the event required and keeps the header version, so readers that
     do not know it refuse the session. Reverified 2026-12-01 against
     `dsh-v0.2.3-alpha.3`, commit `841f76d3c51966375ebed9b25512ebce4ac02079`.
+
+    Release `dsh-v0.4.0-alpha.1` keeps generation 4. On 2026-12-24, we verified
+    its [persistence catalog](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-catalog.md)
+    includes three more log-only events:
+    [`environment/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-12-10-environment-change-event.md),
+    [`workspace-root/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-13-workspace-root-change.md),
+    and
+    [`action-cards/decision`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-17-action-card-decision-event.md).
+    Readers must recognize all three. AgentsView skips them when rebuilding the
+    transcript. Harness records any visible card notice as a separate
+    `user/message`.
 
     Physical framing was reverified 2026-11-02 at commit
     `ce7073d51254c26cd63b22a60835b8f948deb447`. The
