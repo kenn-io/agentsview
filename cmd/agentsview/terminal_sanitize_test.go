@@ -86,6 +86,11 @@ func TestSanitizeTerminal(t *testing.T) {
 			want: "héllo 日本語 😀",
 		},
 		{
+			name: "preserves joiners in emoji and non-joiners in Persian",
+			in:   "👩\u200d💻 می\u200cروم",
+			want: "👩\u200d💻 می\u200cروم",
+		},
+		{
 			name: "empty string",
 			in:   "",
 			want: "",
