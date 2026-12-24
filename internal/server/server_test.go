@@ -7046,6 +7046,29 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 	}
 }
 
+func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "visible-demo", "demo", 3)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "visible-demo", Ordinal: 0, Role: "user", Content: "visible prompt"},
+		{SessionID: "visible-demo", Ordinal: 1, Role: "user", IsSystem: true, Content: "internal reminder"},
+		{SessionID: "visible-demo", Ordinal: 2, Role: "assistant", Content: "visible reply"},
+	}))
+	visible := te.get(t, "/api/v1/sessions/visible-demo/md?visible=true")
+	assertStatus(t, visible, http.StatusOK)
+	assert.Contains(t, visible.Body.String(), "visible prompt")
+	assert.NotContains(t, visible.Body.String(), "internal reminder")
+	full := te.get(t, "/api/v1/sessions/visible-demo/md")
+	assertStatus(t, full, http.StatusOK)
+	assert.Contains(t, full.Body.String(), "visible prompt")
+	assert.Contains(t, full.Body.String(), "internal reminder")
+	hidden := te.get(t, "/api/v1/sessions/visible-demo/md?hide=user&hide=assistant")
+	assertStatus(t, hidden, http.StatusOK)
+	assert.NotContains(t, hidden.Body.String(), "<message")
+	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
+	assertStatus(t, invalid, http.StatusBadRequest)
+}
+
 func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
 	te := setup(t)
 	const transcript = `{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"List files"}}
@@ -7080,7 +7103,7 @@ const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:
 
 func TestUploadSession_BlockedToolResult(t *testing.T) {
 	te := setup(t)
-	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsFromMessages)
+	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsAndSecrets)
 	w := te.upload(t, "blocked.jsonl", toolResultTranscript, "project=myproj&machine=remote")
 	assertStatus(t, w, http.StatusOK)
 	msgs, err := te.db.GetAllMessages(t.Context(), "blocked")
