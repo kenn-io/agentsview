@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -79,9 +78,6 @@ func zedMentionName(uri map[string]any) string {
 			if strings.TrimSpace(value) == "" {
 				return ""
 			}
-			if strings.HasPrefix(value, "/") {
-				return path.Base(value)
-			}
 			return piPersistedPathBase(value)
 		}
 		switch kind {
@@ -115,12 +111,10 @@ func zedMentionName(uri map[string]any) string {
 			if name == "" {
 				name = "Untitled"
 			}
-			if !hasStart || !hasEnd || start < 0 || end < start || start != float64(int(start)) || end != float64(int(end)) {
+			if !hasStart || !hasEnd {
 				return name
 			}
 			return fmt.Sprintf("%s (%d:%d)", name, int(start)+1, int(end)+1)
-		default:
-			return kind
 		}
 	}
 	return ""

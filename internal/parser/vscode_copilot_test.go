@@ -286,7 +286,7 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 
 func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"```py\\n\"}"),
 		ref,
 		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
@@ -298,7 +298,7 @@ func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/src/__init__.py"}}`),
 	})
@@ -306,7 +306,7 @@ func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
@@ -315,7 +315,7 @@ func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
 }
 
 func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
-	text, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"value":"Read ","name":42}`),
 		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
 		[]byte(`{"value":" and "}`),
@@ -328,7 +328,7 @@ func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
