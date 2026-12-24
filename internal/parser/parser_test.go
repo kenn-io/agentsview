@@ -345,7 +345,6 @@ func TestDecodeContent(t *testing.T) {
 var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
 
 func TestDecodeContent_ToolResultImages(t *testing.T) {
-
 	tests := []struct {
 		name string
 		raw  string

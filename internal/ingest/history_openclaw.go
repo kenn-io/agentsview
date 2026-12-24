@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -288,16 +289,26 @@ func openClawToolCallCoversStored(
 	}
 	// An earlier sync may have dropped or offloaded the same image.
 	// Compare the entire projected result, including captions and asset refs.
-	inline := parser.DecodeContent(rawResult)
-	for _, policy := range []config.ToolResultImages{config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
+	return slices.ContainsFunc(openClawStoredImageResults(rawResult), matches)
+}
+
+// openClawStoredImageResults lists the forms image-policy changes can leave an
+// inline result in. Dropping an offloaded image keeps its digest; dropping an
+// inline one does not.
+func openClawStoredImageResults(rawResult string) []string {
+	project := func(content string, policy config.ToolResultImages) string {
 		projected, _ := projectOpenClawToolResultImagesForComparison(
-			[]db.Message{{ToolCalls: []db.ToolCall{{ResultContent: inline}}}}, ContentOptions{ToolResultImages: policy},
+			[]db.Message{{ToolCalls: []db.ToolCall{{ResultContent: content}}}}, ContentOptions{ToolResultImages: policy},
 		)
-		if matches(projected[0].ToolCalls[0].ResultContent) {
-			return true
-		}
+		return projected[0].ToolCalls[0].ResultContent
 	}
-	return false
+	inline := parser.DecodeContent(rawResult)
+	offloaded := project(inline, config.ToolResultImagesOffload)
+	return []string{
+		project(inline, config.ToolResultImagesDrop),
+		offloaded,
+		project(offloaded, config.ToolResultImagesDrop),
+	}
 }
 
 func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {

@@ -144,6 +144,32 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 	}
 }
 
+// newOpenClawTranscriptDB creates an OpenClaw agent database holding an empty
+// transcript table and returns a function that runs statements against it.
+func newOpenClawTranscriptDB(t *testing.T, dbPath string) func(query string, args ...any) {
+	t.Helper()
+	source, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, source.Close()) })
+	execSQL := func(query string, args ...any) {
+		t.Helper()
+		_, err := source.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+	execSQL(`
+		CREATE TABLE transcript_events (
+			session_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			event_json TEXT,
+			created_at INTEGER NOT NULL,
+			event_zstd BLOB,
+			navigation_json TEXT,
+			PRIMARY KEY (session_id, seq)
+		) STRICT
+	`)
+	return execSQL
+}
+
 var toolImagePNG = testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 255, A: 255})
 
 func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
@@ -167,6 +193,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		replaceText  bool
 		stripResult  bool
 		switchToKeep bool
+		switchToDrop bool
 		blockRead    bool
 		unblock      bool
 		control      bool
@@ -175,6 +202,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 		{name: "keep", policy: config.ToolResultImagesKeep},
 		{name: "drop then keep", policy: config.ToolResultImagesDrop, switchToKeep: true},
 		{name: "offload then keep", policy: config.ToolResultImagesOffload, switchToKeep: true},
+		{name: "offload then drop", policy: config.ToolResultImagesOffload, switchToDrop: true},
 		{name: "drop then block", policy: config.ToolResultImagesDrop, blockRead: true},
 		{name: "offload then block", policy: config.ToolResultImagesOffload, blockRead: true},
 		{name: "escaped control", control: true},
@@ -193,20 +221,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			root := t.TempDir()
 			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-			source, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, source.Close()) })
-
-			execSQL := func(query string, args ...any) {
-				t.Helper()
-				_, err := source.ExecContext(t.Context(), query, args...)
-				require.NoError(t, err)
-			}
-			execSQL(`CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_json TEXT,
-				created_at INTEGER NOT NULL, event_zstd BLOB, navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT`)
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
 			execSQL(`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
 				(?, 0, ?, 1700000000000, NULL), (?, 1, NULL, 1700000000001, ?),
 				(?, 2, ?, 1700000000002, NULL), (?, 3, ?, 1700000000003, NULL)`,
@@ -227,7 +242,7 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			imageResult := func(caption string) string {
 				return resultStart + `{"type":"text","text":"` + prefix + `"},{"type":"image","mimeType":"image/png","data":"` + png + `"},{"type":"text","text":"` + caption + `"}]}}`
 			}
-			projected := tc.switchToKeep || tc.blockRead
+			projected := tc.switchToKeep || tc.switchToDrop || tc.blockRead
 			if projected {
 				execSQL(`UPDATE transcript_events SET event_json = ? WHERE seq = 3`, imageResult("workspace"))
 			}
@@ -289,6 +304,9 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 					cfg.BlockedResultCategories = []string{"Read"}
 				} else {
 					cfg.ToolResultImages = config.ToolResultImagesKeep
+					if tc.switchToDrop {
+						cfg.ToolResultImages = config.ToolResultImagesDrop
+					}
 					cfg.BlockedResultCategories = nil
 				}
 				database.SetToolResultImages(cfg.ToolResultImages)
@@ -341,6 +359,12 @@ func TestOpenClawSQLiteInlineImageUpgradeWithStrippedNavigation(t *testing.T) {
 			result := call.ResultContent
 			assert.Contains(t, result, `"text":"`+prefix+`"`)
 			assert.Contains(t, result, `"text":"workspace"`)
+			if tc.switchToDrop {
+				assert.Contains(t, result, "agentsview_image")
+				assert.NotContains(t, result, png)
+				assert.NotContains(t, result, "image_ref")
+				return
+			}
 			require.Len(t, db.RetainedToolResultImages(result), 1)
 			got, err := db.ReadRetainedImage(t.Context(), result, 0, assetsDir, 1024)
 			require.NoError(t, err)
@@ -389,25 +413,7 @@ func TestOpenClawSQLiteStrippedNavigationPreservesArchivedTextAndAllowsInitialMi
 			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-			execSQL := func(query string, args ...any) {
-				sqlDB, err := sql.Open("sqlite3", dbPath)
-				require.NoError(t, err)
-				defer sqlDB.Close()
-				_, err = sqlDB.ExecContext(t.Context(), query, args...)
-				require.NoError(t, err)
-			}
-
-			execSQL(`
-				CREATE TABLE transcript_events (
-					session_id TEXT NOT NULL,
-					seq INTEGER NOT NULL,
-					event_json TEXT,
-					created_at INTEGER NOT NULL,
-					event_zstd BLOB,
-					navigation_json TEXT,
-					PRIMARY KEY (session_id, seq)
-				) STRICT
-			`)
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
 			for seq, raw := range []string{
 				`{"type":"session","version":3,"id":"strip-test","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 				`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved question one","timestamp":"2026-09-22T10:00:01Z"}}`,
@@ -511,25 +517,7 @@ func TestOpenClawSQLiteSameTimestampAndMultiResultStrippingPreserveArchive(
 	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-	execSQL := func(query string, args ...any) {
-		sqlDB, err := sql.Open("sqlite3", dbPath)
-		require.NoError(t, err)
-		defer sqlDB.Close()
-		_, err = sqlDB.ExecContext(t.Context(), query, args...)
-		require.NoError(t, err)
-	}
-
-	execSQL(`
-		CREATE TABLE transcript_events (
-			session_id TEXT NOT NULL,
-			seq INTEGER NOT NULL,
-			event_json TEXT,
-			created_at INTEGER NOT NULL,
-			event_zstd BLOB,
-			navigation_json TEXT,
-			PRIMARY KEY (session_id, seq)
-		) STRICT
-	`)
+	execSQL := newOpenClawTranscriptDB(t, dbPath)
 	for seq, raw := range []string{
 		`{"type":"session","version":3,"id":"same-ts","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 		`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"prompt"}}`,
@@ -634,25 +622,7 @@ func TestOpenClawSQLiteStrippedRestorationEnforcesBlockedResultCategories(
 			dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 			require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-			execSQL := func(query string, args ...any) {
-				sqlDB, err := sql.Open("sqlite3", dbPath)
-				require.NoError(t, err)
-				defer sqlDB.Close()
-				_, err = sqlDB.ExecContext(t.Context(), query, args...)
-				require.NoError(t, err)
-			}
-
-			execSQL(`
-				CREATE TABLE transcript_events (
-					session_id TEXT NOT NULL,
-					seq INTEGER NOT NULL,
-					event_json TEXT,
-					created_at INTEGER NOT NULL,
-					event_zstd BLOB,
-					navigation_json TEXT,
-					PRIMARY KEY (session_id, seq)
-				) STRICT
-			`)
+			execSQL := newOpenClawTranscriptDB(t, dbPath)
 			const (
 				wholeBashOut = "secret whole-message bash output"
 				wholeReadOut = "allowed whole-message read output"
@@ -747,24 +717,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		for seq, raw := range []string{
 			`{"type":"session","version":3,"id":"only-stripped","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 			`{"type":"message","id":"u1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"saved prompt"}}`,
@@ -817,24 +770,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		execSQL(
 			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
 				('offload-mixed', 0, ?, 1700000000000, NULL),
@@ -885,24 +821,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		// Seed one pre-stripped session with no usable message rows alongside
 		// one normal session. Initial import must skip the pre-stripped session
 		// instead of inserting an empty 0-message session row.
@@ -987,24 +906,7 @@ func TestOpenClawSQLiteStrippedOnlyArchiveRebuildAndReducedToolCallAndOffload(
 		dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
 		require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 
-		execSQL := func(query string, args ...any) {
-			sqlDB, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			defer sqlDB.Close()
-			_, err = sqlDB.ExecContext(t.Context(), query, args...)
-			require.NoError(t, err)
-		}
-		execSQL(`
-			CREATE TABLE transcript_events (
-				session_id TEXT NOT NULL,
-				seq INTEGER NOT NULL,
-				event_json TEXT,
-				created_at INTEGER NOT NULL,
-				event_zstd BLOB,
-				navigation_json TEXT,
-				PRIMARY KEY (session_id, seq)
-			) STRICT
-		`)
+		execSQL := newOpenClawTranscriptDB(t, dbPath)
 		execSQL(
 			`INSERT INTO transcript_events(session_id, seq, event_json, created_at, navigation_json) VALUES
 				('empty-args-nav', 0, ?, 1700000000000, NULL),
