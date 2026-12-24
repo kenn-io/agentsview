@@ -496,3 +496,21 @@ func TestSessionDiagnosisCodexPatchRetries(t *testing.T) {
 	got := testSessionDiagnosis(t, "root", &service.SessionUsageReport{}, messages)
 	assert.Equal(t, []diagnosisRetry{{Tool: "apply_patch", Count: 3, FirstOrdinal: 0, LastOrdinal: 4}}, got.RetryRuns)
 }
+
+func TestSessionDiagnoseOmitsWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedWithdrawnTurns(t, d)
+	const id = "withdrawn-turns"
+	var calls []db.ToolCall
+	for i := range 3 {
+		calls = append(calls, db.ToolCall{ToolName: "read", ToolUseID: strconv.Itoa(i), InputJSON: "{}", ResultContentLength: 20})
+	}
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
+		SessionID: id, Ordinal: 3, Role: "assistant", IsSystem: true, SourceSubtype: parser.SourceSubtypeWithdrawn, HasToolUse: true, ToolCalls: calls,
+	}}))
+	report := sessionDiagnosis{SessionID: id}
+	require.NoError(t, report.readMessages(t.Context(), service.NewDirectBackend(d, nil)))
+	assert.Empty(t, report.LargeResults)
+	assert.Empty(t, report.RetryRuns)
+}

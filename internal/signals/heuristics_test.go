@@ -99,7 +99,7 @@ func TestAnalyzeHeuristics_ShortStartExemptions(t *testing.T) {
 		{"clear", []string{"/clear"}, 0},
 		{"clear with whitespace and case", []string{" /Clear\n"}, 0},
 		{"model with argument", []string{"/model opus"}, 0},
-		{"structured task after clear", []string{"/clear", "Fix the parser bug in internal/parser/claude/claude.go"}, 0},
+		{"structured task after clear", []string{"/clear", "Fix the parser bug in internal/parser/claude.go"}, 0},
 		{"short task after clear", []string{"/clear", "fix bug"}, 1},
 		{"task on the clear line", []string{"/clear fix bug"}, 1},
 		{"command prefix", []string{"/clearcache"}, 1},

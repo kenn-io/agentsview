@@ -624,6 +624,9 @@ func (b *directBackend) ToolCalls(
 	}
 	out := []ToolCall{}
 	for _, m := range msgs {
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			continue
+		}
 		for _, tc := range m.ToolCalls {
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,

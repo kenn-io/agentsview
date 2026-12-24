@@ -250,9 +250,12 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			assert.Equal(t, parser.RoleAssistant, a.Role)
 			assert.Equal(t, "That's the file.", a.Content)
 			require.True(t, a.HasToolUse)
-			require.Len(t, a.ToolCalls, 1)
+			require.Len(t, a.ToolCalls, 2)
 			assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
 			assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
+			assert.Equal(t, "skill", a.ToolCalls[1].ToolName)
+			assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
+			assert.Equal(t, "review", a.ToolCalls[1].SkillName)
 			require.Len(t, a.ToolResults, 1)
 			tr := a.ToolResults[0]
 			assert.Equal(t, "c1", tr.ToolUseID)
@@ -516,4 +519,11 @@ func TestQwenImageWithFileReference(t *testing.T) {
 	assert.Equal(t, "review @notes.txt", msgs[0].Content)
 	assert.Equal(t, parser.RoleTool, msgs[1].Role)
 	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
+}
+
+func TestQwenSkillName(t *testing.T) {
+	t.Parallel()
+	calls := qwenExtractToolCalls(gjson.Parse(`[{"functionCall":{"name":"skill","args":{"skill":"review"}}}]`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "review", calls[0].SkillName)
 }

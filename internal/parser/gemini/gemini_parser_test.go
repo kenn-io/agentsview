@@ -809,3 +809,10 @@ func TestGeminiSessionID(t *testing.T) {
 	got = GeminiSessionID([]byte(`{}`))
 	assert.Empty(t, got, "GeminiSessionID empty")
 }
+
+func TestGeminiSkillName(t *testing.T) {
+	t.Parallel()
+	_, _, _, calls, _ := extractGeminiContent(gjson.Parse(`{"toolCalls":[{"name":"activate_skill","args":{"name":"review"}}]}`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "review", calls[0].SkillName)
+}

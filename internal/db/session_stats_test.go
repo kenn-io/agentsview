@@ -775,6 +775,7 @@ func TestGetSessionStats_WindowOffsets(t *testing.T) {
 	for _, fixture := range []sessionFixture{
 		{id: "before", startedAt: "2026-03-08T04:59:59Z", userMsgs: 1},
 		{id: "start", startedAt: "2026-03-08T05:00:00Z", userMsgs: 2},
+		{id: "fraction", startedAt: "2026-03-08T05:00:00.25Z", userMsgs: 4},
 		{id: "inside", startedAt: "2026-03-09T03:59:59Z", userMsgs: 9},
 		{id: "end", startedAt: "2026-03-09T04:00:00Z", userMsgs: 32},
 	} {
@@ -792,8 +793,8 @@ func TestGetSessionStats_WindowOffsets(t *testing.T) {
 		Until: "2026-03-09T04:00:00Z",
 		Days:  1,
 	}, stats.Window)
-	assert.Equal(t, 2, stats.Totals.SessionsAll)
-	assert.Equal(t, 11, stats.Totals.UserMessagesTotal)
+	assert.Equal(t, 3, stats.Totals.SessionsAll)
+	assert.Equal(t, 15, stats.Totals.UserMessagesTotal)
 }
 
 func TestGetSessionStats_Distributions(t *testing.T) {

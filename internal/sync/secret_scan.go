@@ -58,18 +58,14 @@ func computeSignalsAndSecretsWithContentFailures(
 func computeFullSignalsAndSecrets(
 	s db.Session, msgs []db.Message, failures map[string]db.StagedToolVerdict,
 ) (db.SessionSignalUpdate, []db.SecretFinding, error) {
-	rows := extractToolCallRows(msgs)
+	rows := db.AllToolCallRows(msgs)
 	patchToolCallRowsWithContentFailures(rows, msgs, failures)
-	// These rows remain immutable through aggregate calculation and seeding.
-	// Cache negative verdicts too: ordinary successful output otherwise gets
-	// scanned again by each detector and the incremental-state seed.
-	ingest.CacheContentFailures(rows)
-	update := computeSignalsFromToolRows(s, msgs, rows)
+	update, kept := ingest.ComputeSignalsFromToolRows(s, msgs, rows)
 	findings, leak := scanSecretsFromMessages(s, msgs, secrets.ScanDefinite)
 	update.SecretLeakCount = leak
 	update.SecretsRulesVersion = secrets.DefiniteRulesVersion()
 	if isCodexFormatAgent(parser.AgentType(s.Agent)) {
-		state, err := buildSignalStateFromRows(s.ID, msgs, rows, "")
+		state, err := buildSignalStateFromRows(s.ID, msgs, kept, "")
 		if err != nil {
 			return db.SessionSignalUpdate{}, nil, err
 		}
@@ -88,10 +84,10 @@ func (e *Engine) attachFullSignalState(
 	if !isCodexFormatAgent(parser.AgentType(s.Agent)) {
 		return update, nil
 	}
-	rows := extractToolCallRows(msgs)
+	rows := db.AllToolCallRows(msgs)
 	patchToolCallRowsWithContentFailures(rows, msgs, failures)
 	ingest.CacheContentFailures(rows)
-	state, err := buildSignalStateFromRows(s.ID, msgs, rows, "")
+	state, err := buildSignalStateFromRows(s.ID, msgs, db.KeptToolCallRows(rows), "")
 	if err != nil {
 		return db.SessionSignalUpdate{}, err
 	}
