@@ -269,7 +269,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	}
 	direct := make(map[string][]string)
 	rows, err = tx.QueryContext(ctx, `SELECT session_id, direct_skills FROM messages
- WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?))`, string(encoded))
+ WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?)) AND `+NotWithdrawnSQL("messages"), string(encoded))
 	if err != nil {
 		return err
 	}
@@ -306,7 +306,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.session_id IN (SELECT value FROM json_each(?))`+order, string(encoded))
+		WHERE tc.session_id IN (SELECT value FROM json_each(?)) AND `+NotWithdrawnSQL("m")+order, string(encoded))
 	if err != nil {
 		return fmt.Errorf("reading session tool calls: %w", err)
 	}

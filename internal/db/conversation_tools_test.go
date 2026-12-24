@@ -62,6 +62,23 @@ func timedCall(category, toolUseID, started, completed string) ToolCall {
 	}}
 }
 
+func TestConversationExportToolSummarySkipsWithdrawn(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", Category: "Read"})
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "review"}}},
+		{SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
+			ToolCalls: []ToolCall{{ToolName: "Skill", Category: "Skill", SkillName: "commit"}}},
+	}))
+
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	summary := summaries["chat"].ToolSummary
+	require.NotNil(t, summary)
+	assert.Equal(t, []ConversationToolCategory{{Category: "Read", Calls: 1}}, summary.Categories)
+	assert.Empty(t, summary.Skills)
+}
+
 func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
