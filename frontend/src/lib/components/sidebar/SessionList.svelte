@@ -18,6 +18,7 @@
     UsersRoundIcon,
   } from "../../icons.js";
   import { TrashIcon, CheckIcon } from "../../icons.js";
+  import RemovableFilterChip from "../filters/RemovableFilterChip.svelte";
   import { formatCount } from "../../utils/format.js";
   import { agentColor } from "../../utils/agents.js";
   import { registerSessionList } from "../../utils/arrow-target.js";
@@ -505,6 +506,16 @@
     }
   });
 
+  // Set by the dashboard's Session length bars or a link; the top bar and a
+  // hand-written link can carry only one bound.
+  const messageCountLabel = $derived.by(() => {
+    const { minMessages: min, maxMessages: max } = sessions.filters;
+    if (min > 0 && max > 0) return m.sidebar_message_count_range({ min, max });
+    if (min > 0) return m.sidebar_message_count_min({ min });
+    if (max > 0) return m.sidebar_message_count_max({ max });
+    return "";
+  });
+
   function groupToggleLabel(expanded: boolean, name: string): string {
     return expanded
       ? m.sidebar_collapse_group({ name })
@@ -576,6 +587,17 @@
     {/snippet}
   </div>
 </div>
+
+{#if messageCountLabel}
+  <div class="list-filters">
+    <RemovableFilterChip
+      title={m.sidebar_clear_message_count_filter()}
+      onclick={() => sessions.clearMessageCountFilter()}
+    >
+      {messageCountLabel}
+    </RemovableFilterChip>
+  </div>
+{/if}
 
 {#if sessions.sidebarLoadError}
   <LoadError
@@ -757,6 +779,13 @@
     letter-spacing: 0.02em;
     text-transform: uppercase;
     position: relative;
+  }
+
+  .list-filters {
+    display: flex;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-muted);
+    flex-shrink: 0;
   }
 
   /* The filter popover spans the sidebar at any width, inset 8px from

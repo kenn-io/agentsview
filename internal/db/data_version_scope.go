@@ -176,7 +176,11 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	263: {parser.AgentGemini, parser.AgentQwen, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	264: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent},
 	265: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
-	266: {parser.AgentCrush, parser.AgentDeepSeekHarness},
+	266: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	267: {parser.AgentAider, parser.AgentCopilot, parser.AgentGemini},
+	268: {parser.AgentVSCodeCopilot, parser.AgentPositron},
+	269: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	270: {parser.AgentCrush, parser.AgentDeepSeekHarness},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -195,6 +199,7 @@ var dataVersionSessionScopes = map[int]string{
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
 	263: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
+	269: transcriptContains("<user_shell_command>"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -544,9 +549,10 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 // invalidateAgentParseCaches deletes entries for affected agents and
 // unqualified entries, which could belong to any provider.
 func invalidateAgentParseCaches(ctx context.Context, tx *sql.Tx, table, key string, agents []parser.AgentType) error {
-	slices.Sort(agents)
 	where := []string{"instr(" + key + ", ?) = 0"}
 	args := []any{ProviderAgentSkipMarker}
+	// Repeated agents across versions can exceed SQLite's expression depth.
+	slices.Sort(agents)
 	for _, agent := range slices.Compact(agents) {
 		qualifier := ProviderAgentSkipMarker + string(agent)
 		where = append(where, "instr("+key+" || '?', ?) > 0", "instr("+key+", ?) > 0")

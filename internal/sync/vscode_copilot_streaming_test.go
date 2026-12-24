@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,27 +69,11 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 				dbtest.WriteTestFile(t, path, []byte(finish))
 				if tc.legacy {
 					// Model the old writer: partial messages, but the completed source's fingerprint.
-					hash, err := ComputeFileHash(path)
-					require.NoError(t, err)
-					info, err := os.Stat(path)
-					require.NoError(t, err)
 					require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-						if _, err := tx.ExecContext(t.Context(), `UPDATE messages SET source_uuid = '' WHERE session_id = ?`, sessionID); err != nil {
-							return err
-						}
-						if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = 153 WHERE id = ?`, hash, info.Size(), info.ModTime().UnixNano(), sessionID); err != nil {
-							return err
-						}
-						_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 153")
+						_, err := tx.ExecContext(t.Context(), "UPDATE messages SET source_uuid = '' WHERE session_id = ?", sessionID)
 						return err
 					}))
-					engine.Close()
-					dbPath := database.Path()
-					require.NoError(t, database.Close())
-					database, err = db.OpenIsolated(t.Context(), dbPath)
-					require.NoError(t, err)
-					t.Cleanup(func() { require.NoError(t, database.Close()) })
-					assert.Equal(t, 153, database.GetSessionDataVersion(t.Context(), sessionID))
+					database = reopenCopilotUpgrade(t, engine, path, sessionID, 153)
 					engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 					t.Cleanup(engine.Close)
 				}
@@ -113,4 +98,81 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestVSCodeCopilotRewind(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/rewind.jsonl")
+	require.NoError(t, err)
+	initial, _, _ := strings.Cut(string(data), "\n")
+	for _, agent := range []parser.AgentType{parser.AgentVSCodeCopilot, parser.AgentPositron} {
+		for _, mode := range []string{"live", "upgrade"} {
+			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				root := t.TempDir()
+				path := filepath.Join(root, "workspaceStorage", "abc123", "chatSessions", "rewind.jsonl")
+				dbtest.WriteTestFile(t, path, []byte(initial+"\n"))
+				database := dbtest.OpenTestDB(t)
+				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"}
+				engine := NewEngine(ctx, database, cfg)
+				t.Cleanup(engine.Close)
+				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+				id := string(agent) + ":rewind"
+				messages, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, messages, 3)
+				_, err = database.PinMessage(ctx, id, messages[2].ID, new("keep this note"))
+				require.NoError(t, err)
+				dbtest.WriteTestFile(t, path, data)
+				if mode == "live" {
+					require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+				} else {
+					// The previous parser kept removed messages even with an up-to-date file fingerprint.
+					database = reopenCopilotUpgrade(t, engine, path, id, 267)
+					engine = NewEngine(ctx, database, cfg)
+					t.Cleanup(engine.Close)
+					require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{root}, false))
+				}
+				messages, err = database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, messages, 2)
+				assert.Equal(t, "first", messages[0].Content)
+				assert.Equal(t, "new", messages[1].Content)
+				trashed, err := database.ListTrashedSessions(ctx)
+				require.NoError(t, err)
+				require.Len(t, trashed, 1)
+				pins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+				require.NoError(t, err)
+				require.Len(t, pins, 1)
+				assert.Equal(t, 2, pins[0].Ordinal)
+				assert.Equal(t, new("keep this note"), pins[0].Note)
+				assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+			})
+		}
+	}
+}
+
+func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *db.DB {
+	t.Helper()
+	ctx := t.Context()
+	hash, err := ComputeFileHash(path)
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, engine.db.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = ? WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), version, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+		return err
+	}))
+	engine.Close()
+	dbPath := engine.db.Path()
+	require.NoError(t, engine.db.Close())
+	database, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.Equal(t, version, database.GetSessionDataVersion(ctx, id))
+	return database
 }

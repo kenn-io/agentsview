@@ -2122,6 +2122,29 @@ func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
 	}
 }
 
+func TestReplaceSessionMessagesSystemPin(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "p")
+	card := asSystem(asstMsg("s", 0, "same"))
+	insertMessages(t, d, card, asstMsg("s", 1, "same"))
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("card"))
+	require.NoError(t, err)
+	reply := asstMsg("s", 0, "rendered")
+	reply.PriorContent = "same"
+	card.Ordinal = 1
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{reply, card}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("card"), pins[0].Note)
+}
+
 // TestReplaceSessionMessagesPinFallsBackToOrdinal verifies that
 // when a pin's source_uuid is empty (legacy row from before the
 // column existed) the restore falls back to ordinal matching.
@@ -7705,6 +7728,54 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 	}
 }
 
+func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	src := testDBAtPath(t, path, "src")
+	dst := testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSession(t, d, "cards", "p")
+		insertSession(t, d, "images", "p")
+		card := func(i int, text string) Message {
+			return asSystem(userMsg("cards", i, text))
+		}
+		imageCard := asSystem(userMsg("images", 1, "notification"))
+		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
+		if d == src {
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
+		} else {
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
+		}
+	}
+	for id, notes := range map[string]map[int]string{
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
+		"images": {1: "notification"},
+	} {
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		for i, note := range notes {
+			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, src.Close())
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]map[int]string{
+		"cards":  {1: "summary", 3: "second", 4: "prompt"},
+		"images": {1: "notification"},
+	} {
+		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		got := map[int]string{}
+		for _, pin := range pins {
+			require.NotNil(t, pin.Note)
+			got[pin.Ordinal] = *pin.Note
+		}
+		assert.Equal(t, want, got, id)
+	}
+}
+
 func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -7883,11 +7954,30 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 
 func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
 	t.Parallel()
+	checkLostPinInTrash(t, "aider", 240, "Intro\n#### Details\nExplanation")
+}
+
+func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"vscode-copilot", "positron"} {
+		t.Run(agent+"/upgrade", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, 267, "Intro")
+		})
+		t.Run(agent+"/resync", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, CurrentDataVersion(), "Intro")
+		})
+	}
+}
+
+func checkLostPinInTrash(t *testing.T, agent string, version int, replacement string) {
+	t.Helper()
 	ctx := t.Context()
-	const id = "aider:demo"
+	id := agent + ":demo"
 	src, dst := testDB(t), testDB(t)
 	for _, d := range []*DB{src, dst} {
-		insertSessionWithSourcePath(t, d, id, "aider", "/demo/.aider.chat.history.md#0")
+		insertSessionWithSourcePath(t, d, id, agent, "/demo/chat")
 	}
 	insertMessages(t, src,
 		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
@@ -7900,9 +7990,11 @@ func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testi
 	note := "Check this explanation"
 	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
 	require.NoError(t, err)
-	_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 240; UPDATE sessions SET data_version = 240")
+	_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
-	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro\n#### Details\nExplanation"})
+	err = src.SetSessionDataVersion(ctx, id, version)
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: replacement})
 	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
 
 	var content, savedNote string

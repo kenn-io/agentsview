@@ -135,23 +135,25 @@ describe("buildResumeCommand", () => {
   });
 
   it("leaves unsupported and no-model commands unchanged", () => {
-    expect(buildResumeCommand("gemini", "run-1", { model: "model-bearing-non-target" })).toBe(
-      "gemini --resume run-1",
+    expect(buildResumeCommand("amp", "run-1", { model: "model-bearing-non-target" })).toBe(
+      "amp --resume run-1",
     );
     expect(buildResumeCommand("claude", "run-1", { model: "" })).toBe("claude --resume run-1");
   });
 
-  it("generates gemini resume command", () => {
-    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
+  it("requires the server to resolve the Gemini project directory", () => {
+    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBeNull();
   });
 
   it.each([
-    ["antigravity-cli:abc-123", true],
-    ["antigravity-cli:implicit-abc", false],
-    ["host~antigravity-cli:implicit-abc", false],
-    ["antigravity-cli:implicit-abc~cohort", false],
-  ])("checks Antigravity session %s", (id, expected) => {
-    expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(expected);
+    [{ agent: "antigravity-cli", id: "antigravity-cli:abc-123", cwd: "/work" }, true],
+    [{ agent: "antigravity-cli", id: "antigravity-cli:implicit-abc", cwd: "/work" }, false],
+    [{ agent: "antigravity-cli", id: "host~antigravity-cli:implicit-abc", cwd: "/work" }, false],
+    [{ agent: "antigravity-cli", id: "antigravity-cli:implicit-abc~cohort", cwd: "/work" }, false],
+    [{ agent: "gemini", id: "gemini:abc" }, true],
+    [{ agent: "gemini", id: "gemini:abc", relationship_type: "subagent" }, false],
+  ])("checks resume for %o", (session, expected) => {
+    expect(canResumeSession(session)).toBe(expected);
   });
 
   it("returns null for cursor (server-only resume)", () => {
@@ -255,8 +257,8 @@ describe("buildResumeCommand", () => {
   });
 
   it("quotes backtick injection attempts", () => {
-    const cmd = buildResumeCommand("gemini", "gemini:`rm -rf /`");
-    expect(cmd).toBe("gemini --resume '`rm -rf /`'");
+    const cmd = buildResumeCommand("amp", "amp:`rm -rf /`");
+    expect(cmd).toBe("amp --resume '`rm -rf /`'");
   });
 
   it("quotes $VAR expansion attempts", () => {

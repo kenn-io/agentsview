@@ -237,6 +237,43 @@ func TestDoSyncConfiguredFullPreservesArchivedRemoteSessions(t *testing.T) {
 	assert.NotNil(t, preserved, "the rebuild must preserve previously imported remote sessions")
 }
 
+func TestDoSyncAbortedRemoteRebuildNamesSourceAndReason(t *testing.T) {
+	cfg, database := newDirectSyncFixture(t)
+	missingPath := filepath.Join(t.TempDir(), "deleted-remote-session.jsonl")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID: "http-box~archived", Project: "archive", Machine: "http-box",
+		Agent: "claude", FilePath: &missingPath, MessageCount: 1,
+	}))
+	emptyRoot := t.TempDir()
+	prepared := &fakeCLIPreparedHTTPRebuild{options: agentsync.RebuildOptions{
+		Contributors: []agentsync.RebuildContributor{{
+			Name: "http-box",
+			Config: agentsync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {emptyRoot}},
+				Machine:   "http-box", IDPrefix: "http-box~", Ephemeral: true,
+			},
+		}},
+	}}
+	originalPrepare := prepareHTTPRebuildCLI
+	prepareHTTPRebuildCLI = func(
+		context.Context, []remotesync.RemoteSync,
+	) (preparedHTTPRebuildCLI, error) {
+		return prepared, nil
+	}
+	t.Cleanup(func() { prepareHTTPRebuildCLI = originalPrepare })
+
+	_, _, err := runConfiguredLocalAndRemotes(
+		t.Context(), cfg, database,
+		[]config.RemoteHost{
+			{Host: "http-box", Transport: config.RemoteTransportHTTP, Token: "token"},
+		}, true, nil,
+	)
+
+	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+	require.ErrorContains(t, err, `sync source "http-box" did not finish`)
+	assert.ErrorContains(t, err, "found no session files")
+}
+
 func TestDoSyncAutomaticResyncUsesUnifiedHTTPContributor(t *testing.T) {
 	cfg, database := newDirectSyncFixture(t)
 	require.NoError(t, database.Close())
@@ -2487,6 +2524,44 @@ func TestRunDaemonRemoteSyncSSERejectsAbortedUnifiedRebuild(t *testing.T) {
 
 	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
 	assert.Empty(t, failures)
+}
+
+func TestRunDaemonRemoteSyncReportsWhyUnifiedRebuildAborted(t *testing.T) {
+	t.Parallel()
+	const reason = `sync source "alpha" did not finish: the rebuild found no session files`
+	base := agentsync.ErrUnifiedRebuildAborted.Error()
+	for _, tc := range []struct {
+		name     string
+		warnings []string
+		want     string
+	}{
+		{"rebuild reason", []string{"an earlier warning", "resync aborted: " + reason}, base + ": " + reason},
+		{"unrelated warning", []string{"skipping claude: permission denied"}, base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(map[string]any{
+				"local_stats": map[string]any{"aborted": true, "warnings": tc.warnings},
+				"failures":    []any{},
+				"error":       base,
+				"error_code":  "unified_rebuild_aborted",
+			})
+			require.NoError(t, err)
+			ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, err := io.WriteString(w, "event: done\ndata: "+string(body)+"\n\n")
+				assert.NoError(t, err)
+			})
+
+			_, err = runDaemonRemoteSync(
+				t.Context(), transport{URL: ts.URL}, "",
+				[]config.RemoteHost{{Host: "alpha"}}, true, true, false, nil,
+			)
+
+			require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+			assert.EqualError(t, err, tc.want)
+		})
+	}
 }
 
 func TestDoSyncDaemonAbortedUnifiedRebuildExitsNonZero(t *testing.T) {

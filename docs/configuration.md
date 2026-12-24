@@ -154,7 +154,9 @@ Keep these limits in mind when you use the narrower policies:
     boundaries. The semantic search mirror keeps previously embedded text until
     the next embedding pass refreshes it. With `[vector.embed] run_after_sync`
     enabled (the default), that pass starts right after the rebuild; otherwise
-    let the scheduled pass run before you push vectors to PostgreSQL.
+    let the scheduled pass run before you push vectors to PostgreSQL. A rebuild
+    also copies saved insights and Friction Log digests unchanged, so ones made
+    under `"full"` can still quote tool input or output.
 - **What `"usage"` disables.** `"usage"` supports usage reports such as
     `agentsview report usage daily`, while session search, transcript viewing,
     tool analytics, and content-derived quality metrics require a fuller
@@ -300,6 +302,12 @@ interval. Three things pull changes in sooner:
   requests within those two minutes start no sync of their own and can miss up
   to `sync_interval` of changes. They answer right away unless the first
   request's sync is still running, in which case they share its remaining wait.
+
+A watch stream checks a local session's main file every half second and starts
+syncing when that file changes. It doesn't check other files that often. Cline
+and Roo Code write replies to a separate file, and some agents keep sessions in
+a shared database. Those replies sync at the usual interval, or after about
+seven seconds if the stream's slower check notices the change first.
 
 A session watch stream keeps its own session current without changing the
 interval for anything else. Polling of live agent activity and of roots that
@@ -2973,11 +2981,13 @@ working directory matches one of the prefixes or sits beneath one. Prefixes and
 session directories are lexically cleaned before matching: trailing separators
 are ignored and `..` components are resolved, so `/home/me/oss/../other` does
 not match `/home/me/oss`. Matching is path-boundary aware (`/home/me/oss` matches
-`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive, and uses your
+`/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive except on Windows, and uses your
 operating system's path separator (on Linux and macOS, a backslash is an
 ordinary filename character rather than a directory boundary). Use absolute
 paths or `~/` paths in the config file. AgentsView expands `~/` to the home
 directory when it loads the config or saves a folder in Settings.
+
+Data version 267 reparses Aider, Copilot, and Gemini sessions to save their working directories.
 
 Keep these details in mind:
 

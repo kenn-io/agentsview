@@ -92,7 +92,7 @@ func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
 	oversized := strings.Repeat("d", 64)
 	f, err := os.Create(filepath.Join(dir, oversized+".png"))
 	require.NoError(t, err)
-	require.NoError(t, f.Truncate(assets.MaxImageBytes+1))
+	require.NoError(t, f.Truncate(assets.MaxImageBytes+1)) //nolint:kennlint // benchtest: sparse file above the size limit
 	require.NoError(t, f.Close())
 	_, _, err = ReadConversationImage(ctx, dir, oversized)
 	require.ErrorContains(t, err, "image asset exceeds")

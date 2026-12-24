@@ -1824,16 +1824,8 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, new("Pinned second prompt"), pins[0].Note)
 	assert.Equal(t, secondContinue.Ordinal, pins[0].Ordinal)
 
-	// Skills analytics: root-only sees parent skills; IncludeSubagents adds child skill.
-	rootSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
-	require.NoError(t, err)
-	rootCounts := make(map[string]int, len(rootSkills.BySkill))
-	for _, s := range rootSkills.BySkill {
-		rootCounts[s.SkillName] = s.CallCount
-	}
-	assert.Equal(t, map[string]int{"plan-check": 1, "triage-mail": 1}, rootCounts)
-
-	allSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03", IncludeSubagents: true}, "day")
+	// Dashboard skills include both parent and child invocations by default.
+	allSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
 	require.NoError(t, err)
 	allCounts := make(map[string]int, len(allSkills.BySkill))
 	for _, s := range allSkills.BySkill {
@@ -1887,10 +1879,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding direct uses")
 	assert.Equal(t, map[string]int{"Task": 1, "Tool": 2}, stats.ToolMix.ByCategory)
 
-	// Tool Usage excludes direct use (2 real calls on parent).
+	// Tool Usage excludes direct use (2 parent calls and 1 child call).
 	tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, tools.TotalCalls)
+	assert.Equal(t, 3, tools.TotalCalls)
 
 	// Child session retains its identity and second sync is idempotent.
 	childSess, err := database.GetSessionFull(ctx, child)
@@ -4032,7 +4024,9 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	files := make(map[string]string)
 	for _, file := range edits.Files {
 		require.NotEmpty(t, file.Calls)
-		files[file.FilePath] = file.Calls[0].SessionID
+		rel, err := filepath.Rel(root, filepath.FromSlash(file.FilePath))
+		require.NoError(t, err)
+		files[rel] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
@@ -4270,6 +4264,50 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history.Calls, 1)
 	assert.Equal(t, session, history.Calls[0].SessionID)
+}
+
+func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"
+	for id, last := range map[string]string{shell: "<user_shell_command>\n<command>\ngit status\n</command>\n<result>\nclean\n</result>\n</user_shell_command>", plain: "One more thing"} {
+		body := testjsonl.NewSessionBuilder().
+			AddCodexMeta("2026-10-01T10:00:00Z", id, "/work", "user").
+			AddCodexMessage("2026-10-01T10:00:01Z", "user", "Fix the bug").
+			AddCodexMessage("2026-10-01T10:00:02Z", "assistant", "Fixed.").
+			AddCodexMessage("2026-10-01T10:00:03Z", "user", last).String()
+		dbtest.WriteTestFile(t, filepath.Join(root, "2026", "10", "01", "rollout-2026-10-01T10-00-00-"+id+".jsonl"), []byte(body))
+	}
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{"UPDATE sessions SET data_version = 268, outcome = 'abandoned'", "UPDATE messages SET source_subtype = '' WHERE source_subtype = 'local_command'", "PRAGMA user_version = 268"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentFull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+	for id, want := range map[string]string{shell: "completed", plain: "abandoned"} {
+		session, err := database.GetSessionFull(ctx, "codex:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, want, session.Outcome, id)
+	}
 }
 
 func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {

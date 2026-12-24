@@ -851,10 +851,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 // (264: retain Pi provider errors ahead of partial replies.)
 // (265: link OpenCode task calls and include delegated sessions in usage.)
-// (266: count stored Crush and DeepSeek harness messages after tool pairing.)
+// (266: record directly invoked Codex skills.)
+// (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: discard rewound turns in VS Code Copilot and Positron chats.)
+// (269: distinguish Codex shell commands from unanswered prompts.)
+// (270: count stored Crush and DeepSeek harness messages after tool pairing.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 266
+	dataVersion                         = 270
 )
 
 const archiveOnlyVersionBase = 1 << 20

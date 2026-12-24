@@ -17,13 +17,14 @@
   import { LatestRead } from "../../utils/latest-read.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
 
-  type View = "setup" | "progress" | "success" | "error";
+  type View = "setup" | "confirm" | "progress" | "success" | "error";
 
   let view: View = $state("progress");
   let tokenInput: string = $state("");
   let errorMessage: string = $state("");
   let result: PublishResponse | null = $state(null);
   let closed = false;
+  let confirmed = false;
   const configRead = new LatestRead();
 
   const target = ui.publishTarget ??
@@ -47,7 +48,7 @@
       const config = await ConfigService.getApiV1ConfigGithub({ signal });
       if (isClosed() || !configRead.isCurrent(signal)) return;
       if (config.configured) {
-        await doPublish();
+        await startPublish();
       } else {
         view = "setup";
       }
@@ -67,13 +68,27 @@
     try {
       await ConfigService.postApiV1ConfigGithub({ token });
       if (isClosed()) return;
-      await doPublish();
+      await startPublish();
     } catch (err) {
       if (isClosed()) return;
       errorMessage =
         err instanceof Error ? err.message : m.publish_save_token_failed();
       view = "error";
     }
+  }
+
+  // A session's Gist carries command output, so ask once before sending it.
+  async function startPublish() {
+    if (target?.kind === "session" && !confirmed) {
+      view = "confirm";
+      return;
+    }
+    await doPublish();
+  }
+
+  async function confirmPublish() {
+    confirmed = true;
+    await doPublish();
   }
 
   async function doPublish() {
@@ -144,6 +159,19 @@
       disabled={!tokenInput.trim()}
       onclick={handleSaveToken}
     />
+  {:else if view === "confirm"}
+    <Button
+      label={m.publish_cancel_btn()}
+      tone="neutral"
+      surface="outline"
+      onclick={closeModal}
+    />
+    <Button
+      label={m.publish_confirm_btn()}
+      tone="info"
+      surface="solid"
+      onclick={confirmPublish}
+    />
   {:else if view === "success"}
     <Button
       label={m.publish_open_in_browser()}
@@ -162,7 +190,7 @@
       label={m.publish_retry()}
       tone="info"
       surface="solid"
-      onclick={doPublish}
+      onclick={startPublish}
     />
     <Button
       label={m.publish_close_btn()}
@@ -193,6 +221,9 @@
         if (e.key === "Enter") handleSaveToken();
       }}
     />
+
+  {:else if view === "confirm"}
+    <p class="setup-text">{m.publish_confirm_content()}</p>
 
   {:else if view === "progress"}
     <div class="progress-view">

@@ -180,10 +180,17 @@ tokens**.
 
 #### Click-to-filter
 
-Click any cell in the heatmap to filter every chart and the session list to that
-single day. The selected cell gets a highlighted border, and an active filter
-chip appears in the toolbar. Click the same cell again or dismiss the filter
-chip to clear the filter.
+Click any cell in the heatmap to filter the dashboard and the session list to
+that single day. The heatmap, activity timeline, and hour of week heatmap keep
+showing the full date range. The selected cell gets a highlighted border, and an
+active filter chip appears in the toolbar. Click the same cell again or dismiss
+the filter chip to clear the filter.
+
+The session list shows every session active on that day, while the dashboard
+counts a session on the day it started.
+
+While a day is selected, [Export CSV](#csv-export) downloads only that day's
+data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -235,6 +242,10 @@ Three histograms show how your sessions are distributed across three dimensions:
 1. **Session length.** Number of messages per session.
 1. **Session duration.** Time in minutes.
 1. **Session autonomy.** Ratio of tool calls to conversation turns.
+
+Click a session length bar to show only those sessions in the session list, which
+opens if it's hidden. Click the message count chip above the list to remove the
+filter.
 
 ![Session shape](/docs/assets/generated/screenshots/session-shape.png)
 
@@ -636,7 +647,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
+| `exclude_project`              | comma-separated projects to hide from the session list; dashboard and Quality hide only `unknown`, unless it's selected   |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit
@@ -1382,10 +1393,13 @@ ______________________________________________________________________
 
 To download the current session as a standalone HTML file, press `e`, or open
 the **More actions** menu in the header and choose **Download HTML export**. The
-exported file includes styled message rendering and works offline. It also
-includes a **Normal / Focused** radio toggle in the document header so the
-recipient can switch to [focused mode](#focused-transcript-mode) (only user
-prompts and final assistant responses) without re-running the export.
+exported file includes styled message rendering and works offline. Each tool
+call is a collapsed block that opens to show its input, such as a diff or
+command, and its output; Focused mode hides these blocks. The file includes each
+command's output and written file contents, with only detected secrets masked.
+The file also includes a **Normal / Focused** radio toggle in the document
+header so the recipient can switch to [focused mode](#focused-transcript-mode)
+(only user prompts and final assistant responses) without re-running the export.
 
 The same menu also includes **Copy markdown export link**, which copies a URL
 for the session's markdown export endpoint. You can use that link in scripts,
@@ -1448,8 +1462,10 @@ ______________________________________________________________________
 ## Publish to Gist
 
 To share a session on GitHub Gist, press `p` or open the **More actions** menu
-in the header. The menu offers **Publish public Gist** and **Publish secret
-Gist**; pressing `p` publishes publicly.
+in the header. The menu offers **Publish public Gist** and
+**Publish secret Gist**; pressing `p` publishes publicly. A dialog first asks
+you to confirm, because the Gist includes each command's output and written file
+contents, with only detected secrets masked.
 
 ![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
 
