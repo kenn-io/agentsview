@@ -331,11 +331,20 @@ func (s *Server) messagesBeforeFork(
 ) (before []db.Message, complete bool, err error) {
 	seen := map[string]bool{}
 	for first := true; ; first = false {
+		// A run that another session launched has the launcher as its parent and
+		// names the conversation it continues separately.
+		source := session.ForkedFromSessionID
+		if source == "" && session.ParentSessionID != nil {
+			source = *session.ParentSessionID
+		}
 		var parent *db.Session
-		if id := session.ParentSessionID; id != nil && !seen[*id] {
-			seen[*id] = true
-			if parent, err = s.db.GetSession(ctx, *id); err != nil {
+		if source != "" && !seen[source] {
+			seen[source] = true
+			if parent, err = s.db.GetSessionFull(ctx, source); err != nil {
 				return nil, false, err
+			}
+			if parent != nil && parent.DeletedAt != nil {
+				parent = nil
 			}
 		}
 		startsLate := startsAtBranch(session, parent, msgs)
@@ -345,7 +354,8 @@ func (s *Server) messagesBeforeFork(
 		// A session that continues another one can lack its start too. The
 		// parser drops the history that a background run copied and clears the
 		// link to it.
-		startsLate = startsLate || session.RelationshipType == string(parser.RelContinuation)
+		startsLate = startsLate || session.ForkedFromSessionID != "" ||
+			session.RelationshipType == string(parser.RelContinuation)
 		if parent == nil || len(msgs) == 0 {
 			return before, !startsLate, nil
 		}

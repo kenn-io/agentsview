@@ -191,6 +191,30 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 	seed("unknown-fork", "fork", "unknown", "unknown-0")
 	seed("unlinked", "continuation", "origin", "")
 	seed("unlinked-fork", "fork", "unlinked", "unlinked-0")
+	// A launched run continues one session and has another one as its parent.
+	launched := func(id, source, firstParentUUID string) {
+		seed(id, "subagent", "agent-launcher", firstParentUUID)
+		run, err := te.db.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, run)
+		run.ForkedFromSessionID = source
+		require.NoError(t, te.db.UpsertSession(t.Context(), *run))
+	}
+	seed("agent-launcher", "", "", "")
+	launched("launched", "origin", "origin-0")
+	seed("launched-fork", "fork", "launched", "launched-0")
+	launched("trimmed", "origin", "")
+	seed("trimmed-fork", "fork", "trimmed", "trimmed-0")
+	// The first entry of a branch can be hidden, so its ID names no message.
+	// The branch still has its parent's file.
+	seed("same-file-hidden", "subagent", "origin", "origin-0")
+	for _, id := range []string{"origin", "same-file-hidden"} {
+		row, err := te.db.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		row.FilePath = new("/transcripts/origin.jsonl")
+		require.NoError(t, te.db.UpsertSession(t.Context(), *row))
+	}
 	// An ordinary subagent is a conversation of its own.
 	seed("agent-helper", "subagent", "origin", "")
 
@@ -203,6 +227,9 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 		{"unknown-fork", []string{"text unknown-0", "text unknown-fork-0"}, false},
 		// The parser stores a background run's first own message like this.
 		{"unlinked-fork", []string{"text unlinked-0", "text unlinked-fork-0"}, false},
+		{"launched-fork", []string{"text origin-0", "text launched-0", "text launched-fork-0"}, true},
+		{"trimmed-fork", []string{"text trimmed-0", "text trimmed-fork-0"}, false},
+		{"same-file-hidden", []string{"text origin-0", "text same-file-hidden-0"}, true},
 		{"agent-helper", []string{"text agent-helper-0"}, true},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
