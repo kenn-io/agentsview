@@ -1,13 +1,16 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -760,14 +763,17 @@ func (b *directBackend) Sync(
 		if err != nil {
 			return nil, err
 		}
-	}
-	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
-
-	id := in.ID
-	if id == "" {
+		file, err := os.Open(sourcePath)
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
+		if err == nil {
+			_ = file.Close()
+		}
+		syncErr := b.engine.SyncPathsContext(ctx, []string{sourcePath})
 		resolved, err := b.resolveSessionIDByPath(ctx, path)
 		if err != nil {
-			return nil, err
+			return nil, cmp.Or(syncErr, err)
 		}
 		detail, err := b.Get(ctx, resolved)
 		if err == nil && detail == nil {
@@ -776,6 +782,8 @@ func (b *directBackend) Sync(
 		return detail, err
 	}
 
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
+	id := in.ID
 	detail, err := b.Get(ctx, id)
 	if err != nil || detail != nil {
 		return detail, err

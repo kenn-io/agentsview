@@ -28,7 +28,7 @@
     showDisplay?: boolean;
     showStarred?: boolean;
     /** Show label and pull request filters. Pages whose data ignores
-     *  them (usage, analytics) turn this off. */
+     *  session-list-only filters (usage, analytics) turn this off. */
     showLabelFilters?: boolean;
     align?: "left" | "right";
     onToggleGroupByAgent?: () => void;

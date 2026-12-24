@@ -85,13 +85,7 @@ func (s analyticsSQL) SummarySQL(f db.AnalyticsFilter) (string, []any) {
 				LIMIT 1
 			), '') AS most_active,
 			ifNotFinite(round((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
+				SELECT MAX(messages) FROM project_totals
 			) / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
 		FROM filtered`
 	return query, queryArgs
@@ -611,6 +605,7 @@ func (s *Store) GetAnalyticsTools(
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	where, args := chBuildAnalyticsWhere(f, "COALESCE(s.started_at, s.created_at)", "s.", false, false)
 	direct, err := db.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
 	if err != nil {

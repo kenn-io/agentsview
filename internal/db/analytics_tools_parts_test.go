@@ -154,7 +154,7 @@ func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 			insertMessages(t, d, msg)
 			_, err := d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET observed_outcome='empty' WHERE session_id='a'`)
 			require.NoError(t, err)
-			f := AnalyticsFilter{Timezone: "UTC"}
+			f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 			_, err = d.analyticsTools(ctx, f)
 			require.NoError(t, err)
 			sessions, err := d.toolSessions(ctx, f, true)
@@ -187,7 +187,7 @@ func TestToolsPartsOmitUnusedFields(t *testing.T) {
 	msg := asstMsgAt("a", 5, "call", "2025-03-10T12:00:00Z")
 	msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, msg)
-	f := AnalyticsFilter{Timezone: "UTC"}
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 	got, err := d.GetAnalyticsTools(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.TotalCalls)

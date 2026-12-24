@@ -285,6 +285,25 @@ test.describe("Friction Log", () => {
     await expect(page.locator("pre.markdown-source")).toContainText(`# Friction Log — ${DATE}`);
   });
 
+  test("keeps the Markdown actions inside the page at phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/friction");
+    const panel = page.locator(".friction-markdown");
+    const download = panel.getByRole("button", { name: "Download Markdown" });
+    const overhang = async () => {
+      const outer = (await panel.boundingBox())!;
+      const inner = (await download.boundingBox())!;
+      return inner.x + inner.width - (outer.x + outer.width);
+    };
+
+    await expect(download).toBeVisible();
+    expect(await overhang()).toBeLessThanOrEqual(0.5);
+
+    await panel.getByRole("button", { name: "Show Markdown" }).click();
+    await expect(panel.locator("pre.markdown-source")).toBeVisible();
+    expect(await overhang()).toBeLessThanOrEqual(0.5);
+  });
+
   test("files a recurring pattern to Kata and shows the issue", async ({ page }) => {
     const fingerprint = `fl1:${"b".repeat(64)}`;
     const issue = {

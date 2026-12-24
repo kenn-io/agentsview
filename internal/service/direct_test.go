@@ -2059,3 +2059,38 @@ func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
 	assert.Empty(t, list.ToolCalls)
 	assert.Zero(t, list.Count)
 }
+
+func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-broken.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}
+
+func TestDirectBackendSyncUnchangedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-imported.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"imported","projectHash":"project","startTime":"2026-01-01T00:00:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`))
+	d := dbtest.OpenTestDB(t)
+	emitter := &sessionEmitter{}
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Emitter: emitter, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	input := service.SyncInput{Path: path}
+	detail, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+
+	require.Equal(t, []string{"sessions"}, emitter.scopes)
+	again, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, []string{"sessions"}, emitter.scopes)
+}

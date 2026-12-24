@@ -2667,6 +2667,8 @@ describe("SessionsStore", () => {
       ["agent", () => (sessions.filters.agent = "claude")],
       ["recentlyActive", () => (sessions.filters.recentlyActive = true)],
       ["minUserMessages", () => (sessions.filters.minUserMessages = 3)],
+      ["minMessages", () => (sessions.filters.minMessages = 51)],
+      ["maxMessages", () => (sessions.filters.maxMessages = 5)],
     ])("should be true when %s filter is set", (_name, apply) => {
       apply();
       expect(sessions.hasActiveFilters).toBe(true);
@@ -2684,6 +2686,18 @@ describe("SessionsStore", () => {
       });
 
       expect(sessions.hasActiveFilters).toBe(false);
+    });
+
+    it("keeps the message range when only shared filters are cleared", () => {
+      sessions.filters.minMessages = 6;
+      sessions.filters.maxMessages = 15;
+      sessions.filters.agent = "claude";
+
+      sessions.clearSessionFilters({ preserveLabelsAndPR: true });
+
+      expect(sessions.filters.agent).toBe("");
+      expect(sessions.filters.minMessages).toBe(6);
+      expect(sessions.filters.maxMessages).toBe(15);
     });
 
     it("should preserve project filter after clearSessionFilters", async () => {

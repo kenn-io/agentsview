@@ -34,7 +34,7 @@ func TestMaterializeSourceErrorGuidance(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
 	file, err := os.Create(name)
 	require.NoError(t, err)
-	require.NoError(t, file.Truncate(maxSourceBytes+1))
+	require.NoError(t, file.Truncate(maxSourceBytes+1)) //nolint:kennlint // benchtest: sparse file above the size limit
 	require.NoError(t, file.Close())
 	session.FilePath = &name
 	_, err = Materialize(t.Context(), cfg, session, cwd)

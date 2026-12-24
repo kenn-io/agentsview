@@ -26,6 +26,7 @@ import {
   isAbortError,
   responseTimingOf,
 } from "../api/runtime.js";
+import { shouldExcludeUnknownProject } from "./sessionFilters.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
@@ -85,6 +86,7 @@ class AnalyticsStore {
   selectedDate: string | null = $state(null);
   selectedActivityRange: { from: string; to: string } | null = $state(null);
   project: string = $state("");
+  hideUnknownProject = $state(false);
   machine: string = $state("");
   branch: string = $state("");
   agent: string = $state("");
@@ -225,6 +227,7 @@ class AnalyticsStore {
       this.selectedDate !== null ||
       this.selectedActivityRange !== null ||
       this.project !== "" ||
+      this.hideUnknownProject ||
       this.machine !== "" ||
       this.branch !== "" ||
       this.agent !== "" ||
@@ -263,6 +266,7 @@ class AnalyticsStore {
     this.forgetSelectedDay();
     this.selectedActivityRange = null;
     this.project = "";
+    this.hideUnknownProject = false;
     this.machine = "";
     this.branch = "";
     this.agent = "";
@@ -276,6 +280,7 @@ class AnalyticsStore {
     this.selectedDow = null;
     this.selectedHour = null;
     sessions.filters.project = "";
+    sessions.filters.hideUnknownProject = false;
     sessions.setSelectedMachines([]);
     sessions.filters.branch = "";
     sessions.filters.agent = "";
@@ -455,6 +460,10 @@ class AnalyticsStore {
     void this.fetchSignals();
   }
 
+  get excludeUnknownProject(): boolean {
+    return shouldExcludeUnknownProject(this);
+  }
+
   private baseParams(
     opts: {
       includeProject?: boolean;
@@ -473,6 +482,7 @@ class AnalyticsStore {
     if (includeProject && this.project) {
       p.project = this.project;
     }
+    if (this.excludeUnknownProject) p.exclude_project = "unknown";
     if (this.machine) p.machine = this.machine;
     if (this.branch) p.git_branch = this.branch;
     if (this.agent) p.agent = this.agent;

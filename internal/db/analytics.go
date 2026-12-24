@@ -105,6 +105,7 @@ type AnalyticsFilter struct {
 	To             string // ISO date YYYY-MM-DD, inclusive
 	Machine        string // optional machine filter
 	Project        string // optional project filter
+	ExcludeProject string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
@@ -122,12 +123,8 @@ type AnalyticsFilter struct {
 	AutomatedScope     string // "", "human", "all", or "automated"
 	ActiveSince        string // ISO timestamp cutoff
 	Termination        string // "", "clean", or "unclean"
-	// IncludeSubagents counts subagent sessions (including workflow
-	// subagents) in token/session aggregates. It is opt-in and set only
-	// on the sum/count surfaces GetAnalyticsSummary and
-	// GetAnalyticsProjects. Distribution surfaces (session-shape,
-	// velocity, timing) leave it false so short subagent sessions do not
-	// skew them.
+	// IncludeSubagents counts independent subagent work in totals and
+	// their drilldowns. Leave it false for session distributions.
 	IncludeSubagents bool
 	// IncludeForks counts fork sessions (rewound conversation branches
 	// split out by the claude and piebald parsers). Fork sessions hold
@@ -997,13 +994,7 @@ func (db *DB) GetAnalyticsSummary(
 				LIMIT 1
 			), '') AS most_active,
 			COALESCE(ROUND((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
+				SELECT MAX(messages) FROM project_totals
 			) * 1.0 / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
 		FROM filtered`
 
@@ -1257,20 +1248,9 @@ func (db *DB) getAnalyticsSummaryGo(
 		}
 	}
 
-	// Concentration: fraction of messages in top 3 projects
 	if s.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		s.Concentration = math.Round(
-			float64(topSum)/float64(s.TotalMessages)*1000,
+			float64(maxMsgs)/float64(s.TotalMessages)*1000,
 		) / 1000
 	}
 
@@ -3159,6 +3139,7 @@ const (
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
 func (db *DB) GetAnalyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	if TerminationUsesTime(f.Termination) {
 		return db.analyticsTools(ctx, f)
 	}
@@ -3385,6 +3366,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
 ) (SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
@@ -4329,6 +4311,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 	defer release()
 
 	if IsToolMetric(signal) {
+		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := db.analyticsToolRows(ctx, f)
 		if err != nil {

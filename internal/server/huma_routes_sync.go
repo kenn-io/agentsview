@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,6 +244,9 @@ func (s *Server) humaSyncStatus(
 	startupPending := s.engine != nil && !s.engine.StartupReconciled()
 	lastSync := engine.LastSync()
 	stats := engine.LastSyncStats()
+	if stats.FileFailure != "" {
+		stats.Warnings = append(slices.Clone(stats.Warnings), "first failed file: "+stats.FileFailure)
+	}
 	var lastSyncStr string
 	if !lastSync.IsZero() {
 		lastSyncStr = lastSync.Format(time.RFC3339)
@@ -719,6 +724,9 @@ func (s *Server) runResyncRoute(
 	if err == nil {
 		err = s.requireArchiveRebuilt()
 	}
+	if refused := stats.RebuildError(); refused != nil && err != nil {
+		err = errors.Join(refused, err)
+	}
 	s.notifyAfterSync(stats, err)
 	return stats, err
 }
@@ -1125,6 +1133,12 @@ func remoteSyncTopLevelError(err error) string {
 	if errors.Is(err, syncpkg.ErrUnifiedRebuildAborted) {
 		return syncpkg.ErrUnifiedRebuildAborted.Error()
 	}
+	if fileErr, ok := errors.AsType[*syncpkg.FileReadError](err); ok {
+		return fileErr.Error()
+	}
+	if vaultErr, ok := errors.AsType[archivesource.MissingVaultError](err); ok {
+		return vaultErr.Error()
+	}
 	if isHTTPRemoteCoordinatorError(err) {
 		return remotesync.FailureSummary(err)
 	}
@@ -1441,6 +1455,9 @@ func (s *Server) humaSyncSession(
 			errors.Is(err, service.ErrSessionNotFound) ||
 			errors.Is(err, syncpkg.ErrSourceFileNotFound) {
 			return nil, apiErrorWithCode(http.StatusConflict, service.SessionNotFoundCode, err.Error())
+		}
+		if in.Body.Path != "" && errors.Is(err, fs.ErrPermission) {
+			return nil, apiError(http.StatusConflict, err.Error())
 		}
 		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, syncpkg.ErrRemoteSessionSync) {
 			return nil, apiError(http.StatusConflict, err.Error())

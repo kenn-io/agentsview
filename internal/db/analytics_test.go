@@ -212,8 +212,7 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		assert.Equal(t, stats.ActiveProjects, s.ActiveProjects, "ActiveProjects")
 		assert.Equal(t, stats.ActiveDays, s.ActiveDays, "ActiveDays")
 		assert.Equal(t, "project-beta", s.MostActive, "MostActive")
-		// 2 projects, both in top 3 → concentration = 1.0
-		assert.InDelta(t, 1.0, s.Concentration, 0, "Concentration")
+		assert.InDelta(t, 0.563, s.Concentration, 0, "Concentration")
 
 		// Sorted message counts: [5, 10, 15, 20, 30]
 		assert.Equal(t, 15, s.MedianMessages, "MedianMessages")
@@ -232,6 +231,14 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		assert.Equal(t, 4, s.Agents["claude"].Sessions, "claude sessions")
 		require.NotNil(t, s.Agents["codex"], "expected codex agent entry")
 		assert.Equal(t, 1, s.Agents["codex"].Sessions, "codex sessions")
+	})
+
+	t.Run("ModelConcentration", func(t *testing.T) {
+		f := baseFilter()
+		f.Model = "gpt-4o"
+		s := mustSummary(t, d, ctx, f)
+		assert.Equal(t, "project-alpha", s.MostActive)
+		assert.InDelta(t, 0.571, s.Concentration, 0)
 	})
 
 	t.Run("DateSubset", func(t *testing.T) {
@@ -1600,7 +1607,7 @@ func TestAnalyticsCanceledContext(t *testing.T) {
 	}
 }
 
-func TestConcentrationTopThree(t *testing.T) {
+func TestConcentrationTopProject(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("OneProject", func(t *testing.T) {
@@ -1637,8 +1644,8 @@ func TestConcentrationTopThree(t *testing.T) {
 			Timezone: "UTC",
 		}
 		s := mustSummary(t, d, ctx, f)
-		// Both in top 3 → concentration = 1.0
-		assert.InDelta(t, 1.0, s.Concentration, 0, "Concentration")
+		assert.Equal(t, "beta", s.MostActive)
+		assert.InDelta(t, 0.563, s.Concentration, 0, "Concentration")
 	})
 
 	t.Run("FourProjects", func(t *testing.T) {
@@ -1665,8 +1672,8 @@ func TestConcentrationTopThree(t *testing.T) {
 			Timezone: "UTC",
 		}
 		s := mustSummary(t, d, ctx, f)
-		// Top 3: 40+30+20 = 90, total = 100
-		assert.InDelta(t, 0.9, s.Concentration, 0, "Concentration")
+		assert.Equal(t, "p1", s.MostActive)
+		assert.InDelta(t, 0.4, s.Concentration, 0, "Concentration")
 	})
 }
 
@@ -6009,4 +6016,45 @@ func TestVelocityThinkingCharacters(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnalyticsSubagentToolsAndSkills(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	const ts = "2024-06-02T10:00:00Z"
+	for _, id := range []string{"subagent", "fork"} {
+		insertSession(t, d, id, "project-alpha", func(s *Session) {
+			s.StartedAt = new(ts)
+			s.RelationshipType = id
+			s.UserMessageCount = 1
+			if id == "fork" {
+				s.UserMessageCount = 2
+			}
+			s.MessageCount = s.UserMessageCount + 1
+		})
+		m := asstMsgAt(id, 1, "skill call", ts)
+		m.HasToolUse = true
+		m.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: id + "-scan"}}
+		insertMessages(t, d, m)
+		updateSignals(t, d, id, SessionSignalUpdate{
+			ToolObservations: []ToolObservation{{MessageOrdinal: 1, Outcome: "empty", Repeat: "none"}},
+			QualitySignals:   QualitySignals{Version: CurrentQualitySignalVersion},
+		})
+	}
+
+	f := baseFilter()
+	f.ExcludeOneShot = true
+	tools, err := d.GetAnalyticsTools(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, 1, tools.TotalCalls)
+	evidence, err := d.GetAnalyticsSignalSessions(ctx, f, "tool_empty_rate", 10)
+	require.NoError(t, err)
+	if assert.Len(t, evidence.Sessions, 1) {
+		assert.Equal(t, "subagent", evidence.Sessions[0].SessionID)
+	}
+	skills, err := d.GetAnalyticsSkills(ctx, f, "week")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "subagent-scan", skills.BySkill[0].SkillName)
 }

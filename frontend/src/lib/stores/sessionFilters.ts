@@ -35,6 +35,12 @@ export interface Filters {
   pr: string;
 }
 
+export function shouldExcludeUnknownProject(
+  filters: Pick<Filters, "hideUnknownProject" | "project">,
+): boolean {
+  return filters.hideUnknownProject && filters.project !== "unknown";
+}
+
 export function defaultFilters(): Filters {
   return {
     project: "",

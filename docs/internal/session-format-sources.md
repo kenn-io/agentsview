@@ -2481,7 +2481,7 @@ fixtures retain this field; missing identities remain source-local.
 - **Skills (checked 2026-12-23 at `v0.74.1`):** An `activate_skill` tool call
   names the skill in `args.name`; see
   [activate-skill.ts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/tools/activate-skill.ts#L29-L34).
-  Agentsview records it as the call's skill name. Data version 270 reparses
+  Agentsview records it as the call's skill name. Data version 271 reparses
   Gemini sources (`TestGeminiSkillName`).
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
@@ -4843,7 +4843,7 @@ schemas keep their existing ordering behavior.
   [skill.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/tools/skill.ts#L36-L41).
   Agentsview records it as the call's skill name. A call with `args.query`
   instead only reads skill descriptions, so it has no skill name and isn't
-  counted. Data version 270 reparses Qwen sources (`TestQwenSkillName`).
+  counted. Data version 271 reparses Qwen sources (`TestQwenSkillName`).
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
@@ -4994,6 +4994,11 @@ schemas keep their existing ordering behavior.
     validates those rules without allocating an unused expanded list. Version 0
     retains `assistant/chunk` and `tool/code-dispatch*`, allows assistant
     provenance, and uses `start`/`end` for surface replacements.
+
+    In `dsh-v0.4.0-alpha.1`, the [session header](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/core/session/src/types.ts#L114-L145)
+    allows three origins. AgentsView links `side` and `rewind` sessions to
+    `parentSession` as forks. Only `subagent` marks a delegated session.
+    A rewind replaces its source and names the archived session as its parent.
 
     The original format evidence remains pinned at
     `47f943859bef60e4160492346772ded9b24f765a` for the
