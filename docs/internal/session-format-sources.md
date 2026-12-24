@@ -2545,15 +2545,9 @@ fixtures retain this field; missing identities remain source-local.
   index among `Prompted` records sharing that timestamp. Records with other
   timestamps can be inserted or reordered without changing existing IDs; order
   remains a tie-breaker only for exact timestamp collisions.
-  Deleting or reordering records can shift those positions, even when two
-  prompts are identical. At a shared timestamp, re-import updates an answer
-  only if the incoming prompt matches the archived prompt at that position
-  and no other prompt at that second, including those in Trash. A permanent
-  deletion leaves an exclusion without a prompt, so re-import refuses all
-  changes at that second as `diverged`, as it does for ambiguous matches.
-  For a lone activity, re-import updates changed messages even if an older
-  parser rendered the prompt differently. It keeps a copy in Trash only
-  if the update would lose a pin or note.
+  If the prompt differs beyond whitespace, AgentsView refuses to replace
+  the archived activity and reports `diverged`. The `--replace` option
+  doesn't apply to Gemini Apps.
 - **Timestamps:** English rendering such as `Nov 9, 2026, 9:15:42 PM PST`, with
   a plain or narrow no-break space before `AM`/`PM`. The zone is an
   abbreviation for the account's zone when the export ran, so a summer

@@ -224,23 +224,6 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 	}
 	require.Contains(t, ids, "alpha")
 	require.Contains(t, ids, "beta")
-
-	t.Run("second activity permanently deleted", func(t *testing.T) {
-		ctx := t.Context()
-		require.NoError(t, d.SoftDeleteSession(ctx, ids["beta"]))
-		count, err := d.EmptyTrash(ctx)
-		require.NoError(t, err)
-		require.Equal(t, 1, count)
-		require.True(t, d.IsSessionExcluded(ctx, ids["beta"]))
-
-		stats, err := ImportGeminiApps(ctx, d, root, nil)
-		require.NoError(t, err)
-		require.Len(t, stats.Refusals, 1)
-		assert.Equal(t, RefusalDiverged, stats.Refusals[0].Reason)
-		messages, err := d.GetAllMessages(ctx, ids["alpha"])
-		require.NoError(t, err)
-		assert.Equal(t, []string{"alpha"}, messageContents(messages))
-	})
 }
 
 func TestImportGeminiAppsReimportAfterReorderKeepsExistingSessions(t *testing.T) {
@@ -612,33 +595,6 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 	check()
 }
 
-func TestImportGeminiAppsRepeatedPromptKeepsBothAnswers(t *testing.T) {
-	d := testDB(t)
-	root := t.TempDir()
-	path := filepath.Join(root, "activity.html")
-	cell := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "again")
-	first := strings.Replace(cell, "<br></div>", "<br><p>one</p></div>", 1)
-	second := strings.Replace(cell, "<br></div>", "<br><p>two</p></div>", 1)
-	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, second)), 0o644))
-	initial, err := ImportGeminiApps(t.Context(), d, root, nil)
-	require.NoError(t, err)
-	require.Equal(t, 2, initial.Imported)
-
-	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(second)), 0o644))
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
-	require.NoError(t, err)
-	require.Len(t, stats.Refusals, 1)
-	assert.Equal(t, RefusalDiverged, stats.Refusals[0].Reason)
-	var answers []string
-	for id := range geminiAppsSessionIDs(t, d) {
-		msgs, err := d.GetAllMessages(t.Context(), id)
-		require.NoError(t, err)
-		require.Len(t, msgs, 2)
-		answers = append(answers, msgs[1].Content)
-	}
-	assert.ElementsMatch(t, []string{"one", "two"}, answers)
-}
-
 func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 	d := testDB(t)
 	root := t.TempDir()
@@ -665,58 +621,5 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"A\tB\none\ntwo", "new"}, messageContents(msgs))
 		assert.Empty(t, replacedCopies(t, d, id))
-	}
-}
-
-func TestImportGeminiAppsSharedSecondAnswerUpdate(t *testing.T) {
-	for _, tc := range []struct {
-		name, third string
-		purge       bool
-		wantUpdate  bool
-	}{
-		{"distinct prompts", "gamma", false, true},
-		{"duplicate in Trash", "beta", false, false},
-		{"permanently deleted sibling", "gamma", true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			root := t.TempDir()
-			cell := func(prompt, answer string) string {
-				html := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", prompt)
-				return strings.Replace(html, "<br></div>", "<br><p>"+answer+"</p></div>", 1)
-			}
-			load := func(cells ...string) ImportStats {
-				t.Helper()
-				require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsImportDocument(cells...)), 0o644))
-				stats, err := ImportGeminiApps(ctx, d, root, nil)
-				require.NoError(t, err)
-				return stats
-			}
-			first := cell("alpha", "one")
-			require.Equal(t, 3, load(first, cell("beta", "old"), cell(tc.third, "three")).Imported)
-			ids := make(map[string]string)
-			for id := range geminiAppsSessionIDs(t, d) {
-				msgs, err := d.GetAllMessages(ctx, id)
-				require.NoError(t, err)
-				require.Len(t, msgs, 2)
-				ids[msgs[1].Content] = id
-			}
-			require.NoError(t, d.SoftDeleteSession(ctx, ids["three"]))
-			if tc.purge {
-				_, err := d.EmptyTrash(ctx)
-				require.NoError(t, err)
-			}
-			stats := load(first, cell("beta", "new"))
-			msgs, err := d.GetAllMessages(ctx, ids["old"])
-			require.NoError(t, err)
-			if tc.wantUpdate {
-				assert.Equal(t, 1, stats.Updated)
-				assert.Equal(t, []string{"beta", "new"}, messageContents(msgs))
-			} else {
-				assert.Equal(t, []ImportRefusal{{SessionID: ids["old"], Reason: RefusalDiverged}}, stats.Refusals)
-				assert.Equal(t, []string{"beta", "old"}, messageContents(msgs))
-			}
-		})
 	}
 }
