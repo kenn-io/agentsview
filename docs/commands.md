@@ -1145,9 +1145,14 @@ If a chat has its own transcript file, prune skips and names it when that file,
 or the `-wal` file beside it, is newer than the last sync recorded, such as
 after you resume the chat with the daemon stopped. Prune also keeps that
 session's ancestors and subagents. With `--id`, a changed session stops the
-whole prune with an error. To prune a skipped session, run
-`AGENTSVIEW_NO_DAEMON=1 agentsview source sync`, then prune again. The updated
+whole prune with an error. To prune a skipped session, restore it first if it's
+in the trash, because sync doesn't add new turns to trashed sessions. Then run
+`AGENTSVIEW_NO_DAEMON=1 agentsview source sync` and prune again. The updated
 session must still match your filters.
+
+For chats split across several files (Cline, Roo Code, Kilo legacy, CodeBuddy,
+and Grok), prune checks only the main file, so it can miss new turns saved in the
+others. Run the same sync command before pruning them.
 
 For chats stored together in one file or database, such as Aider history, prune
 leaves the file in place and doesn't check for new turns. Run the same sync

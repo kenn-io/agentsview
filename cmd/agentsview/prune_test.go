@@ -777,7 +777,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 			}
 			assert.FileExists(t, path)
 			assert.Contains(t, out.String(), path)
-			assert.Contains(t, out.String(), "source sync")
+			assert.Contains(t, out.String(), "restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`")
 			for _, id := range []string{"parent", "child", "other"} {
 				s, err := d.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)

@@ -146,8 +146,9 @@ The latest release is
 - `agentsview session prune` now skips and names chats whose own transcript file
   changed since the last sync, such as one you resumed, and keeps their parent
   and subagent sessions. With `--id`, a changed chat stops the prune with an
-  error. For chats stored in a shared file or database, run `source sync` first.
-  See [`session prune`](/docs/commands/#agentsview-prune).
+  error. For chats split across several files, prune checks only the main file.
+  Run `source sync` before pruning those chats or chats stored in a shared file
+  or database. See [`session prune`](/docs/commands/#agentsview-prune).
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar

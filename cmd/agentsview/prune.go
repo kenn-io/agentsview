@@ -167,7 +167,7 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 		if !transcriptChanged(&s, info) {
 			continue
 		}
-		fmt.Fprintf(p.Out, "Skipping %s: %s changed since the last sync. To update the archive, run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n", s.ID, path)
+		fmt.Fprintf(p.Out, "Skipping %s: %s changed since the last sync. To update the archive, restore the session first if it's in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n", s.ID, path)
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if len(filter.KeepIDs) > before {
