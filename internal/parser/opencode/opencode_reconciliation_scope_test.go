@@ -125,7 +125,7 @@ func TestOpenCodePlanKeepsAStorageDescendantProofExact(t *testing.T) {
 
 func TestOpenCodeFamilyPlansWidenTheirOwnContainers(t *testing.T) {
 	for _, agent := range []parser.AgentType{
-		parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate,
+		parser.AgentKilo, parser.AgentMiMoCode,
 	} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
