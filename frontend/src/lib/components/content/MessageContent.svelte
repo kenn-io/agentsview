@@ -536,9 +536,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .markdown :global(ul), .markdown :global(ol) { padding-left: 1.6em; margin: 0.5em 0; }
   .markdown :global(li) { margin: 0.2em 0; line-height: 1.65; }
   .markdown :global(hr) { border: none; border-top: 1px solid var(--border-muted); margin: 0.8em 0; }
-  /* A block box lets a table wider than the reply scroll sideways, and
-     fit-content keeps a narrow one at its own width. */
-  .markdown :global(table) { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0.5em 0; font-size: 13px; }
+  /* A block box lets a table wider than the reply scroll sideways. */
+  .markdown :global(table) { display: block; overflow-x: auto; border-collapse: collapse; margin: 0.5em 0; font-size: 13px; }
   .markdown :global(th), .markdown :global(td) { border: 1px solid var(--border-muted); padding: 6px 10px; text-align: left; }
   .markdown :global(th) { background: var(--bg-inset); font-weight: 600; }
   .markdown :global(img) { max-width: 100%; border-radius: var(--radius-sm); }
