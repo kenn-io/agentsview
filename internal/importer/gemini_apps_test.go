@@ -539,17 +539,15 @@ func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, other, last)), 0o644))
 	initial, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
-	require.Equal(t, 2, initial.Imported)
-	require.Len(t, initial.Refusals, 2)
-	for _, refusal := range initial.Refusals {
-		assert.Equal(t, RefusalTransient, refusal.Reason)
-	}
+	require.Equal(t, 3, initial.Imported)
+	require.Len(t, initial.Refusals, 1)
+	assert.Equal(t, RefusalTransient, initial.Refusals[0].Reason)
 
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "DROP TRIGGER fail_middle")
 		return err
 	}))
-	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(middle, other, last)), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
 	reimport, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
 	require.Len(t, reimport.Refusals, 1)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -40,8 +39,6 @@ func ImportGeminiApps(
 		return stats, errors.New("gemini apps provider does not support exports")
 	}
 
-	// Keep occurrences contiguous: checkGeminiActivity stops at the first missing ID.
-	failed := make(map[time.Time]error)
 	parseSummary, err := exporter.ParseGeminiAppsExport(
 		root,
 		func(result parser.ParseResult) error {
@@ -52,17 +49,10 @@ func ImportGeminiApps(
 			result.Session.Machine = resolvedImportMachine(
 				result.Session.Machine, machine,
 			)
-			timestamp := result.Session.StartedAt.UTC()
-			err := failed[timestamp]
-			if err == nil {
-				err = checkGeminiActivity(ctx, store, result)
-			}
+			err := checkGeminiActivity(ctx, store, result)
 			var status importStatus
 			if err == nil {
 				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
-			}
-			if err != nil && refusalReason(err) == RefusalTransient {
-				failed[timestamp] = err
 			}
 			stats.record(result.Session.ID, status, err)
 			cb.progress(stats)
@@ -96,7 +86,9 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 		return nil
 	}
 	// A change is safe only if the prompt identifies one activity.
-	for occurrence := 0; ; occurrence++ {
+	// Failed writes can leave gaps. Bound the search even for sparse archives.
+	const maxOccurrences = 100
+	for occurrence := 0; occurrence < maxOccurrences; occurrence++ {
 		otherID := parser.GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		if otherID == id {
 			continue
@@ -110,7 +102,7 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 				IsSessionExcluded(context.Context, string) bool
 			})
 			if !ok || !excluded.IsSessionExcluded(ctx, otherID) {
-				return nil
+				continue
 			}
 			// Permanent deletion removed the prompt we need to rule out a match.
 		} else if other.FirstMessage == nil || !sameGeminiText(*other.FirstMessage, incoming[0].Content) {
@@ -118,6 +110,7 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 		}
 		return refuse(RefusalDiverged, errors.New("content changed for an ambiguous Gemini activity"))
 	}
+	return nil
 }
 
 // sameGeminiText ignores whitespace and the zero-width space the table
