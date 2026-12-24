@@ -3190,6 +3190,7 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 				{http.MethodGet, "/api/v1/sessions", nil},
 				{http.MethodGet, "/api/v1/usage/summary", nil},
 				{http.MethodGet, "/api/v1/usage/summary/stream", nil},
+				{http.MethodGet, "/api/v1/usage/pairwise-comparison?from=2024-06-01&to=2024-06-03&left_dimension=model&left_value=sonnet&right_dimension=model&right_value=opus", nil},
 				{http.MethodGet, "/api/v1/activity/report", nil},
 				{http.MethodGet, "/api/v1/activity/report/example/sessions", nil},
 			}

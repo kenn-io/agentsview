@@ -1124,7 +1124,7 @@ func archiveSessionRead(r *http.Request) bool {
 	}
 	switch r.URL.Path {
 	case "/api/v1/recent-edits", "/api/v1/session-ids/resolve", "/api/v1/session-stats", "/api/v1/sessions", "/api/v1/search",
-		"/api/v1/usage/summary", "/api/v1/usage/summary/stream", "/api/v1/activity/report":
+		"/api/v1/usage/summary", "/api/v1/usage/summary/stream", "/api/v1/usage/pairwise-comparison", "/api/v1/activity/report":
 		return true
 	}
 	return strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || strings.HasPrefix(r.URL.Path, "/api/v1/search/") ||
