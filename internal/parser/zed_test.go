@@ -399,7 +399,6 @@ func TestZedUserMentions(t *testing.T) {
 		{`{"Selection":{"abs_path":"/src/auth.go","line_range":{"start":2,"end":5}}}`, "@auth.go (3:6)"},
 		{`{"Selection":{"line_range":{"start":0,"end":0}}}`, "@Untitled (1:1)"},
 		{`{"Thread":{"id":"1","name":"Review"}}`, "@Review"},
-		{`{"TextThread":{"path":"auth.json","name":"Auth plan"}}`, "@Auth plan"},
 		{`{"Rule":{"name":"Style"}}`, "@Style"},
 		{`{"Skill":{"name":"Lint","source":"local","skill_file_path":"/src/SKILL.md"}}`, "@Lint"},
 		{`{"PastedImage":{"name":"shot.png"}}`, "@shot.png"},

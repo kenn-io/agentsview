@@ -4845,6 +4845,8 @@ func TestCodexRewindTurns(t *testing.T) {
 func codexRewindItems(user func(string) string, event, completed string) map[string]string {
 	return map[string]string{
 		"missing":   user("second"),
+		"cleanup":   user("# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>"),
+		"rules":     testjsonl.JoinJSONL(user("second"), user("# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>rules</INSTRUCTIONS>")),
 		"warning":   testjsonl.JoinJSONL(user("second"), user("Warning: The maximum number of unified exec processes you can keep open is 60")),
 		"internal":  testjsonl.JoinJSONL(user("second"), user(`<codex_internal_context source="hook">hint</codex_internal_context>`)),
 		"ide":       testjsonl.JoinJSONL(user("second"), user("<external_ide>hint</external_ide>")),

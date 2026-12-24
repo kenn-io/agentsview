@@ -918,6 +918,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Repository instructions:** [Codex UserInstructions](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/user_instructions.rs) writes `# AGENTS.md instructions`, optionally followed by ` for <directory>`, then a block delimited by `<INSTRUCTIONS>` and `</INSTRUCTIONS>`. Prompt extraction and rollback counting preserve other headings that start with the same words.
 - **Rollbacks:** Codex keeps the old turns in the file and writes a `thread_rolled_back` event. AgentsView drops the last `num_turns` turns from the active conversation. It counts each `agent_message` and each user message unless any input text matches [context Codex injected](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/contextual_user_message.rs), such as a shell command, a hook prompt, or a warning. Like [Codex rollback replay](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs), it counts message items even when the corresponding events are missing.
 
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
@@ -6831,7 +6832,9 @@ schemas keep their existing ordering behavior.
   `replace_file_content`, and `multi_replace_file_content`; `AbsolutePath` /
   `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
   `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
-  a working directory is specified). Reporting sync extracts these structured
+  a working directory is specified). In plaintext brain transcripts
+  (`transcript.jsonl`), Antigravity JSON-encodes each path argument value.
+  AgentsView decodes it once to recover the path. Reporting sync extracts these structured
   paths for repository touch observation. Data version 213 reparses
   Antigravity CLI sources in place.
 

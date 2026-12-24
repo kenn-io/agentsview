@@ -873,8 +873,10 @@ func isCodexContextualFragment(text string) bool {
 		strings.HasPrefix(text, "<goal_context>") && strings.HasSuffix(text, "</goal_context>") {
 		return true
 	}
+	if hasCodexAgentsHeader(text) {
+		return strings.HasSuffix(text, "</INSTRUCTIONS>")
+	}
 	for _, pair := range [][2]string{
-		{"# AGENTS.md instructions", "</INSTRUCTIONS>"},
 		{"<environment_context>", "</environment_context>"},
 		{"<agent_message_board_notification>", "</agent_message_board_notification>"},
 		{"<skill>", "</skill>"},
