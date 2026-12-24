@@ -6021,7 +6021,10 @@ func TestAnalyticsSubagentToolsAndSkills(t *testing.T) {
 			s.StartedAt = new(ts)
 			s.RelationshipType = id
 			s.UserMessageCount = 1
-			s.MessageCount = 2
+			if id == "fork" {
+				s.UserMessageCount = 2
+			}
+			s.MessageCount = s.UserMessageCount + 1
 		})
 		m := asstMsgAt(id, 1, "skill call", ts)
 		m.HasToolUse = true

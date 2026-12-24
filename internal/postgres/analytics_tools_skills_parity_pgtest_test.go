@@ -476,6 +476,10 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 	var cases []db.SessionBatchWrite
 	require.NoError(t, json.Unmarshal(data, &cases))
 	cases = append(cases, db.SessionBatchWrite{Session: db.Session{ID: "successful", Project: "project-a", StartedAt: new("2025-06-01T23:59:00Z"), TerminationStatus: new("clean"), UserMessageCount: 2}, Messages: []db.Message{call("successful", 0, "2025-06-02T05:00:00Z", "Grep", "model-a", `{"pattern":"alpha"}`, "matches"), call("successful", 1, "2025-06-02T05:01:00Z", "Grep", "model-a", `{"pattern":"alpha"}`, "matches"), call("successful", 2, "2025-06-02T05:02:00Z", "Grep", "model-a", `{ "pattern": "alpha" }`, "matches"), call("successful", 3, "2025-06-02T05:03:00Z", "Grep", "model-a", `{"pattern":"beta"}`, "No matches found"), call("successful", 4, "2025-06-02T05:04:00Z", "Grep", "model-a", `{"pattern":"beta"}`, "No matches found"), call("successful", 5, "2025-06-02T05:05:00Z", "Read", "model-a", `{}`, "content")}})
+	cases = append(cases, db.SessionBatchWrite{
+		Session:  db.Session{ID: "subagent", Project: "project-a", RelationshipType: "subagent", StartedAt: new("2025-06-02T05:00:00Z"), UserMessageCount: 1},
+		Messages: []db.Message{call("subagent", 0, "2025-06-02T05:00:00Z", "Grep", "model-a", `{"pattern":"missing"}`, "No matches found")},
+	})
 	for _, fixture := range cases {
 		session := fixture.Session
 		session.Agent, session.Machine, session.MessageCount = "claude", "fixture", len(fixture.Messages)
@@ -581,6 +585,16 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 		assert.Equal(t, none, actual)
 	}
 	f := db.AnalyticsFilter{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC"}
+	examples, err := local.GetAnalyticsSignalSessions(t.Context(), f, "tool_empty_rate", 100)
+	require.NoError(t, err)
+	var ids []string
+	for _, example := range examples.Sessions {
+		ids = append(ids, example.SessionID)
+	}
+	require.Contains(t, ids, "subagent")
+	remoteExamples, err := remote.GetAnalyticsSignalSessions(t.Context(), f, "tool_empty_rate", 100)
+	require.NoError(t, err)
+	assert.Equal(t, examples, remoteExamples)
 	rates, err := remote.GetAnalyticsTools(t.Context(), f)
 	require.NoError(t, err)
 	require.Len(t, rates.ByTool, 4)
