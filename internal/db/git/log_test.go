@@ -82,33 +82,34 @@ func TestAggregateLog_CountsCommitsLOCAndFiles(t *testing.T) {
 	skipIfNoGit(t)
 	repo := initRepo(t)
 
-	// Commit 1 (test@example.com): add a.txt with 3 lines.
+	const email = "12345+dev@users.noreply.github.com"
+	// Commit 1: add a.txt with 3 lines.
 	writeFile(t, repo, "a.txt", []byte("a1\na2\na3\n"))
-	commitAs(t, repo, "test@example.com", "Test User", "c1: add a.txt")
+	commitAs(t, repo, email, "Test User", "c1: add a.txt")
 
-	// Commit 2 (test@example.com): modify a.txt (+3 -1) and add b.txt (+5).
+	// Commit 2: modify a.txt (+3 -1) and add b.txt (+5).
 	writeFile(t, repo, "a.txt", []byte("a1\na2-changed\na3\na4\na5\n"))
 	writeFile(t, repo, "b.txt", []byte("b1\nb2\nb3\nb4\nb5\n"))
-	commitAs(t, repo, "test@example.com", "Test User", "c2: edit a.txt, add b.txt")
+	commitAs(t, repo, email, "Test User", "c2: edit a.txt, add b.txt")
 
-	// Commit 3 (test@example.com): add a binary file (null byte triggers git's
+	// Commit 3: add a binary file (null byte triggers git's
 	// binary detection, so numstat emits "-\t-\t...").
 	writeFile(t, repo, "binary.dat", []byte{0x00, 0x01, 0x02, 0x03, 0xff})
-	commitAs(t, repo, "test@example.com", "Test User", "c3: add binary")
+	commitAs(t, repo, email, "Test User", "c3: add binary")
 
-	// Non-matching commit (other@example.com): should be excluded.
+	// The dot in the author email must match literally.
 	writeFile(t, repo, "a.txt", []byte("a1\na2-changed\na3\na4\na5\nfrom-other\n"))
-	commitAs(t, repo, "other@example.com", "Other User", "c4: other author")
+	commitAs(t, repo, "12345+dev@usersXnoreply.github.com", "Other User", "c4: other author")
 
 	// Use a wide window — all commits are "now".
 	got, err := AggregateLog(
 		t.Context(),
-		repo, "test@example.com",
+		repo, email,
 		"1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z",
 	)
 	require.NoError(t, err, "AggregateLog")
 
-	// Expected totals for test@example.com across the three commits. Values
+	// Expected totals across the three commits. Values
 	// reflect git's diff for each commit; verified manually via
 	// `git log --numstat --format=%H` against an identical fixture.
 	//   c1 a.txt      +3 -0

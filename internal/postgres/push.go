@@ -879,6 +879,9 @@ func (s *Sync) pushWithOptions(
 				}
 			}
 		}
+		if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+			return result, fmt.Errorf("pushing stars and pins: %w", err)
+		}
 		result.Vectors, err = s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
 			opts.LastReconciledVectorGeneration, nil, onProgress,
@@ -1065,6 +1068,9 @@ func (s *Sync) pushWithOptions(
 			"pgsync: skipping project identity and mapping publication after %d session push errors",
 			result.Errors,
 		)
+	}
+	if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+		return result, fmt.Errorf("pushing stars and pins: %w", err)
 	}
 	result.Vectors, err = s.runVectorPushPhase(
 		ctx, full || opts.FullVectors, vectorScope,

@@ -34,7 +34,8 @@ const trashed = {
   agent: "claude",
   display_name: "Fix the sync watcher",
   first_message: null,
-  user_message_count: 4,
+  user_message_count: 3,
+  message_count: 9,
   deleted_at: "2026-06-24T12:00:00Z",
 };
 
@@ -111,6 +112,7 @@ describe("TrashPage", () => {
 
     component = mount(TrashPage, { target: document.body });
     await vi.waitFor(() => expect(document.querySelector(".restore-btn")).not.toBeNull());
+    expect(document.body.textContent).toContain("9 msgs");
     document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
 
     await vi.waitFor(() => expect(getFlashMessage()).toBe("session is locked"));

@@ -95,8 +95,8 @@ func (db *DB) DeleteSkippedFileAndPrefix(ctx context.Context, path, prefix strin
 	defer db.mu.Unlock()
 	_, err := db.getWriter().Exec(ctx,
 		`DELETE FROM skipped_files
-		 WHERE file_path = ? OR substr(file_path, 1, length(?)) = ?`,
-		path, prefix, prefix,
+		 WHERE file_path = ? OR (file_path >= ? AND file_path < ?)`,
+		path, prefix, prefix+"\U0010ffff",
 	)
 	return err
 }

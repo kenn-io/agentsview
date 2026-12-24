@@ -949,7 +949,7 @@ func formatTimestamp(ts string) string {
 	if !ok {
 		return ts
 	}
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
 func formatDateShort(ts *string) string {

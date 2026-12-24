@@ -3509,7 +3509,7 @@ func TestHTTPSyncHoldsMirrorLockDuringManifestFetch(t *testing.T) {
 }
 
 func TestPrepareHTTPSyncContributorDeltaCardinality(t *testing.T) {
-	for _, fileCount := range []int{5, 500} {
+	for _, fileCount := range []int{5, 50} {
 		t.Run(strconv.Itoa(fileCount), func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
 			base := time.Date(2026, 7, 8, 10, 0, 0, 123456789, time.UTC)

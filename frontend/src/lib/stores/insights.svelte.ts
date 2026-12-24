@@ -189,7 +189,7 @@ class InsightsStore {
     this.selectedId = null;
   }
 
-  generate() {
+  generate(includeOneShot = true) {
     this.#startGeneration({
       type: this.type,
       dateFrom: this.dateFrom,
@@ -201,7 +201,12 @@ class InsightsStore {
       automatedScope: this.automatedScope,
       sessionId: undefined,
       sessionFilters:
-        this.type === "llm_canned" && this.sessionAgent ? { agent: this.sessionAgent } : undefined,
+        this.type === "llm_canned"
+          ? {
+              include_one_shot: includeOneShot,
+              ...(this.sessionAgent ? { agent: this.sessionAgent } : {}),
+            }
+          : undefined,
     });
   }
 

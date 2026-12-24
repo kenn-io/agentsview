@@ -89,4 +89,5 @@ change, so one version can represent an atomic multi-rule correction.
 
 An individual-session correction that does not create or change a reusable
 project mapping rule. It overrides project mapping rules and inferred
-classification only for that session.
+classification for that session and its subagents. A subagent with its own
+assignment follows that assignment instead, as do its subagents.

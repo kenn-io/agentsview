@@ -472,3 +472,24 @@ func TestQwenRewind(t *testing.T) {
 	assert.False(t, msgs[1].IsSystem)
 	assert.True(t, msgs[len(msgs)-1].IsSystem)
 }
+
+func TestQwenImagePrompt(t *testing.T) {
+	s, msgs, err := parseQwenTestSession(t, "testdata/data-version-corpus/qwen/project/chats/session-images.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+}
+
+func TestQwenImageWithFileReference(t *testing.T) {
+	path := createTestFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+{"type":"user","message":{"role":"user","parts":[{"text":"review @notes.txt"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}}`)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
+}

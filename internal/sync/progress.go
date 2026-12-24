@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -70,10 +71,11 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions     int `json:"total_sessions"`
-	Synced            int `json:"synced"`
-	Skipped           int `json:"skipped"`
-	Failed            int `json:"failed"`
+	TotalSessions     int    `json:"total_sessions"`
+	Synced            int    `json:"synced"`
+	Skipped           int    `json:"skipped"`
+	Failed            int    `json:"failed"`
+	FileFailure       string `json:"-"` // First local file error, carried separately by the rebuild worker.
 	fileFailures      int
 	fileRetryPaths    []string
 	fileRetryOverflow bool
@@ -508,6 +510,25 @@ func (s *SyncStats) RecordLinksUpdated(n int) {
 // RecordFailed increments the hard-failure counter.
 func (s *SyncStats) RecordFailed() {
 	s.Failed++
+}
+
+// ProcessingError describes a pass whose processing check failed.
+func (s *SyncStats) ProcessingError() error {
+	if err := s.RebuildFileError(); err != nil {
+		return err
+	}
+	return errors.New("local sync processing incomplete")
+}
+
+// RebuildFileError reports unreadable files in an installed rebuild, even when queued for retry.
+func (s *SyncStats) RebuildFileError() error {
+	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
+		if s.Failed > 1 {
+			return fmt.Errorf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure)
+		}
+		return errors.New("the archive was rebuilt with 1 failure: " + s.FileFailure)
+	}
+	return nil
 }
 
 // OnlyFileFailures reports whether every failure can be retried as a file.

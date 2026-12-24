@@ -109,7 +109,10 @@ func (b *openClawRecordBuilder) consume(ctx context.Context, line string, reject
 			b.cwd = gjson.Get(line, "cwd").Str
 		}
 		return nil
-	case "model_change", "thinking_level_change", "custom", "compaction":
+	case "compaction":
+		boundary := parsePiCompactionMessage(line, b.ordinal, gjson.Get(line, "id").Str, gjson.Get(line, "parentId").Str)
+		b.messages = append(b.messages, *boundary)
+		b.ordinal++
 		return nil
 	case "message":
 	default:

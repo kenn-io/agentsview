@@ -1968,6 +1968,10 @@ func (d *DB) CopySessionMetadataFrom(
 	}
 	var projectChanges []copiedProjectChange
 	if oldDBHasTable(ctx, tx, "session_project_assignments") {
+		inheritedExpr := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_assignments", "inherited") {
+			inheritedExpr = "assignment.inherited"
+		}
 		originalProjectExpr := "assignment.project"
 		if oldDBHasColumn(ctx, tx, "session_project_assignments", "original_project") {
 			originalProjectExpr = "assignment.original_project"
@@ -1980,9 +1984,9 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.session_project_assignments
-				(session_id, project, original_project, created_at, updated_at)
+				(session_id, project, original_project, inherited, created_at, updated_at)
 			SELECT COALESCE(mapped.target_id, assignment.session_id),
-				assignment.project, `+originalProjectExpr+`, assignment.created_at, assignment.updated_at
+				assignment.project, `+originalProjectExpr+`, `+inheritedExpr+`, assignment.created_at, assignment.updated_at
 			FROM old_db.session_project_assignments assignment
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = assignment.session_id
 				AND NOT EXISTS (SELECT 1 FROM main.sessions WHERE id = assignment.session_id AND file_path IS NOT NULL)
@@ -1990,6 +1994,7 @@ func (d *DB) CopySessionMetadataFrom(
 			ON CONFLICT(session_id) DO UPDATE SET
 				project = excluded.project,
 				original_project = excluded.original_project,
+				inherited = excluded.inherited,
 				created_at = excluded.created_at,
 				updated_at = excluded.updated_at`); err != nil {
 			return fmt.Errorf("copying session project assignments: %w", err)

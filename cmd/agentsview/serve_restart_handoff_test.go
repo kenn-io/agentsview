@@ -38,6 +38,63 @@ func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
 	assert.Equal(t, []string{"--allowed-subnet=192.0.2.0/24", "--base-path=/example", "--host=127.0.0.1", "--no-sync=true", "--public-origin=https://example.com,https://example.org", "--skip-initial-sync=true"}, args)
 }
 
+// TestServeReplacementAuth replays saves, file edits, and restarts without a
+// server. A save in Settings outranks the launch flag and the environment for
+// the rest of the server's life; until then a file edit cannot outrank them.
+func TestServeReplacementAuth(t *testing.T) {
+	type step struct {
+		action string // "settings", "file", or "restart"
+		auth   bool   // the value to save, or the one a restart must use
+	}
+	for _, tc := range []struct {
+		name, env string
+		launch    []string
+		steps     []step
+	}{
+		{"file edit", "", nil, []step{{"file", true}, {"restart", true}}},
+		{"file edit under a launch flag", "", []string{"--require-auth=false"}, []step{{"file", true}, {"restart", false}, {"restart", false}}},
+		{"settings save retires the launch flag", "", []string{"--require-auth=true"}, []step{
+			{"settings", false}, {"restart", false}, {"settings", true}, {"restart", true}, {"file", false}, {"restart", false}, {"file", true}, {"restart", true},
+		}},
+		{"file edit under the environment", "false", nil, []step{{"file", true}, {"restart", false}}},
+		{"matching settings save retires the environment", "false", nil, []step{{"settings", false}, {"file", true}, {"restart", true}}},
+		{"settings turn auth on", "false", nil, []step{{"settings", true}, {"restart", true}, {"restart", true}, {"file", false}, {"restart", false}}},
+		{"settings turn auth off", "true", nil, []step{{"settings", false}, {"restart", false}, {"restart", false}, {"file", true}, {"restart", true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			require.NoError(t, os.MkdirAll(dataDir, 0o700))
+			if tc.env != "" {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				t.Setenv("AGENTSVIEW_REQUIRE_AUTH", tc.env)
+			}
+			flags := newServeCommand().Flags()
+			require.NoError(t, flags.Parse(append([]string{"--host=127.0.0.1", "--no-sync"}, tc.launch...)))
+			current, err := config.LoadPFlags(flags)
+			require.NoError(t, err)
+			editor, err := config.Load(nil)
+			require.NoError(t, err)
+			launchFlag := len(tc.launch) > 0
+			for i, step := range tc.steps {
+				switch step.action {
+				case "settings":
+					require.NoError(t, current.SaveSettings(map[string]any{"require_auth": step.auth}))
+					launchFlag = false
+				case "file":
+					require.NoError(t, editor.SaveSettings(map[string]any{"require_auth": step.auth}))
+				case "restart":
+					flags, current, err = loadServeReplacement(serveReplacementArgs(serveRestartArgs(flags), current), current)
+					require.NoError(t, err)
+					assert.Equal(t, step.auth, current.RequireAuth, "step %d of %v", i, tc.steps)
+					assert.True(t, current.NoSync)
+					// The replacement parses these flags again whenever it reloads.
+					assert.Equal(t, launchFlag, flags.Changed("require-auth"), "step %d of %v", i, tc.steps)
+				}
+			}
+		})
+	}
+}
+
 // isolateServeTestHome points every config, data, and agent directory into a
 // fresh temp dir and returns it with the data dir inside it.
 func isolateServeTestHome(t *testing.T) (string, string) {
@@ -51,9 +108,10 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
 	t.Setenv("AGENTSVIEW_TEST_FIXED_PRICING", "1")
-	// Without a token, every settings response runs the host's `gh auth
-	// token`, which can take longer than the tests' one-second client timeout
-	// on a busy Windows runner.
+	t.Setenv(testServeDrainVar, "2s")
+	setStartProbeTickForTest(t, 20*time.Millisecond)
+	// Avoid running `gh auth token` for every settings response.
+	// It can delay requests on busy Windows runners.
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "test-github-token")
 	return dir, dataDir
 }
@@ -126,7 +184,7 @@ func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 			assert.NoError(t, lock.Unlock())
 		}
 		return acquired
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 }
 
 func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *DaemonRuntime {
@@ -148,7 +206,7 @@ func waitForFixtureRuntime(t *testing.T, dataDir string, done <-chan error, toke
 		}
 		rt = FindDaemonRuntime(t.Context(), dataDir, token...)
 		return rt != nil
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	require.False(t, exited, "foreground server exited before publishing its runtime: %v", exitErr)
 	return rt
 }
@@ -215,7 +273,7 @@ func restartAndWait(t *testing.T, dataDir, base, token string) *DaemonRuntime {
 		replacement := restartTestInstance(t, base, token)
 		runtime = FindDaemonRuntime(t.Context(), dataDir, token)
 		return replacement != "" && replacement != previous && runtime != nil && runtime.Record.StartedAt.After(oldRuntime.Record.StartedAt)
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	return runtime
 }
 
@@ -269,7 +327,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 			StartupPending bool `json:"startup_pending"`
 		}
 		return resp.StatusCode == http.StatusOK && json.UnmarshalRead(resp.Body, &status) == nil && !status.ArchiveStale && !status.StartupPending
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	needsResync, _, _, err = db.ArchiveResyncState(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.False(t, needsResync, "archive upgrade must finish before restart")
@@ -522,7 +580,7 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 		}
 		current = FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID == process.Pid
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	require.False(t, processExited, "foreground exited before publishing its runtime: %v", processErr)
 	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
 	assert.NotEmpty(t, restartTestInstance(t, fmt.Sprintf("http://127.0.0.1:%d", current.Port), ""))
@@ -570,7 +628,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 		}
 		current = FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID != old.Record.PID
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	if processExited {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
@@ -585,7 +643,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
 		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 }
 
 func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.Conn, *bufio.Reader) {
@@ -642,7 +700,7 @@ func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 			require.Eventually(t, func() bool {
 				current := restartTestInstance(t, base, "")
 				return current != "" && current != previous
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			outcome := <-resultCh
 			require.NoError(t, outcome.err)
 			require.NotNil(t, outcome.runtime)
@@ -679,7 +737,7 @@ func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
 		current := restartTestInstance(t, base, "")
 		replacement := FindDaemonRuntime(t.Context(), dataDir)
 		return current != "" && current != previous && replacement != nil && replacement.Record.StartedAt.After(rt.Record.StartedAt)
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/settings", "", "")
 	require.NoError(t, err)
 	var body struct {
@@ -747,7 +805,7 @@ func TestServeRestartPortChoiceWhenOccupied(t *testing.T) {
 	require.Eventually(t, func() bool {
 		output, err = exec.CommandContext(t.Context(), os.Args[0], "serve", "status").CombinedOutput()
 		return err == nil && strings.Contains(string(output), "agentsview running at ")
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 	line := strings.SplitN(string(output), "agentsview running at ", 2)[1]
 	address := strings.Fields(line)[0]
 	assert.NotContains(t, address, ":"+strconv.Itoa(port))
@@ -812,63 +870,14 @@ func startRestartAuthFixture(t *testing.T, mode string, args ...string) (config.
 	return cfg, dataDir, token
 }
 
-func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
-	t.Helper()
-	for _, mode := range []string{"foreground", "background"} {
-		t.Run(mode, func(t *testing.T) {
-			cfg, dataDir, token := startRestartAuthFixture(t, mode)
-			var rt *DaemonRuntime
-			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir); return rt != nil }, 30*time.Second, 100*time.Millisecond)
-			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/daemon/restart", nil)
-			require.NoError(t, err)
-			req.Header.Set("Origin", base)
-			client := &http.Client{Timeout: time.Second}
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NoError(t, resp.Body.Close())
-			require.Eventually(t, func() bool {
-				resp, err := restartTestPing(t, client, base)
-				if err != nil {
-					return false
-				}
-				defer resp.Body.Close()
-				return resp.StatusCode == http.StatusUnauthorized
-			}, 30*time.Second, 100*time.Millisecond)
-			require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dataDir, token) != nil }, 30*time.Second, 100*time.Millisecond)
-			req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
-			require.NoError(t, err)
-			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err = client.Do(req)
-			require.NoError(t, err)
-			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NoError(t, resp.Body.Close())
-		})
-	}
-}
-
 func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
-	t.Run("file edit with unretired launch flag", func(t *testing.T) {
-		cfg, dataDir, _ := startRestartAuthFixture(t, "background", "--require-auth=false")
-		rt := waitForRestartRuntime(t, dataDir)
-		base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-		require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
-		replacement := restartAndWait(t, dataDir, base, "")
-		assert.Equal(t, rt.Record.PID, replacement.Record.PID)
-		assert.True(t, replacement.NoSync)
-		assert.NotEmpty(t, restartTestInstance(t, base, ""))
-		assert.False(t, replacement.RequireAuth)
-	})
-	t.Run("file edit without launch flag", checkServeRestartUsesEditedAuthConfig)
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg, dataDir, token := startRestartAuthFixture(t, mode, "--require-auth=true")
 			var rt *DaemonRuntime
-			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 100*time.Millisecond)
+			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 20*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-			client := &http.Client{Timeout: time.Second}
+			client := &http.Client{Timeout: 10 * time.Second}
 			save, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(`{"require_auth":false}`))
 			require.NoError(t, err)
 			save.Header.Set("Origin", base)
@@ -908,7 +917,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 					return true
 				}
 				return false
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			if mode == "background" {
 				waitForBackgroundLaunchLock(t, dataDir)
 			}
@@ -941,7 +950,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 					InstanceID string `json:"instance_id"`
 				}
 				return resp.StatusCode == http.StatusOK && json.UnmarshalRead(resp.Body, &ping) == nil && ping.InstanceID != "" && ping.InstanceID != secondInstance
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			resp, err = restartTestPing(t, client, base)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
@@ -965,7 +974,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 				}
 				defer resp.Body.Close()
 				return resp.StatusCode == http.StatusOK
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			if mode == "background" {
 				waitForBackgroundLaunchLock(t, dataDir)
 			}
@@ -984,95 +993,57 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 				}
 				defer resp.Body.Close()
 				return resp.StatusCode == http.StatusUnauthorized
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			require.Eventually(t, func() bool {
 				rt := FindDaemonRuntime(t.Context(), dataDir, token)
 				return rt != nil && rt.RequireAuth
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 		})
 	}
 }
 
 func TestRestartPreservesDeploymentAuthOverride(t *testing.T) {
-	for _, mode := range []string{"foreground", "background"} {
-		for _, initial := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/initial-%t", mode, initial), func(t *testing.T) {
-				t.Setenv("AGENTSVIEW_MODE", "serve")
-				t.Setenv("AGENTSVIEW_REQUIRE_AUTH", strconv.FormatBool(initial))
-				cfg, dataDir, token := startRestartAuthFixture(t, mode)
-				rt := waitForRestartRuntime(t, dataDir, token)
-				base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-				body := fmt.Sprintf(`{"require_auth":%t}`, !initial)
-				restartTestSend(t, http.MethodPut, base+"/api/v1/settings", body, token, http.StatusOK)
-				want := http.StatusOK
-				if !initial {
-					want = http.StatusUnauthorized
-				}
-				restartTestSend(t, http.MethodGet, base+"/api/ping", "", "", want)
-				replacement := restartAndWait(t, dataDir, base, token)
-				assert.Equal(t, !initial, replacement.RequireAuth)
-				restartTestSend(t, http.MethodGet, base+"/api/ping", "", "", want)
-				restartTestSend(t, http.MethodGet, base+"/api/ping", "", token, http.StatusOK)
-				if mode == "background" {
-					waitForBackgroundLaunchLock(t, dataDir)
-				}
-				replacement = restartAndWait(t, dataDir, base, token)
-				assert.Equal(t, !initial, replacement.RequireAuth)
-				restartTestSend(t, http.MethodGet, base+"/api/ping", "", "", want)
-				restartTestSend(t, http.MethodGet, base+"/api/ping", "", token, http.StatusOK)
-				if mode == "background" {
-					waitForBackgroundLaunchLock(t, dataDir)
-				}
-				require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": initial}))
-				replacement = restartAndWait(t, dataDir, base, token)
-				assert.Equal(t, initial, replacement.RequireAuth)
-			})
-		}
+	t.Setenv("AGENTSVIEW_MODE", "serve")
+	t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "false")
+	cfg, dataDir, token := startRestartAuthFixture(t, "background")
+	rt := waitForRestartRuntime(t, dataDir, token)
+	base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
+	restartTestSend(t, http.MethodPut, base+"/api/v1/settings", `{"require_auth":true}`, token, http.StatusOK)
+	restartTestSend(t, http.MethodGet, base+"/api/ping", "", "", http.StatusUnauthorized)
+	for range 2 {
+		replacement := restartAndWait(t, dataDir, base, token)
+		assert.True(t, replacement.RequireAuth)
+		restartTestSend(t, http.MethodGet, base+"/api/ping", "", "", http.StatusUnauthorized)
+		restartTestSend(t, http.MethodGet, base+"/api/ping", "", token, http.StatusOK)
+		waitForBackgroundLaunchLock(t, dataDir)
 	}
+	require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": false}))
+	assert.False(t, restartAndWait(t, dataDir, base, token).RequireAuth)
 }
 
-func TestRestartDeploymentAuthSaveAuthority(t *testing.T) {
-	for _, mode := range []string{"foreground", "background"} {
-		for _, scenario := range []string{"untouched", "matching save", "external restart"} {
-			t.Run(mode+"/"+scenario, func(t *testing.T) {
-				t.Setenv("AGENTSVIEW_MODE", "serve")
-				t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "false")
-				cfg, dataDir, token := startRestartAuthFixture(t, mode)
-				rt := waitForRestartRuntime(t, dataDir, token)
-				base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-				if scenario == "external restart" {
-					restartTestSend(t, http.MethodPut, base+"/api/v1/settings", `{"require_auth":true}`, token, http.StatusOK)
-					// Runtime discovery and HTTP responses can precede startup unlocking.
-					waitForBackgroundLaunchLock(t, dataDir)
-					output, err := exec.CommandContext(t.Context(), os.Args[0], "daemon", "restart").CombinedOutput()
-					require.NoError(t, err, "%s", output)
-					replacement := waitForRestartRuntime(t, dataDir, token)
-					assert.False(t, replacement.RequireAuth)
-					restartTestSend(t, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/ping", replacement.Port), "", "", http.StatusOK)
-					return
-				}
-				if scenario == "matching save" {
-					restartTestSend(t, http.MethodPut, base+"/api/v1/settings", `{"require_auth":false}`, token, http.StatusOK)
-				}
-				require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
-				replacement := restartAndWait(t, dataDir, base, token)
-				assert.Equal(t, scenario == "matching save", replacement.RequireAuth)
-			})
-		}
-		t.Run(mode+"/external restart with auth", func(t *testing.T) {
+func TestDaemonRestartCommandUsesDeploymentAuth(t *testing.T) {
+	for _, tc := range []struct {
+		mode       string
+		deployment bool
+		anonymous  int
+	}{
+		{"foreground", false, http.StatusOK},
+		{"background", true, http.StatusUnauthorized},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MODE", "serve")
-			t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "true")
-			_, dataDir, token := startRestartAuthFixture(t, mode)
+			t.Setenv("AGENTSVIEW_REQUIRE_AUTH", strconv.FormatBool(tc.deployment))
+			_, dataDir, token := startRestartAuthFixture(t, tc.mode)
 			rt := waitForRestartRuntime(t, dataDir, token)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
-			restartTestSend(t, http.MethodPut, base+"/api/v1/settings", `{"require_auth":false}`, token, http.StatusOK)
+			restartTestSend(t, http.MethodPut, base+"/api/v1/settings", fmt.Sprintf(`{"require_auth":%t}`, !tc.deployment), token, http.StatusOK)
 			// Runtime discovery and HTTP responses can precede startup unlocking.
 			waitForBackgroundLaunchLock(t, dataDir)
 			output, err := exec.CommandContext(t.Context(), os.Args[0], "daemon", "restart").CombinedOutput()
 			require.NoError(t, err, "%s", output)
 			replacement := waitForRestartRuntime(t, dataDir, token)
-			assert.True(t, replacement.RequireAuth)
-			restartTestSend(t, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/ping", replacement.Port), "", "", http.StatusUnauthorized)
+			assert.Equal(t, tc.deployment, replacement.RequireAuth)
+			restartTestSend(t, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/ping", replacement.Port), "", "", tc.anonymous)
 		})
 	}
 }

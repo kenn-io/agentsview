@@ -159,6 +159,24 @@ type ToolResultEvent struct {
 	SummaryParticipates *bool  `json:"-"`
 }
 
+// OutcomeToolResultEvent prefers an agent's unresolved wait failure.
+// Otherwise it returns the last event.
+func OutcomeToolResultEvent(events []ToolResultEvent) *ToolResultEvent {
+	var outcome *ToolResultEvent
+	seen := make(map[string]bool)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := &events[i]
+		if !seen[e.AgentID] && e.Status == "errored" && (e.Source == "wait_output" || e.Source == "subagent_notification") && (outcome == nil || e.AgentID < outcome.AgentID) {
+			outcome = e
+		}
+		seen[e.AgentID] = true
+	}
+	if outcome == nil && len(events) > 0 {
+		return &events[len(events)-1]
+	}
+	return outcome
+}
+
 // ErrToolResultMetadataMissing requires reparsing a source before appending
 // results to a call whose archived events predate raw result metadata.
 var ErrToolResultMetadataMissing = errors.New("tool result raw metadata missing")

@@ -40,7 +40,7 @@ func TestReconciliationSpoolReusesSQL(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(context.WithoutCancel(t.Context()))) })
 	preparations := countSQLiteQueryPreparations(t, spool.db)
 
-	for i := range 22 {
+	for i := range PageSizeForTest {
 		id := fmt.Sprintf("session-%02d", i)
 		require.NoError(t, spool.Add(t.Context(), reconciliationCandidate{
 			Provider: parser.AgentCodex, Identity: id, Path: id + ".jsonl",
@@ -51,13 +51,13 @@ func TestReconciliationSpoolReusesSQL(t *testing.T) {
 		}
 	}
 	assert.Zero(t, preparations.Load(), "later candidates must reuse their compiled lookup")
-	page, err := spool.Page(t.Context(), reconciliationCursor{}, reconciliationPageSize)
+	page, err := spool.Page(t.Context(), reconciliationCursor{}, PageSizeForTest)
 	require.NoError(t, err)
-	require.Len(t, page, 22)
-	assert.Equal(t, "session-21.jsonl", page[21].Path)
-	assert.Equal(t, "project-21", page[21].Project)
+	require.Len(t, page, PageSizeForTest)
+	assert.Equal(t, "session-15.jsonl", page[15].Path)
+	assert.Equal(t, "project-15", page[15].Project)
 
-	for i := range 22 {
+	for i := range PageSizeForTest {
 		found, err := spool.ContainsSource(t.Context(), parser.AgentCodex, fmt.Sprintf("session-%02d.jsonl", i))
 		require.NoError(t, err)
 		require.True(t, found)

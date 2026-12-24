@@ -488,6 +488,10 @@ const ToolSearchFilterAPIVersion = 55
 // OperationSearchFilterAPIVersion adds file operation search.
 const OperationSearchFilterAPIVersion = 84
 
+// SearchTimezoneAPIVersion is the first daemon API that applies the session
+// search timezone; older daemons ignore it.
+const SearchTimezoneAPIVersion = 79
+
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.
 const CommitOriginAPIVersion = 35

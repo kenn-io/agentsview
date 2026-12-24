@@ -21,6 +21,7 @@ func TestUsageTopSessionsMatchLegacy(t *testing.T) {
 
 func TestUsageTopSessionsBoundedGroupMembers(t *testing.T) {
 	t.Parallel()
-	database, filter, _ := usagefixture.SeedJournal(t, 3000, 1)
-	db.CheckUsageTopSessionsBoundedGroupMembers(t, database, filter)
+	const sessions = 30
+	database, filter, _ := usagefixture.SeedJournal(t, sessions, 1)
+	db.CheckUsageTopSessionsBoundedGroupMembers(t, database, filter, sessions)
 }

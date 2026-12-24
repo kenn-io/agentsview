@@ -7,10 +7,10 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -97,17 +97,10 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 ) error {
 	// Support both numbered shards (conversations-000.json)
 	// and a single conversations.json file.
-	matches, err := filepath.Glob(
-		filepath.Join(dir, "conversations-*.json"),
-	)
-	if err != nil {
-		return fmt.Errorf("globbing conversations: %w", err)
-	}
-
-	single := filepath.Join(dir, "conversations.json")
+	matches, _ := fs.Glob(os.DirFS(filepath.Clean(dir)), "conversations-*.json")
 	if len(matches) == 0 {
-		if _, err := os.Stat(single); err == nil {
-			matches = []string{single}
+		if _, err := os.Stat(filepath.Join(dir, "conversations.json")); err == nil {
+			matches = []string{"conversations.json"}
 		}
 	}
 
@@ -117,9 +110,8 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 		)
 	}
 
-	sort.Strings(matches)
-
-	for _, path := range matches {
+	for _, name := range matches {
+		path := filepath.Join(dir, name)
 		if err := parseChatGPTFile(
 			path, assets, onConversation,
 		); err != nil {
@@ -191,7 +183,7 @@ func convertChatGPTConversation(
 
 	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
 
-	msgs, model := buildChatGPTMessages(nodes, assets)
+	msgs := buildChatGPTMessages(nodes, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)
 	if len(msgs) == 0 {
 		return ParseResult{}, false
@@ -206,16 +198,6 @@ func convertChatGPTConversation(
 			userCount++
 			if firstMsg == "" {
 				firstMsg = m.Content
-			}
-		}
-	}
-
-	// Backfill model onto assistant messages that lack one.
-	if model != "" {
-		for i := range msgs {
-			if msgs[i].Role == RoleAssistant &&
-				msgs[i].Model == "" {
-				msgs[i].Model = model
 			}
 		}
 	}
@@ -243,7 +225,7 @@ func withUnvoicedChatGPTRows(result ParseResult, nodes []chatGPTNode, assets Ass
 	if unvoiced == nil {
 		return result
 	}
-	msgs, _ := buildChatGPTMessages(unvoiced, assets)
+	msgs := buildChatGPTMessages(unvoiced, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)
 	result.ChatGPTUnvoiced = &ParseResult{Session: result.Session, Messages: msgs, ChatGPTOmittedReplies: omitted}
 	return result
@@ -312,14 +294,13 @@ func linearizeDAG(
 
 // buildChatGPTMessages walks linearized nodes and produces
 // ParsedMessages. Tool nodes are attached to the preceding
-// assistant message. Returns messages and the last model seen.
+// assistant message.
 func buildChatGPTMessages(
 	nodes []chatGPTNode,
 	assets AssetResolver,
-) ([]ParsedMessage, string) {
+) []ParsedMessage {
 	var (
 		msgs       []ParsedMessage
-		lastModel  string
 		lastAsstID = -1
 		ordinal    int
 	)
@@ -331,10 +312,6 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
-
-		if msg.Metadata.ModelSlug != "" {
-			lastModel = msg.Metadata.ModelSlug
-		}
 
 		switch role {
 		case "user":
@@ -394,7 +371,7 @@ func buildChatGPTMessages(
 		}
 	}
 
-	return msgs, lastModel
+	return msgs
 }
 
 // dropEmptyChatGPTReplies removes assistant rows that have nothing to show.

@@ -19,6 +19,14 @@ describe("truncate", () => {
   it("returns exact-length strings unchanged", () => {
     expect(truncate("abc", 3)).toBe("abc");
   });
+
+  it.each([
+    [58, "a".repeat(58) + "📄…"],
+    [59, "a".repeat(59) + "…"],
+    [60, "a".repeat(60) + "…"],
+  ])("keeps surrogate pairs whole after %i characters", (prefix, expected) => {
+    expect(truncate("a".repeat(prefix) + "📄report", 60)).toBe(expected);
+  });
 });
 
 describe("pathDisplayValue", () => {

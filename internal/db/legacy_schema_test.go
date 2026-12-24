@@ -397,7 +397,7 @@ func requireIndexColumns(
 	t.Helper()
 
 	rows, err := d.getReader().Query(t.Context(), `
-		SELECT name FROM pragma_index_info(?) ORDER BY seqno
+		SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL ORDER BY seqno
 	`, index)
 	require.NoError(t, err)
 	defer rows.Close()

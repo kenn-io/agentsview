@@ -342,11 +342,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		case "user":
 			pm.Role, pm.Content = RoleUser, data.Text
 			for _, file := range data.Files {
-				name := file.Name
-				if name == "" {
-					name = file.MIME
-				}
-				attachment := "[Attachment: " + name + "]"
+				attachment := openCodeAttachment(file.Name, file.MIME)
 				if strings.HasPrefix(file.MIME, "text/") {
 					decoded, err := base64.StdEncoding.DecodeString(file.Data)
 					if err == nil && utf8.Valid(decoded) && len(decoded) != 0 {

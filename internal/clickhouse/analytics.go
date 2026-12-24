@@ -353,9 +353,10 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 		return err
 	}
 	rows, err := s.QueryContext(ctx, `
-		SELECT session_id, ordinal, role, timestamp, content_length
+		SELECT session_id, ordinal, role, timestamp, `+readbase.ClickHouseVelocityCharsSQL+`
 		FROM messages
 		WHERE `+db.ExcludeClaudeHooksSQL("source_subtype")+` AND session_id IN `+ph+`
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`)
 	if err != nil {
 		return fmt.Errorf("querying clickhouse velocity messages: %w", err)

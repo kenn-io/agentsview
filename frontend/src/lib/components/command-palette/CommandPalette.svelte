@@ -18,6 +18,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -70,6 +71,7 @@
   let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
   // 0: the result itself; 1: its copy-session-ID cell.
   let selectedColumn = $state<0 | 1>(0);
+  const composition = { composing: false };
   const uid = $props.id();
   const gridId = `${uid}-results`;
   let inputValue: string = $state(restored?.query ?? "");
@@ -97,13 +99,11 @@
     searchStore.resetRange();
   });
 
-  // Most Chinese, Japanese, and Korean words are one or two characters long,
-  // so the three-character minimum that suits Latin text would keep common
-  // CJK queries such as "消融" from ever reaching the server.
-  const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  // Two characters can form a whole word in unspaced text, such as 消融 or ดี.
+  const UNSPACED_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
   function isServerSearchQuery(query: string): boolean {
-    if (CJK_TEXT.test(query)) return Array.from(query).length >= 2;
+    if (UNSPACED_TEXT.test(query)) return Array.from(query).length >= 2;
     return query.length >= 3;
   }
 
@@ -271,7 +271,7 @@
   // The range picker claims Escape at document level. Handle the outer
   // palette at window level so one keypress dismisses only the top layer.
   function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented) {
+    if (e.key === "Escape" && !ignoreShortcut(e)) {
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -399,7 +399,7 @@
     tabindex="-1"
     {@attach trapFocus}
   >
-    <div class="palette-input-wrap">
+    <div class="palette-input-wrap" use:protectFindInput={composition}>
       <SearchIcon class="search-icon" size="14" strokeWidth="2" aria-hidden="true" />
       <input
         bind:this={inputRef}

@@ -177,7 +177,7 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 	if valid && exists && state == prior.state && !full {
 		return prior.members[sessionID].hash, nil
 	}
-	store, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 3000})
+	store, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: liveStoreBusyTimeoutMS})
 	if err != nil {
 		return "", err
 	}

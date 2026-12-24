@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -5295,15 +5296,27 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
-	var observedQuery string
-	previousObserver := analyticsQueryObserver
-	analyticsQueryObserver = func(query string) {
-		if strings.Contains(query, "FROM tool_calls") {
-			observedQuery = query
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	var query string
+	previous := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) {
+		if strings.Contains(q, "FROM tool_calls") {
+			query = q
 		}
 	}
-	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	return func() string {
+		t.Helper()
+		require.NotEmpty(t, query)
+		q := query
+		query = ""
+		return q
+	}
+}
+
+func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
+	observed := observeToolsQuery(t)
 	d := testDB(t)
 	ids := []string{"in", "pre", "post", "fallback"}
 	dates := []string{"2025-06-01T12:00:00Z", "2023-01-01T12:00:00Z", "2027-01-01T12:00:00Z", "2025-06-01T12:00:00Z"}
@@ -5329,8 +5342,7 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
 	from, to := f.messageWindowBoundsUTC()
 	windowPred, _ := analyticsMessageWindowPred("m.timestamp", from, to)
-	require.NotEmpty(t, observedQuery, "production tool query was not observed")
-	assert.Contains(t, observedQuery, windowPred,
+	assert.Contains(t, observed(), windowPred,
 		"production tool query must carry the message window predicate")
 	t.Log("production tool query carried the message window predicate; TotalCalls == 3; sessions == 2")
 }
@@ -5483,15 +5495,20 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
+	m := asstMsgAt("direct", 1, "skill", "2026-03-02T00:00:01Z")
+	m.ToolCalls = []ToolCall{{SessionID: "direct", ToolName: "Skill", SkillName: "at-prompt"}}
 	insertMessages(t, d, Message{
 		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
 		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
-	})
-	for date, name := range map[string]string{"2026-03-01": "before", "2026-03-02": "at-prompt"} {
-		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: date, To: date, Timezone: "UTC"}, "day")
+	}, m)
+	for _, tc := range []struct {
+		date, name string
+		count      int
+	}{{"2026-03-01", "before", 1}, {"2026-03-02", "at-prompt", 2}} {
+		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: tc.date, To: tc.date, Timezone: "UTC"}, "day")
 		require.NoError(t, err)
-		assert.Equal(t, 1, got.TotalSkillCalls)
-		assert.Equal(t, []SkillTrendEntry{{Date: date, BySkill: map[string]int{name: 1}}}, got.Trend)
+		assert.Equal(t, tc.count, got.TotalSkillCalls)
+		assert.Equal(t, []SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{tc.name: tc.count}}}, got.Trend)
 	}
 }
 
@@ -5734,6 +5751,122 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	}
 }
 
+func TestGetAnalyticsSignalSessionsToolEvidence(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s", "project")
+	var msgs []Message
+	add := func(name, input, status string) {
+		ord := len(msgs)
+		call := ToolCall{SessionID: "s", ToolName: name, Category: name, InputJSON: input, ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: status}}}
+		msgs = append(msgs, Message{SessionID: "s", Ordinal: ord, Role: "assistant", HasToolUse: true, Content: map[string]string{"Read": "[Read: ]", "Edit": "Editing [Edit: a]", "Bash": "[Bash]\n$ pytest"}[name], ToolCalls: []ToolCall{call}})
+	}
+	add("Read", "{}", "ok")
+	for range 3 {
+		add("Edit", `{"file_path":"a"}`, "ok")
+	}
+	for range 8 {
+		add("Bash", `{"command":"pytest"}`, "error")
+	}
+	add("Bash", `{"command":"pytest"}`, "ok")
+	msgs[0].Model = "gpt-4o"
+	msgs[4].Content = "Reading a file first [Read: a] then running tests\n[Bash]\n$ pytest"
+	msgs[4].ToolCalls = append([]ToolCall{msgs[0].ToolCalls[0]}, msgs[4].ToolCalls...)
+	require.NoError(t, d.InsertMessages(t.Context(), msgs))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s", SessionSignalUpdate{
+		ToolFailureSignalCount: 8, ToolRetryCount: 10, EditChurnCount: 1,
+		QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion, RunawayToolLoopCount: 1},
+	}))
+	for signal, ord := range map[string]int{"tool_failure_signals": 4, "tool_retries": 3, "edit_churn": 3, "runaway_tool_loop_count": 11} {
+		resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, signal, 1)
+		require.NoError(t, err)
+		require.Len(t, resp.Sessions, 1, signal)
+		assert.Equal(t, new(ord), resp.Sessions[0].MessageOrdinal, signal)
+		want := "[Bash] $ pytest"
+		if ord == 3 {
+			want = "[Edit: a]"
+		}
+		assert.Equal(t, want, resp.Sessions[0].Excerpt, signal)
+	}
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{Model: "gpt-4o"}, "tool_failure_signals", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(4), resp.Sessions[0].MessageOrdinal)
+}
+
+func TestGetAnalyticsSignalSessionsExcerptMatchesStoredMessage(t *testing.T) {
+	for name, tc := range map[string]struct{ content, want string }{
+		"stored rendering": {"Running tests\n[Bash]\n$ pytest", "[Bash] $ pytest"},
+		"no rendering":     {"Running the tests", "Running the tests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "g", "project", func(s *Session) { s.Agent = "gemini" })
+			insertMessages(t, d, Message{
+				SessionID: "g", Role: "assistant", HasToolUse: true, Content: tc.content,
+				ToolCalls: []ToolCall{{
+					SessionID: "g", ToolName: "run_shell_command", Category: "Bash", InputJSON: `{"command":"pytest"}`,
+					ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "error"}},
+				}},
+			})
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), "g", SessionSignalUpdate{ToolFailureSignalCount: 1}))
+			resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
+			require.NoError(t, err)
+			require.Len(t, resp.Sessions, 1)
+			assert.Equal(t, tc.want, resp.Sessions[0].Excerpt)
+		})
+	}
+}
+
+func TestGetAnalyticsSignalSessionsMultiFilePatch(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "p", "project", func(s *Session) { s.Agent = "codex" })
+	other := "a/" + strings.Repeat("long/", 40) + "other.go"
+	edit := func(path string) ToolCall {
+		return ToolCall{SessionID: "p", ToolName: "apply_patch", Category: "Edit", FilePath: path, InputJSON: `{"path":"` + path + `"}`}
+	}
+	var msgs []Message
+	for i, calls := range [][]ToolCall{{edit("z.go")}, {edit("z.go")}, {edit(other), edit("z.go")}} {
+		content := "[Edit: z.go]"
+		if len(calls) == 2 {
+			content = "[Edit: " + other + "]\n" + content
+		}
+		msgs = append(msgs, Message{SessionID: "p", Ordinal: i, Role: "assistant", HasToolUse: true, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, Content: content, ToolCalls: calls})
+	}
+	insertMessages(t, d, msgs...)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "p", SessionSignalUpdate{EditChurnCount: 1}))
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "edit_churn", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(2), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, "[Edit: z.go]", resp.Sessions[0].Excerpt)
+}
+
+func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "blocked", "project")
+	insertMessages(t, d, Message{
+		SessionID: "blocked", Role: "assistant", HasToolUse: true, Content: "[Read: cart.py]",
+		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Read", Category: "Read", ToolUseID: "read", ResultContent: "ok"}},
+	}, Message{
+		SessionID: "blocked", Ordinal: 1, Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ pytest",
+		ToolCalls: []ToolCall{{SessionID: "blocked", ToolName: "Bash", Category: "Bash", ToolUseID: "cmd", InputJSON: `{"command":"pytest"}`}},
+	})
+	_, err := d.WriteSessionIncremental(t.Context(), "blocked", nil, IncrementalSessionUpdate{
+		MsgCount: 2, NextOrdinal: 2, BlockedResultCategories: map[string]bool{"Bash": true},
+		ToolCallResultUpdates: []ToolCallResultUpdate{{
+			ToolUseID: "cmd", Position: ToolCallPosition{MessageOrdinal: 1},
+			Events: []ToolResultEvent{{ToolUseID: "cmd", Source: "tool_result", Status: "error", Content: "private output"}},
+		}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "blocked", SessionSignalUpdate{ToolFailureSignalCount: 1}))
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "tool_failure_signals", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(1), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, "[Bash] $ pytest", resp.Sessions[0].Excerpt)
+}
+
 func TestVelocityAcrossAttachedText(t *testing.T) {
 	start := time.Unix(100, 0)
 	v := ComputeSessionVelocity([]TimingMessage{
@@ -5778,4 +5911,102 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	require.Len(t, top.Sessions, 2)
 	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
 	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
+}
+
+func TestGetAnalyticsVelocityCountsCharacters(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "unicode", "proj", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.EndedAt = new("2024-06-01T09:01:00Z")
+		s.MessageCount = 2
+		s.Agent = "chatgpt"
+	})
+	const reply = "本日は晴天だ"
+	insertMessages(t, d,
+		Message{SessionID: "unicode", Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+		Message{SessionID: "unicode", Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: reply, ContentLength: len(reply)},
+	)
+	for _, model := range []string{"", "gpt"} {
+		f := baseFilter()
+		f.Model = model
+		v, err := d.GetAnalyticsVelocity(t.Context(), f)
+		require.NoError(t, err)
+		assert.InDelta(t, 6, v.Overall.CharsPerActiveMin, 0)
+	}
+}
+
+func TestAnalyticsHiddenUsageWaitsForVisibleReply(t *testing.T) {
+	for _, hidden := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hidden=%t", hidden), func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "turn", "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 3
+			})
+			progress := Message{SessionID: "turn", Ordinal: 1, Role: "assistant", Model: "flash", Timestamp: "2024-06-01T09:00:02Z", IsSystem: hidden, HasOutputTokens: true, OutputTokens: 7}
+			delay, flashCount := 60, 1
+			if !hidden {
+				progress.Content = "Checking."
+				progress.ContentLength = len(progress.Content)
+				delay, flashCount = 2, 2
+			}
+			insertMessages(t, d,
+				userMsgAt("turn", 0, "What's new?", "2024-06-01T09:00:00Z"),
+				progress,
+				Message{SessionID: "turn", Ordinal: 2, Role: "assistant", Model: "pro", Timestamp: "2024-06-01T09:01:00Z", Content: "Ready.", ContentLength: 6},
+			)
+			f := baseFilter()
+			for _, model := range []string{"", "flash,pro"} {
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, delay, v.Overall.FirstResponseSec.P50, 0)
+				assert.InDelta(t, delay, v.Overall.TurnCycleSec.P50, 0)
+			}
+			for model, count := range map[string]int{"flash": flashCount, "pro": 3 - flashCount} {
+				f.Model = model
+				scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"turn"}, f, false)
+				require.NoError(t, err)
+				stats := scope.StatsBySession(nil)["turn"]
+				assert.Equal(t, count, stats.Messages)
+				if model == "flash" {
+					assert.Equal(t, 7, stats.OutputTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestVelocityThinkingCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		agent, content, thinking string
+		bytes, chars             int
+	}{
+		{"codebuddy", "[Thinking]考晴天", "考", 19, 13},
+		{"forge", "[Thinking]\nabc\n[/Thinking]\nReady.", "abc", 9, 9},
+		{"piebald", "[Thinking]晴天", "考", 19, 13},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			id := "origin~" + tc.agent + ":demo"
+			insertSession(t, d, id, "proj", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.EndedAt = new("2024-06-01T09:01:00Z")
+				s.MessageCount = 2
+				s.Agent = tc.agent
+			})
+			insertMessages(t, d,
+				Message{SessionID: id, Role: "user", Timestamp: "2024-06-01T09:00:00Z", Content: "Hi", ContentLength: 2},
+				Message{SessionID: id, Ordinal: 1, Role: "assistant", Model: "gpt", Timestamp: "2024-06-01T09:01:00Z", Content: tc.content, ThinkingText: tc.thinking, ContentLength: tc.bytes},
+			)
+			for _, model := range []string{"", "gpt"} {
+				f := baseFilter()
+				f.Model = model
+				v, err := d.GetAnalyticsVelocity(t.Context(), f)
+				require.NoError(t, err)
+				assert.InDelta(t, tc.chars, v.Overall.CharsPerActiveMin, 1e-9)
+			}
+		})
+	}
 }

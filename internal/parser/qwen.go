@@ -116,6 +116,14 @@ func parseQwenSession(
 				atCommand = root.Get("systemPayload.status").Str == "success"
 				continue
 			}
+			if root.Get("subtype").Str == "chat_compression" {
+				flushPending()
+				boundary := compactBoundary(root.Get("systemPayload.compressedHistory.0.parts.0.text").Str, ts)
+				boundary.Ordinal = ordinal
+				messages = append(messages, boundary)
+				ordinal++
+				continue
+			}
 			// /rename and the title generator append custom_title
 			// records. The latest user title wins over the latest
 			// generated one; records written before titleSource
@@ -140,7 +148,7 @@ func parseQwenSession(
 				continue
 			}
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
+			content := qwenJoinedParts(parts, false, !parts.Get("#(functionResponse)").Exists())
 			toolResults := qwenExtractToolResults(parts)
 			if strings.TrimSpace(content) == "" {
 				// Tool-result-only user entries are part of the
@@ -160,7 +168,7 @@ func parseQwenSession(
 			hidden := subtype == "notification" || subtype == "cron"
 			var attached string
 			if atCommand && !hidden {
-				texts := qwenTextParts(parts, false)
+				texts := qwenTextParts(parts, false, true)
 				if len(texts) > 1 {
 					content = texts[0]
 					attached = strings.Join(texts[1:], "\n")
@@ -188,8 +196,8 @@ func parseQwenSession(
 			}
 
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
-			thinking := qwenJoinedParts(parts, true)
+			content := qwenJoinedParts(parts, false, false)
+			thinking := qwenJoinedParts(parts, true, false)
 			hasThinking := qwenHasThought(parts)
 			toolCalls := qwenExtractToolCalls(parts)
 			if strings.TrimSpace(content) == "" && !hasThinking &&
@@ -267,11 +275,11 @@ func parseQwenSession(
 	return sess, messages, nil
 }
 
-func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
-	return strings.Join(qwenTextParts(parts, thoughtsOnly), "\n")
+func qwenJoinedParts(parts gjson.Result, thoughtsOnly, showImages bool) string {
+	return strings.Join(qwenTextParts(parts, thoughtsOnly, showImages), "\n")
 }
 
-func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
+func qwenTextParts(parts gjson.Result, thoughtsOnly, showImages bool) []string {
 	if !parts.IsArray() {
 		return nil
 	}
@@ -280,6 +288,9 @@ func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
 		isThought := part.Get("thought").Bool()
 		if isThought != thoughtsOnly {
 			return true
+		}
+		if showImages && geminiImagePart(part) {
+			textParts = append(textParts, imageMarker)
 		}
 		text := part.Get("text").Str
 		if text != "" {
