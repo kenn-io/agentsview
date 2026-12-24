@@ -632,6 +632,12 @@ func parsePiAssistantMessage(
 		hasToolUse    bool
 	)
 
+	if gjson.Get(line, "message.stopReason").Str == "error" {
+		apiError := "API Error: " + gjson.Get(line, "message.errorMessage").Str
+		parts = append(parts, apiError)
+		dialogue = append(dialogue, apiError)
+	}
+
 	msgContent := gjson.Get(line, "message.content")
 	if msgContent.Type == gjson.String {
 		// Plain string content (back-compat format variation).

@@ -1,7 +1,7 @@
 {
-  "version": 264,
+  "version": 265,
   "bump": true,
-  "digest": "89a1b7760b03fcff77fe7ecda8ba7c0c58951b4f52c09f3e7e45fa198a124a1e",
+  "digest": "363bd516f3783ee648b77784a76059760e03118fe220fe7e3fd9b9aee6a8a0fa",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -282,6 +282,7 @@
       "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
+      "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"
     },
     "piebald": {

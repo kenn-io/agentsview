@@ -3837,6 +3837,30 @@ func TestMarkdownSessionExport(t *testing.T) {
 	assertBodyContains(t, w, "# Session: my-app")
 }
 
+func TestExportToolHeadersInHeredoc(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.seedSession(t, "s1", "my-app", 1)
+	const command = "cat > config.ini <<'EOF'\n[List]\n[Find]\n[Web]\n[Web: https://example.org]\n[Undo]\nEOF"
+	input, err := json.Marshal(map[string]string{"command": command})
+	require.NoError(t, err)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "s1", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ " + command + "\n[Bash]\n$ npm test",
+		ToolCalls: []db.ToolCall{
+			{ToolUseID: "write", ToolName: "Bash", Category: "Bash", InputJSON: string(input)},
+			{ToolUseID: "test", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
+		},
+	}}))
+	w := te.get(t, "/api/v1/sessions/s1/md")
+	assertStatus(t, w, http.StatusOK)
+	out := w.Body.String()
+	calls := strings.Split(out, "<tool_call ")
+	require.Len(t, calls, 3)
+	assert.Contains(t, calls[1], "$ "+command)
+	assert.Contains(t, calls[2], "$ npm test")
+	assert.Contains(t, calls[2], "12 passed")
+}
+
 func TestMarkdownSessionExport_NotFound(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
