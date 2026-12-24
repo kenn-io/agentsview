@@ -280,10 +280,18 @@
     clearTimeout(copiedInsightLinkTimer);
   });
 
+  // The URL picks a report only when it changes, so a finished or failed
+  // generation is not replaced by the report last opened.
+  let appliedRouteInsight: number | null = null;
+
   $effect(() => {
     const id = selectedInsightFromRoute();
-    if (id === null || insights.selectedId === id) return;
-    if (insights.items.some((item) => item.id === id)) insights.select(id);
+    if (id === appliedRouteInsight) return;
+    if (id !== null && insights.selectedId !== id) {
+      if (!insights.items.some((item) => item.id === id)) return;
+      insights.select(id);
+    }
+    appliedRouteInsight = id;
   });
 
 </script>

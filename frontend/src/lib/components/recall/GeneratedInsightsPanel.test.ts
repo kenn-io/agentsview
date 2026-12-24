@@ -80,7 +80,7 @@ const savedInsight = state.store.items[0]!;
 vi.mock("../../stores/insights.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
   const selected = new SvelteMap<string, unknown>();
-  for (const key of ["selectedTask", "selectedTaskId"]) {
+  for (const key of ["selectedId", "selectedTask", "selectedTaskId"]) {
     Object.defineProperty(state.store, key, {
       get: () => selected.get(key),
       set: (value: unknown) => {
@@ -313,6 +313,20 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(mocks.select).toHaveBeenCalledWith(42);
     expect(router.params).toEqual({ tab: "generated", insight: "42" });
+  });
+
+  it.each([
+    ["a new report", 43],
+    ["a failed generation", null],
+  ])("does not reselect the linked report over %s", async (_, selectedId) => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    state.store.selectedId = selectedId;
+    await tick();
+
+    expect(mocks.select).not.toHaveBeenCalled();
   });
 
   it("keeps export, publish, and delete actions available for saved reports", async () => {
