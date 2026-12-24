@@ -470,30 +470,17 @@ func hasSource(f ContentSearchFilter, name string) bool {
 
 // DialoguePredicate excludes standalone tool output from conversation searches.
 func DialoguePredicate(alias string) string {
-	return alias + ".source_subtype <> '" + parser.SourceSubtypeToolResult + "'"
+	return "(" + alias + ".role NOT IN ('user','assistant') OR " + alias + ".source_subtype <> '" + parser.SourceSubtypeToolResult + "')"
 }
 
 const (
-	ToolOutputPredicate = "m.source_subtype = '" + parser.SourceSubtypeToolResult + "'"
-	MessageLocationSQL  = "CASE WHEN m.source_subtype = '" + parser.SourceSubtypeToolResult + "' THEN 'tool_result' ELSE 'message' END"
+	ToolOutputPredicate = "m.role IN ('user','assistant') AND m.source_subtype = '" + parser.SourceSubtypeToolResult + "'"
+	MessageLocationSQL  = "CASE WHEN " + ToolOutputPredicate + " THEN 'tool_result' ELSE 'message' END"
 )
-
-// SearchableTextSQL keeps tool-role attachments searchable in terms and FTS.
-func SearchableTextSQL(alias string) string {
-	return "(" + alias + ".role NOT IN ('user','assistant') OR " + DialoguePredicate(alias) + ")"
-}
-
-// MessageTextSQL filters message text before matching or ranking it.
-func (f ContentSearchFilter) MessageTextSQL() string {
-	if f.Mode == "fts" {
-		return SearchableTextSQL("m")
-	}
-	return DialoguePredicate("m")
-}
 
 // SearchToolOutput includes standalone output only when no call metadata is needed.
 func (f ContentSearchFilter) SearchToolOutput() bool {
-	return (f.Mode == "" || f.Mode == "substring" || f.Mode == "regex") &&
+	return (f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" || f.Mode == "literal") &&
 		hasSource(f, "tool_result") && !f.FailedOnly && f.Tool == ""
 }
 
@@ -503,7 +490,7 @@ func (f ContentSearchFilter) MessageRowPredicate() string {
 		if f.SearchToolOutput() {
 			return "TRUE"
 		}
-		return f.MessageTextSQL()
+		return DialoguePredicate("m")
 	}
 	if f.SearchToolOutput() {
 		return ToolOutputPredicate
@@ -1941,7 +1928,7 @@ func (db *DB) searchContentFTS(
 	if f.ExcludeSystem {
 		sysPred += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
-	sysPred += " AND " + SearchableTextSQL("m")
+	sysPred += " AND " + DialoguePredicate("m")
 	// A row can match OR and NOT queries without every operand, so ask SQLite
 	// which operands this row matched. Snippets then follow a branch the row
 	// actually satisfied. Unquoted input never carries these operators. Syntax

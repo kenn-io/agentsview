@@ -932,7 +932,7 @@ func (s *Store) searchContentWordsPG(
 		sysPred = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
 	from := "FROM messages m JOIN scoped s ON s.id = m.session_id WHERE " +
-		f.MessageTextSQL() + " AND " + sysPred + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		db.DialoguePredicate("m") + " AND " + sysPred + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	indexed, err := s.wordIndexReady(ctx, words)
 	if err != nil {
 		return db.ContentSearchPage{}, err

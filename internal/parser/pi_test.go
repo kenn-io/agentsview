@@ -2052,7 +2052,7 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "```shell\n!releasecheck --target staging\n```", rows[1].Content)
 	assert.Equal(t, "```\nblockedviolet: missing approval\n```\nCommand exited with code 1", rows[2].Content)
-	assert.Equal(t, SourceSubtypeToolResult, rows[1].SourceSubtype)
+	assert.Equal(t, SourceSubtypeLocalCommand, rows[1].SourceSubtype)
 	assert.Equal(t, SourceSubtypeToolResult, rows[2].SourceSubtype)
 	assert.Equal(t, "check:command@2026-12-14T10:00:02Z", rows[1].SourceUUID)
 	assert.Equal(t, "check@2026-12-14T10:00:02Z", rows[2].SourceUUID)

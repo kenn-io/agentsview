@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.6 hash:d42cf29c0c982d3f116cafd9bf999825aa08a7f9046672392efe9fdaab16e87a — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.7 hash:d42cf29c0c982d3f116cafd9bf999825aa08a7f9046672392efe9fdaab16e87a — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku

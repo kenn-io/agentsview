@@ -541,7 +541,7 @@ func (s *Store) collectContentSubstringPass(
 			if f.ExcludeSystem {
 				sysPred = embeddableMessagePredicate("m")
 			}
-			sysPred += " AND " + f.MessageTextSQL()
+			sysPred += " AND " + db.DialoguePredicate("m")
 			var contentPred string
 			if ranked {
 				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)

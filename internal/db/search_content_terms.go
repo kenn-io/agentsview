@@ -295,7 +295,7 @@ func buildTermsSearchSQL(
 		ORDER BY subordinate ASC, %s, session_id ASC, start_ordinal ASC
 		LIMIT %s OFFSET %s`,
 		where, strings.Join(hitFlags, ""),
-		dialect.falseLiteral, SearchableTextSQL("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
+		dialect.falseLiteral, DialoguePredicate("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
 		prefilter.String(), strings.Join(exchangeHits, ""),
 		frag.timestamp, frag.messageText, frag.sessionSort,
 		dialect.trueLiteral, SubordinateSessionSQL("s"),
