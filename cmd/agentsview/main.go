@@ -2164,11 +2164,12 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	}
 	if database.NeedsResync() && !hosted {
 		if !allowScoped || !database.ScopedUpgradeReadable() {
+			archiveOnly, _ := database.IsArchiveOnly(ctx)
 			database.Close()
 			err := errors.New("opening read-only database: archive data needs resync")
-			// A full rebuild can outlast the start lock. The writable daemon
-			// holds its owner lock until shutdown, even while a worker rebuilds.
-			if database.FullRebuildRequired() && isExternalDaemonOwnerLockHeld(writeLockDataDir(cfg)) {
+			rt := FindWritableDaemonRuntime(ctx, writeLockDataDir(cfg), cfg.AuthToken)
+			// Archive-only daemons disable source sync but can still rebuild the archive.
+			if rt != nil && (!rt.NoSync || archiveOnly) {
 				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes.", err)}
 			}
 			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)

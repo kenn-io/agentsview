@@ -1165,7 +1165,6 @@ type DB struct {
 	undrainedPools        []*sql.DB
 	readOnly              bool
 	scopedUpgradeReadable bool
-	fullRebuildRequired   bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
 	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
@@ -2664,9 +2663,8 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	}
 	db := &DB{
 		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
-		fullRebuildRequired: fullRebuild,
-		usageCache:          newUsageCacheManager(path),
-		usageKept:           newDailyUsageMemo(),
+		usageCache: newUsageCacheManager(path),
+		usageKept:  newDailyUsageMemo(),
 	}
 	db.dataStale.Store(dataStale)
 	db.usageCache.attachArchive(db)
@@ -6096,11 +6094,6 @@ func (db *DB) applySessionCoverageUpdates(ctx context.Context,
 // because a read-only caller cannot run that pass.
 func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
-}
-
-// FullRebuildRequired reports whether the read-only open found a full rebuild pending.
-func (db *DB) FullRebuildRequired() bool {
-	return db.fullRebuildRequired
 }
 
 // ScopedUpgradeReadable reports the read-only open's scoped-upgrade decision.

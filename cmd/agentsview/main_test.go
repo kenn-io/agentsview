@@ -3387,24 +3387,41 @@ var staleArchiveExportCommands = [][]string{
 }
 
 func TestConversationExportDuringFullRebuild(t *testing.T) {
-	dataDir, path := staleExportArchive(t)
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 1")
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
+	const retry = "Try again once the archive rebuild finishes."
+	for _, tc := range []struct {
+		name        string
+		opts        []runtimeRecordOption
+		archiveOnly bool
+		wantRetry   bool
+	}{
+		{name: "current daemon", wantRetry: true},
+		{name: "older daemon", opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}},
+		{name: "no sync", opts: []runtimeRecordOption{withRuntimeNoSync(true)}},
+		{name: "archive only", opts: []runtimeRecordOption{withRuntimeNoSync(true)}, archiveOnly: true, wantRetry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			path := filepath.Join(dataDir, "sessions.db")
+			database := seedExportSessionsArchiveAt(t, path)
+			if tc.archiveOnly {
+				require.NoError(t, database.EnableArchiveOnly(t.Context()))
+			}
+			require.NoError(t, database.Close())
+			markArchiveStale(t, path)
+			writeLiveRuntime(t, dataDir, false, tc.opts...)
 
-	// The daemon has released its start lock but still owns the archive.
-	lockPath := daemonOwnerLockPath(dataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(lockPath), 0o700))
-	owner := flock.New(lockPath)
-	require.NoError(t, owner.Lock())
-	t.Cleanup(func() { require.NoError(t, owner.Close()) })
-
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-	require.ErrorContains(t, err, "Try again once the archive rebuild finishes.")
-	assert.NotContains(t, err.Error(), "daemon restart")
-	assert.Empty(t, stdout)
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+			require.Error(t, err)
+			assert.Empty(t, stdout)
+			if tc.wantRetry {
+				assert.ErrorContains(t, err, retry)
+				assert.NotContains(t, err.Error(), "daemon restart")
+			} else {
+				assert.ErrorContains(t, err, "daemon restart")
+				assert.NotContains(t, err.Error(), retry)
+			}
+		})
+	}
 }
 
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
