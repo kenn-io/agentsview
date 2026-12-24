@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -724,4 +725,86 @@ func TestPruneWarnsOnInaccessibleTranscript(t *testing.T) {
 	log.SetOutput(&warnings)
 	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "claude", FilePath: &path}}, nil))
 	assert.Contains(t, warnings.String(), "warning: inspecting "+path)
+}
+
+type pruneConfirmation func()
+
+func (f pruneConfirmation) Read(b []byte) (int, error) {
+	f()
+	return copy(b, "yes\n"), nil
+}
+
+func TestPrunerKeepsChangedTranscript(t *testing.T) {
+	for _, duringPrompt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duringPrompt=%t", duringPrompt), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			path := filepath.Join(t.TempDir(), "child.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte("old"), 0600))
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			dbtest.SeedSession(t, d, "parent", "test")
+			dbtest.SeedSession(t, d, "other", "test")
+			dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) {
+				s.ParentSessionID = new("parent")
+				s.Agent, s.FilePath, s.FileSize, s.FileMtime = "claude", new(path), new(info.Size()), new(info.ModTime().UnixNano())
+			})
+			p, out := newTestPruner(t, d, "yes\n")
+			if duringPrompt {
+				p.In = pruneConfirmation(func() {
+					later := info.ModTime().Add(10 * time.Second)
+					require.NoError(t, os.Chtimes(path, later, later))
+				})
+			} else {
+				require.NoError(t, os.WriteFile(path, []byte("old and new"), 0600))
+				require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+			}
+			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}}))
+			assert.FileExists(t, path)
+			assert.Contains(t, out.String(), path)
+			assert.Contains(t, out.String(), "source sync")
+			for _, id := range []string{"parent", "child", "other"} {
+				s, err := d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				assert.Equal(t, id == "other", s == nil, id)
+			}
+		})
+	}
+}
+
+func TestPrunerChecksCompanionTranscript(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"changed", "unchanged"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "history_item.json")
+		messages := filepath.Join(dir, "ui_messages.json")
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+		require.NoError(t, os.WriteFile(messages, []byte("[]"), 0600))
+		info, err := os.Stat(messages)
+		require.NoError(t, err)
+		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+		dbtest.SeedSession(t, d, id, "test", func(s *db.Session) {
+			s.Agent, s.FilePath, s.FileSize, s.FileMtime = "roocode", new(path), new(int64(4)), new(info.ModTime().UnixNano())
+		})
+		if id == "changed" {
+			require.NoError(t, os.WriteFile(messages, []byte("[{}]"), 0600))
+		}
+	}
+	p, _ := newTestPruner(t, d, "")
+	require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
+	sessions, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{Project: "test"})
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, "changed", sessions[0].ID)
+}
+
+func TestDeleteFilesKeepsLateAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	files := pruneFilePaths([]db.Session{{Agent: "claude", FilePath: new(path), FileSize: new(int64(3))}}, nil)
+	require.Len(t, files, 1)
+	require.NoError(t, os.WriteFile(path, []byte("old and new"), 0o600))
+	removed, reclaimed := deleteFiles(files)
+	assert.Zero(t, removed)
+	assert.Zero(t, reclaimed)
+	assert.FileExists(t, path)
 }
