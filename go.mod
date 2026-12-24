@@ -48,7 +48,7 @@ require (
 	github.com/thlib/go-timezone-local v0.1.0
 	github.com/tidwall/gjson v1.21.3
 	github.com/yuin/goldmark/v2 v2.1.16
-	go.kenn.io/docbank v0.22.1-0.20261224162235-943f9f1e677b
+	go.kenn.io/docbank v0.22.1-0.20261224171414-50e17bbf813a
 	go.kenn.io/kata v0.28.0
 	go.kenn.io/kit v0.72.1-0.20261224164309-5bee9b77d4c1
 	go.opentelemetry.io/otel v1.48.0
