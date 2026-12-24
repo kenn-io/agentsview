@@ -49,10 +49,7 @@ func scanAssetDir(dir string, entries map[string]string) {
 			continue
 		}
 		name := f.Name()
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
-		}
+		indexAsset(entries, dir, name)
 	}
 }
 
@@ -72,9 +69,28 @@ func scanAssetFiles(dir string, entries map[string]string) {
 			!strings.HasPrefix(name, "file_") {
 			continue
 		}
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
+		indexAsset(entries, dir, name)
+	}
+}
+
+func indexAsset(entries map[string]string, dir, name string) {
+	prefix := extractAssetPrefix(name)
+	if prefix == "" {
+		return
+	}
+	path := filepath.Join(dir, name)
+	entries[prefix] = path
+
+	// Uploads append the original filename or "-sanitized" to the ID.
+	// Keep exact matches ahead of these aliases.
+	if !strings.HasPrefix(prefix, "file-") && !strings.HasPrefix(prefix, "file_") {
+		return
+	}
+	const start = len("file-")
+	if i := strings.IndexByte(prefix[start:], '-'); i > 0 {
+		id := prefix[:start+i]
+		if _, exists := entries[id]; !exists {
+			entries[id] = path
 		}
 	}
 }
