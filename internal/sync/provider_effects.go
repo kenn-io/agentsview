@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -85,8 +84,7 @@ type providerResultAdmission struct {
 	policy          parser.UnchangedResultPolicy
 	codexIdentities bool
 
-	aiderUpgrade bool
-	kept         []parser.ParseResult
+	kept []parser.ParseResult
 	// emitted holds Session.ID, IsTruncated, and Session.File.Path of every admitted result.
 	emitted                []parser.ParseResult
 	retries                []retryCause
@@ -102,30 +100,6 @@ func (a *providerResultAdmission) admit(r parser.ParseResultOutcome) error {
 	); err != nil {
 		a.validationErr = err
 		return err
-	}
-	if a.file.Agent == parser.AgentAider {
-		store := a.engine.archiveStore
-		if store == nil {
-			store = a.engine.db
-		}
-		session := &r.Result.Session
-		old, err := store.GetSessionFull(a.ctx, applyIDPrefixToID(a.engine.idPrefix, session.ID))
-		if err != nil {
-			return err
-		}
-		if old != nil {
-			// Aider changed prompt boundaries in data version 246.
-			if old.DataVersion > 0 && old.DataVersion < 246 {
-				a.aiderUpgrade = true
-			}
-			// The run ID includes the header. Keep its first local-time
-			// interpretation even if a later sync runs in another zone.
-			if old.DataVersion >= 270 && old.StartedAt != nil {
-				if start, err := time.Parse(time.RFC3339, *old.StartedAt); err == nil {
-					session.StartedAt, session.EndedAt = start, start
-				}
-			}
-		}
 	}
 	if a.codexIdentities {
 		prepareCodexResultIdentities(r.Result.Messages, nil)
