@@ -41,32 +41,20 @@ func newQwenSourceSet(roots []string) JSONLSourceSet {
 	)
 }
 
-// qwenStoredPathRoot synthesizes the configured root for a stored Qwen source
-// path that is no longer under any configured QWEN_PROJECTS_DIR. The Qwen
-// layout is <root>/<encoded-project>/chats/<stem>.jsonl, so the root is the
-// grandparent of the chats/ directory. It validates the path is a real Qwen
-// source shape and still exists so a stale DB row does not resolve to a missing
-// file. This restores the legacy processQwen single-session resync, which
-// parsed the DB-stored file_path directly without a root-containment check; the
-// provider FindSource path otherwise fails such a resync with "provider source
-// not found". Mirrors qwenPawStoredPathRoot for the QwenPaw sibling.
+// qwenStoredPathRoot recovers the original root after QWEN_PROJECTS_DIR
+// changes. Subagent transcripts sit one level deeper than main chats.
 func qwenStoredPathRoot(storedPath string) (string, bool) {
 	path := filepath.Clean(storedPath)
-	chatsDir := filepath.Dir(path)
-	if filepath.Base(chatsDir) != "chats" {
-		return "", false
-	}
-	root := filepath.Dir(filepath.Dir(chatsDir))
-	if root == "" || root == "." {
-		return "", false
-	}
-	if !isQwenSourcePath(root, path) {
-		return "", false
-	}
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
 		return "", false
 	}
-	return root, true
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	for _, candidate := range []string{root, filepath.Dir(root)} {
+		if candidate != "." && isQwenSourcePath(candidate, path) {
+			return candidate, true
+		}
+	}
+	return "", false
 }
 
 var qwenUnsafeFilenameChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
