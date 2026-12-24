@@ -1222,6 +1222,21 @@ func TestGetSessionStats_Velocity_ZeroActive(t *testing.T) {
 		"MessagesPerActiveHour")
 }
 
+func TestGetSessionStats_ToolMixSkipsWithdrawn(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSessionFixture(t, d, sessionFixture{id: "chat", agent: "gemini", userMsgs: 1, startedAt: hoursAgo(1)})
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+		{SessionID: "chat", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", Category: "Read"}}},
+		{SessionID: "chat", Ordinal: 2, Role: "assistant", HasToolUse: true, SourceSubtype: "withdrawn", ToolCalls: []ToolCall{{ToolName: "Edit", Category: "Edit"}}},
+	}))
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.ToolMix.TotalCalls)
+	assert.Equal(t, map[string]int{"Read": 1}, stats.ToolMix.ByCategory)
+}
+
 func TestGetSessionStats_ToolMixAndModelMix(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
