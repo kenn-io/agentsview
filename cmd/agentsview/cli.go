@@ -523,8 +523,8 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		Use:   "prune",
 		Short: "Delete sessions matching filters",
 		Long: "Prune sessions from the local archive using the selected filters.\n" +
-			"Prune keeps starred sessions and sessions with pinned messages unless you name them with --id.\n" +
-			"Sessions it keeps also keep their subagents, unless you name them with --id.\n" +
+			"Unless you name sessions with --id, prune keeps starred sessions, sessions with\n" +
+			"pinned messages, and the parent sessions and subagents of any session it keeps.\n" +
 			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
 			"files still used by sessions you aren't pruning, and databases where an app\n" +
 			"stores many sessions. Use --dry-run to see how many files it would delete.",

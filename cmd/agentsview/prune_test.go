@@ -540,7 +540,7 @@ func TestPrunerKeepsStarsAndPins(t *testing.T) {
 	for _, dryRun := range []bool{true, false} {
 		out.Reset()
 		require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: dryRun}))
-		assert.Contains(t, out.String(), "Keeping 4 sessions with stars or pinned messages.")
+		assert.Contains(t, out.String(), "Keeping 4 sessions with a star or pinned messages, plus any parent sessions and subagents.")
 		assert.Contains(t, out.String(), "Found 1 session (")
 		other, err := d.GetSession(ctx, "other")
 		require.NoError(t, err)
@@ -548,7 +548,7 @@ func TestPrunerKeepsStarsAndPins(t *testing.T) {
 	}
 	out.Reset()
 	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
-	assert.Contains(t, out.String(), "Keeping 4 sessions with stars or pinned messages.")
+	assert.Contains(t, out.String(), "Keeping 4 sessions with a star or pinned messages, plus any parent sessions and subagents.")
 	assert.NotContains(t, out.String(), "none match")
 	assert.NotContains(t, out.String(), "sync --full")
 	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{IDs: []string{"star", "pin", "both"}}, Yes: true}))

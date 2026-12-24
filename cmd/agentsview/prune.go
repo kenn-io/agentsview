@@ -191,7 +191,7 @@ func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, 
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if kept > 0 {
-		fmt.Fprintf(p.Out, "Keeping %d session%s with stars or pinned messages.\n", kept, pluralSuffix(kept))
+		fmt.Fprintf(p.Out, "Keeping %d session%s with a star or pinned messages, plus any parent sessions and subagents.\n", kept, pluralSuffix(kept))
 	}
 	if len(filter.KeepIDs) > before {
 		if len(filter.KeepIDs) > before+kept {
