@@ -477,6 +477,7 @@ func workerResultFromStats(
 		Synced:              stats.Synced,
 		Skipped:             stats.Skipped,
 		Failed:              stats.Failed,
+		FileFailure:         stats.FileFailure,
 		Tombstoned:          stats.Tombstoned,
 		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
 		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),

@@ -270,6 +270,21 @@ func TestSyncWorkerResyncBuildReportsMissingArchive(t *testing.T) {
 	assert.False(t, result.DiscoveryComplete)
 }
 
+func TestWorkerResultPreservesFileFailureAcrossProtocol(t *testing.T) {
+	t.Parallel()
+	const failure = "session.jsonl: permission denied"
+	result := workerResultFromStats(t.Context(), sync.SyncStats{
+		Failed:      1,
+		FileFailure: failure,
+	})
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, failure, statsFromWorkerResult(decoded).FileFailure)
+}
+
 func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 	t.Parallel()
 	result := workerResultFromStats(t.Context(), sync.SyncStats{
