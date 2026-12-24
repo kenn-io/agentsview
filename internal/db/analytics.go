@@ -1333,7 +1333,7 @@ func (db *DB) getModelScopedToolCallCounts(
 	if err := queryChunked(sessionIDs, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), COUNT(*)
+			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), `+sqliteToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
 				ON m.session_id = tc.session_id
@@ -1646,7 +1646,7 @@ func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*s
 }
 
 func analyticsToolCountsSQL(ph string) string {
-	return `SELECT tc.session_id, COUNT(*) FROM tool_calls tc` + analyticsToolMessageJoin + `
+	return `SELECT tc.session_id, ` + sqliteToolCallCount + ` FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
 		GROUP BY tc.session_id`
 }
@@ -1661,7 +1661,7 @@ func (db *DB) mergeActivityToolCalls(
 	model string,
 ) error {
 	ph, args := InPlaceholders(chunk)
-	q := `SELECT tc.session_id, COUNT(*)
+	q := `SELECT tc.session_id, ` + sqliteToolCallCount + `
 		FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
@@ -3059,7 +3059,7 @@ func analyticsToolsQuery(
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id") +
+			TRIM(tc.tool_name), ` + sqliteToolCallCount +
 		`, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	query += `
 		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
