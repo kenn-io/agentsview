@@ -907,23 +907,7 @@ func (e *Engine) resyncBuildLocked(
 		"Copying user-managed session metadata",
 		"",
 	)
-	// The original DB is active again. Look up each corrected transcript
-	// by its old ID, using the working directory from the new parse.
-	resolveProjects := func(sessions []db.Session) error {
-		batch := make([]pendingWrite, len(sessions))
-		for i, s := range sessions {
-			batch[i].sess = parser.ParsedSession{ID: s.ID, Machine: s.Machine, Cwd: s.Cwd, Project: s.Project}
-		}
-		batch, err := e.preserveUnavailableSourceProjects(ctx, batch)
-		if err != nil {
-			return err
-		}
-		for i := range batch {
-			sessions[i].Project = batch[i].sess.Project
-		}
-		return nil
-	}
-	if err := newDB.CopySessionMetadataWithRemappedProjects(ctx, origPath, resolveProjects); err != nil {
+	if err := newDB.CopySessionMetadataFrom(ctx, origPath); err != nil {
 		log.Printf("resync: copy session metadata: %v", err)
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,
