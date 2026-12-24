@@ -157,7 +157,7 @@ func TestCompactionUpgradeScope(t *testing.T) {
 func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(265, 266))
-	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(267, 268))
+	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(268, 269))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
@@ -208,6 +208,21 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		[]parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop},
 		ScopedDataVersionProviders(130, 132),
 	)
+}
+
+func TestScopedUpgradeFromOldestVersion(t *testing.T) {
+	t.Parallel()
+	oldest := dataVersion - 1
+	for oldest > 0 && ScopedDataVersionProviders(oldest-1, dataVersion) != nil {
+		oldest--
+	}
+	d := testDB(t)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if err := writeUserVersion(t.Context(), tx, oldest); err != nil {
+			return err
+		}
+		return advanceDataVersion(t.Context(), tx, dataVersion)
+	}), "upgrading from version %d", oldest)
 }
 
 func TestCommitLinkUpgradeScope(t *testing.T) {

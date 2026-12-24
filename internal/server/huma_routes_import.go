@@ -278,13 +278,7 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 		if compatibilityErr != nil {
 			err = compatibilityErr
 		}
-		if stats.Imported+stats.Updated > 0 {
-			if s.broadcaster != nil {
-				s.broadcaster.Emit("sessions")
-			}
-			s.notifySessionMutation()
-			s.notifyRecallCorpusMutation()
-		}
+		s.announceArchiveImport(stats, false)
 		if err != nil {
 			payload := map[string]string{"error": err.Error()}
 			if errors.Is(err, importer.ErrBrowserAuthRequired) {
@@ -386,10 +380,7 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		stats, importErr = importer.ImportClaudeAIWithOptions(s.importContext(ctx), s.db, reader, cb, opts)
 		return importErr
 	})
-	// Always refresh because an import can commit changes before it fails.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats, true)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())
@@ -398,6 +389,20 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 			"import failed: "+err.Error())
 	}
 	return stats, nil
+}
+
+// Report committed changes even if a later conversation failed.
+// Uploads always refresh open lists; browser sync refreshes only on changes.
+func (s *Server) announceArchiveImport(stats importer.ImportStats, alwaysRefresh bool) {
+	// Updated includes conversations whose only change was a rename.
+	changed := stats.Imported+stats.Updated > 0
+	if (alwaysRefresh || changed) && s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
+	if changed {
+		s.notifySessionMutation()
+		s.notifyRecallCorpusMutation()
+	}
 }
 
 // importContext makes a daemon shutdown, not a disconnected request, stop an import's index restoration.
@@ -538,10 +543,7 @@ func (s *Server) importChatGPTFromFile(
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})
-	// Always refresh because an import can commit changes before it fails.
-	if s.broadcaster != nil {
-		s.broadcaster.Emit("sessions")
-	}
+	s.announceArchiveImport(stats, true)
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
 			return importer.ImportStats{}, writerClosedError(s.archiveStale())
