@@ -85,6 +85,7 @@ class AnalyticsStore {
   selectedDate: string | null = $state(null);
   selectedActivityRange: { from: string; to: string } | null = $state(null);
   project: string = $state("");
+  hideUnknownProject = $state(false);
   machine: string = $state("");
   branch: string = $state("");
   agent: string = $state("");
@@ -455,6 +456,10 @@ class AnalyticsStore {
     void this.fetchSignals();
   }
 
+  get excludeUnknownProject(): boolean {
+    return this.hideUnknownProject && this.project !== "unknown";
+  }
+
   private baseParams(
     opts: {
       includeProject?: boolean;
@@ -473,6 +478,7 @@ class AnalyticsStore {
     if (includeProject && this.project) {
       p.project = this.project;
     }
+    if (this.excludeUnknownProject) p.exclude_project = "unknown";
     if (this.machine) p.machine = this.machine;
     if (this.branch) p.git_branch = this.branch;
     if (this.agent) p.agent = this.agent;

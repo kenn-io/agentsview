@@ -323,6 +323,7 @@
 
   $effect(() => {
     const headerProject = sessions.filters.project;
+    const hideUnknownProject = sessions.filters.hideUnknownProject;
     const headerMachine = sessions.filters.machine;
     const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
@@ -340,6 +341,7 @@
 
     const changed =
       untrack(() => analytics.project) !== headerProject ||
+      untrack(() => analytics.hideUnknownProject) !== hideUnknownProject ||
       untrack(() => analytics.machine) !== headerMachine ||
       untrack(() => analytics.branch) !== headerBranch ||
       untrack(() => analytics.agent) !== headerAgent ||
@@ -358,6 +360,7 @@
     if ((changed || initialFetchPending) && !sessions.machineFilterPending) {
       initialFetchPending = false;
       analytics.project = headerProject;
+      analytics.hideUnknownProject = hideUnknownProject;
       analytics.machine = headerMachine;
       analytics.branch = headerBranch;
       analytics.agent = headerAgent;

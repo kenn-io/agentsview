@@ -91,6 +91,56 @@ afterEach(() => {
   ui.isMobileViewport = false;
 });
 
+it.each(["sessions", "quality"] as const)(
+  "refreshes %s when Hide unknown changes",
+  async (route) => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const dashboard = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const quality = vi.spyOn(analytics, "fetchSignalsForQuality").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(insights, "load").mockResolvedValue();
+    analytics.applyRollingWindow(365);
+    router.route = route;
+    router.isRootPath = false;
+    sessions.loading = false;
+    sessions.filters.excludeProjects = ["alpha"];
+    component = mount(route === "sessions" ? AnalyticsPage : QualityPage, {
+      target: document.body,
+    });
+    await flushEffects();
+    const fetch = route === "sessions" ? dashboard : quality;
+    fetch.mockClear();
+    try {
+      sessions.filters.hideUnknownProject = true;
+      await flushEffects();
+      expect(fetch).toHaveBeenCalled();
+      expect(analytics.filterParams()).toMatchObject({ exclude_project: "unknown" });
+      expect(analytics.filterParams({ includeProject: false })).toMatchObject({
+        exclude_project: "unknown",
+      });
+
+      sessions.filters.project = "unknown";
+      await flushEffects();
+      expect(analytics.filterParams()).toMatchObject({ project: "unknown" });
+      expect(analytics.filterParams()).not.toHaveProperty("exclude_project");
+    } finally {
+      sessions.filters.hideUnknownProject = false;
+      sessions.filters.project = "";
+      sessions.filters.excludeProjects = [];
+      await flushEffects();
+    }
+  },
+);
+
 describe("AnalyticsPage grouped model filter", () => {
   it("keeps a saved variant's group available after clearing an empty period", async () => {
     vi.spyOn(sessions, "load").mockResolvedValue();
