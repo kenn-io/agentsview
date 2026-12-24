@@ -103,11 +103,7 @@ func TestCodexLatePatchFailureCountsInToolHealth(t *testing.T) {
 	engine := syncCodexParityEngine(t, database, root, 0)
 
 	path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+codexPatchHealthUUID+".jsonl")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(testjsonl.JoinJSONL(lines[3:]...))
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
+	appendFile(t, path, testjsonl.JoinJSONL(lines[3:]...))
 	loads := database.MessagesLoadCount()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	engine.FlushSignals()
@@ -142,4 +138,24 @@ func TestCodexForkRetainedPatchFailureCountsInToolHealth(t *testing.T) {
 	assert.Equal(t, 1, session.ToolFailureSignalCount)
 	outcomes, _ := codexPatchOutcomes(t, database, sessionID)
 	assert.Equal(t, []string{"errored"}, outcomes)
+}
+
+func TestBackfillSignalsVersion14CodexPatchFailures(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	lines := codexPatchHealthLines(codexPatchWriteFailed, codexPatchWriteFailed, codexPatchWriteFailed)
+	root := writeCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(lines...))
+	engine := syncCodexParityEngine(t, database, root, 0)
+	const id = "codex:" + codexPatchHealthUUID
+	require.NoError(t, database.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+		Outcome: "completed", QualitySignals: db.QualitySignals{Version: 14},
+	}))
+	require.NoError(t, database.BackfillSignals(ctx, engine.BackfillSignalComputer()))
+	session, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, db.CurrentQualitySignalVersion, session.QualitySignalVersion)
+	assert.Equal(t, 3, session.ToolFailureSignalCount)
+	assert.Equal(t, "errored", session.Outcome)
 }

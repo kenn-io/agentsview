@@ -27,7 +27,6 @@ type FileHistoryCall struct {
 	InputJSON string `json:"-"`
 	id        int64
 	instant   time.Time
-	agent     string
 }
 type FileHistoryResult struct {
 	Calls            []FileHistoryCall
@@ -64,7 +63,7 @@ func ResolveRecordedPath(recorded, cwd string) string {
 }
 
 // Pairing can attach a rejection to either end of a multi-file patch.
-const fileHistoryQuery = `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(
+const fileHistoryQuery = `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, COALESCE(
 	(SELECT patch.observed_outcome FROM tool_calls patch
 	 WHERE tc.tool_name = 'apply_patch' AND tc.tool_use_id <> ''
 	   AND patch.message_id = tc.message_id AND patch.tool_use_id = tc.tool_use_id
@@ -105,7 +104,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 		var toolID, stamp sql.NullString
 		var index sql.NullInt64
 		var cwd string
-		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.agent, &c.Outcome); err != nil {
+		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.Outcome); err != nil {
 			return result, err
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
@@ -128,13 +127,14 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	}
 	for i := range all {
 		c := &all[i]
-		if c.agent == "codex" && c.ToolName == "apply_patch" {
+		if c.ToolName == "apply_patch" {
 			var source, status, content string
 			err = tx.QueryRowContext(ctx, `SELECT source, status, content FROM tool_result_events WHERE session_id=? AND tool_call_message_ordinal=? ORDER BY event_index DESC, id DESC LIMIT 1`, c.SessionID, c.Ordinal).Scan(&source, &status, &content)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return result, err
 			}
-			if err == nil && source == "custom_tool_call_output" && (status == "errored" || status == "cancelled" || status == "denied" || status == "completed" && friction.CodexPatchFailed(content)) {
+			status = friction.CodexPatchStatus(c.ToolName, source, status, content)
+			if source == "custom_tool_call_output" && (status == "errored" || status == "cancelled" || status == "denied") {
 				c.Outcome = "errored"
 			}
 		}

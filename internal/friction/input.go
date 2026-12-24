@@ -141,16 +141,10 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
-		failed := signals.IsFailure(c.row())
-		// The Codex parser defaults statusless custom outputs to completed.
-		// Interpret the producer's result here so backfill also repairs findings
-		// for already archived transcripts whose source files are gone.
-		if c.EventStatus == "completed" && isCodexPatchOutput(dims.Agent, c.ToolName, c.LastEventSource) {
-			failed = CodexPatchFailed(c.LastEventContent)
-		}
+		c.EventStatus = CodexPatchStatus(c.ToolName, c.LastEventSource, c.EventStatus, c.LastEventContent)
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed:   failed,
+			Failed:   signals.IsFailure(c.row()),
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})
