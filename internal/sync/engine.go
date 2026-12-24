@@ -12486,7 +12486,11 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		return batch, nil
 	}
 
-	snapshots, err := e.db.ListSessionProjectIdentitySnapshotsByID(
+	archive, ok := e.archiveStore.(*db.DB)
+	if !ok {
+		archive = e.db
+	}
+	snapshots, err := archive.ListSessionProjectIdentitySnapshotsByID(
 		ctx, ids,
 	)
 	if err != nil {
@@ -12500,9 +12504,9 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		}
 	}
 	for id, snapshot := range snapshots {
-		if snapshot.Project == "" ||
-			snapshot.RemoteResolution != export.ProjectResolutionResolved ||
-			snapshot.GitRemote == "" {
+		hasRemote := snapshot.RemoteResolution == export.ProjectResolutionResolved && snapshot.GitRemote != ""
+		hasCheckout := snapshot.WorktreeRelationship == export.WorktreeMain || snapshot.WorktreeRelationship == export.WorktreeLinked
+		if snapshot.Project == "" || (!hasRemote && !hasCheckout) {
 			continue
 		}
 		for _, i := range indexes[id] {

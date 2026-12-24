@@ -3734,6 +3734,18 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct{ name, remote string }{
+		{"with remote", "https://github.com/example/asset-library.git"},
+		{"without remote", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testDeletedLinkedWorktreeProject(t, tc.remote)
+		})
+	}
+}
+
+func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3757,13 +3769,11 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 		filepath.Join(worktreeGitDir, "commondir"),
 		[]byte("../..\n"),
 	)
-	dbtest.WriteTestFile(
-		t,
-		filepath.Join(mainRoot, ".git", "config"),
-		[]byte("[core]\n\tbare = false\n"+
-			"[remote \"origin\"]\n"+
-			"\turl = https://github.com/example/asset-library.git\n"),
-	)
+	config := "[core]\n\tbare = false\n"
+	if remote != "" {
+		config += "[remote \"origin\"]\n\turl = " + remote + "\n"
+	}
+	dbtest.WriteTestFile(t, filepath.Join(mainRoot, ".git", "config"), []byte(config))
 
 	const sessionUUID = "019faa49-a61a-7282-8376-12dd025a5f0c"
 	initial := testjsonl.NewSessionBuilder().
@@ -3787,10 +3797,8 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		initialSnapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, initialSnapshots[0].GitRemote)
+	assert.Equal(t, export.WorktreeLinked, initialSnapshots[0].WorktreeRelationship)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)
@@ -3814,10 +3822,7 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		snapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, snapshots[0].GitRemote)
 
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
@@ -3827,6 +3832,14 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
+	// A previous rebuild may have replaced the project with the folder name.
+	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
+		return err
+	}))
+	stats = env.engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, sessionID, "asset_library")
 }
 
 func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(

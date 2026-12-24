@@ -189,7 +189,14 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 		statErr       error
 		idPrefix      string
 		emptyMachine  bool
+		localOnly     export.WorktreeRelationship
 	}{
+		{
+			name: "main checkout without remote", localOnly: export.WorktreeMain, parsedProject: "fallback",
+		},
+		{
+			name: "plain folder", localOnly: export.WorktreeNone, parsedProject: "fallback",
+		},
 		{
 			name:          "missing source",
 			parsedProject: "parser-fallback",
@@ -241,12 +248,20 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 				Machine: attributedMachine,
 				Agent:   string(parser.AgentClaude), Cwd: cwd,
 			}))
+			remote, resolution := "https://example.com/team/project.git", export.ProjectResolutionResolved
+			want := originalProject
+			if tc.localOnly != "" {
+				remote, resolution = "", export.ProjectResolutionUnknown
+				if tc.localOnly == export.WorktreeNone {
+					want = tc.parsedProject
+				}
+			}
 			require.NoError(t, database.UpsertProjectIdentityObservationWithSnapshotProject(
 				t.Context(), export.ProjectIdentityObservation{
 					SessionID: storedSessionID, Project: originalProject,
 					Machine: snapshotMachine, RootPath: root,
-					GitRemote:        "https://example.com/team/project.git",
-					RemoteResolution: export.ProjectResolutionResolved,
+					GitRemote: remote, WorktreeRelationship: tc.localOnly,
+					RemoteResolution: resolution,
 					ObservedAt: time.Date(
 						2026, 7, 31, 12, 0, 0, 0, time.UTC,
 					),
@@ -273,7 +288,7 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 			require.NoError(t, err)
 			require.Len(t, result, 1)
 			assert.True(t, result[0].sourceProjectResolved)
-			assert.Equal(t, originalProject, result[0].sess.Project)
+			assert.Equal(t, want, result[0].sess.Project)
 			assert.Equal(t, sessionID, result[0].sess.ID,
 				"snapshot lookup must not mutate the parser session id")
 		})
