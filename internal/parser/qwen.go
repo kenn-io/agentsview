@@ -334,11 +334,17 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 		if name == "" {
 			return true
 		}
+		args := fc.Get("args")
+		var skillName string
+		if name == "skill" {
+			skillName = args.Get("skill").Str
+		}
 		calls = append(calls, ParsedToolCall{
+			SkillName: skillName,
 			ToolUseID: fc.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
-			InputJSON: fc.Get("args").Raw,
+			InputJSON: args.Raw,
 		})
 		return true
 	})

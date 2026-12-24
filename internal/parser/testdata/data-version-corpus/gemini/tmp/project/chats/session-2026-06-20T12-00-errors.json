@@ -9,6 +9,7 @@
       "type": "gemini",
       "timestamp": "2026-06-20T12:00:01Z",
       "toolCalls": [
+        {"id":"skill","name":"activate_skill","args":{"name":"review"}},
         {
           "id": "read",
           "name": "read_file",

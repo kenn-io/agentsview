@@ -515,3 +515,11 @@ func TestQwenImageWithFileReference(t *testing.T) {
 	assert.Equal(t, RoleTool, msgs[1].Role)
 	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
 }
+
+func TestQwenSkillName(t *testing.T) {
+	t.Parallel()
+	calls := qwenExtractToolCalls(gjson.Parse(`[{"functionCall":{"name":"skill","args":{"skill":"review"}}},{"functionCall":{"name":"skill","args":{}}}]`))
+	require.Len(t, calls, 2)
+	assert.Equal(t, "review", calls[0].SkillName)
+	assert.Empty(t, calls[1].SkillName)
+}
