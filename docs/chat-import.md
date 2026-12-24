@@ -617,9 +617,10 @@ with the provider prefix) and a reason:
 - `shorter_export`: the export has fewer messages than the archive.
 - `trashed`: a Claude.ai or Gemini Apps session is in the trash. Restore it
   first. A trashed ChatGPT conversation stays a skip.
-- `unreadable`: a Claude.ai conversation has a missing or invalid date, or a
-  field of the wrong type, such as a number where the title should be. Importing
-  the same export again repeats this, even with `--replace`.
+- `unreadable`: a Claude.ai conversation has a missing or invalid created or
+  updated date, or a field of the wrong type, such as a number where the title
+  should be. Importing the same export again repeats this, even with
+  `--replace`.
 - `transient`: anything else. Importing again may work.
 
 For `diverged` or `shorter_export`, you can explicitly
