@@ -102,29 +102,28 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 func ambiguousGeminiActivity(
 	ctx context.Context, store db.Store, id string, at time.Time, prompt string,
 ) (bool, error) {
-	// Failed writes can leave any number of gaps, so search by time, not ID.
-	others, err := store.ListTrashedSessions(ctx)
-	if err != nil {
-		return false, err
-	}
-	day := at.UTC().Format(time.DateOnly)
-	filter := db.SessionFilter{
-		Agent: string(parser.AgentGeminiApps), DateFrom: day, DateTo: day, Limit: db.MaxSessionLimit,
-	}
-	for {
-		page, err := store.ListSessions(ctx, filter)
+	excluded, ok := store.(interface {
+		IsSessionExcluded(context.Context, string) bool
+	})
+	// Takeout numbers activities consecutively within each second.
+	for occurrence := 0; ; occurrence++ {
+		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
+		if otherID == id {
+			continue
+		}
+		if ok && excluded.IsSessionExcluded(ctx, otherID) {
+			return true, nil
+		}
+		other, err := store.GetSessionFull(ctx, otherID)
 		if err != nil {
 			return false, err
 		}
-		if slices.ContainsFunc(append(others, page.Sessions...), func(other db.Session) bool {
-			return other.ID != id && sameGeminiActivity(other, at, prompt)
-		}) {
+		if other == nil {
+			return false, nil
+		}
+		if sameGeminiActivity(*other, at, prompt) {
 			return true, nil
 		}
-		if page.NextCursor == "" {
-			return excludedGeminiActivity(ctx, store, id, at), nil
-		}
-		others, filter.Cursor = nil, page.NextCursor
 	}
 }
 
@@ -134,22 +133,6 @@ func sameGeminiActivity(s db.Session, at time.Time, prompt string) bool {
 	}
 	started, err := time.Parse(time.RFC3339Nano, *s.StartedAt)
 	return err == nil && started.Equal(at) && sameGeminiText(*s.FirstMessage, prompt)
-}
-
-// excludedGeminiActivity finds permanent deletions, which keep only the ID, so
-// they can be checked only by position.
-func excludedGeminiActivity(ctx context.Context, store db.Store, id string, at time.Time) bool {
-	excluded, ok := store.(interface {
-		IsSessionExcluded(context.Context, string) bool
-	})
-	const maxOccurrences = 100
-	for occurrence := 0; ok && occurrence < maxOccurrences; occurrence++ {
-		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
-		if otherID != id && excluded.IsSessionExcluded(ctx, otherID) {
-			return true
-		}
-	}
-	return false
 }
 
 // sameGeminiText ignores whitespace and the zero-width space the table

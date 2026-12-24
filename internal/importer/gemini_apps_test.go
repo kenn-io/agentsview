@@ -1,17 +1,18 @@
 package importer
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const sanitizedGeminiAppsImportHTML = `<!doctype html>
@@ -519,7 +520,7 @@ func geminiAppsSinglePromptHTML() string {
 	return fixture
 }
 
-func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
+func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
@@ -528,42 +529,25 @@ func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
 	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
 	prompt := geminiAppsImportPromptedCell(timestamp, "same")
 	first := strings.Replace(prompt, "<br></div>", "<br><p>first answer</p></div>", 1)
-	const failedWrites = 99
-	middle := strings.Repeat(geminiAppsImportPromptedCell(timestamp, "middle"), failedWrites)
+	const lastPosition = 100
+	middle := strings.Repeat(geminiAppsImportPromptedCell(timestamp, "middle"), lastPosition-1)
 	last := strings.Replace(prompt, "<br></div>", "<br><p>last answer</p></div>", 1)
-	other := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:06 PM EDT", "other")
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_middle BEFORE INSERT ON messages
-			WHEN NEW.content = 'middle' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
-		return err
-	}))
-	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, other, last)), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, last)), 0o644))
 	initial, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
-	require.Equal(t, 3, initial.Imported)
-	require.Len(t, initial.Refusals, failedWrites)
-	assert.Equal(t, RefusalTransient, initial.Refusals[0].Reason)
+	require.Equal(t, lastPosition+1, initial.Imported)
+	at := time.Date(2025, time.January, 2, 19, 4, 5, 0, time.UTC)
+	require.NoError(t, d.DeleteSession(ctx, parser.GeminiAppsTakeoutID(at, lastPosition)))
 
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DROP TRIGGER fail_middle")
-		return err
-	}))
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
 	reimport, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
-	require.Len(t, reimport.Refusals, 1)
-	assert.Equal(t, RefusalDiverged, reimport.Refusals[0].Reason)
-	page, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
+	firstID := parser.GeminiAppsTakeoutID(at, 0)
+	assert.Equal(t, []ImportRefusal{{SessionID: firstID, Reason: RefusalDiverged}}, reimport.Refusals)
+	messages, err := d.GetAllMessages(ctx, firstID)
 	require.NoError(t, err)
-	var answers []string
-	for _, session := range page.Sessions {
-		messages, err := d.GetAllMessages(ctx, session.ID)
-		require.NoError(t, err)
-		if len(messages) == 2 {
-			answers = append(answers, messages[1].Content)
-		}
-	}
-	assert.ElementsMatch(t, []string{"first answer", "last answer"}, answers)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "first answer", messages[1].Content)
 }
 
 func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
