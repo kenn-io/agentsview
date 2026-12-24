@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -766,12 +767,10 @@ func (b *directBackend) Sync(
 		if err == nil {
 			_ = file.Close()
 		}
-		if err := b.engine.ReparsePathsContext(ctx, []string{sourcePath}); err != nil {
-			return nil, err
-		}
+		syncErr := b.engine.SyncPathsContext(ctx, []string{sourcePath})
 		resolved, err := b.resolveSessionIDByPath(ctx, path)
 		if err != nil {
-			return nil, err
+			return nil, cmp.Or(syncErr, err)
 		}
 		detail, err := b.Get(ctx, resolved)
 		if err == nil && detail == nil {
