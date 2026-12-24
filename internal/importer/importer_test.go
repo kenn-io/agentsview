@@ -877,6 +877,7 @@ func TestImportChatGPTRejectsShorterOrDivergentHistory(t *testing.T) {
 // placeholders; importing it again once they can restores the images in
 // place instead of refusing the session as diverged.
 func TestImportChatGPTReimportRestoresImages(t *testing.T) {
+	t.Parallel()
 	for _, document := range []string{"", "report.pdf"} {
 		t.Run("image/"+document, func(t *testing.T) {
 			t.Parallel()
@@ -886,6 +887,7 @@ func TestImportChatGPTReimportRestoresImages(t *testing.T) {
 }
 
 func checkChatGPTImageRestore(t *testing.T, document string) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()
